@@ -44,6 +44,9 @@ class MainActivity : ComponentActivity() {
         I18n.init(this)
         enableEdgeToEdge()
         Api.init(this)
+        // 1.1.107：聊天页「我方」气泡头像走 AvatarStore。之前漏了 init，导致
+        // ctxRef 为 null，渲染每条我方消息时 AvatarStore.file("me") 直接空指针闪退。
+        com.aevis.android.core.AvatarStore.init(this)
         com.aevis.android.core.ChatPrefs.init(this)
         com.aevis.android.core.DiaryStore.init(this)
         com.aevis.android.core.FontStore.init(this)

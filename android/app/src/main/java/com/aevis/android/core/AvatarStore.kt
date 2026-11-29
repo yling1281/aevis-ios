@@ -25,10 +25,23 @@ object AvatarStore {
         ctxRef = ctx.applicationContext
     }
 
-    private fun dir(): File {
-        val d = File(ctxRef!!.filesDir, "avatars")
+    /**
+     * 1.1.107：这里原来是 `File(ctxRef!!.filesDir, "avatars")`，而 MainActivity 漏了
+     * `AvatarStore.init(this)`。聊天页每条「我方」消息渲染头像都会走到
+     * `MeBubbleAvatar -> file("me") -> dir()`，于是 `ctxRef!!` 直接 NPE 闪退
+     * （R8 栈：AvatarStore.dir → file → MeBubbleAvatar → itemsIndexed → dispatchDraw）。
+     *
+     * 现在**永不抛异常**：没初始化就退回临时目录，最多是不显示自定义头像（显示「我」字），
+     * 绝不再把聊天页带崩。MainActivity 同时补了 init，属于双保险。
+     */
+    private fun dir(): File = runCatching {
+        val base = ctxRef?.filesDir
+            ?: File(System.getProperty("java.io.tmpdir") ?: "/tmp")
+        val d = File(base, "avatars")
         if (!d.exists()) d.mkdirs()
-        return d
+        d
+    }.getOrElse {
+        File(System.getProperty("java.io.tmpdir") ?: "/tmp")
     }
 
     /**
@@ -47,16 +60,15 @@ object AvatarStore {
 
     fun file(pid: String): File = File(dir(), pid + ".jpg")
 
-    fun has(pid: String): Boolean = pid.isNotBlank() && file(pid).exists()
+    fun has(pid: String): Boolean =
+        pid.isNotBlank() && runCatching { file(pid).exists() }.getOrDefault(false)
 
-    /** 读本地头像；没有返回 null。*/
-    fun load(pid: String): Bitmap? {
-        if (pid.isBlank()) return null
+    /** 读本地头像；没有 / 解码失败 / 未初始化都返回 null，绝不抛异常。*/
+    fun load(pid: String, maxSide: Int = 512): Bitmap? = runCatching {
         val f = file(pid)
-        if (!f.exists() || f.length() < 64) return null
-        // R-03：512 采样
-        return com.aevis.android.data.decodeSampledFile(f.absolutePath, 512, 512)
-    }
+        if (pid.isBlank() || !f.exists() || f.length() < 64) null
+        else com.aevis.android.data.decodeSampledFile(f.absolutePath, maxSide, maxSide)
+    }.getOrNull()
 
     /**
      * 从相册选的 Uri 导入。成功返回 true。

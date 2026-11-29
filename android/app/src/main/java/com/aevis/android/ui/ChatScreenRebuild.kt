@@ -668,10 +668,13 @@ private fun Avatar(bmp: android.graphics.Bitmap?, name: String, size: Dp) {
 
 @Composable
 private fun MeBubbleAvatar(size: Dp) {
-    val f = com.aevis.android.core.AvatarStore.file("me")
-    val bmp = remember(f.length()) {
-        if (f.exists() && f.length() > 64)
-            com.aevis.android.data.decodeSampledFile(f.absolutePath, 128, 128) else null
+    // 1.1.107：旧版在组合阶段直接 `AvatarStore.file("me")` + `f.length()`，
+    // AvatarStore 未初始化时 `ctxRef!!` 空指针 → 聊天页一渲染我方消息就闪退。
+    // 现在统一走带兜底的 load()（永不抛异常），并订阅 uiVersion 保留「换头像立即生效」
+    // （Pages.kt 里 import 完会 bumpUi()）；128 采样沿用原来的聊天头像尺寸。
+    val tick = com.aevis.android.core.ChatPrefs.uiVersion
+    val bmp = remember(tick) {
+        runCatching { com.aevis.android.core.AvatarStore.load("me", 128) }.getOrNull()
     }
     Avatar(bmp, "我", size)
 }
