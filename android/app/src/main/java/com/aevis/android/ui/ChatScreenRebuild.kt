@@ -12,7 +12,6 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -229,10 +228,13 @@ fun ChatScreen(
 
     // 微信式贴底跟随：用户上翻看历史时不拽回底部。
     // 2026-11-29 修复"默认不在最底下"：空列表/首次布局时 layoutInfo 的
-    // lastOrNull() 为 null、totalItemsCount 为 0，会被误判成"不在底"→ stickBottom=false，
-    // 后面消息加载完就不跟了。改成：列表还没内容时不改状态，保持初始 true。
+    // lastOrNull() 为 null、totalItemsCount 为 0，会被误判成"不在底"→ stickBottom=false。
+    // 2026-11-29 二修（1.1.106）：1.1.105 把 stickBottom 放进 LaunchedEffect 的 key，
+    // 而 snapshotFlow 又持续写它 → effect 自激重启；再叠加 animateScrollToItem 被
+    // runCatching 吞掉 CancellationException，进聊天会瞬间堆积协程导致闪退。
+    // 现在：stickBottom 只由 snapshotFlow 维护，**不作为 effect key**；滚动一律用
+    // 瞬间 scrollToItem（无动画、无取消异常），彻底断开自激环。
     var stickBottom by remember(pid) { mutableStateOf(true) }
-    var didInitialScroll by remember(pid) { mutableStateOf(false) }
     LaunchedEffect(listState) {
         snapshotFlow {
             val li = listState.layoutInfo
@@ -240,17 +242,11 @@ fun ChatScreen(
             else li.visibleItemsInfo.lastOrNull()?.index == li.totalItemsCount - 1
         }.collect { stickBottom = it }
     }
-    LaunchedEffect(loaded, render.size, scrollTick, stickBottom) {
+    LaunchedEffect(loaded, render.size, scrollTick) {
         if (loaded && render.isNotEmpty() && stickBottom) {
             val extra = if (msgs.size > shown) 1 else 0
             val target = (render.size - 1 + extra).coerceAtLeast(0)
-            // 首次进入瞬间贴底（不让用户在眼前滚一长段）；之后新消息柔滑跟上。
-            if (!didInitialScroll) {
-                runCatching { listState.scrollToItem(target) }
-                didInitialScroll = true
-            } else {
-                runCatching { listState.animateScrollToItem(target) }
-            }
+            runCatching { listState.scrollToItem(target) }
         }
     }
 
@@ -399,8 +395,8 @@ fun ChatScreen(
 
             AnimatedVisibility(
                 visible = err.isNotBlank(),
-                enter = fadeIn(tween(180)) + expandVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(140)) + shrinkVertically(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                enter = fadeIn(tween(180)) + expandVertically(),
+                exit = fadeOut(tween(140)) + shrinkVertically()
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
@@ -501,8 +497,8 @@ fun ChatScreen(
             // ── 底部悬浮输入栏 ────────────────────────────────────────────
             AnimatedVisibility(
                 visible = speechHint.isNotBlank(),
-                enter = fadeIn(tween(180)) + expandVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(140)) + shrinkVertically(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                enter = fadeIn(tween(180)) + expandVertically(),
+                exit = fadeOut(tween(140)) + shrinkVertically()
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp)

@@ -69,7 +69,9 @@ object CrashReporter {
         if (old.isNotBlank()) list.addAll(old.split(SEP))
         list.add(entry)
         while (list.size > MAX) list.removeAt(0)
-        p.edit().putString(KEY_PENDING, list.joinToString(SEP)).apply()
+        // 2026-11-29：崩溃时系统 handler 会立刻杀进程，apply() 是异步落盘，
+        // 经常来不及写入 → 服务端永远收不到栈。这里必须同步 commit()。
+        p.edit().putString(KEY_PENDING, list.joinToString(SEP)).commit()
     }
 
     /**
