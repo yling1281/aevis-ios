@@ -43,7 +43,9 @@ struct ChatView: View {
     // MARK: - 每角色配置（模型/温度）：发送时读，UI 编辑在 CharacterSettingsView
     /// 该角色选择的模型 id；空 = 用服务端默认。按 persona.id 独立存（UserDefaults）。
     @State private var selectedModelID: String = ""
-    @State private var modelDefaultID: String = "deepseek-flash"
+    /// 服务端下发的默认模型 id（2026-12-01：本地不再写死 `deepseek-flash`）。
+    /// 空串 = 模型列表还没拉到；此时发送会明确提示「稍后重试」，而不是悄悄用某个写死的模型。
+    @State private var modelDefaultID: String = ""
     /// 该角色的温度（0.0–2.0，默认 1.0），按角色存。
     @State private var temperature: Double = 1.0
 
@@ -83,11 +85,13 @@ struct ChatView: View {
     private var modelKey: String { "aevisModel_\(persona.id)" }
     private var tempKey: String { "aevisTemp_\(persona.id)" }
 
-    /// 发送时实际使用的模型 id：角色选过就用，否则用服务端默认，最后兜底 deepseek-flash。
+    /// 发送时实际使用的模型 id：角色选过就用，否则用**服务端默认**。
+    /// 2026-12-01：删掉 `"deepseek-flash"` 本地兜底 —— 模型全部接口驱动；
+    /// 空串时发送会被明确拒绝（见 `streamReply`），不会偷偷换成别的模型。
     private var modelForPersona: String {
         let chosen = selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !chosen.isEmpty { return chosen }
-        return modelDefaultID.isEmpty ? "deepseek-flash" : modelDefaultID
+        return modelDefaultID
     }
 
     /// 三档字号（与安卓 msgSize 一致；行高 = ×1.45）
@@ -795,6 +799,15 @@ struct ChatView: View {
             withAnimation { error = "登录已过期，请重新登录后再发送。" }
             return
         }
+        // 离线只读骨架（2026-12-01）：网络层已经会拦住写操作，这里提前拦一次是为了
+        // 不让输入框先被清空、再弹一句"发送失败"——用户会以为字丢了。
+        // 用 `NetState` 而不是 `AppGate.requireOnline`：这条路径在非 MainActor 上下文里，
+        // `NetState` 是线程安全的纯静态，不需要 actor 跳转，也不会引入 await。
+        if !NetState.isOnline {
+            errorKind = .retry
+            withAnimation { error = "当前处于离线状态，发送消息需要联网。请检查网络后重试。" }
+            return
+        }
         input = ""
         atBottom = true                     // 用户主动发送 → 允许回到底部跟随
         await performSend(text: text, allowLineRetry: true)
@@ -881,8 +894,15 @@ struct ChatView: View {
     private func streamReply(
         token: String, assistantID: UUID, payload: [[String: String]]
     ) async throws -> String {
-        try await APIClient.sendChatStream(
-            token: token, model: modelForPersona, messages: payload,
+        // 模型 id 现在完全来自服务端（`/v1/llm/models` 的 default 或用户选择）。
+        // 还没拉到列表时**不能**瞎猜一个模型发出去 —— 那等于客户端替服务端做计费决策，
+        // 而且用户会看到一条「用错模型」的回复却查不出原因。宁可让他点一次重发。
+        let model = modelForPersona
+        guard !model.isEmpty else {
+            throw APIError.decode("模型列表还没加载完成，请稍后重发")
+        }
+        return try await APIClient.sendChatStream(
+            token: token, model: model, messages: payload,
             temperature: temperature,
             onDelta: { delta in
                 // onDelta 在 URLSession 后台线程回调，切回主线程改 @State 并触发滚动

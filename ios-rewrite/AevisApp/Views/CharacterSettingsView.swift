@@ -46,7 +46,10 @@ struct CharacterSettingsView: View {
 
     // 模型
     @State private var modelList: [APIClient.LLMModel] = []
-    @State private var modelDefaultID: String = "deepseek-flash"
+    /// 服务端下发的默认模型 id（2026-12-01：**本地不再写死默认值**）。
+    /// 空串 = 还没拉到模型列表 / 服务端没指定默认 —— 此时 `effectiveModelID` 也是空串，
+    /// 后端按自己的默认模型处理（`/v1/llm/chat` 允许 model 为空）。
+    @State private var modelDefaultID: String = ""
     @State private var selectedModelID: String = ""
     @State private var modelLoading = false
     @State private var modelError = ""
@@ -116,16 +119,19 @@ struct CharacterSettingsView: View {
     private var modelKey: String { "aevisModel_\(persona.id)" }
     private var tempKey: String { "aevisTemp_\(persona.id)" }
 
-    /// 当前生效模型 id（角色选过用选过，否则服务端默认）。
+    /// 当前生效模型 id（角色选过用选过，否则用服务端默认）。
+    /// 2026-12-01：去掉 `"deepseek-flash"` 这个本地兜底 —— 模型清单全部由
+    /// `/v1/llm/models` 下发，客户端不替服务端做产品决定。
     private var effectiveModelID: String {
         let c = selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !c.isEmpty { return c }
-        return modelDefaultID.isEmpty ? "deepseek-flash" : modelDefaultID
+        return modelDefaultID
     }
 
+    /// 展示名。空 id（还没拉到列表）时显示「服务器默认」，不要显示一片空白。
     private var effectiveModelName: String {
         if let m = modelList.first(where: { $0.id == effectiveModelID }) { return m.label }
-        return effectiveModelID
+        return effectiveModelID.isEmpty ? "跟随服务器默认" : effectiveModelID
     }
 
     private var chatMsgsCount: Int { LocalStore.load(pid: persona.id).count }

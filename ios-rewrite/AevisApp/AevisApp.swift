@@ -6,6 +6,10 @@ struct AevisApp: App {
     /// 更新门禁：挂在 root 外层，force 时盖住登录页 / 主界面。
     /// shared 单例用 ObservedObject 即可（生命周期由单例自己管）。
     @ObservedObject private var update = AppUpdateCenter.shared
+    /// 启动门禁 + 功能开关（2026-12-01「空壳 App + 服务器最大权限」）。
+    /// `allowed == false` 时**整个 App 只渲染 `GateBlockerView`** —— 登录页、主界面、
+    /// 深链、通知跳转全部到不了，这是硬要求，别在 `root` 里加例外。
+    @ObservedObject private var gate = AppGate.shared
 
     /// 冷启动上飘动效：进程启动时 false → onAppear 弹到 true，只飘一次。
     /// 切后台回来 root 不重建，所以不会再飘。
@@ -39,9 +43,15 @@ struct AevisApp: App {
         )
     }
 
-    /// 正常入口：冷启动校验先占位（避免闪一下主界面），没登录去登录页，登录了进主 TabBar。
+    /// 正常入口：**门禁优先**（服务器最大权限）→ 冷启动校验占位 → 没登录去登录页 → 主 TabBar。
+    ///
+    /// 顺序不能反：门禁没过时连登录页都不能出（登录接口本身也是被 gate 管的资源）。
+    /// 也不允许「本地有缓存就直接放行」—— 那条路一旦存在，等于门禁形同虚设。
     @ViewBuilder private var root: some View {
-        if session.validating {
+        if !gate.allowed {
+            GateBlockerView()
+                .transition(.opacity)
+        } else if session.validating {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if session.token == nil {
@@ -55,6 +65,33 @@ struct AevisApp: App {
                     withAnimation(.spring(response: 0.55, dampingFraction: 0.8).delay(0.05)) {
                         appeared = true
                     }
+                }
+        }
+    }
+
+    // MARK: - 全局轻提示
+
+    /// 离线 / 被拒时的顶部轻提示。2.6 秒自动消失，不阻断操作。
+    ///
+    /// 为什么不用 alert：离线点「发送」是高频场景，弹模态框会打断用户往上翻记录。
+    /// 而且网络层已经把写操作挡住了，这里只需要一句人话解释「为什么没发出去」。
+    @ViewBuilder private var toastBar: some View {
+        if let text = gate.toast {
+            Text(text)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.hex(0x1C2231).opacity(0.92), in: Capsule())
+                .padding(.horizontal, 24)
+                .padding(.top, 6)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .onTapGesture { gate.toast = nil }
+                .task(id: text) {
+                    // id 用绑定 text：连续两条提示会重启计时，不会第二条只闪一下
+                    try? await Task.sleep(nanoseconds: 2_600_000_000)
+                    gate.toast = nil
                 }
         }
     }
@@ -118,6 +155,9 @@ struct AevisApp: App {
             .environmentObject(session)
             // 跟随设置页的「外观」三档（themeMode）——挂在根视图上，全 App 一起变
             .modifier(ThemeModeModifier())
+            // 全局轻提示（离线点了写操作之类）。挂在最外层，任何页面都能看到。
+            .overlay(alignment: .top) { toastBar }
+            .animation(.easeInOut(duration: 0.2), value: gate.toast)
             .task {
                 guard !isDemo else { return }        // CI 截图模式不发网络请求
                 // 恢复直连的一次性迁移：老用户 apiLineId=bj / apiFailedLines 含 direct 时，
@@ -129,21 +169,34 @@ struct AevisApp: App {
                 // 2026-11-27：整表清空线路失败标记（老版本把 "direct" 钉死成失败，
                 // 而那条地址是已停监听的 103:54319）→ 装完这版第一次启动就重新试主线。
                 APIClient.resetLineFailuresOnce()
-                // 动态下发线路（2026-11-25）：从 `/v1/app/config` 拉云端线路表，
-                // 按 `/v1/ping` 实测 RTT 排序后落缓存。**独立 Task** ——
-                // 它最坏要等一个 5 秒超时，绝不能挡住下面的强更检查（门禁优先级更高）。
-                Task { await AevisHosts.refresh() }
-                // 冷启动**强制**查一次（无视节流），保证「进程刚起就一定检查强更」。
+                // **先过门禁**（2026-12-01）。没拿到 `allow == true` 就停在占位页，
+                // 下面所有请求都不会发生 —— 因为主界面根本没渲染出来。
+                // 门禁本身只依赖 bootstrap 线路，不吃 `/v1/app/config`，所以不会成环。
+                await gate.bootstrap()
+                guard gate.allowed else { return }
+                // 过了门禁才有必要做下面这些：bootstrap 里已经拉过 `/v1/app/config`
+                // （线路 + features），这里只补更新检查与协议热更。
                 await update.checkIfNeeded(force: true)
                 // 协议内容热更新：本地硬缓存先显示，云端有新版本才覆盖（失败保留旧缓存）。
                 await AgreementContentStore.shared.checkAndUpdateAll()
+                // 网络路径监听（2026-12-01）：WiFi（电信）↔ 蜂窝（移动）切换会改变
+                // 「哪条线路最快」，必须在换网那一刻主动重测，而不是等它慢到 3 秒。
+                // `NetPathMonitor.start` 内部幂等，视图重建不会装出第二个 monitor。
+                NetPathMonitor.start { type in
+                    NSLog("[NetPath] 接口类型变化 -> \(NetPathMonitor.name(type))")
+                    Task { await APIClient.reevaluateLines(reason: "网络变化") }
+                }
             }
-            // 回到前台（含从后台切回）也查一次 —— 受 30 分钟节流约束，避免频繁请求。
-            // 之前只在冷启动查 + 6 小时节流，「切走再切回」进程没重启就永远不查 → 强更不弹。
+            // 回到前台（含从后台切回）也查一次。
+            // 门禁：受 60s 节流 + 5 分钟定时器双重覆盖（服务器随时可以收回权限）；
+            // 更新检查：受 30 分钟节流约束，避免频繁请求；
+            // 线路重评：受 180s 节流（锁屏/下拉通知中心都会触发 .active，不节流会变轮询）。
             .onChange(of: scenePhase) { phase in
                 guard !isDemo else { return }
                 if phase == .active {
+                    Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
+                    Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }
                 }
             }
             .sheet(isPresented: updateBinding) {

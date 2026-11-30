@@ -18,12 +18,22 @@ import UIKit
 enum APIError: LocalizedError {
     case http(Int, String)
     case decode(String)
+    /// 离线只读骨架：所有线路都连不上，写操作被网络层拦下（见 `performRequest`）。
+    /// 单独一个 case 是为了让界面能识别并提示「需要联网」，而不是弹一句网络异常。
+    case offline
 
     var errorDescription: String? {
         switch self {
         case let .http(code, msg): return msg.isEmpty ? "网络异常（HTTP \(code)）" : msg
         case let .decode(m): return "数据解析失败：\(m)"
+        case .offline: return "当前处于离线状态，该操作需要联网后才能完成。"
         }
+    }
+
+    /// 是否「需要联网」类的错误。界面据此显示「重试」而不是「换线路」。
+    var isOffline: Bool {
+        if case .offline = self { return true }
+        return false
     }
 }
 
@@ -37,35 +47,63 @@ struct APIClient {
         var note: String = "" // 半窗里的用户向短注（最快/默认/备用）
     }
 
-    /// 内置线路表（编进 App 的兜底，**永远存在**，云端全挂也还有它）。
+    /// **bootstrap 引导线路**（2026-12-01「空壳化」后的定位，别再看错）。
     ///
-    /// 2026-11-25：改名为 `builtInLines`，并新增计算属性 `lines` = 内置 ∪ 云端
-    /// （`AevisHosts.allAccountLines`）。所有已有调用点读 `APIClient.lines` 的代码
-    /// 自动就能看到云端下发的线路，不用改一行；`AevisHosts` 也拿这张内置表做
-    /// 拉配置的起点（避免 `lines` → `allAccountLines` → 拉配置的环）。
+    /// 它**只**用于「云端线路表还没拉下来时，把第一个请求发出去」：
+    /// 冷启动拉 `/v1/app/config`、拉 `/v1/app/gate`、以及 `APIClient.lines` 在云端为空时的兜底。
     ///
-    /// 顺序 = 回落顺序。2026-11-27 用户拍板三地分工：
+    /// 它**不再**是业务展示的数据源：服务器状态页、登录页选线、自动换线排序全部走
+    /// `AevisHosts.cloudLines`（接口驱动）。加机器仍然不用发版 —— 服务端配 `app_account_lines` 即可，
+    /// 这里的条目只是「第一次开机时不知道服务器在哪」的那几个已知入口。
+    ///
+    /// 用户要求原文：「模型/模型状态/线路全部接口驱动（删本地硬编码），
+    /// 允许保留『首次启动拉配置前的 bootstrap 兜底』，但只能用于发第一个请求、不能用于业务展示。」
+    ///
+    /// 顺序 = 兜底时的尝试顺序。2026-11-27 用户拍板三地分工：
     /// **4-4（101.251.167.55，域名 api.lingyan.cyou）是主服务器，北京是备用，
     /// 加速节点只做媒体缓存、不进线路表**。
     ///
     /// 主线路走自签 CA（`Aevis Direct CA`，10 年），靠 `PinDelegate` 按 host 放行。
-    static let builtInLines: [Line] = [
+    /// 注意：`pinning` 字段在这里已经**不参与**任何判定（判定改由 `requiresPinning(base:)` 按 host
+    /// 推导），保留它只是为了兼容 `Line` 结构体的既有形态与 UI 显示。
+    static let bootstrapLines: [Line] = [
         Line(id: "direct", name: "独立IP", base: "https://api.lingyan.cyou",
              pinning: true, note: "主线路"),
         Line(id: "bj", name: "北京", base: "https://q7m3ax.lingyan.cyou",
              pinning: false, note: "备用"),
-        // 2026-11-28：港区（HK）入口。aevis.cn 已腾出来做备案、将停服，改走 aevis.lingyan.cyou。
-        // 放到最后只作回落 —— 国内用户优先走 4-4/北京，海外（含 CI runner）靠这条。
-        // LE 正式证书，所以 pinning = false。
-        Line(id: "hk", name: "港区", base: "https://aevis.lingyan.cyou",
-             pinning: false, note: "海外入口"),
+        // 2026-12-01：**删掉港区**。云端线路表已收敛成「福建 + 北京」两条，不再下发港区；
+        // bootstrap 只在"新装首启、还没拉到配置"时用，留一条 900–1900ms 且偶发 502 的线
+        // 只会让首次启动白等一个 2 秒 ping 超时，然后才回落到能用的那条。
     ]
 
-    /// 生效中的线路表：内置 ∪ 云端下发（按 base 去重、内置优先、云端已按实测 RTT 排序）。
+    /// 这条地址是否需要自签证书 pinning。
+    ///
+    /// 判定依据只有 **host 白名单**（`PinDelegate.hosts`，编进 App 的常量）。
+    /// 这样「线路由接口下发」和「信任锚必须留在端上」两件事不打架：
+    /// 服务端可以增删线路，但**永远无法**让客户端去信任一张新证书。
+    static func requiresPinning(base: String) -> Bool {
+        guard let host = URL(string: base)?.host else { return false }
+        return PinDelegate.hosts.contains(host)
+    }
+
+    /// 生效中的线路表 —— **接口驱动**（`AevisHosts.cloudLines`，每次 `/v1/app/config` 刷新）。
+    ///
+    /// 只有云端一条都没有（新装、或首次启动还没拉到配置）时才回落到 `bootstrapLines`，
+    /// 那是「为了发出第一个请求」的兜底，不是业务数据。界面要区分这两种状态时读
+    /// `hasServerLines`。
     ///
     /// 顺序语义不变：数组顺序 = 回落顺序，`orderedLines` 仍在其上做「首选 / 失败降权」。
     /// 云端的数组顺序**不参与**优先级 —— 见 `AevisHosts` 里的三条硬约束。
-    static var lines: [Line] { AevisHosts.allAccountLines }
+    static var lines: [Line] {
+        let cloud = AevisHosts.cloudLines
+        // 云端已有配置：**完全**听服务器的，连内置那三条都不混进来
+        // （混进来就等于「服务端删了线路，客户端还在偷偷用」，违反最大权限原则）
+        if !cloud.isEmpty { return cloud }
+        return bootstrapLines
+    }
+
+    /// 线路表是不是真的来自服务器。false = 还在用 bootstrap 兜底（界面应提示「配置未下发」）。
+    static var hasServerLines: Bool { !AevisHosts.cloudLines.isEmpty }
 
     private static let activeKey = "apiLineId"
     /// 已知失败线路的 id 集合（持久化）：失败后降权，下次启动不优先撞它。
@@ -139,7 +177,7 @@ struct APIClient {
         d.set("direct", forKey: activeKey)
         clearLineFailed("direct")
         clearLineFailed("bj")
-        Self.session = makeSession(for: activeLine)
+        // 2026-12-01：session 改成常驻单例后不再需要重新赋值（`session` 是按当前线路推导的计算属性）
     }
 
     /// 2026-11-27（用户第三次报「直连还是不行」）：清掉**所有**线路失败标记。
@@ -157,7 +195,7 @@ struct APIClient {
         d.set(true, forKey: mainLineResetKey)
         d.removeObject(forKey: failedKey)
         d.set("direct", forKey: activeKey)
-        Self.session = makeSession(for: activeLine)
+        // 2026-12-01：session 常驻单例，无需重新赋值
     }
 
     static func migrateToDirectIfNeeded() {
@@ -193,7 +231,6 @@ struct APIClient {
         // 用户主动选择 = 信任它，清掉失败标记
         clearLineFailed(id)
         trialLineID = nil            // 真实切换，取消回落试用态
-        Self.session = makeSession(for: activeLine)
     }
 
     /// 请求真正使用的线路：回落试用中（trialLineID）优先，否则用 activeLine。
@@ -299,17 +336,50 @@ struct APIClient {
         }
     }
 
-    private static func makeSession(for line: Line) -> URLSession {
-        if line.pinning {
-            let cfg = URLSessionConfiguration.default
-            cfg.timeoutIntervalForRequest = 15
-            return URLSession(configuration: cfg, delegate: PinDelegate(), delegateQueue: nil)
-        }
-        return .shared
+    // MARK: - URLSession（keep-alive，全 App 复用）
+
+    /// 2026-12-01 用户实测：4-4 直连**冷连接 TTFB 70ms、复用连接 25ms**。
+    /// 之前每次 `URLSession(configuration:)` 都新建一个 session，等于每个请求都付
+    /// DNS + TCP + TLS 三个 RTT —— 用户看到「服务器好慢」，一半是握手成本。
+    ///
+    /// 现在收敛成**两个常驻 session**（普通 / 自签 pinning），进程生命周期内不再重建：
+    /// - `httpMaximumConnectionsPerHost = 6`：够并发预加载 10 类接口，又不至于把移动网络打满；
+    /// - `waitsForConnectivity = true`：地铁里短暂断网时请求排队而不是立刻失败；
+    ///   代价是「真离线」不会立刻报错，所以必须配 `timeoutIntervalForResource`（默认 7 天，
+    ///   不设的话断网时请求会一直挂着 —— 门禁页会永远转圈）。
+    /// - `requestCachePolicy = .reloadIgnoringLocalCacheData`：业务接口**不吃** URL 缓存，
+    ///   缓存统一由 `HardCache` 管（带 TTL + HMAC，能校验真伪；URL 缓存放不住也不可信）。
+    ///
+    /// HTTP/2 由系统自动协商（`URLSessionConfiguration` 默认开启），前置条件在服务端：
+    /// nginx 必须 `listen 443 ssl http2`。这条不是客户端能改的，写在这里备查。
+    private static func makeConfiguration() -> URLSessionConfiguration {
+        let cfg = URLSessionConfiguration.default
+        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.waitsForConnectivity = true
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 30
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
+        cfg.httpAdditionalHeaders = ["Accept": "application/json"]
+        return cfg
     }
 
-    /// 当前线路用的 session（pin 只影响直连这一条）
-    private(set) static var session: URLSession = makeSession(for: activeLine)
+    /// 普通线路（LE 正式证书）共用这一个。`static let` = 懒加载 + 进程内唯一。
+    static let sharedSession: URLSession = URLSession(configuration: makeConfiguration())
+
+    /// 自签线路（只有 `api.lingyan.cyou` / 103 那台）共用这一个，挂 `PinDelegate`。
+    /// pinning 逻辑一个字没动 —— 只是从「每次新建」改成「建一次复用」。
+    static let pinnedSession: URLSession = URLSession(
+        configuration: makeConfiguration(), delegate: PinDelegate(), delegateQueue: nil)
+
+    /// 当前线路用的 session：pin 只影响自签那一条。
+    static func makeSession(for line: Line) -> URLSession {
+        line.pinning ? pinnedSession : sharedSession
+    }
+
+    /// 兼容旧调用点：有些代码还在读 `APIClient.session`。
+    /// 因为 session 现在只有两个且常驻，这里改成**按当前线路推导**，不再需要重新赋值。
+    static var session: URLSession { makeSession(for: currentLine) }
 
     /// 线路是否可用（地址为空 = 暂不可用）
     static var activeAvailable: Bool { !activeLine.base.isEmpty }
@@ -345,6 +415,14 @@ struct APIClient {
         token: String?,
         account: String?
     ) async throws -> [String: Any] {
+        // 离线只读骨架（2026-12-01）：客户端已确认「所有线路都不通」时，**写操作直接拒绝**。
+        // 这是全 App 唯一的写闸门 —— 发消息、下单、签到、改资料、绑邀请码全部走 `request`，
+        // 所以在网络层拦一次，等于所有写路径一起被禁，不用逐个页面去堵（那必然漏）。
+        // GET 放行：让界面还能尝试刷新，真刷新成功会立刻把 `online` 翻回 true。
+        if method.uppercased() != "GET", !NetState.isOnline {
+            throw APIError.offline
+        }
+
         // 默认走「自动回落」：按 orderedLines 逐条试，
         // 只有线路级错误（SSL/连不上/超时/5xx）才换线；业务错误（401/402/4xx）立即抛。
         // 成功后确立该线路为首选并持久化 —— 真机直连 SSL 失败一次后，下次启动直接走北京，
@@ -362,7 +440,8 @@ struct APIClient {
                     UserDefaults.standard.set(line.id, forKey: activeKey)
                 }
                 if trialLineID != nil { trialLineID = nil }
-                Self.session = makeSession(for: line)
+                // session 常驻单例：切换线路只是换 host，连接池照旧复用
+                NetState.setOnline(true)
                 if idx > 0 { lastSwitchNote = "已切换到 \(line.name)" }
                 return json
             } catch {
@@ -371,10 +450,15 @@ struct APIClient {
                     markLineFailed(line.id)     // 降权，下次不再优先撞
                     continue
                 }
-                throw error                     // 业务错误不换线
+                // 业务错误（401/402/4xx/5xx 信封）：说明**网络是通的**，服务器明确回了话
+                NetState.setOnline(true)
+                throw error
             }
         }
         trialLineID = nil
+        // 走到这里 = 每条线路都是线路级失败（连不上 / 超时 / TLS 挂）→ 判定离线，
+        // 后续所有写操作被上面那道闸门挡掉，界面降级成只读骨架。
+        NetState.setOnline(false)
         throw lastError ?? APIError.http(0, "所有线路不可用")
     }
 
@@ -417,6 +501,62 @@ struct APIClient {
         slowStreak = 0
         lastSwitchNote = "已自动切换到 \(best.line.name)"
         NSLog("[AutoLine] 换线：\(currentRTT)ms -> \(best.line.name) \(best.rtt)ms")
+    }
+
+    // MARK: - 重新评估线路（2026-12-01 网络路径变化 / 回前台）
+
+    /// 上一次 `reevaluateLines` 的时刻。**非原子**，只由主线程/串行调用点写 ——
+    /// 它只服务于「回前台别每次切来切去都重测」这一个节流目的，精度要求极低。
+    private static var lastReevaluateAt: Date?
+
+    /// 网络路径变化 / 回到前台时的**重新评估**。
+    ///
+    /// 与 `autoSwitchIfNeeded` 的分工（别合并，两者触发条件完全不同）：
+    /// - `autoSwitchIfNeeded`：**事后补救**。请求已经慢到 3 秒、连续 2 次，或线路报 busy 才动。
+    /// - `reevaluateLines`：**事前纠偏**。网络换了（电信 WiFi → 移动流量）就立刻重测，
+    ///   只看**相对差距**，不看绝对阈值。
+    ///
+    /// 用户实测的典型场景：电信下福建 21ms、移动下福建 80ms 而北京 30ms。
+    /// 80ms 一辈子碰不到 3000ms 的阈值，只能靠这一条把用户从福建挪到北京。
+    ///
+    /// 切换条件：最优线路比当前**快 ≥25% 且至少快 15ms**。
+    /// - 80ms → 30ms：快 62%、差 50ms → 切；
+    /// - 45ms → 40ms：只快 11% → 不切（避免在两台同城机器之间来回跳）；
+    /// - 30ms → 26ms：差 4ms → 不切（这点差异在移动网络里就是噪声）。
+    static func reevaluateLines(reason: String) async {
+        // 用户手动选过线（`apiAutoLine = false`）：**尊重用户**，一次都不切。
+        // 这是硬约束 —— 自动逻辑偷偷改掉手动选择，用户会觉得"设置不生效"。
+        guard autoLineEnabled else { return }
+        guard !autoSwitching else { return }
+        autoSwitching = true
+        defer { autoSwitching = false }
+        lastReevaluateAt = Date()
+
+        let pool = lines.filter { !$0.base.isEmpty }
+        guard !pool.isEmpty else { return }
+        // 全部重测一遍（并发，单条 2s 超时）：结果写入 `AevisHosts.pingState`，
+        // 排序 / 状态页 / 自动换线共用同一份实测，不会出现两个页面两个数字。
+        await AevisHosts.probeAndRecord(pool)
+
+        // 注意用 `currentLine`（回落试用中优先）而不是 `activeLine`：
+        // 真正在发请求的是前者，按后者算"当前多快"会得出错误的相对差距。
+        let current = currentLine
+        guard let curRTT = AevisHosts.latency(current.id), curRTT > 0 else { return }
+        guard let best = AevisHosts.bestCandidate(excluding: current.id) else { return }
+        guard Double(best.rtt) <= Double(curRTT) * 0.75, curRTT - best.rtt >= 15 else { return }
+
+        setActiveLine(best.line.id)
+        lastAutoSwitchAt = Date()
+        slowStreak = 0
+        lastSwitchNote = "已自动切换到 \(best.line.name)"
+        NSLog("[AutoLine] \(reason)：\(curRTT)ms -> \(best.line.name) \(best.rtt)ms")
+    }
+
+    /// 带节流的版本（回前台用）。默认 180 秒内不重复测 ——
+    /// 锁屏、下拉通知中心、切一下计算器都会触发 `.active`，不节流会把 ping 打成轮询。
+    static func reevaluateLinesIfStale(minInterval: TimeInterval = 180, reason: String) async {
+        if let last = lastReevaluateAt, Date().timeIntervalSince(last) < minInterval { return }
+        await reevaluateLines(reason: reason)
     }
 
     /// 单次请求（指定线路，不改全局状态）。`request` 的回落循环用它。
@@ -501,7 +641,10 @@ struct APIClient {
         }
         do {
             let json = try await request(path, token: token, account: account)
-            HardCache.saveJSON(key, json, scope: scope)
+            // 存储存活期 = 新鲜窗口的 6 倍（至少 1 小时）。
+            // `ttl` 决定「要不要打网」，存储期决定「断网时这份骨架还能撑多久」；
+            // 混成一个值会导致「刚过新鲜期 + 网络抖一下」直接空屏。
+            HardCache.saveJSON(key, json, scope: scope, ttl: max(ttl * 6, 3600))
             return json
         } catch {
             if let stale = HardCache.cachedJSON(key, scope: scope) {
@@ -773,7 +916,7 @@ struct APIClient {
                     UserDefaults.standard.set(line.id, forKey: activeKey)
                 }
                 trialLineID = nil
-                Self.session = makeSession(for: line)
+                NetState.setOnline(true)
                 if idx > 0 { lastSwitchNote = "已切换到 \(line.name)" }
                 // 没吐出任何增量（服务端没流式）：回退非流式补一次，避免空白
                 if !gotAny {
@@ -875,8 +1018,86 @@ struct APIClient {
         try await cacheAndFetch(.appConfig, path: "/v1/app/config", ttl: 1800)
     }
 
-    static func changelog() async throws -> [String: Any] {
-        try await request("/v1/app/changelog")
+    // MARK: - 更新日志（接口驱动）
+
+    /// 一条更新日志。字段从服务端来，客户端**不写死任何版本条目**。
+    struct ChangelogItem: Identifiable {
+        let id: String
+        let version: String
+        let date: String
+        let title: String
+        let notes: [String]
+    }
+
+    static func changelog() async throws -> [ChangelogItem] {
+        let json = try await cacheAndFetch(.appChangelog, path: "/v1/app/changelog", ttl: 1800)
+        return parseChangelog(json)
+    }
+
+    /// 首帧同步读：更新日志页在 `.onAppear` 里先用它把内容铺上，再等网络刷新。
+    static func cachedChangelog() -> [ChangelogItem] {
+        guard let json = HardCache.cachedJSON(.appChangelog) else { return [] }
+        return parseChangelog(json)
+    }
+
+    /// 解析 `/v1/app/changelog`。**三种形态都认**（后端实现换过两轮，别赌）：
+    /// 1. `{code:200, data:{items:[…]}}` —— 新接口；
+    /// 2. `{code:200, data:[…]}` —— `data` 直接是数组；
+    /// 3. `[… ]` —— `request` 拿裸数组会得到 `{"data": [...]}` 或空字典，这里也兜一下 `items`。
+    ///
+    /// 单条也做容错：`version` 缺失就用 `date`，`notes` 允许是字符串（按换行切）或数组。
+    static func parseChangelog(_ json: [String: Any]) -> [ChangelogItem] {
+        let rows: [[String: Any]]
+        if let items = (json["data"] as? [String: Any])?["items"] as? [[String: Any]] {
+            rows = items
+        } else if let items = json["items"] as? [[String: Any]] {
+            rows = items
+        } else if let direct = json["data"] as? [[String: Any]] {
+            rows = direct
+        } else {
+            rows = []
+        }
+
+        var out: [ChangelogItem] = []
+        out.reserveCapacity(rows.count)
+        for (idx, r) in rows.enumerated() {
+            let version = ((r["version"] as? String) ?? (r["ver"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let date = ((r["date"] as? String) ?? (r["time"] as? String)
+                ?? (r["publishedAt"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = ((r["title"] as? String) ?? (r["name"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var notes: [String] = []
+            if let arr = r["notes"] as? [String] {
+                notes = arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            } else if let arr = r["items"] as? [String] {
+                notes = arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            } else if let s = (r["notes"] as? String) ?? (r["content"] as? String)
+                        ?? (r["changes"] as? String) {
+                notes = s.components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .map { line in
+                        // 允许服务端写成 "- xxx" / "• xxx" / "1. xxx"，统一去掉前缀符号
+                        var t = line
+                        for p in ["- ", "* ", "• ", "· "] where t.hasPrefix(p) {
+                            t = String(t.dropFirst(p.count))
+                        }
+                        return t
+                    }
+                    .filter { !$0.isEmpty }
+            }
+
+            // 全空的条目直接丢：宁可少一条，也不要在页面上留一块空白
+            if version.isEmpty && date.isEmpty && title.isEmpty && notes.isEmpty { continue }
+            let key = !version.isEmpty ? version : (!date.isEmpty ? date : "row-\(idx)")
+            out.append(ChangelogItem(
+                id: "\(key)#\(idx)", version: version, date: date, title: title, notes: notes))
+        }
+        return out
     }
 
     // MARK: - 商城（墨点 / 会员套餐）
@@ -1501,7 +1722,13 @@ struct APIClient {
         // 走 request（已内置线路回落）；该接口公开，不传 token 也能拿
         let json = try await request("/v1/llm/models")
         let d = (json["data"] as? [String: Any]) ?? json
-        let defaultID = (d["default"] as? String) ?? "deepseek-flash"
+        // 2026-12-01「模型全部接口驱动」：**不再有本地兜底模型 id**。
+        // 原来这里 `?? "deepseek-flash"` 意味着「服务端忘了下发 default 就用 DeepSeek」——
+        // 那是把产品决策写死在客户端。现在改成：显式 default → 标了 default 的那一行 →
+        // 列表第一条 → 空串。空串时后端按自己的默认模型走（`/v1/llm/chat` 支持 model 为空）。
+        let declaredDefault = (d["default"] as? String)
+            ?? (json["default"] as? String)
+            ?? ""
         let arr = (d["models"] as? [[String: Any]])
             ?? (d["rows"] as? [[String: Any]])
             ?? (json["models"] as? [[String: Any]])
@@ -1513,11 +1740,19 @@ struct APIClient {
                 label: (r["label"] as? String) ?? (r["name"] as? String) ?? id,
                 note: (r["note"] as? String) ?? "",
                 billing: (r["billing"] as? String) ?? "",
-                isDefault: (r["default"] as? Bool) ?? (id == defaultID),
+                isDefault: boolLoose(r["default"]) || id == declaredDefault,
                 // 老服务端没有这个字段 → 0 → 列表里不显示价格，不报错、不显示 0
                 estPointsPerMsg: (r["estPointsPerMsg"] as? NSNumber)?.doubleValue
                     ?? (r["perCallPoints"] as? NSNumber)?.doubleValue ?? 0
             )
+        }
+        let defaultID: String
+        if !declaredDefault.isEmpty {
+            defaultID = declaredDefault
+        } else if let flagged = models.first(where: { $0.isDefault }) {
+            defaultID = flagged.id
+        } else {
+            defaultID = models.first?.id ?? ""
         }
         return LLMModelList(defaultID: defaultID, models: models)
     }
@@ -1714,28 +1949,15 @@ struct APIClient {
         case unavailable      // 地址为空
     }
 
-    /// 单次轻量探测，返回毫秒延迟；失败/超时返回 nil。供登录页线路选择 UI 显示延迟。
+    /// 单次轻量探测，返回 **RTT** 毫秒；失败/超时返回 nil。供登录页线路选择 UI 显示延迟。
     ///
-    /// 走 `GET {base}/v1/app/config`，超时 **3 秒**；每条线路独立 session（直连带 pinning）。
-    /// 用户要求的方法名/签名固定为 `lineLatency(_:) async -> Int?`，LoginView 只调用它。
+    /// 2026-12-01 改口径：原来走 `GET {base}/v1/app/config` 掐总时间，把
+    /// DNS + TCP + TLS 全算进去了 —— 登录页显示的「80ms」里 60ms 是握手，
+    /// 用户会以为服务器很慢。现在统一走 `pingInfo`（3 次取最小、复用连接），
+    /// 与服务器状态页、自动换线用同一个数字，三处不会互相打脸。
     static func lineLatency(_ line: Line) async -> Int? {
-        guard !line.base.isEmpty, let url = URL(string: line.base + "/v1/app/config") else {
-            return nil
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        req.timeoutInterval = 3
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let sess = makeSession(for: line)     // 直连这条带 PinDelegate
-        let t0 = Date()
-        do {
-            let (_, resp) = try await sess.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
-            guard (200..<400).contains(code) else { return nil }
-            return Int(Date().timeIntervalSince(t0) * 1000)
-        } catch {
-            return nil
-        }
+        guard !line.base.isEmpty else { return nil }
+        return (await pingInfo(line, timeout: 3))?.rtt
     }
 
     /// 在**指定线路**上裸发一次 GET：不走回落、不读 `lines`、不递归。
@@ -1754,15 +1976,61 @@ struct APIClient {
         do {
             let (data, resp) = try await makeSession(for: line).data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+            // 收到任何 HTTP 响应都算「网络是通的」：`rawGet` 不经过 `performRequest`，
+            // 但 `AevisHosts.store()` 之后要写 `.lineConfig`，而 HardCache 的写闸门看这个标记。
+            NetState.setOnline(true)
             return (data, code)
         } catch {
             return nil
         }
     }
 
-    /// 一次 `/v1/ping` 实测，同时拿 RTT（毫秒）与 `data.busy`。不可达返回 nil。
+    // MARK: - 测速（2026-12-01 改口径：RTT ≠ 整趟耗时）
+
+    /// 采集「建连成本」（DNS + TCP + TLS）。
     ///
-    /// 判定口径（2026-11-25，别改）：
+    /// 为什么要它：用户看到状态页写「82ms」就以为服务器慢，其实其中 ~60ms 是握手，
+    /// 复用连接之后真实往返只有 20ms 出头。两个数字必须分开显示，
+    /// 否则「加做 keep-alive」这件事在界面上完全看不出来。
+    ///
+    /// 口径：`connectEnd` 之前已经含了 TCP + TLS（系统实现如此），如果再单独加
+    /// `secureConnectionStart→secureConnectionEnd` 会**重复计算**，所以取
+    /// `(secureConnectionEnd ?? connectEnd) - (domainLookupStart ?? connectStart)`。
+    final class HandshakeProbe: NSObject, URLSessionTaskDelegate {
+        private(set) var handshakeMs: Int = 0
+        /// 本次请求是不是复用了已有连接（true = 没发生握手，`handshakeMs` 恒 0）。
+        private(set) var reused = false
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask,
+            didFinishCollecting metrics: URLSessionTaskMetrics
+        ) {
+            guard let t = metrics.transactionMetrics.last else { return }
+            reused = t.isReusedConnection
+            if reused { handshakeMs = 0; return }
+            let start = t.domainLookupStart ?? t.connectStart
+            let end = t.secureConnectionEnd ?? t.connectEnd
+            guard let start, let end else { handshakeMs = 0; return }
+            handshakeMs = max(0, Int(end.timeIntervalSince(start) * 1000))
+        }
+    }
+
+    /// 一次 `/v1/ping` 测速结果。
+    struct PingSample {
+        /// 复用连接上的往返毫秒（3 次取**最小**，不是中位数）。
+        ///
+        /// 取最小值的理由：用户想知道的是「这条线路最好能多快」；中位数/均值会被
+        /// 一次偶发调度抖动整体抬上去，而那一次抖动不代表线路质量。
+        let rtt: Int
+        /// 建连（DNS + TCP + TLS）毫秒。`0` = 本次直接复用了连接，没有握手发生。
+        let handshake: Int
+        let busy: Bool
+    }
+
+    /// 一次 `/v1/ping` 实测：**连打 3 次取最小 RTT**，并单独给出握手耗时。
+    ///
+    /// 第 1 次负责把连接建起来（很可能要付握手），后 2 次在**同一条复用连接**上测纯往返。
+    /// 判定口径不变（2026-11-25 定的，别改，原因见下）：
     /// - **2xx/3xx → 可达**
     /// - **429 / 503 → 可达，照常计入 RTT**：被 nginx `limit_req` 限流不等于线路挂了。
     ///   只认 2xx 的话，「限流」会被误判成「线路不可用」，然后把整条线路从候选里剔掉
@@ -1772,21 +2040,64 @@ struct APIClient {
     ///   「nginx 活着但没挂 API」是半死状态，不能当可用线路收进候选。
     ///
     /// `busy` 读不到时按 false 处理（负载字段缺失不能让探针失败）。
-    static func pingInfo(_ line: Line, timeout: TimeInterval = 2) async -> (rtt: Int, busy: Bool)? {
-        let t0 = Date()
-        guard let r = await rawGet("/v1/ping", line: line, timeout: timeout) else { return nil }
-        let ms = Int(Date().timeIntervalSince(t0) * 1000)
-        guard (200..<400).contains(r.status) || r.status == 429 || r.status == 503 else { return nil }
-        let json = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any] ?? [:]
-        let data = (json["data"] as? [String: Any]) ?? json
-        let rawBusy = data["busy"] ?? json["busy"]
+    static func pingInfo(_ line: Line, timeout: TimeInterval = 2) async -> PingSample? {
+        guard !line.base.isEmpty, let url = URL(string: line.base + "/v1/ping") else { return nil }
+        let sess = makeSession(for: line)
+
+        var cold: Int?
+        var warm: [Int] = []
+        var handshake = 0
         var busy = false
-        if let b = rawBusy as? Bool { busy = b }
-        else if let n = rawBusy as? NSNumber { busy = n.boolValue }
-        return (rtt: ms, busy: busy)
+
+        for i in 0..<3 {
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = timeout
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            let probe = HandshakeProbe()
+            let t0 = Date()
+            do {
+                let (data, resp) = try await sess.data(for: req, delegate: probe)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+                let reachable = (200..<400).contains(code) || code == 429 || code == 503
+                guard reachable else {
+                    if i == 0 { return nil }   // 第一条就明确拒绝 → 半死状态，判不可达
+                    break
+                }
+                let ms = Int(Date().timeIntervalSince(t0) * 1000)
+                if i == 0 {
+                    cold = ms
+                    handshake = probe.reused ? 0 : probe.handshakeMs
+                    // busy 只取第一次的样本：它是「此刻负载」，多打两次没有额外信息
+                    let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+                    let d = (json["data"] as? [String: Any]) ?? json
+                    busy = boolLoose(d["busy"] ?? json["busy"])
+                } else {
+                    warm.append(ms)
+                }
+            } catch {
+                if i == 0 { return nil }
+                break
+            }
+        }
+
+        // 有暖样本就只用暖样本：冷样本里含握手，混进来会把最小值抬高
+        guard let rtt = warm.min() ?? cold else { return nil }
+        return PingSample(rtt: rtt, handshake: handshake, busy: busy)
     }
 
-    /// 一次 `/v1/ping` 实测（毫秒）；不可达返回 nil。给 `AevisHosts` 排线路用。
+    /// 宽松布尔：真 bool / 1-0 / "true"-"false" 都认。探针读不到时返回 false。
+    private static func boolLoose(_ any: Any?) -> Bool {
+        if let b = any as? Bool { return b }
+        if let n = any as? NSNumber { return n.boolValue }
+        if let s = any as? String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return t == "true" || t == "1" || t == "yes"
+        }
+        return false
+    }
+
+    /// 一次 `/v1/ping` 实测（最小 RTT 毫秒，不含握手）；不可达返回 nil。给 `AevisHosts` 排线路用。
     ///
     /// 保留原行为与方法名供其它调用点使用；内部复用 `pingInfo`，只取 RTT。
     static func pingLatency(_ line: Line, timeout: TimeInterval = 2) async -> Int? {

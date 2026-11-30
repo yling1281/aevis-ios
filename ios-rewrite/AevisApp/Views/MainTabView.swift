@@ -17,8 +17,11 @@ import SwiftUI
 /// 商城走 `fullScreenCover`，本来就整屏盖住 Dock。
 struct MainTabView: View {
     @EnvironmentObject private var session: Session
+    /// 功能开关（2026-12-01）：服务端一改，这一层要**立刻**重绘。
+    /// `AevisHosts` 是纯 static 没有 `objectWillChange`，靠 `featuresTick` 这个信号驱动。
+    @ObservedObject private var gate = AppGate.shared
 
-    @State private var selected = 0
+    @State private var selected: Int = 0
     @State private var showShop = false
     /// 商城初始 tab：主页「按次计费」进来时直接落到按次 tab（index 2）
     @State private var shopInitialTab = 0
@@ -50,10 +53,15 @@ struct MainTabView: View {
                 .tabItem { Label("主页", systemImage: "house.fill") }
                 .tag(0)
 
-            ChatListView()
-                .modifier(ClearTabBarBackground())
-                .tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right.fill") }
-                .tag(1)
+            // 聊天 tab 受 `features.chat` 管（2026-12-01「开关即时生效」）。
+            // TabView 的 tag 不要求连续：关掉中间这个后，剩下 0 / 2 仍然正常工作。
+            // 开关变化时 `onChange(gate.featuresTick)` 会把 `selected` 从已隐藏的 1 拨回 0。
+            if AevisHosts.featureEnabled("chat") {
+                ChatListView()
+                    .modifier(ClearTabBarBackground())
+                    .tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right.fill") }
+                    .tag(1)
+            }
 
             SettingsView()
                 .modifier(ClearTabBarBackground())
@@ -74,6 +82,18 @@ struct MainTabView: View {
         }
         }
         .animation(AEMotion.pageAnimation, value: showPlaza)
+        // 功能开关变化 → 把已经打开、但现在被关掉的东西**立刻**收起来。
+        // 只隐藏入口是不够的：用户可能正停在商城里，服务端把 shop 关了之后
+        // 他还能继续下单（页面已经在内存里）。这一条才是「页面级拦截」。
+        .onChange(of: gate.featuresTick) { _ in
+            if !AevisHosts.featureEnabled("chat") && selected == 1 { selected = 0 }
+            if showShop && !AevisHosts.featureEnabled("shop") { showShop = false }
+            if showMember && !AevisHosts.featureEnabled("member") { showMember = false }
+            let plazaOn = AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")
+            if showPlaza && !plazaOn {
+                withAnimation(AEMotion.pageAnimation) { showPlaza = false }
+            }
+        }
         // 聊天加号面板里「去表情包 tab 下载」：直接右滑打开广场表情包页。
         .onReceive(NotificationCenter.default.publisher(for: CharacterSettingsView.openStickerPlaza)) { _ in
             // 聊天加号面板的「去表情包 tab」同样受开关约束，关掉后这条通知不再拉起广场。

@@ -105,6 +105,12 @@ struct SettingsView: View {
                         navRow(icon: "doc.text.magnifyingglass", title: "对话日志", value: "") {
                             ChatLogsView()
                         }
+                        innerDivider
+                        // 2026-12-01：更新日志改成**接口驱动**（`/v1/app/changelog`），
+                        // 服务端加一条就能看到，不用发版。
+                        navRow(icon: "list.bullet.rectangle", title: "更新日志", value: "") {
+                            ChangelogView()
+                        }
                         hint("入口链接与数据来自服务端，接口未开放时显示「暂无数据」。")
                     }
 

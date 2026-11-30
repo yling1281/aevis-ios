@@ -2,8 +2,11 @@ import Foundation
 
 /// 动态下发线路（2026-11-25，集群方案 T02）。
 ///
-/// 背景：原来的线路表是**编进 App 的常量**（`APIClient.builtInLines`），加一台机器就得
+/// 背景：原来的线路表是**编进 App 的常量**（`APIClient.bootstrapLines`），加一台机器就得
 /// 发一次新版；线上 `app_account_lines` 早就能配了，只是端上从来没读。这里把云端那张表接上。
+///
+/// 2026-12-01「空壳化」：内置表彻底降级为 **bootstrap 兜底**，只在「云端一条都没拉到」
+/// 时用于**发出第一个请求**，不再作为业务展示的数据源（见 `APIClient.lines` 注释）。
 ///
 /// 三条硬约束（架构方案 §12 第 22 条，写死的，别改）：
 /// 1. **云端只定「有哪些」，顺序不参与优先级** —— 服务端返回的数组顺序一律忽略。
@@ -46,27 +49,26 @@ enum AevisHosts {
     private static var memoFeatures: [String: Bool]?
     /// 最近一次 `/v1/ping`：线路 id → (RTT 毫秒, busy)。排序 / 状态页 / 自动换线共用。
     private static var pingState: [String: (rtt: Int, busy: Bool)] = [:]
+    /// 服务端下发的握手耗时（毫秒）：线路 id → 建连成本。仅用于状态页展示，不参与排序。
+    private static var handshakeState: [String: Int] = [:]
+    /// 服务端公告 / 维护文案（空串 = 没有）。
+    private static var maintenanceStorage = ""
 
     private static let lock = NSLock()
 
-    // MARK: - 对外：合并后的线路表
-
-    /// 内置 ∪ 云端，按 base 去重，**内置优先**（内置条目带着 `pinning` 等本地语义，
-    /// 不能被云端同名地址覆盖掉）。
-    ///
-    /// 这是 `APIClient.lines` 的实际来源 —— 所以所有已有的线路 UI / 回落逻辑
-    /// （登录页选线、状态页列表、失败降权）自动就能看到云端线路，不用改一行。
-    static var allAccountLines: [APIClient.Line] {
+    /// 公告文案。门禁页与本机主界面顶部共用。
+    static var maintenanceText: String {
         lock.lock()
         defer { lock.unlock() }
-        if let memo { return merge(builtIn: APIClient.builtInLines, cloud: memo) }
-        let cached = loadCache()
-        memo = cached
-        return merge(builtIn: APIClient.builtInLines, cloud: cached)
+        return maintenanceStorage
     }
 
+    // MARK: - 对外：云端线路表
+
     /// 云端下发的原始线路（已过滤 `enabled=false` / `weight<=0`、已按实测 RTT 排序）。
-    /// 不含内置线路 —— 想拿完整表用 `allAccountLines`。
+    ///
+    /// 2026-12-01 起这是**唯一**的数据源（`APIClient.lines` 直接用它）；
+    /// `bootstrapLines` 只在它为空时兜底，且只用于「发出第一个请求」。
     static var cloudLines: [APIClient.Line] {
         lock.lock()
         defer { lock.unlock() }
@@ -163,9 +165,12 @@ enum AevisHosts {
                 id: "cloud-" + stableKey(base),
                 name: name.isEmpty ? "线路 \(idx + 1)" : name,
                 base: base,
-                // 硬约束：动态下发的线路**绝不当自签证书处理**。
-                // 内置的「直连」是唯一 pinning 的线路，它靠 base 去重被保留在内置那一侧。
-                pinning: false,
+                // 2026-12-01：`pinning` 不再由「是不是内置那条」决定，改成**按 host 白名单推导**。
+                // 线路表现在全部由接口下发，内置表只剩 bootstrap 兜底；如果 pinning 仍跟着内置表走，
+                // 云端下发的 `api.lingyan.cyou`（自签 CA 那张证书）会因为 pinning=false 而 SSL 失败，
+                // 主线路直接被判不通。信任锚必须留在端上（这是 pinning 的意义），
+                // 但「哪条线路要 pin」由地址决定，不由线路表决定。
+                pinning: APIClient.requiresPinning(base: base),
                 note: ""
             ))
         }
@@ -179,17 +184,18 @@ enum AevisHosts {
     /// **每次 App 进程启动都拉一次**，不再用 6 小时 TTL 拦截（热更新靠服务端开关，
     /// 拦截会让用户永远吃旧值）。失败 / 空配置分支保留旧缓存，下次启动仍会再拉。
     ///
-    /// 用 `APIClient.rawGet` 而不是 `request`：后者会读 `lines` → 读 `allAccountLines` →
-    /// 回到这里，是环。`rawGet` 在**指定线路**上裸发一次请求。
+    /// 用 `APIClient.rawGet` 而不是 `request`：后者会读 `lines` → 线路表还没定 →
+    /// 可能回到这里，是环。`rawGet` 在**指定线路**上裸发一次请求。
     ///
-    /// 2026-11-28：调度源改为**按内置线路逐条回落**（独立IP → 北京 → 港区），不再固定单条港区。
-    /// 实测国内北京 36ms / 独立IP 72ms，港区 1000-1600ms —— 让所有用户冷启动都走港区，
-    /// 等于白白多等 1 秒以上。港区只是一条**普通候选线路**（跟北京平级），放到最后：
-    /// 国内用户被前两条秒回，海外（前两条 DNS 解不出 / 超时）才回落到港区。
+    /// 2026-12-01：调度源改为**按 bootstrap 线路逐条回落**（独立IP → 北京），
+    /// 港区已从 bootstrap 和云端表同时摘除（900–1900ms 且偶发 502，留着只会白等一个 2s 超时）。
+    /// 取值仍是「逐条试、谁通用谁」，不固定某一条 —— 因为电信 WiFi 下福建 20ms、
+    /// 移动流量下福建 80ms 而北京 30ms，固定任何一条都会在另一种网络下变慢。
+    /// 首启拿到配置之后就完全听云端的（`APIClient.lines` 只读 `cloudLines`）。
     /// 数据真源始终只有一个（各入口都反代回同一主库），只是入口不同，不是两套真源。
     static func refresh() async {
         var configJSON: [String: Any]?
-        for line in APIClient.builtInLines {
+        for line in APIClient.bootstrapLines {
             guard let r = await APIClient.rawGet("/v1/app/config", line: line, timeout: 3),
                   (200..<400).contains(r.status),
                   let parsed = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any]
@@ -198,6 +204,13 @@ enum AevisHosts {
             break
         }
         guard let json = configJSON else { return }   // 调度入口全不可达：保留旧缓存，下次启动再拉
+
+        // 签名校验（key 未配置时恒 true；后端上线后自动强校验）。
+        // 不过就整包丢弃 —— 不能拿一份被改过的配置去改线路和开关。
+        guard AppSignature.verify(payload: AppJSON.unwrap(json)) else {
+            NSLog("[AevisHosts] config 签名校验失败，丢弃本次下发")
+            return
+        }
 
         let parsed = parse(json: json)
         if parsed.isEmpty {
@@ -209,9 +222,35 @@ enum AevisHosts {
         let parsedFeatures = parseFeatures(json)
         let features = parsedFeatures ?? loadFeatures()
         // 内置 ∪ 云端一起探：排序要 RTT，自动换线要 busy，共用一份实测结果。
-        await probeAndRecord(merge(builtIn: APIClient.builtInLines, cloud: parsed))
+        await probeAndRecord(merge(builtIn: APIClient.bootstrapLines, cloud: parsed))
         let ranked = rankByLatency(parsed)
-        store(ranked, features: features, synced: parsedFeatures != nil)
+        // ping 全超时的瞬间（比如 WiFi 正在切蜂窝）`rankByLatency` 会返回空数组，
+        // 但服务端**确实**下发了两条线。此时不能把空表存进去：
+        // `APIClient.lines` 会因此掉回 bootstrap，状态页显示 3 条内置线，
+        // 用户看到的就是「云端配的 2 条根本没生效」。宁可保留未排序的原始两条。
+        let finalLines = ranked.isEmpty ? parsed : ranked
+        store(finalLines, features: features, synced: parsedFeatures != nil,
+              announcement: parseAnnouncement(json))
+    }
+
+    /// `/v1/app/config` 的 `data.announcement`（维护 / 公告文案）。空串 = 没有公告。
+    ///
+    /// 可能下发成字符串，也可能下发成 `{text: "..."}` 对象；两种都认。读不到就当没有 ——
+    /// 公告是「锦上添花」的字段，不能因为它缺字段就把整份配置丢掉。
+    static func parseAnnouncement(_ json: [String: Any]) -> String {
+        let data = AppJSON.unwrap(json)
+        for key in ["announcement", "notice", "notice_text"] {
+            if let s = data[key] as? String {
+                let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { return t }
+            }
+            if let o = data[key] as? [String: Any],
+               let s = (o["text"] as? String) ?? (o["content"] as? String) {
+                let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { return t }
+            }
+        }
+        return ""
     }
 
     // MARK: - 实测排序 / ping 状态
@@ -223,7 +262,7 @@ enum AevisHosts {
             for line in lines where !line.base.isEmpty {
                 group.addTask {
                     if let info = await APIClient.pingInfo(line) {
-                        recordPing(line.id, rtt: info.rtt, busy: info.busy)
+                        recordPing(line.id, rtt: info.rtt, busy: info.busy, handshake: info.handshake)
                     }
                 }
             }
@@ -232,10 +271,22 @@ enum AevisHosts {
     }
 
     /// 记入单次实测结果（状态页探测后也调它，保证自动换线吃到的 busy 不是过期的）。
-    static func recordPing(_ id: String, rtt: Int, busy: Bool) {
+    ///
+    /// `handshake` = 建连（DNS + TCP + TLS）耗时，**只用于展示**。
+    /// 2026-12-01 用户反馈「显示 80 多 ms 好慢」：那 80ms 里 60ms 是握手，
+    /// 复用连接之后真实往返只有 20ms 出头，两个数字必须分开给用户看。
+    static func recordPing(_ id: String, rtt: Int, busy: Bool, handshake: Int = 0) {
         lock.lock()
         pingState[id] = (rtt, busy)
+        handshakeState[id] = handshake
         lock.unlock()
+    }
+
+    /// 最近一次测到的建连耗时（毫秒）。复用连接时为 0。
+    static func handshake(_ lineID: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return handshakeState[lineID] ?? 0
     }
 
     /// 最近一次 ping 的 busy 标记。没测过 = false（探针读不到负载时也是 false）。
@@ -254,7 +305,8 @@ enum AevisHosts {
 
     /// 最佳候选：可达、非 busy、RTT 最小；排除当前线路。自动换线专用。
     static func bestCandidate(excluding id: String) -> (line: APIClient.Line, rtt: Int)? {
-        // 先取线路表：`allAccountLines` 内部也会拿 lock，持锁调用会死锁。
+        // 先取线路表：`APIClient.lines` → `cloudLines` 内部也会拿 lock，
+        // 所以必须在 `lock.lock()` **之前**取完，否则死锁。
         let pool = APIClient.lines.filter { !$0.base.isEmpty && $0.id != id }
         lock.lock()
         defer { lock.unlock() }
@@ -291,7 +343,8 @@ enum AevisHosts {
 
     // MARK: - 缓存
 
-    private static func store(_ lines: [APIClient.Line], features: [String: Bool], synced: Bool = false) {
+    private static func store(_ lines: [APIClient.Line], features: [String: Bool], synced: Bool = false,
+                              announcement: String = "") {
         let rows: [[String: String]] = lines.map {
             ["id": $0.id, "name": $0.name, "base": $0.base]
         }
@@ -306,13 +359,16 @@ enum AevisHosts {
         // 2.8：线路配置也进统一硬缓存。UserDefaults 是轻量备份，
         // 换机 / 重装后 Documents 还在时能从这里恢复，不必等网络。
         // features 和 lines 放同一个 .lineConfig，避免为开关新增 HardCache 枚举值。
-        HardCache.saveJSON(.lineConfig, ["lines": rows, "features": featureAny])
+        // 2026-12-01：公告一起存（服务端下发的文案不需要客户端发版）。
+        HardCache.saveJSON(.lineConfig, ["lines": rows, "features": featureAny,
+                                        "announcement": announcement])
         // 只有服务端真的下发了 features，才把开关交给它管；否则维持「全开」兼容态。
         if synced { UserDefaults.standard.set(true, forKey: featureSyncKey) }
         lock.lock()
         memo = lines
         memoFeatures = features
         if synced { memoFeatureSynced = true }
+        maintenanceStorage = announcement
         lock.unlock()
     }
 
@@ -322,7 +378,12 @@ enum AevisHosts {
         else {
             // 2.8：UserDefaults 被清掉（重装 / 手动重置）时，从统一硬缓存救回来。
             guard let json = HardCache.cachedJSON(.lineConfig) else { return [] }
-            return parse(json: json)
+            let restored = parse(json: json)
+            // 公告只在冷启动读盘时恢复一次（它不影响线路，失败也无所谓）
+            lock.lock()
+            maintenanceStorage = parseAnnouncement(json)
+            lock.unlock()
+            return restored
         }
         var out: [APIClient.Line] = []
         for row in rows {
@@ -331,7 +392,8 @@ enum AevisHosts {
                 id: id,
                 name: row["name"].flatMap { $0.isEmpty ? nil : $0 } ?? "线路",
                 base: base,
-                pinning: false,
+                // 与 `parse(json:)` 同口径：按 host 白名单推导，不从缓存里读（缓存可能被改）
+                pinning: APIClient.requiresPinning(base: base),
                 note: ""
             ))
         }
@@ -349,6 +411,8 @@ enum AevisHosts {
         memoFeatures = [:]
         memoFeatureSynced = nil
         pingState = [:]
+        handshakeState = [:]
+        maintenanceStorage = ""
         lock.unlock()
     }
 

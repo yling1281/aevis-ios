@@ -32,6 +32,9 @@ struct ServerStatusView: View {
 
     // 线路延迟：只存成功的，缺 = 不通
     @State private var latencies: [String: Int] = [:]
+    /// 建连（DNS+TCP+TLS）耗时，毫秒。2026-12-01 起与 RTT 分开显示：
+    /// 用户看到「82ms」会以为服务器慢，其实 60ms 是握手 —— 两个数字必须拆开。
+    @State private var handshakes: [String: Int] = [:]
     /// 最近一次 /v1/ping 标记 busy=true 的线路 id（有则列表显示「繁忙」）。
     @State private var busyLines: Set<String> = []
     @State private var probed = false
@@ -140,6 +143,17 @@ struct ServerStatusView: View {
                     ForEach(displayLines) { line in
                         divider
                         lineRow(line)
+                    }
+                    // 2026-12-01：线路全部接口驱动。云端一条都没下发时，这一页**如实说明**，
+                    // 而不是把内置兜底那三条当成"服务器配置"展示（那是在骗人）。
+                    if !APIClient.hasServerLines {
+                        divider
+                        Text("线路表尚未由服务器下发，当前显示的是客户端引导线路（仅用于首次建连）。请联系管理员在服务端配置线路。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineSpacing(1.5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 10)
                     }
                 }
 
@@ -365,10 +379,21 @@ struct ServerStatusView: View {
 
                 Spacer(minLength: 8)
 
-                Text(latencyText(for: line))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(latencyColor(for: line))
+                // 两行：主行是**RTT**（复用连接上的真实往返），次行是握手成本。
+                // 只有真的发生握手（`handshake > 0`）才显示第二行 —— 复用连接时写
+                // 「握手 0ms」既没信息量又像 bug。
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(latencyText(for: line))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(latencyColor(for: line))
+                    if let hs = handshakes[line.id], hs > 0, latencies[line.id] != nil {
+                        Text("握手 \(hs) ms")
+                            .font(.system(size: 9.5))
+                            .monospacedDigit()
+                            .foregroundStyle(AE.textSecondary)
+                    }
+                }
 
                 if activeID == line.id {
                     Image(systemName: "checkmark")
@@ -841,27 +866,35 @@ struct ServerStatusView: View {
         await MainActor.run { probing = true }
         let lines = APIClient.lines
         var result: [String: Int] = [:]
+        var handshake: [String: Int] = [:]
         var busy: Set<String> = []
         // 一次 /v1/ping 同时拿 RTT 与 busy：少一轮网络，且延迟口径与自动换线一致。
-        await withTaskGroup(of: (String, (rtt: Int, busy: Bool)?).self) { group in
+        // 2026-12-01：RTT 是「3 次取最小、复用连接」，另带握手耗时（见 APIClient.pingInfo）。
+        await withTaskGroup(of: (String, APIClient.PingSample?).self) { group in
             for l in lines {
                 group.addTask {
                     let info = await APIClient.pingInfo(l)
-                    if let info { AevisHosts.recordPing(l.id, rtt: info.rtt, busy: info.busy) }
+                    if let info {
+                        AevisHosts.recordPing(l.id, rtt: info.rtt, busy: info.busy,
+                                             handshake: info.handshake)
+                    }
                     return (l.id, info)
                 }
             }
             for await (id, info) in group {
                 if let info {
                     result[id] = info.rtt
+                    handshake[id] = info.handshake
                     if info.busy { busy.insert(id) }
                 }
             }
         }
         let finalResult = result
+        let finalHandshake = handshake
         let finalBusy = busy
         await MainActor.run {
             latencies = finalResult
+            handshakes = finalHandshake
             busyLines = finalBusy
             probed = true
             probing = false

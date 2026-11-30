@@ -12,9 +12,30 @@ import UIKit
 ///
 /// 读永远同步、永远不抛；写失败只 NSLog。缓存是加速与离线兜底，**不是数据来源**，
 /// 所以任何写入失败都不能让界面白屏。
+///
+/// ## 2026-12-01「空壳化」后的三条硬约束
+///
+/// 1. **缓存只做骨架**：门禁没放行就没界面，缓存不再承担「离线也能用」的职责，
+///    只负责「放行之后的第一帧不要空着」。所以 **离线时一律禁写**（`saveJSON` 直接返回）——
+///    离线期间产生的本地状态是脏数据，等服务端回来时会被它自己的真值覆盖，
+///    而中间那段时间用户看到的是一份「既不是本地也不是服务端」的东西。
+/// 2. **防篡改**：条目存 `{version, payload, sig, sigAt, ttl}`，读取时用内置 key 复算
+///    HMAC-SHA256。不匹配 / TTL 过期 → **整条丢弃并删文件**，绝不"凑合显示"。
+///    防的是「改文件改出一个免费会员」这类本地篡改（越狱设备 / 文件 App / 备份还原）。
+/// 3. **`schemaVersion` +1 就是一次全量作废**：结构改了就加一，不需要迁移脚本。
 enum HardCache {
     /// 缓存结构版本。字段语义变了就 +1：旧目录不再被读，也不需要迁移脚本。
-    static let schemaVersion = 2
+    ///
+    /// v3（2026-12-01）：`Envelope` 加 `sig` / `sigAt` / `ttl`，并把 `savedAt` 拆成
+    /// 「写入时刻」与「签名时刻」。v2 的旧文件没有签名，一律按篡改处理 —— 直接淘汰。
+    static let schemaVersion = 3
+
+    /// 本地缓存完整性密钥（HMAC-SHA256）。
+    ///
+    /// **不是加密**：文件里仍是明文 JSON，肉眼能看；改一个字节之后 HMAC 对不上，整条丢弃。
+    /// 攻击者反编译就能拿到它 —— 这是纯客户端校验的固有上限，不在这里浪费时间。
+    /// 真要更强只能把校验搬到服务端，而缓存存在的意义恰恰就是「不联网也有骨架」。
+    private static let integrityKey = "aevis.hardcache.v3.9f3a1c7d5b2e4680a5c7e1b4"
 
     /// 稳定 key。每一类接口一个，避免各处手写字符串拼错。
     enum Key: String {
@@ -33,6 +54,8 @@ enum HardCache {
         case payMethods
         case payOrder
         case chatLogs
+        /// 更新日志（2026-12-01 改成接口驱动，不再写死版本条目）
+        case appChangelog
     }
 
     // MARK: - 任意 JSON 的 Codable 容器
@@ -114,11 +137,28 @@ enum HardCache {
         }
     }
 
-    /// 落盘格式：版本 + 写入时刻 + 原始内容。
+    /// 落盘格式：版本 + 写入时刻 + 签名三元组 + 原始内容。
+    ///
+    /// `savedAt` 给界面显示「更新于 X」用；`sigAt` 是签名覆盖的时刻（与 `ttl` 一起算过期）。
+    /// 两个分开是因为 `savedAt` 只是展示字段，而 `sigAt` 参与签名 —— 合成一个字段的话，
+    /// 以后想改展示口径就必须连带改签名协议。
     private struct Envelope: Codable {
         var version: Int = HardCache.schemaVersion
         var savedAt: Double = 0
+        var sigAt: Double = 0
+        var ttl: Double = 0
+        var sig: String = ""
         var payload: AnyJSON = .null
+    }
+
+    /// 一条缓存的签名。签名内容 = `v<schemaVersion>|<sigAt>|<canonical payload>`。
+    ///
+    /// `canonical` 与 `/v1/app/gate`、`/v1/app/config` 的验签**共用同一个序列化器**
+    /// （`AppSignature.canonical`）：同一份数据在端上只有一种字节表示，否则
+    /// 「服务端签的」和「本地签的」会各算各的，永远对不上。
+    private static func signature(savedAt: Double, payload: AnyJSON) -> String {
+        let message = "v\(schemaVersion)|\(savedAt)|" + AppSignature.canonical(payload.any)
+        return AppSignature.hex(message, key: integrityKey)
     }
 
     // MARK: - 路径
@@ -146,20 +186,66 @@ enum HardCache {
 
     // MARK: - JSON 读写
 
-    /// 同步读。缺失 / 损坏 / 版本不符都返回 nil，永不抛。
+    /// 读一条并**验签**。任何一项不过都返回 nil（并且删掉坏文件）。
+    ///
+    /// 失败即删是刻意的：留着它每次冷启动都要重算一遍 HMAC 再丢掉，
+    /// 而且「文件存在但读不出来」会让上层误以为缓存坏了又没法自愈。
+    private static func verified(_ key: Key, scope: String) -> Envelope? {
+        let url = fileURL(key, scope: scope)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let box = try? JSONDecoder().decode(Envelope.self, from: data) else {
+            NSLog("[HardCache] \(key.rawValue) 反序列化失败（文件损坏），删除")
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        guard box.version == schemaVersion else {
+            try? FileManager.default.removeItem(at: url)   // 旧结构：直接淘汰，不迁移
+            return nil
+        }
+        // ① 防篡改：签名对不上 = 文件被改过 / 换过 / 从别的版本拷过来的
+        guard !box.sig.isEmpty,
+              AppSignature.constantTimeEquals(signature(savedAt: box.sigAt, payload: box.payload), box.sig)
+        else {
+            NSLog("[HardCache] \(key.rawValue) 完整性校验失败（疑似被篡改），删除")
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        // ② TTL：过期即丢弃。空壳化之后「过期还凑合显示」这套语义下线了 ——
+        //    服务器是唯一真源，显示一份不知道多久以前的数据比显示骨架更误导人。
+        if box.ttl > 0, Date().timeIntervalSince1970 - box.sigAt > box.ttl {
+            NSLog("[HardCache] \(key.rawValue) 已过期（ttl=\(Int(box.ttl))s），删除")
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return box
+    }
+
+    /// 同步读。缺失 / 损坏 / 版本不符 / 验签失败 / 过期 都返回 nil，永不抛。
     static func cachedJSON(_ key: Key, scope: String = "") -> [String: Any]? {
-        guard let data = try? Data(contentsOf: fileURL(key, scope: scope)),
-              let box = try? JSONDecoder().decode(Envelope.self, from: data),
-              box.version == schemaVersion,
+        guard let box = verified(key, scope: scope),
               let obj = box.payload.any as? [String: Any] else { return nil }
         return obj
     }
 
     /// 原子写：临时文件 + replace，写一半崩了也不会留下半个 JSON。
-    static func saveJSON(_ key: Key, _ value: [String: Any], scope: String = "") {
+    ///
+    /// - `ttl` = 存储存活期（秒）。`0` = 不过期。**不是**「新鲜度窗口」——
+    ///   新鲜度由 `isFresh(_:ttl:)` 在读取侧按业务需要各算各的。
+    /// - 离线时**直接不写**：见类型注释第 1 条（离线期间产生的都是脏数据）。
+    static func saveJSON(_ key: Key, _ value: [String: Any], scope: String = "",
+                         ttl: TimeInterval = 0) {
+        guard NetState.isOnline else {
+            NSLog("[HardCache] 离线状态，跳过写入 \(key.rawValue)")
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        let payload = AnyJSON.from(value)
         let box = Envelope(version: schemaVersion,
-                           savedAt: Date().timeIntervalSince1970,
-                           payload: AnyJSON.from(value))
+                           savedAt: now,
+                           sigAt: now,
+                           ttl: max(0, ttl),
+                           sig: signature(savedAt: now, payload: payload),
+                           payload: payload)
         do {
             let data = try JSONEncoder().encode(box)
             try data.write(to: fileURL(key, scope: scope), options: .atomic)
@@ -168,20 +254,19 @@ enum HardCache {
         }
     }
 
-    /// 缓存是否还在 TTL 内。用于「新鲜就别打网」；过期不等于删除，
-    /// stale-while-revalidate 仍可用旧值先渲染。
+    /// 缓存是否还在「新鲜窗口」内。用于「新鲜就别打网」；过期不等于删除
+    /// （存储存活期由 `saveJSON(ttl:)` 决定，两者是不同的事）。
+    ///
+    /// 注意：旧版这里能读到「未验签的 savedAt」，现在必须走 `verified` ——
+    /// 否则改一下 savedAt 就能让一份过期缓存永远"新鲜"。
     static func isFresh(_ key: Key, scope: String = "", ttl: TimeInterval) -> Bool {
-        guard let data = try? Data(contentsOf: fileURL(key, scope: scope)),
-              let box = try? JSONDecoder().decode(Envelope.self, from: data),
-              box.version == schemaVersion else { return false }
+        guard let box = verified(key, scope: scope) else { return false }
         return Date().timeIntervalSince1970 - box.savedAt < ttl
     }
 
     /// 缓存最后写入时刻（没有缓存返回 0），给界面显示「更新于 X」用。
     static func savedAt(_ key: Key, scope: String = "") -> Double {
-        guard let data = try? Data(contentsOf: fileURL(key, scope: scope)),
-              let box = try? JSONDecoder().decode(Envelope.self, from: data) else { return 0 }
-        return box.savedAt
+        verified(key, scope: scope)?.savedAt ?? 0
     }
 
     static func remove(_ key: Key, scope: String = "") {
