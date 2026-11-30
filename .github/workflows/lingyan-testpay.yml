@@ -1,0 +1,111 @@
+# 零砚内测通（iOS）—— 独立流水线，独立工程，不碰 Aevis / LingyanAdmin。
+# 出：LingyanTestPay-unsigned.ipa / LingyanTestPay-adhoc.ipa
+# 本流水线不 push 仓库，只读、只构建、只发 Release。
+name: LingyanTestPay
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'LingyanTestPay/**'
+      - '.github/workflows/lingyan-testpay.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  app:
+    name: Build 零砚内测通
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate app icon
+        run: python3 LingyanTestPay/scripts/make_icon.py LingyanTestPay/Resources
+
+      - name: Generate Xcode project
+        run: cd LingyanTestPay && xcodegen generate
+
+      - name: Compile (device, unsigned)
+        env:
+          TP_COMMIT: ${{ github.sha }}
+        run: |
+          set -o pipefail
+          LOG="$GITHUB_WORKSPACE/tp-build.log"
+          cd LingyanTestPay
+          xcodebuild \
+            -project LingyanTestPay.xcodeproj \
+            -target LingyanTestPay \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            TP_COMMIT="$TP_COMMIT" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            > "$LOG" 2>&1 || { echo "===== BUILD FAILED ====="; tail -n 200 "$LOG"; exit 1; }
+          echo "===== BUILD OK ====="
+          tail -n 8 "$LOG"
+
+      - name: Surface errors as annotations
+        if: failure()
+        run: |
+          grep -E "error:" "$GITHUB_WORKSPACE/tp-build.log" 2>/dev/null | head -15 | while IFS= read -r line; do
+            echo "::error::$line"
+          done || true
+
+      - name: Package IPA
+        id: pkg
+        run: |
+          set -e
+          APP="LingyanTestPay/build/Release-iphoneos/LingyanTestPay.app"
+          test -d "$APP" || { echo "找不到 LingyanTestPay.app"; ls -la LingyanTestPay/build/Release-iphoneos || true; exit 1; }
+          rm -rf Payload LingyanTestPay-unsigned.ipa LingyanTestPay-adhoc.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/LingyanTestPay.app
+          rm -rf Payload/LingyanTestPay.app/_CodeSignature
+          rm -f  Payload/LingyanTestPay.app/embedded.mobileprovision
+          /usr/bin/zip -qry -X LingyanTestPay-unsigned.ipa Payload
+          codesign -f -s - --deep Payload/LingyanTestPay.app || true
+          /usr/bin/zip -qry -X LingyanTestPay-adhoc.ipa Payload
+          echo "包信息："
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" Payload/LingyanTestPay.app/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/LingyanTestPay.app/Info.plist || true
+          ls -lh LingyanTestPay-unsigned.ipa LingyanTestPay-adhoc.ipa
+          echo "ok=1" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure logs exist
+        if: always()
+        run: |
+          [ -s "$GITHUB_WORKSPACE/tp-build.log" ] || echo "（这一步没有产生内容）" > "$GITHUB_WORKSPACE/tp-build.log"
+
+      - name: Publish IPA
+        if: steps.pkg.outputs.ok == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: testpay-${{ github.run_number }}
+          name: 零砚内测通 testpay-${{ github.run_number }}
+          files: |
+            LingyanTestPay-unsigned.ipa
+            LingyanTestPay-adhoc.ipa
+
+      - name: Publish build log when failing
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: log-tp-${{ github.run_number }}
+          name: 构建失败日志 testpay run ${{ github.run_number }}
+          prerelease: true
+          files: tp-build.log
