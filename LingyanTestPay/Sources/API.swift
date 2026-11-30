@@ -74,9 +74,9 @@ final class API {
                           body: ["order_no": orderNo], token: token)
     }
 
-    // 账号订单数据（复用买家/管理端订单列表）
+    // 账号订单数据：后端只回本人做过内测虚拟支付的订单
     func orders(_ token: String) async throws -> [[String: Any]] {
-        let d = try await request("/api/order/list", token: token)
+        let d = try await request("/api/testpay/my-orders", token: token)
         return d["orders"] as? [[String: Any]] ?? []
     }
 
