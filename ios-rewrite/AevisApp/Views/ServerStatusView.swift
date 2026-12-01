@@ -838,7 +838,10 @@ struct ServerStatusView: View {
         APIClient.setActiveLine(APIClient.lines[0].id)
         activeID = APIClient.activeLine.id
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        Task { await loadModels() }   // 换线路后模型状态要重新拉
+        // 换线路后**测速与模型状态一起重拉**（2026-12-01 卡顿修复）。
+        // 原来这里只 `Task { await loadModels() }`：`latencies` 还停留在旧线路的实测值，
+        // 顶部卡写着"使用中 北京"、右侧延迟却是刚才那条福建的数字，自相矛盾。
+        Task { await refreshAll() }
     }
 
     private func select(_ line: APIClient.Line) {
@@ -846,7 +849,7 @@ struct ServerStatusView: View {
         APIClient.setActiveLine(line.id)
         activeID = APIClient.activeLine.id
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        Task { await loadModels() }
+        Task { await refreshAll() }
     }
 
     // MARK: - 网络
@@ -855,11 +858,26 @@ struct ServerStatusView: View {
         // 先把「当前生效线路」对齐一次：APIClient.activeLine 现算 UserDefaults，
         // 别处（登录页线路半窗 / request 自动回落）改过 apiLineId 后 SwiftUI 不会自动重绘，
         // 所以每次进页 / 点刷新都重新读一遍，避免顶部卡还停在旧线路上。
+        //
+        // **必须在 Task 启动之前对齐**：`loadModels()` 内部读 `APIClient.activeLine`
+        // 决定去哪台机器拉 `/v1/models/status`，并发闭包里再改 activeID 就晚了。
         activeID = APIClient.activeLine.id
-        // 依次跑：先测线路，再按（可能已切换的）当前线路拉模型状态。
-        // 用串行而不是 async let，避免在 View 里捕获 self 进并发闭包。
-        await probeAll()
-        await loadModels()
+
+        // 2026-12-01「模型状态很卡」修复：原来是 `await probeAll(); await loadModels()` 串行 ——
+        // `pingInfo` 每条线连打 3 次（第 1 次建连 + 2 次复用），单条最坏 3×2s，
+        // 用户先卡一轮测速，再卡一轮模型状态，加起来 10s 级。
+        //
+        // 改成两条**独立数据流并发**：各自在自己的 `MainActor.run` 里更新自己的 state，
+        // 谁先回来谁先显示；`modelsLoading` 由 `loadModels()` 一启动就置 true，
+        // 所以测速期间顶部就已经显示「正在拉取模型状态」，符合用户预期。
+        //
+        // 用 `async let` 而不是两个 `Task`：`Task {}` 里的闭包会捕获 struct self，
+        // 在这里既绕不过 Sendable 检查又容易拿到过期快照；`async let` 的并发子任务
+        // 直接调用同样的方法，两边互不读取对方的状态，没有竞态。
+        // 两个函数都不抛错，所以 await 处不需要 try（自检第 3 项也按这个口径检查）。
+        async let probeDone: Void = probeAll()
+        async let modelsDone: Void = loadModels()
+        _ = await (probeDone, modelsDone)
     }
 
     private func probeAll() async {
@@ -870,10 +888,20 @@ struct ServerStatusView: View {
         var busy: Set<String> = []
         // 一次 /v1/ping 同时拿 RTT 与 busy：少一轮网络，且延迟口径与自动换线一致。
         // 2026-12-01：RTT 是「3 次取最小、复用连接」，另带握手耗时（见 APIClient.pingInfo）。
+        //
+        // **单条线总时限 ≤ 4s**：`pingInfo` 内部连打 3 次，默认每次 `timeout=2` →
+        // 一条废线最坏 6s，用户进页面就卡在那一条上。这里把每次的超时压到 1.2s，
+        // 3 次合计 3.6s，留 0.4s 余量给 JSON 解析与回调调度 —— 口径没动：
+        // 仍然 3 次取最小、握手单独算，只是单次等待时间变短（超时即判不可达并跳过）。
+        //
+        // 为什么不用「 race 一个 4s Timer 后 cancelAll()」：结构化并发的
+        // `withTaskGroup` 在退出作用域时**必须等所有子任务结束**，cancelAll 只是发取消信号，
+        // URLSession 的 data task 不保证立刻停 —— 那样 4s 的 deadline 形同虚设，
+        // 页面依旧要等 6s。压超时参数才是真能兑现的上限。
         await withTaskGroup(of: (String, APIClient.PingSample?).self) { group in
             for l in lines {
                 group.addTask {
-                    let info = await APIClient.pingInfo(l)
+                    let info = await APIClient.pingInfo(l, timeout: 1.2)
                     if let info {
                         AevisHosts.recordPing(l.id, rtt: info.rtt, busy: info.busy,
                                              handshake: info.handshake)
