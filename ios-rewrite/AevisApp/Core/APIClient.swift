@@ -204,7 +204,7 @@ struct APIClient {
         d.set(true, forKey: directRestoreKey)
         d.set("direct", forKey: activeKey)
         clearLineFailed("direct")
-        Self.session = makeSession(for: activeLine)
+        // 2026-12-01：session 改为常驻计算属性，不需要也不允许再赋值
     }
 
     /// 有效回落顺序：首选（用户选择）优先，其次按 `lines` 数组顺序，跳过已知失败线路；
@@ -2008,8 +2008,10 @@ struct APIClient {
             guard let t = metrics.transactionMetrics.last else { return }
             reused = t.isReusedConnection
             if reused { handshakeMs = 0; return }
-            let start = t.domainLookupStart ?? t.connectStart
-            let end = t.secureConnectionEnd ?? t.connectEnd
+            // URLSessionTaskTransactionMetrics 的时间戳属性以 `Date` 结尾，
+            // 且是 NSDate?（不是 Date?）—— 这里统一转成 Date 再做差。
+            let start = (t.domainLookupStartDate ?? t.connectStartDate) as Date?
+            let end = (t.secureConnectionEndDate ?? t.connectEndDate) as Date?
             guard let start, let end else { handshakeMs = 0; return }
             handshakeMs = max(0, Int(end.timeIntervalSince(start) * 1000))
         }

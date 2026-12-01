@@ -948,6 +948,8 @@ struct ChatView: View {
                 return (m, .retry)
             case let .decode(m):
                 return ("数据解析失败：\(m)", .retry)
+            case .offline:
+                return ("当前处于离线状态，该操作需要联网后才能完成。", .retry)
             }
         }
         // URLError：SSL 失败（自签证书不在 ATS 例外内 / 证书链问题）、断网、超时
