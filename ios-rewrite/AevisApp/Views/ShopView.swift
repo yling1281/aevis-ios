@@ -472,7 +472,12 @@ struct ShopView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("聊天额度").font(.system(size: 16, weight: .semibold)).foregroundStyle(AE.textPrimary)
-                Text("一次性到账聊天额度，不随周一清零 · 不占每周额度 · 不改变会员身份")
+                // 2026-12-02 用户：「默认的用量额度是免费的，会员是会员，额度是额度」。
+                // 额度包卖的是**聊天量**，不是墨点、不是会员身份，文案必须先把这层讲清楚。
+                Text("每周的基础用量额度是免费的，用完了才需要在这里加量。")
+                    .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("一次性到账 · 不随周一清零 · 不改变会员身份（会员是身份，额度是量）")
                     .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -535,7 +540,7 @@ struct ShopView: View {
                         .foregroundStyle(AE.textSecondary).frame(maxWidth: .infinity).padding(.top, 20)
                 }
 
-                Text("会员给的是身份与每日赠送，额度买的是聊天量。两者可叠加，互不替代。")
+                Text("会员给的是身份与每日赠送，额度买的是聊天量。两者可叠加，互不替代；额度本身不用买也能用——每周免费那份就是白给的。")
                     .font(.system(size: 11.5)).foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
@@ -590,7 +595,11 @@ struct ShopView: View {
             } else if tab == 3, let q = selectedQuota {
                 // 额度包走同一个下单接口（/v1/shop/order），kind=quota 由服务端识别
                 order = try await APIClient.memberOrder(productID: q.id, payType: channel.rawValue, token: token)
-                title = "购买 \(q.points) 墨点"
+                // 2026-12-02 用户纠正：额度包到账的是**聊天额度**，不是墨点。
+                // 以前这里写「购买 N 墨点」，用户以为在充墨点，必须按 token 当量讲。
+                let tokensTotal = q.tokensTotal > 0 ? q.tokensTotal : q.points * 4500
+                let wan = Int((Double(tokensTotal) / 10000.0).rounded())
+                title = "购买聊天额度 · \(wan) 万 token"
                 isQuota = true
             } else if let pkg = selectedPackage {
                 order = try await APIClient.pointsRecharge(
@@ -618,8 +627,13 @@ struct ShopView: View {
         // 额度包：到账的是**额度**（不是墨点），单独一条查询路径。
         if active.isQuota {
             let r = try await APIClient.quotaOrderStatus(orderID: active.order.orderID, token: token)
-            let pts = r.points > 0 ? r.points : (selectedQuota?.points ?? 0)
-            return APIClient.PayVerifyResult(paid: r.paid, amount: pts, unit: "额度")
+            // 单位讲「万 token」：额度是按 token 算的，不能套墨点（2026-12-02 用户纠正）
+            let pack = selectedQuota
+            let tokensTotal = (pack?.tokensTotal ?? 0) > 0
+                ? (pack?.tokensTotal ?? 0)
+                : (pack?.points ?? 0) * 4500
+            let wan = Int((Double(tokensTotal) / 10000.0).rounded())
+            return APIClient.PayVerifyResult(paid: r.paid, amount: wan, unit: "万 token 额度")
         }
         switch active.order.kind {
         case .points:
@@ -716,10 +730,12 @@ struct ShopView: View {
     private var successSheet: some View {
         Group {
             if let r = successResult {
+                let isQuota = (r.unit == "万 token 额度")
                 PaySuccessView(
                     amount: r.amount,
                     unit: r.unit,
-                    subtitle: r.unit == "次" ? "DeepSeek 按次次数已到账" : "墨点余额已更新",
+                    subtitle: isQuota ? "聊天额度已加满 · 不占每周额度"
+                        : (r.unit == "次" ? "DeepSeek 按次次数已到账" : "墨点余额已更新"),
                     onDone: { Task { await load() } }
                 )
             }

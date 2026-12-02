@@ -11,6 +11,10 @@ struct AevisApp: App {
     /// 深链、通知跳转全部到不了，这是硬要求，别在 `root` 里加例外。
     @ObservedObject private var gate = AppGate.shared
 
+    /// 「回到 Aevis App」回跳（2026-12-02）：网页结果页按钮打开 `aevis://pay?order=…`。
+    /// 本 App 此前**完全没接管**这个 scheme，点了没反应，用户以为没付成功。
+    @ObservedObject private var payReturn = PayReturnCenter.shared
+
     /// 冷启动上飘动效：进程启动时 false → onAppear 弹到 true，只飘一次。
     /// 切后台回来 root 不重建，所以不会再飘。
     @State private var appeared = false
@@ -152,6 +156,23 @@ struct AevisApp: App {
                     #endif
                 }
             }
+            // 回跳落地：`aevis://pay?order=<单号>`（网页「回到 Aevis App」按钮发的）。
+            // 挂在最外层而不是商城页里 —— 用户可能已经关掉支付弹窗、甚至停在别的 tab，
+            // 回跳后仍然要能弹成功动效，所以由根视图统一接。
+            .onOpenURL { url in
+                PayReturnCenter.shared.handle(url)
+            }
+            .sheet(item: $payReturn.success) { info in
+                PaySuccessView(
+                    amount: info.amount,
+                    unit: info.unit,
+                    subtitle: info.subtitle,
+                    onDone: { PayReturnCenter.shared.success = nil }
+                )
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.hidden)
+                .glassSheetBackground()
+            }
             .environmentObject(session)
             // 跟随设置页的「外观」三档（themeMode）——挂在根视图上，全 App 一起变
             .modifier(ThemeModeModifier())
@@ -212,8 +233,92 @@ struct AevisApp: App {
     }
 }
 
-// MARK: - 全局外观
+// MARK: - 「回到 Aevis App」回跳落地
 
+/// 网页结果页点「回到 Aevis App」→ `aevis://pay?order=<单号>`（2026-12-02）。
+///
+/// 之前 App 只在 Info.plist 注册了 scheme、代码里**没有任何接管**，
+/// 所以那个按钮按下去毫无反应 —— 用户看到的「支付成功但回不到 App」就是这个。
+/// 现在的行为：收到链接自己用免鉴权接口查一次单，已付就弹 `PaySuccessView`，
+/// 不管用户当时停在哪个页面、有没有关掉支付弹窗。
+@MainActor
+final class PayReturnCenter: ObservableObject {
+    static let shared = PayReturnCenter()
+
+    /// 非 nil 时根视图弹成功动效（sheet item 驱动）
+    @Published var success: PayReturnInfo?
+
+    /// 同一单号只处理一次：微信里连点两下按钮不该连弹两个成功页
+    private var handled: Set<String> = []
+
+    func handle(_ url: URL) {
+        guard url.scheme?.lowercased() == "aevis" else { return }
+        let host = (url.host ?? "").lowercased()
+        let isPay = host == "pay" || url.absoluteString.contains("pay?order=")
+        guard isPay else { return }
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let oid = comps?.queryItems?.first(where: { $0.name == "order" })?.value ?? ""
+        guard !oid.isEmpty, !handled.contains(oid) else { return }
+        handled.insert(oid)
+        NSLog("[PayReturn] 收到回跳 order=\(oid)")
+        Task { await confirm(oid) }
+    }
+
+    /// 主动查一次（免鉴权，订单号即凭证）。没到账就静默返回，不打扰用户。
+    func confirm(_ oid: String) async {
+        do {
+            let st = try await APIClient.paylinkState(orderID: oid)
+            guard st.paid else {
+                NSLog("[PayReturn] \(oid) 仍未到账")
+                return
+            }
+            success = PayReturnInfo(orderID: oid, state: st)
+        } catch {
+            NSLog("[PayReturn] 查单失败 \(error.localizedDescription)")
+        }
+    }
+}
+
+/// 回跳成功页要展示的三段信息：数字 / 单位 / 副标题。
+struct PayReturnInfo: Identifiable {
+    let id = UUID()
+    let orderID: String
+    let state: APIClient.PaylinkState
+
+    /// 额度包按 token 讲（和商城额度卡同一套换算），绝不冒充墨点。
+    private var tokensWan: Int {
+        Int((Double(state.points * 4500) / 10000.0).rounded())
+    }
+
+    var amount: Int {
+        switch state.kind {
+        case "uses":  return state.uses
+        case "points": return state.points
+        case "quota": return tokensWan
+        default:      return state.days
+        }
+    }
+
+    var unit: String {
+        switch state.kind {
+        case "uses":  return "次"
+        case "points": return "墨点"
+        case "quota": return "万 token 额度"
+        default:      return "天会员"
+        }
+    }
+
+    var subtitle: String {
+        switch state.kind {
+        case "uses":  return "DeepSeek 按次次数已到账"
+        case "points": return "墨点余额已更新"
+        case "quota": return "聊天额度已加满 · 不占每周额度"
+        default:      return "会员已开通，每日赠送已生效"
+        }
+    }
+}
+
+// MARK: - 全局外观
 /// 外观三档（`themeMode` 0 跟随系统 / 1 浅色 / 2 深色），与设置页共用同一个 AppStorage 键。
 ///
 /// 2026-11-22：原来 `preferredColorScheme` 只写在 `SettingsView` 自己身上，

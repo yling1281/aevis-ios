@@ -1583,6 +1583,32 @@ struct APIClient {
                 (d["grant_points"] as? NSNumber)?.intValue ?? 0)
     }
 
+    /// 免鉴权查单结果（`/v1/shop/paylink/<id>/state`，和网页「回到商家」结果页同一个接口）。
+    struct PaylinkState {
+        let paid: Bool
+        let kind: String          // member / uses / points / quota
+        let amountYuan: String    // 形如 "19.90"
+        let uses: Int
+        let points: Int
+        let days: Int
+    }
+
+    /// 网页结果页点「回到 Aevis App」→ `aevis://pay?order=…`，App 用这个接口自己确认到账。
+    /// 这条**不带 token**：订单号本身就是凭证，和短链同口径（没登录也能验）。
+    static func paylinkState(orderID: String) async throws -> PaylinkState {
+        let enc = orderID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? orderID
+        let json = try await request("/v1/shop/paylink/\(enc)/state")
+        let d = (json["data"] as? [String: Any]) ?? json
+        return PaylinkState(
+            paid: (d["state"] as? String) == "paid",
+            kind: (d["kind"] as? String) ?? "member",
+            amountYuan: (d["amount"] as? String) ?? "",
+            uses: (d["uses"] as? NSNumber)?.intValue ?? 0,
+            points: (d["points"] as? NSNumber)?.intValue ?? 0,
+            days: (d["days"] as? NSNumber)?.intValue ?? 0
+        )
+    }
+
     /// 会员剩余天数（从 /v1/me 容错解析 membership.days_left；读不到返回 nil，界面显示占位）。
     static func membershipDays(token: String) async throws -> Int? {
         let json = try await cacheAndFetch(

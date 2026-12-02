@@ -23,6 +23,8 @@ import CoreImage
 /// 也绝不走 `AsyncImage(url:)`：它只能加载远程/文件 URL，读不到内存里的图。
 struct PayQRView: View {
     @Environment(\.dismiss) private var dismiss
+    /// 回前台要立刻补查一次：用户去微信付完款切回来，最多等一个轮询间隔太钝。
+    @Environment(\.scenePhase) private var scenePhase
 
     /// 二维码实际编码的内容：优先聚合短链，回落收银台地址。
     let payURL: String
@@ -88,6 +90,15 @@ struct PayQRView: View {
         .interactiveDismissDisabled()
         .glassSheetBackground()                   // 16.4+ 走兼容包装，低版本退回系统默认底
         .onAppear(perform: prepare)
+        // 2026-12-02 用户要求：「不要我们自己去点那个检查」。
+        // 弹窗一出现就静默自动查单（每 4 秒一次、最多 5 分钟），
+        // 微信里付完 →「回到商家」→ 回 App，本页还在就能自己翻成成功。
+        // 「未支付检查」按钮保留，只作兜底。
+        .task { await autoWatch() }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active, statusKind != .done else { return }
+            Task { _ = await quickCheck() }
+        }
     }
 
     private var panel: some View {
@@ -255,7 +266,42 @@ struct PayQRView: View {
         return UIImage(cgImage: cg)
     }
 
-    // MARK: - 行为：我已支付 → 查单
+    // MARK: - 行为：自动查单（主）/ 手动检查（兜底）
+
+    /// 静默自动查单：每 4 秒一次、最多 75 次（≈5 分钟）。
+    /// 不打断用户看二维码 —— 期间只查单，不动状态文案；查到已付才翻成功。
+    private func autoWatch() async {
+        for _ in 0..<75 {
+            if Task.isCancelled || statusKind == .done { return }
+            if await quickCheck() { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if Task.isCancelled { return }
+        }
+        await MainActor.run {
+            guard statusKind != .done else { return }
+            statusKind = .bad
+            statusText = "还没查到这笔付款，确认已付就点一次「未支付检查」"
+        }
+    }
+
+    /// 查一次；已付就翻成功并回调。返回是否已到账。
+    @discardableResult
+    private func quickCheck() async -> Bool {
+        if Task.isCancelled || statusKind == .done { return false }
+        do {
+            let r = try await verify()
+            guard r.paid else { return false }
+            await MainActor.run {
+                guard statusKind != .done else { return }
+                statusKind = .done
+                statusText = "支付成功"
+                onPaid(r)            // 调用方关闭弹窗并弹成功动效
+            }
+            return true
+        } catch {
+            return false             // 网络抖动：本轮跳过，下一轮再试
+        }
+    }
 
     /// 点「未支付检查」后：置 confirming → 每 2 秒查单，最多 12 次（约 24 秒）。
     /// 到账 → onPaid；超时未到账 → 回二维码 + 失败提示；网络抖动本轮跳过不中断。
