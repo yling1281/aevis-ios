@@ -42,13 +42,7 @@ struct ShopView: View {
     @State private var tip = ""
 
     // 支付流程状态（本页只处理墨点充值；会员支付在 MemberView 内自成一套）
-    private enum PayChannel: String {
-        case alipay, wxpay
-        /// 下单 payType（2026-12-01）：微信默认码支付 `wx_sjt`，支付宝 `alipay`。
-        /// `rawValue` 仍是 alipay/wxpay —— `ActivePay.channel` 用它决定图标与扫码文案，
-        /// 改成 wx_sjt 反而会让「非聚合码」分支认不出是微信。
-        var payType: String { self == .alipay ? "alipay" : "wx_sjt" }
-    }
+    private enum PayChannel: String { case alipay, wxpay }
     private struct ActivePay {
         let order: APIClient.PayOrder
         let title: String
@@ -591,16 +585,16 @@ struct ShopView: View {
             let title: String
             var isQuota = false
             if tab == 2, let use = selectedUse {
-                order = try await APIClient.memberOrder(productID: use.id, payType: channel.payType, token: token)
+                order = try await APIClient.memberOrder(productID: use.id, payType: channel.rawValue, token: token)
                 title = "购买 \(use.uses) 次"
             } else if tab == 3, let q = selectedQuota {
                 // 额度包走同一个下单接口（/v1/shop/order），kind=quota 由服务端识别
-                order = try await APIClient.memberOrder(productID: q.id, payType: channel.payType, token: token)
+                order = try await APIClient.memberOrder(productID: q.id, payType: channel.rawValue, token: token)
                 title = "购买 \(q.points) 墨点"
                 isQuota = true
             } else if let pkg = selectedPackage {
                 order = try await APIClient.pointsRecharge(
-                    package: pkg.code, payType: channel.payType, token: token)
+                    package: pkg.code, payType: channel.rawValue, token: token)
                 title = "充值 \(pkg.points) 墨点"
             } else { return }
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }

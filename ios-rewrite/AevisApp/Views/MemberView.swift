@@ -34,12 +34,7 @@ struct MemberView: View {
     @State private var showBenefits = false
 
     // 支付流程状态（与商城页各自持有一套）
-    private enum PayChannel: String {
-        case alipay, wxpay
-        /// 下单 payType（2026-12-01）：微信默认码支付 `wx_sjt`，支付宝 `alipay`。
-        /// `rawValue` 保持 wxpay/alipay，供 `ActivePay.channel` 选图标/文案。
-        var payType: String { self == .alipay ? "alipay" : "wx_sjt" }
-    }
+    private enum PayChannel: String { case alipay, wxpay }
     private struct ActivePay {
         let order: APIClient.PayOrder
         let title: String
@@ -566,7 +561,7 @@ struct MemberView: View {
         do {
             guard let prod = selectedProduct else { return }
             let order = try await APIClient.memberOrder(
-                productID: prod.id, payType: channel.payType, token: token)
+                productID: prod.id, payType: channel.rawValue, token: token)
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
             // 2.8：微信 / 支付宝都进同一个聚合二维码弹窗，不再跳外部浏览器。
             activePay = ActivePay(
