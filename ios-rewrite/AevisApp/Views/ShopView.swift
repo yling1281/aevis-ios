@@ -610,7 +610,9 @@ struct ShopView: View {
                 order = try await APIClient.pointsRecharge(
                     package: pkg.code, payType: channel.rawValue, token: token)
                 title = "充值 \(pkg.points) 墨点"
-                priceYuan = String(format: "%.2f", Double(pkg.priceCents) / 100)
+                priceYuan = pkg.amountYuan.isEmpty
+                    ? String(format: "%.2f", Double(pkg.amountCents) / 100)
+                    : pkg.amountYuan
             } else { return }
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
             // 记一笔未完成订单：回前台 / 重启 App 会自己再对一次账。
