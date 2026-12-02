@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 207
+        versionCode = 208
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -45,7 +45,10 @@ android {
         // 2026-11-29：1.1.107。修聊天页打开闪退：MainActivity 漏 init AvatarStore，
         //             MeBubbleAvatar 读 file("me") 时 ctxRef!! 空指针；同时 dir()/load()
         //             全部改成永不抛异常，头像读不到就显示「我」字。
-        versionName = "1.1.107"
+        // 2026-11-30：1.1.108。空壳化：启动严格门禁（/v1/app/gate）+ 缓存签名防篡改 +
+        //             功能开关/线路/模型全接口驱动 + 更新日志两种口径兼容；
+        //             同时换成 OkHttp 单例连接池（复用连接，测速改显示 RTT）。
+        versionName = "1.1.108"
     }
 
     signingConfigs {
@@ -99,4 +102,9 @@ dependencies {
     // 扫码（2026-11-13）：只引解码核心，相机用系统 `android.hardware.Camera`，
     // 不再拉 CameraX 那一串依赖 —— 包体只涨 ~500KB。
     implementation("com.google.zxing:core:3.5.3")
+    // HTTP（2026-11-29）：**全局一个 OkHttpClient**，连接池 5 个 / 5 分钟。
+    // 之前每个请求都 `HttpURLConnection` + 成功也 `disconnect()`，等于每次都重新
+    // DNS+TCP+TLS（实测冷连接 70ms、复用 25ms）。换 OkHttp 后同域名第二个请求
+    // 直接吃池里的连接，首包只剩服务端处理时间。
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

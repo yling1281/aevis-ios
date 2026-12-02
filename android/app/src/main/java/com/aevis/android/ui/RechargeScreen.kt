@@ -916,17 +916,31 @@ internal fun PayDialog(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> U
         V2Card(Modifier.fillMaxWidth().padding(horizontal = 22.dp), pad = 18.dp) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    if (paid) "充值成功"
+                    // 2026-11-30：标题与成功态按类型分开 —— 额度不是「充值」，
+                    // 按次更不是墨点。三套单位混用是用户投诉的原点。
+                    if (paid) when (info.kind) {
+                        "quota" -> tr("聊天额度已到账")
+                        "uses" -> tr("按次次数已到账")
+                        else -> tr("充值成功")
+                    }
                     else when (info.kind) {
-                        "member" -> "微信/支付宝扫码开通会员"
-                        "quota" -> "微信/支付宝扫码购买额度"
-                        else -> "微信/支付宝扫码支付"
+                        "member" -> tr("微信/支付宝扫码开通会员")
+                        "quota" -> tr("微信/支付宝扫码购买聊天额度")
+                        "uses" -> tr("微信/支付宝扫码购买按次次数")
+                        else -> tr("微信/支付宝扫码支付")
                     },
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(8.dp))
                 Text("¥${info.amountYuan}", fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 Text(info.qty, fontSize = 12.sp, color = ink.copy(alpha = 0.5f))
+                if (paid && info.kind == "quota") {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        tr("聊天额度已加满 · 不占每周额度"),
+                        fontSize = 11.sp, color = ink.copy(alpha = 0.45f)
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 if (paid) {
                     Icon(

@@ -412,14 +412,20 @@ private data class Tab(val id: String, val title: String)
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun Shell(onSignOut: () -> Unit) {
+    // 2026-11-29（空壳化）：订阅「功能开关版本」。
+    // 以前 `featureEnabled()` 读的是 SharedPreferences，服务端改了要等下次进页面才看见；
+    // 现在读一下 `featureVer` 就等于订阅 —— 配置一刷新，下面这几行自动重算。
+    val flagVer = Api.featureVer
     // 2026-11-15 按忆伴的 Dock 改：主页放第一位（用量额度 + 服务 + 发现 + 好友）
     // 2026-11-15 用户：「发现页的话就没必要了」→ 去掉，只留三个
-    // 2026-11-25：chat flag 关时隐藏「聊天」tab（默认全关是预期）；主页 + 我永远在。
+    // 2026-11-25：chat flag 关时隐藏「聊天」tab；主页 + 我永远在。
     val chatTabOn = Api.featureEnabled("chat")
-    val tabs = buildList {
-        add(Tab("home", "主页"))
-        if (chatTabOn) add(Tab("chat", "聊天"))
-        add(Tab("me", "我"))
+    val tabs = remember(flagVer, chatTabOn) {
+        buildList {
+            add(Tab("home", "主页"))
+            if (chatTabOn) add(Tab("chat", "聊天"))
+            add(Tab("me", "我"))
+        }
     }
     var idx by remember { mutableIntStateOf(0) }
     // 二级页面（2026-11-14）：商城 / 浏览器 / 站内信 / 关于。
@@ -442,6 +448,28 @@ fun Shell(onSignOut: () -> Unit) {
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             com.aevis.android.core.ColdCache.prefetch(prefetchCtx)
+        }
+    }
+
+    // ---------- 配置热更新循环（2026-11-29）----------
+    // 用户：「服务端改完立刻生效」。三个时机都要刷：冷启动（Api.init 已做）、
+    // 回前台（MainActivity.onStart）、以及这里的 5 分钟一次。
+    // `refreshConfig()` 内部有 20 秒节流，三个时机撞一起也只打一次。
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(5 * 60 * 1000L)
+            withContext(Dispatchers.IO) { runCatching { Api.refreshConfig() } }
+        }
+    }
+
+    // ---------- 离线只读态（2026-11-29）----------
+    // 空壳模式下断网**只读**：缓存当骨架显示，写操作（发消息/下单/签到）在
+    // `Api.call()` 里被挡住。这里只负责把这件事说清楚，别让用户以为 App 卡了。
+    var online by remember { mutableStateOf(Api.online(prefetchCtx)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            online = Api.online(prefetchCtx)
+            kotlinx.coroutines.delay(4000)
         }
     }
     LaunchedEffect(Unit) {
@@ -895,6 +923,10 @@ fun Shell(onSignOut: () -> Unit) {
                 }
             ) { pad ->
                 Box(Modifier.padding(pad).fillMaxSize().statusBarsPadding()) {
+                    // 断网提示条（2026-11-29）：浮在 Dock 上方，不占布局高度
+                    if (!online) {
+                        OfflineBar(Modifier.align(Alignment.BottomCenter))
+                    }
                     AnimatedContent(
                         targetState = idx,
                         transitionSpec = {
@@ -1161,6 +1193,31 @@ fun Shell(onSignOut: () -> Unit) {
 }
 
 /**
+ * 断网「只读模式」提示条（2026-11-29）。
+ *
+ * 空壳化的副作用之一是：断网时页面**还能看**（签名骨架），但**什么都写不了**
+ * （发消息 / 下单 / 签到在 `Api.call()` 里就被挡了）。不解释一句的话，
+ * 用户会以为「点了没反应」。所以这里用一条很短的话把边界说清楚。
+ */
+@Composable
+private fun OfflineBar(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .padding(bottom = 10.dp)
+            .clip(squircle(12.dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f))
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(
+            tr("连不上服务器 · 只读模式"),
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.surface
+        )
+    }
+}
+
+/**
  * 半窗里的整宽按钮（2026-11-16，116）。
  *
  * ⚠️ 高度走 `heightIn(min = 48.dp)` + 上下 padding，**不写死 `height`**：
@@ -1220,8 +1277,13 @@ internal fun fmtBackupTime(at: Long): String = runCatching {
  */
 @Composable
 internal fun FeatureGate(flag: String, onBack: () -> Unit, content: @Composable () -> Unit) {
-    if (com.aevis.android.data.Api.featureEnabled(flag)) content()
-    else ComingSoonScreen(com.aevis.android.core.I18n.tr("该功能暂未开放"), onBack = onBack)
+    // 2026-11-29：读一下开关版本，服务端把某个模块关掉时这一页会**当场**变成
+    // 「该功能已关闭」，而不是等用户重进。二级页拦截 + tab 隐藏是同一套口径
+    // （tab 在 Shell 里，入口在 HomeTab / MeTab / SettingsMoreScreen 里）。
+    val v = com.aevis.android.data.Api.featureVer
+    val on = remember(v, flag) { com.aevis.android.data.Api.featureEnabled(flag) }
+    if (on) content()
+    else ComingSoonScreen(com.aevis.android.core.I18n.tr("该功能已关闭"), onBack = onBack)
 }
 
 @Composable

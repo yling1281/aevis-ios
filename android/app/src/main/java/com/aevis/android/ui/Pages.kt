@@ -197,20 +197,35 @@ fun MallScreen(
                         ctx, Api.lastPayError.ifBlank { "下单失败" }, Toast.LENGTH_LONG
                     ).show()
                 } else {
+                    // 2026-11-30：**单位必须跟商品类型一致**。
+                    // 额度讲「万 token」、按次讲「次」、只有墨点才讲「墨点」——
+                    // 混着写用户会以为「额度 = 墨点」（这条已经被投诉两次了）。
+                    val isQuota = p.kind == "quota"
+                    val isUses = p.kind == "uses"
+                    // 换算口径与 iOS 一致：tokensTotal 有值就用，没有就 points * 4500，再 / 10000
+                    val wanTokens =
+                        (if (p.tokensTotal > 0) p.tokensTotal else p.points * 4500) / 10000
                     val got = when {
-                        o.points > 0 -> "%d 墨点".format(o.points)
-                        p.points > 0 -> "%d 墨点".format(p.points)
-                        o.uses > 0 -> "%d 次".format(o.uses)
+                        isQuota -> "%d 万 token 额度".format(wanTokens)
+                        isUses -> "%d 次".format(if (o.uses > 0) o.uses else p.uses)
                         o.days > 0 -> "%d 天".format(o.days)
+                        p.points > 0 -> "%d 墨点".format(p.points)
+                        o.points > 0 -> "%d 墨点".format(o.points)
+                        o.uses > 0 -> "%d 次".format(o.uses)
                         else -> p.title
                     }
                     shopPay = PayInfo(
                         orderNo = o.orderId,
-                        title = p.title,
+                        title = if (isQuota) "购买聊天额度 · %d 万 token".format(wanTokens)
+                                else p.title,
                         amountYuan = "%.2f".format(java.util.Locale.US, p.priceCents / 100.0),
                         qty = got,
                         qrContent = o.qrContent,
-                        kind = if (p.kind == "quota") "quota" else "member",
+                        kind = when {
+                            isQuota -> "quota"
+                            isUses -> "uses"
+                            else -> "member"
+                        },
                         shop = true
                     )
                 }
@@ -574,8 +589,15 @@ fun MallScreen(
             info = sp,
             onClose = { shopPay = null },
             onPaid = { qty ->
+                // 2026-11-30：到账话术按商品类型分开，别把额度说成墨点
+                val k = sp.kind
                 shopPay = null
-                Toast.makeText(ctx, "已到账 $qty", Toast.LENGTH_LONG).show()
+                val msg = when (k) {
+                    "quota" -> tr("聊天额度已到账 · ") + qty
+                    "uses" -> tr("DeepSeek 按次次数已到账")
+                    else -> tr("已到账 ") + qty
+                }
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
                 com.aevis.android.core.ChatPrefs.bumpUi()
             }
         )
@@ -726,6 +748,12 @@ internal fun QuotaSection(
             tr("一次到账聊天额度 · 不随周一清零 · 不占每周额度"),
             fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
         )
+        Spacer(Modifier.height(4.dp))
+        // 2026-11-30：用户连续两次把「额度」理解成「墨点」，所以这里把边界一次说清。
+        Text(
+            tr("每周的基础用量额度是免费的，用完了才需要在这里加量。"),
+            fontSize = V2.micro, color = ink.copy(alpha = 0.4f), lineHeight = 17.sp
+        )
         Spacer(Modifier.height(12.dp))
 
         if (serverProducts.isEmpty()) {
@@ -747,7 +775,7 @@ internal fun QuotaSection(
 
         Spacer(Modifier.height(14.dp))
         Text(
-            tr("额度包只加聊天额度，不改变会员身份；开通会员请到「会员」。"),
+            tr("会员给的是身份与每日赠送，额度买的是聊天量，两者可叠加、互不替代。"),
             fontSize = V2.micro, color = ink.copy(alpha = 0.4f), lineHeight = 17.sp
         )
     }

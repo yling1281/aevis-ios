@@ -19,6 +19,13 @@ object ColdCache {
     private const val K_QUOTA = "cold_quota_v1"
     private const val K_WALLET = "cold_wallet_v1"
 
+    /**
+     * 骨架有效期：24 小时（2026-11-29）。
+     * 额度 / 余额是**会变的钱**，拿隔夜数字糊在首页比空着更糟 —— 所以一天就作废。
+     * 而且这些缓存全部带 [CacheSig] 签名，改文件改不出「余额 99999」。
+     */
+    private const val TTL_S = 24L * 3600
+
     /** 后台预拉所有数据（在 IO 线程调用）。单项失败不影响其它项。*/
     fun prefetch(ctx: Context) {
         // 广场 + 表情
@@ -69,12 +76,12 @@ object ColdCache {
                         .put("min_sell_uses", it.minSellUses)
                 )
             }
-            SecureCache.putText(ctx, K_PRODUCTS, arr.toString())
+            CacheSig.put(ctx, K_PRODUCTS, arr.toString(), TTL_S)
         }
     }
 
     fun loadProducts(ctx: Context): List<Api.ShopProduct> {
-        val raw = SecureCache.getText(ctx, K_PRODUCTS) ?: return emptyList()
+        val raw = CacheSig.get(ctx, K_PRODUCTS) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             val out = ArrayList<Api.ShopProduct>(arr.length())
@@ -101,20 +108,18 @@ object ColdCache {
     // ---------------- 额度 ----------------
     fun saveQuota(ctx: Context, q: Api.QuotaState) {
         runCatching {
-            SecureCache.putText(
-                ctx, K_QUOTA,
-                JSONObject()
-                    .put("active", q.active).put("percent", q.percent).put("left_pct", q.leftPct)
-                    .put("has_quota", q.hasQuota).put("reset_at", q.resetAt)
-                    .put("est_messages", q.estMessages)
-                    // 2026-11-27：额度按 token 讲，冷启动也要能显示「约 N 万 token」
-                    .put("tokens_left", q.tokensLeft).put("pack_pct", q.packPct).toString()
-            )
+            val payload = JSONObject()
+                .put("active", q.active).put("percent", q.percent).put("left_pct", q.leftPct)
+                .put("has_quota", q.hasQuota).put("reset_at", q.resetAt)
+                .put("est_messages", q.estMessages)
+                // 2026-11-27：额度按 token 讲，冷启动也要能显示「约 N 万 token」
+                .put("tokens_left", q.tokensLeft).put("pack_pct", q.packPct).toString()
+            CacheSig.put(ctx, K_QUOTA, payload, TTL_S)
         }
     }
 
     fun loadQuota(ctx: Context): Api.QuotaState? {
-        val raw = SecureCache.getText(ctx, K_QUOTA) ?: return null
+        val raw = CacheSig.get(ctx, K_QUOTA) ?: return null
         return runCatching {
             val o = JSONObject(raw)
             Api.QuotaState(
@@ -139,12 +144,12 @@ object ColdCache {
                         .put("plan_end", m.planEnd).put("week_start", m.weekStart)
                 )
             }
-            SecureCache.putText(ctx, K_WALLET, o.toString())
+            CacheSig.put(ctx, K_WALLET, o.toString(), TTL_S)
         }
     }
 
     fun loadWallet(ctx: Context): Api.Wallet? {
-        val raw = SecureCache.getText(ctx, K_WALLET) ?: return null
+        val raw = CacheSig.get(ctx, K_WALLET) ?: return null
         return runCatching {
             val o = JSONObject(raw)
             val m = o.optJSONObject("member")

@@ -13,8 +13,11 @@ import org.json.JSONObject
 object GrowthCache {
     private const val KEY = "growth_config_v1"
 
+    /** 7 天。签到/邀请这些链接改得慢，但过期了就该重新拉，不拿旧地址误导用户。*/
+    private const val TTL_S = 7L * 24 * 3600
+
     fun load(ctx: Context): Api.GrowthConfig {
-        val raw = SecureCache.getText(ctx, KEY) ?: return Api.GrowthConfig()
+        val raw = CacheSig.get(ctx, KEY) ?: return Api.GrowthConfig()
         return runCatching {
             val o = JSONObject(raw)
             Api.GrowthConfig(
@@ -30,15 +33,13 @@ object GrowthCache {
     fun save(ctx: Context, c: Api.GrowthConfig) {
         if (!c.ok) return
         runCatching {
-            SecureCache.putText(
-                ctx, KEY,
-                JSONObject()
-                    .put("groupJoinUrl", c.groupJoinUrl)
-                    .put("wechatWorkUrl", c.wechatWorkUrl)
-                    .put("activityUrl", c.activityUrl)
-                    .put("inviteBaseUrl", c.inviteBaseUrl)
-                    .toString()
-            )
+            val payload = JSONObject()
+                .put("groupJoinUrl", c.groupJoinUrl)
+                .put("wechatWorkUrl", c.wechatWorkUrl)
+                .put("activityUrl", c.activityUrl)
+                .put("inviteBaseUrl", c.inviteBaseUrl)
+                .toString()
+            CacheSig.put(ctx, KEY, payload, TTL_S)
         }
     }
 }

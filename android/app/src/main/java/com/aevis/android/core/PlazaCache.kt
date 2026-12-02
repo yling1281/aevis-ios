@@ -21,6 +21,9 @@ import java.util.Locale
 object PlazaCache {
     private const val KEY = "plaza_cache_v1"
 
+    /** 缓存有效期：7 天。过期的骨架会被当成「没有」，宁可空也不拿隔夜数据充数。*/
+    private const val TTL_S = 7L * 24 * 3600
+
     data class Payload(
         val personas: List<Api.Persona> = emptyList(),
         val packs: List<Api.EmojiPack> = emptyList(),
@@ -30,9 +33,10 @@ object PlazaCache {
         val isEmpty: Boolean get() = personas.isEmpty() && packs.isEmpty()
     }
 
-    /** 同步读缓存。JSON 损坏 / 没写过 → 空 Payload。*/
+    /** 同步读缓存。签名不符 / 过期 / JSON 损坏 / 没写过 → 空 Payload。*/
     fun load(ctx: Context): Payload {
-        val raw = SecureCache.getText(ctx, KEY) ?: return Payload()
+        // 2026-11-29：走 CacheSig —— 被改过或过期的缓存直接当不存在（防篡改）。
+        val raw = CacheSig.get(ctx, KEY) ?: return Payload()
         return runCatching {
             val o = JSONObject(raw)
             val pa = o.optJSONArray("personas") ?: JSONArray()
@@ -97,7 +101,8 @@ object PlazaCache {
                 .put("checkedAt", payload.checkedAt)
                 .put("personas", pa)
                 .put("packs", ea)
-            SecureCache.putText(ctx, KEY, o.toString())
+            // 2026-11-29：带签名落盘（HMAC-SHA256），读的时候验，验不过就丢。
+            CacheSig.put(ctx, KEY, o.toString(), TTL_S)
         }
     }
 

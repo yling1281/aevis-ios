@@ -1,6 +1,11 @@
 package com.aevis.android.data
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import com.aevis.android.core.Gate
+import com.aevis.android.core.I18n
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -84,6 +89,20 @@ object Api {
     @Volatile
     private var cloudBases: List<String> = emptyList()
 
+    /**
+     * 服务端下发的线路表（2026-11-29：唯一来源）。空 = 还没拿到配置。
+     * 只在 `applySnapshot()` / `refreshConfig()` 里写。
+     */
+    @Volatile
+    private var serverLines: List<Gate.LineSpec> = emptyList()
+
+    /**
+     * 服务端下发的模型表（`/v1/app/config` 的 `models`）。
+     * 空 = 回落到 `/v1/llm/models`（那里有单价的权威数据）。
+     */
+    @Volatile
+    private var serverModels: List<Gate.ModelSpec> = emptyList()
+
     // ---------------- 2026-11-25：功能开关 / 自动换线状态 ----------------
 
     /** `/v1/app/config` 的 `data.features` 落盘前缀。**服务端接管后键不存在 = false**（默认关）。*/
@@ -124,15 +143,51 @@ object Api {
     /** 自动换线的探测线程全局只允许一个，避免慢请求风暴。*/
     private val autoSwitching = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    // ---------------- 功能开关（2026-11-29：即时生效）----------------
+    //
+    // 以前是每次读 SharedPreferences，改完要等「下次进这个页面」才看见；
+    // 现在内存里存一份 Map，[featureVer] 是 Compose 的订阅点 ——
+    // 服务端改一个开关，客户端下一次刷新配置时**整棵树重组**，不用杀进程。
+    //
+    // 每次 5 分钟 / 回前台 / 冷启动都会刷新（见 [refreshConfig]）。
+
+    /** 进程内的开关表。null = 还没拿到任何配置。*/
+    @Volatile
+    private var featureMap: Map<String, Boolean>? = null
+
+    /** 读它 = 订阅「开关变了」。UI 里 `val v = Api.featureVer` 即可触发重组。*/
+    var featureVer by mutableIntStateOf(0)
+        private set
+
     /**
-     * 功能模块开关。服务端没下发 / 读不到 = **false**（默认关）。
-     * 每次进程启动都会从北京拉一次配置写回缓存，所以这里是热更新入口。
+     * 功能模块开关。
+     *
+     * - 服务端下发过 `features`（`featureSynced`，或内存里已经有表）→ **未出现的键一律 false**。
+     * - 从没下发过（老后端 / 首次装机还没进门）→ 返回 true，兼容旧版「全开」，
+     *   否则后端没部署那天 App 会变空白壳。
      */
     fun featureEnabled(name: String): Boolean {
-        // 服务端从没下发过 features（后端未部署 / 新装用户还没拉到配置）：
-        // 沿用老版本行为，模块全部可见，避免升级后 App 变空壳。
+        val m = featureMap
+        if (m != null) return m[name] ?: false
         if (!prefs().getBoolean(FEATURE_SYNCED, false)) return true
         return prefs().getBoolean(FEATURE_PREF + name, false)
+    }
+
+    /** 服务端有没有接管过开关（给「关于」页/诊断用）。*/
+    fun featuresSynced(): Boolean {
+        val m = featureMap
+        if (m != null) return true
+        return prefs().getBoolean(FEATURE_SYNCED, false)
+    }
+
+    /** 把一份开关表灌进内存 + 落盘，并通知 Compose 重组。*/
+    private fun applyFeatures(map: Map<String, Boolean>) {
+        featureMap = HashMap(map)
+        val ed = prefs().edit()
+        for ((k, v) in map) ed.putBoolean(FEATURE_PREF + k, v)
+        ed.putBoolean(FEATURE_SYNCED, true)
+        ed.apply()
+        featureVer++
     }
 
     // ---------------- 登录的三种方式（与 iOS LoginView 一一对应）----------------
@@ -247,16 +302,10 @@ object Api {
     fun loadQrBitmap(url: String): android.graphics.Bitmap? {
         if (url.isEmpty()) return null
         val full = if (url.startsWith("http")) url else baseUrl() + url
-        return try {
-            java.net.URL(full).openConnection().apply {
-                connectTimeout = 10000
-                readTimeout = 15000
-            }.getInputStream().use {
-                android.graphics.BitmapFactory.decodeStream(it)
-            }
-        } catch (e: Exception) {
-            null
-        }
+        val bytes = Http.bytes(full, 10000, 15000) ?: return null
+        return runCatching {
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
     }
 
     // ---------------- 账号 / 站内信 / 商城（2026-11-14 补）----------------
@@ -1521,11 +1570,20 @@ object Api {
     fun changeLog(): List<ChangeLog> {
         val (code, json) = get("/v1/app/changelog", token())
         if (code !in 200..299) return emptyList()
-        val arr = json.optJSONObject("data")?.optJSONArray("items") ?: return emptyList()
+        // 2026-11-29：两种口径都认 —— `data.items[]`（现行）和 `data[]`（后台改版过一版）。
+        // 再往下兼容 `items` / `lines` / `changes` 三种条目字段名。
+        val d = json.optJSONObject("data")
+        val arr = d?.optJSONArray("items")
+            ?: json.optJSONArray("data")
+            ?: json.optJSONArray("items")
+            ?: return emptyList()
         val out = ArrayList<ChangeLog>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val lines = o.optJSONArray("items") ?: continue
+            val lines = o.optJSONArray("items")
+                ?: o.optJSONArray("lines")
+                ?: o.optJSONArray("changes")
+                ?: continue
             val ls = ArrayList<String>(lines.length())
             for (j in 0 until lines.length()) {
                 val t = lines.optString(j)
@@ -1556,21 +1614,9 @@ object Api {
      * 所以这里给 `ImageDecoder.createSource(ByteBuffer)` 用。
      */
     fun fetchImageRaw(url: String): ByteArray? {
-        var conn: java.net.HttpURLConnection? = null
-        return try {
-            val full = if (url.startsWith("http")) url else baseUrl() + url
-            conn = (java.net.URL(full).openConnection() as java.net.HttpURLConnection).apply {
-                connectTimeout = 10000
-                readTimeout = 20000
-                setRequestProperty("User-Agent", "AevisAndroid")
-            }
-            if (conn.responseCode !in 200..299) return null
-            conn.inputStream.use { it.readBytes() }
-        } catch (e: Exception) {
-            null
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
+        val full = if (url.startsWith("http")) url else baseUrl() + url
+        // 2026-11-29：走全局 Http（连接池），头像几十张不再张张重新握手
+        return Http.bytes(full, 10000, 20000)
     }
 
     fun cloudUsage(): CloudUsage? {
@@ -2141,6 +2187,13 @@ object Api {
         }
     }
 
+    /**
+     * 已切模型 → 后台配的 label（由 [modelList] 顺手记下来，[shortLabel] 用）。
+     * 2026-11-29：**客户端不再自己编「快速版 / 免费版」这种名字**。
+     */
+    @Volatile
+    private var modelLabels: Map<String, String> = emptyMap()
+
     fun modelList(): List<ModelInfo> {
         // 在线状态
         val status = HashMap<String, Pair<Boolean, Double>>()
@@ -2171,6 +2224,7 @@ object Api {
         //    （"DeepSeek 官方版" 这种）。之前解析错了，所以界面上显示的是我们自己编的
         //    「快速版/免费版」，跟官网对不上。
         val out = ArrayList<ModelInfo>()
+        val labels = HashMap<String, String>()
         runCatching {
             val (c, j) = get("/v1/llm/models", token())
             if (c in 200..299) {
@@ -2183,10 +2237,12 @@ object Api {
                         val perCall = o.optDouble("perCallPoints", 0.0)
                         val inPerM = o.optDouble("inputPointsPerM", 0.0)
                         val st = status[id]
+                        val label = o.optString("label").ifBlank { displayName(id) }
+                        labels[id] = label
                         out.add(
                             ModelInfo(
                                 id = id,
-                                label = o.optString("label").ifBlank { displayName(id) },
+                                label = label,
                                 online = st?.first ?: true,
                                 uptime = st?.second ?: 100.0,
                                 points = if (perCall > 0) perCall else inPerM / 1000.0 * 2.0
@@ -2196,22 +2252,18 @@ object Api {
                 }
             }
         }
+        if (labels.isNotEmpty()) modelLabels = labels
 
+        // 2026-11-29（空壳化）：接口拿不到就**不编造模型**。
+        // 只回落到 `/v1/app/config` 下发的 `models`（后台配的 label / 单价）；
+        // 两边都没有 → 空列表，界面写「模型列表暂时拿不到，检查网络后重试」。
+        // 顺序也不在客户端排了 —— 服务端给什么顺序就什么顺序。
         if (out.isEmpty()) {
-            // 接口全挂时的兜底，保证弹窗/页面不至于空着
-            return FALLBACK_MODELS.map {
-                ModelInfo(it, displayName(it), true, 100.0, 0.0)
+            return serverModels.map {
+                ModelInfo(it.id, it.label.ifBlank { displayName(it.id) }, true, 100.0, it.points)
             }
         }
-        return out.sortedBy { m ->
-            when (m.id) {
-                "deepseek-flash" -> 0
-                "deepseek-web" -> 1
-                "deepseek-v4-pro" -> 2
-                "deepseek-reasoner" -> 3
-                else -> 10
-            }
-        }
+        return out
     }
 
     // ---------------- 商城商品（2026-11-24，对标 iOS ShopProduct）----------------
@@ -2487,18 +2539,17 @@ object Api {
         return out
     }
 
-    private val FALLBACK_MODELS = listOf(
-        "deepseek-flash", "deepseek-web", "deepseek-v4-pro", "deepseek-reasoner"
-    )
-
-    /** 长 id → 界面上好认的短名。内部标识不直接给用户看。*/
-    fun shortLabel(id: String): String = when (id) {
-        "deepseek-flash" -> "快速版"
-        "deepseek-web" -> "免费版"
-        "deepseek-v4-pro" -> "高级版"
-        "deepseek-reasoner" -> "深思版"
-        "deepseek-chat" -> "标准版"
-        else -> id
+    /**
+     * 模型短名（2026-11-29 空壳化：**删掉写死的映射表**）。
+     *
+     * 优先级：`/v1/app/config` 下发的 label → `/v1/llm/models` 的 label →
+     * 由 id 推出来的可读名。客户端不再自己起「快速版 / 免费版」这种业务别名，
+     * 否则后台改了模型定位，界面上还挂着老名字。
+     */
+    fun shortLabel(id: String): String {
+        serverModels.firstOrNull { it.id == id }?.let { if (it.label.isNotBlank()) return it.label }
+        modelLabels[id]?.let { if (it.isNotBlank()) return it }
+        return displayName(id)
     }
 
     /** 会话记录（本地存，`pid` 是人设 id）。*/
@@ -2699,55 +2750,76 @@ object Api {
         // 先吃上次缓存的云端线路，再后台刷一遍 —— 冷启动不等网络
         cloudBases = prefs().getString("cloud_lines", "").orEmpty()
             .split(",").map { it.trim() }.filter { it.startsWith("http") }
-        refreshCloudLines()
+        // 2026-11-29：**只读骨架**。签名验过的上次配置先灌进内存，
+        // 让首页 / 设置页在第一次请求回来之前不空白。它不放行进门（那看 Gate.check），
+        // 也不放行任何写操作（见 call() 里的离线判断）。
+        runCatching {
+            com.aevis.android.core.Gate.loadSkeleton(ctx)?.let { applySnapshot(it) }
+        }
+        refreshConfig()
     }
 
-    /// 拉 `/v1/app/config` 更新功能开关 + 线路列表。失败就继续用缓存，不打扰用户。
-    /// 每次 `init()` 都拉，没有 TTL；空 features 不清缓存（别把用户打回全关）。
-    fun refreshCloudLines() {
+    /** 兼容旧调用点（`init` / 关于页）：语义不变，只是内部节流了。*/
+    fun refreshCloudLines() = refreshConfig()
+
+    @Volatile
+    private var lastConfigAt = 0L
+
+    /** 两次主动刷新配置的最小间隔（回前台 / 5 分钟循环 / 手动点「重试」都走这里）。*/
+    private const val CONFIG_MIN_GAP_MS = 20_000L
+
+    /**
+     * 拉 `/v1/app/config` 更新**功能开关 + 线路 + 模型**（2026-11-29 起三者同源）。
+     *
+     * 规矩：
+     * - 20 秒内重复调直接返回（回前台 + 5 分钟循环 + 手动刷新会撞车，没必要打三次）。
+     * - 服务端给了 `sig` 就必须验过；验不过**整份丢弃**，继续用上一次的（并记日志）。
+     * - 没给 `sig`（后端还没上线签名）→ 允许用，但只用于老开关兼容。
+     * - 失败不打扰用户：继续用现有配置 / 骨架。
+     */
+    fun refreshConfig() {
+        val now = System.currentTimeMillis()
+        if (now - lastConfigAt < CONFIG_MIN_GAP_MS) return
+        lastConfigAt = now
         Thread {
             try {
                 // 2026-11-25：北京为主 —— 只试一条的话那条挂云更新就断了
                 var res = callOnce(FASTLINE, "GET", "/v1/app/config", null, token())
+                if (res.first <= 0) res = callOnce(MAIN, "GET", "/v1/app/config", null, token())
                 if (res.first <= 0) res = callOnce(DIRECT, "GET", "/v1/app/config", null, token())
                 if (res.first <= 0) return@Thread
                 val data = res.second.optJSONObject("data") ?: return@Thread
 
-                // ---- 功能模块开关（2026-11-25）----
-                // 服务端没下发 / 空对象 → 一个键都不写，保留上次缓存（离线可用）。
-                val features = data.optJSONObject("features")
-                if (features != null && features.length() > 0) {
-                    val ed = prefs().edit()
-                    val names = features.keys()
-                    while (names.hasNext()) {
-                        val n = names.next()
-                        val v = features.opt(n)
-                        val on = when (v) {
-                            is Boolean -> v
-                            is Number -> v.toInt() != 0
-                            is String -> v.equals("true", ignoreCase = true) || v == "1"
-                            else -> false
-                        }
-                        ed.putBoolean(FEATURE_PREF + n, on)
-                    }
-                    // 只有真拿到非空 features 才把模块控制权交给服务端
-                    ed.putBoolean(FEATURE_SYNCED, true)
-                    ed.apply()
+                // ---- 签名（有就必须过）----
+                val hasSig = data.optString("sig").isNotBlank()
+                if (hasSig &&
+                    (!com.aevis.android.core.CacheSig.verify(data) ||
+                        !com.aevis.android.core.CacheSig.fresh(data))
+                ) {
+                    android.util.Log.w("AevisGate", "config 签名不符，整份丢弃")
+                    return@Thread
                 }
 
-                // ---- 线路列表（原有逻辑不变）----
-                val arr = data.optJSONArray("lines")
-                if (arr != null) {
-                    val out = ArrayList<String>()
-                    for (i in 0 until arr.length()) {
-                        val base = arr.optJSONObject(i)?.optString("base").orEmpty().trim()
-                        if (base.startsWith("http")) out.add(base)
-                    }
-                    if (out.isNotEmpty()) {
-                        cloudBases = out
-                        prefs().edit().putString("cloud_lines", out.joinToString(",")).apply()
-                    }
+                val snap = snapshotFromConfig(data, hasSig)
+
+                // ---- 功能模块开关 ----
+                // 服务端没下发 / 空对象 → 一个键都不写，保留上次缓存（离线可用）。
+                if (snap.features.isNotEmpty()) applyFeatures(snap.features)
+
+                // ---- 线路 & 模型（唯一来源，客户端不再写死）----
+                if (snap.lines.isNotEmpty()) {
+                    serverLines = snap.lines
+                    cloudBases = snap.lines.map { it.base }
+                    prefs().edit()
+                        .putString("cloud_lines", snap.lines.joinToString(",") { it.base })
+                        .apply()
                 }
+                if (snap.models.isNotEmpty()) serverModels = snap.models
+                if (snap.notice.isNotEmpty()) serverNotice = snap.notice
+
+                // 落一份签名骨架（1 小时有效），断网时首页不空白
+                runCatching { com.aevis.android.core.Gate.persist(appCtx, snap) }
+
                 // 拿到配置顺手探一遍所有候选：自动换线要靠这里的 RTT / busy 判断。
                 probeAll()
             } catch (e: Exception) {
@@ -2756,13 +2828,158 @@ object Api {
         }.start()
     }
 
+    /**
+     * 把 `/v1/app/config` 的 data 解析成 [Gate.Snapshot]。
+     * 与 `Gate.check()` 里那份解析保持同一口径（字段一致，别两边各写一套）。
+     */
+    private fun snapshotFromConfig(data: JSONObject, trusted: Boolean): com.aevis.android.core.Gate.Snapshot {
+        val features = LinkedHashMap<String, Boolean>()
+        data.optJSONObject("features")?.let { f ->
+            val it = f.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                val v = f.opt(k)
+                features[k] = when (v) {
+                    is Boolean -> v
+                    is Number -> v.toInt() != 0
+                    is String -> v.equals("true", ignoreCase = true) || v == "1"
+                    else -> false
+                }
+            }
+        }
+        val lines = ArrayList<com.aevis.android.core.Gate.LineSpec>()
+        data.optJSONArray("lines")?.let { la ->
+            for (i in 0 until la.length()) {
+                val o = la.optJSONObject(i) ?: continue
+                val base = o.optString("base").trim()
+                if (!base.startsWith("http")) continue
+                lines.add(
+                    com.aevis.android.core.Gate.LineSpec(
+                        id = o.optInt("id", i + 1),
+                        base = base,
+                        label = o.optString("label").ifBlank { "线路 ${i + 1}" },
+                        note = o.optString("note"),
+                        chat = o.optBoolean("chat", true)
+                    )
+                )
+            }
+        }
+        val models = ArrayList<com.aevis.android.core.Gate.ModelSpec>()
+        data.optJSONArray("models")?.let { ma ->
+            for (i in 0 until ma.length()) {
+                val o = ma.optJSONObject(i) ?: continue
+                val id = o.optString("id").ifBlank { o.optString("model") }
+                if (id.isBlank()) continue
+                models.add(
+                    com.aevis.android.core.Gate.ModelSpec(
+                        id, o.optString("label").ifBlank { id },
+                        o.optString("note"), o.optDouble("points", 0.0)
+                    )
+                )
+            }
+        }
+        return com.aevis.android.core.Gate.Snapshot(
+            features = features,
+            lines = lines,
+            models = models,
+            notice = data.optString("notice"),
+            minVersion = data.optString("min_version").ifBlank { data.optString("minVersion") },
+            fetchedAt = System.currentTimeMillis(),
+            featureSynced = features.isNotEmpty(),
+            trusted = trusted
+        )
+    }
+
+    /** 把一份快照灌进运行时（开关 / 线路 / 模型 / 公告）。门禁和骨架都走它。*/
+    fun applySnapshot(snap: com.aevis.android.core.Gate.Snapshot) {
+        if (snap.features.isNotEmpty()) applyFeatures(snap.features)
+        if (snap.lines.isNotEmpty()) {
+            serverLines = snap.lines
+            cloudBases = snap.lines.map { it.base }
+        }
+        if (snap.models.isNotEmpty()) serverModels = snap.models
+        if (snap.notice.isNotEmpty()) serverNotice = snap.notice
+        if (snap.minVersion.isNotEmpty()) minVersion = snap.minVersion
+    }
+
+    /** 服务端公告（空 = 不显示）。*/
+    @Volatile
+    var serverNotice: String = ""
+        private set
+
+    /** 服务端要求的最低版本（空 = 不限制）。强更最终由 `/v1/app/update` 的 force 拍板。*/
+    @Volatile
+    var minVersion: String = ""
+        private set
+
+    // ---------------- 门禁 / 配置的裸请求（2026-11-29）----------------
+
+    /** 一次「拿服务端配置」的原始结果。`code <= 0` = 网络层失败。*/
+    data class ServerRaw(val code: Int, val data: JSONObject?, val msg: String = "")
+
+    /**
+     * `GET /v1/app/gate`：进门唯一依据。
+     *
+     * 带 `platform` / `version` / `device`，服务端据此决定 allow / 强更 / 灰名单。
+     * 不需要 token（登录前也要能过门禁）。多条线路依次试，第一条通的就用。
+     */
+    fun fetchGate(): ServerRaw {
+        val path = "/v1/app/gate?platform=android&version=" +
+            com.aevis.android.BuildConfig.VERSION_NAME +
+            "&vc=" + com.aevis.android.BuildConfig.VERSION_CODE +
+            "&device=" + runCatching {
+                URLEncoder.encode(android.os.Build.MODEL.orEmpty(), "UTF-8")
+            }.getOrDefault("")
+        var last = ServerRaw(-1, null, "网络异常")
+        for (host in bootstrapOrder()) {
+            val r = callOnce(host, "GET", path, null, null)
+            if (r.first > 0) {
+                val data = r.second.optJSONObject("data") ?: r.second
+                return ServerRaw(r.first, data, r.second.optString("msg"))
+            }
+            last = ServerRaw(r.first, null, r.second.optString("msg").ifBlank { "连不上服务器" })
+        }
+        return last
+    }
+
+    /** `GET /v1/app/config`：功能开关 / 线路 / 模型（老后端也在用它）。*/
+    fun fetchAppConfig(): ServerRaw {
+        var last = ServerRaw(-1, null, "网络异常")
+        for (host in bootstrapOrder()) {
+            val r = callOnce(host, "GET", "/v1/app/config", null, null)
+            if (r.first > 0) {
+                val data = r.second.optJSONObject("data") ?: r.second
+                return ServerRaw(r.first, data, r.second.optString("msg"))
+            }
+            last = ServerRaw(r.first, null, r.second.optString("msg").ifBlank { "连不上服务器" })
+        }
+        return last
+    }
+
+    /** 冷启动时还不知道服务端线路 → 用内置的两个引导地址探路。*/
+    private fun bootstrapOrder(): List<String> = listOf(FASTLINE, MAIN, DIRECT).distinct()
+
+    /**
+     * 现在到底有没有网（2026-11-29，空壳模式：断网只读）。
+     * 只做连通性判断，不证明服务端可达 —— 服务端可达与否由请求结果说话。
+     */
+    fun online(ctx: Context = appCtx): Boolean = runCatching {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE)
+            as android.net.ConnectivityManager
+        val n = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(n) ?: return false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
+
+
     /** 当前优先线路的根地址 —— 图片这类不走 call() 的请求要用它拼绝对地址。*/
     fun baseUrl(): String {
         // 118：优先用"实际记住的那条"（竞速赢家），没有才回落到用户选择 / 老的两态
         val h = activeHost
         if (h != null && activeIsFresh()) return h
         return endpoints().firstOrNull { it.id == pinnedLine }?.host
-            ?: (if (preferDirect) MAIN else FASTLINE)
+            ?: endpoints().firstOrNull()?.host
+            ?: FASTLINE
     }
 
     /**
@@ -2785,8 +3002,7 @@ object Api {
         // 顺序试而不是并发，是 105 那轮踩过的坑（Channel 版实测一张图都出不来）；
         // 图片是小文件，多试一次的代价只是一次超时。
         val primary = baseUrl()
-        val order = (listOf(primary) + endpoints().map { it.host } +
-            listOf(DIRECT, FASTLINE, API2LINE)).distinct().take(4)
+        val order = (listOf(primary) + endpoints().map { it.host }).distinct().take(4)
         for (b in order) {
             val r = runCatching { loadBitmap(b + path) }.getOrNull()
             if (r != null) return r
@@ -2795,11 +3011,10 @@ object Api {
     }
 
     private fun loadBitmap(full: String): android.graphics.Bitmap? {
-        val conn = java.net.URL(full).openConnection()
-        conn.connectTimeout = 5000
-        conn.readTimeout = 10000
         // R-02：头像按 512 采样解码（原来解全尺寸，列表里几十张就 OOM）
-        return conn.getInputStream().use { decodeSampled(it, 512, 512) }
+        // 2026-11-29：走全局 Http（连接池复用）
+        val bytes = Http.bytes(full, 5000, 10000) ?: return null
+        return java.io.ByteArrayInputStream(bytes).use { decodeSampled(it, 512, 512) }
     }
 
     /**
@@ -2855,20 +3070,41 @@ object Api {
      * 但不再作为可选线路显示）。界面只显示 label，不露 IP / 端口。
      */
     /**
-     * 可选线路表（界面只显示 label/note，不显示地址）。
+     * 可选线路表 —— **服务端 `lines` 是唯一来源**（2026-11-29 空壳化）。
      *
-     * 2026-11-27 用户拍板：**独立 IP 的 4-4 是主服务器，北京是备用，香港只做加速**
-     * （香港不进线路表，它承接的是图片/语音的边缘缓存，见 img.lingyan.cyou）。
-     * 新机（101.251.167.55）海外不可达，已从线路表移除。
+     * 以前这里是客户端写死的两条常量；现在后台改顺序、加线路、下线线路都不需要发版。
+     * 排序规则：**服务端返回顺序**（后台已按 RTT / 机房位置调好），
+     * 状态页再按实测 RTT 升序显示（见 `SettingsMoreScreen`）。
+     *
+     * 拿不到配置时用 [BOOTSTRAP_LINES] 探路 —— 它只用于「把配置拉回来」，
+     * 界面上的线路列表在配置到达前是空的（[lines] 会返回空，不骗用户）。
      */
-    private fun endpoints(): List<Endpoint> = listOf(
-        Endpoint(3, MAIN, "独立IP", "主线路"),
-        Endpoint(1, FASTLINE, "北京", "备用")
+    private fun endpoints(): List<Endpoint> {
+        val s = serverLines
+        if (s.isNotEmpty()) return s.map { Endpoint(it.id, it.base, it.label, it.note) }
+        return BOOTSTRAP_LINES
+    }
+
+    /**
+     * 引导线路（**不是**展示用线路）：只在内置配置还没到手时用来打 `/v1/app/gate`。
+     *
+     * 顺序按 2026-11-29 实测：4-4 直连 25ms（复用）/ 70ms（冷连接）→ 北京 ≈20ms →
+     * 主域名 101 转发 145ms（多绕两个 RTT，**不做默认首选**）。
+     */
+    private val BOOTSTRAP_LINES: List<Endpoint> = listOf(
+        Endpoint(1, DIRECT, "直连", "4-4 机房"),
+        Endpoint(2, FASTLINE, "北京", "隧道反代"),
+        Endpoint(3, MAIN, "主域名", "转发")
     )
 
-    fun lines(): List<Line> = endpoints().map {
-        Line(it.id, com.aevis.android.core.I18n.tr(it.labelKey),
-            com.aevis.android.core.I18n.tr(it.noteKey), true)
+    /**
+     * 界面上能看到的线路 —— **只报服务端下发的**，没配置就是空表。
+     *
+     * 「空表」比「显示两条其实用不了的兜底」诚实：空的时候界面写「正在获取线路」，
+     * 而不是让用户点一条打不通的线。
+     */
+    fun lines(): List<Line> = serverLines.map {
+        Line(it.id, I18n.tr(it.label), I18n.tr(it.note), it.chat)
     }
 
     /** 2026-11-25：用户明确「服务器只有北京」，只有一个可选线路（id 1）；此常量保留仅为兼容旧引用。*/
@@ -2900,9 +3136,9 @@ object Api {
         val byActive = endpoints().firstOrNull { it.host == activeHost }
         if (byActive != null) return com.aevis.android.core.I18n.tr(byActive.labelKey)
         val e = endpoints().firstOrNull { it.id == pinnedLine }
-        if (e != null) return com.aevis.android.core.I18n.tr(e.labelKey)
-        // 2026-11-25：只有北京一条线路，兜底报北京
-        return com.aevis.android.core.I18n.tr("北京")
+        if (e != null) return I18n.tr(e.labelKey)
+        // 2026-11-29：兜底报**服务端的第一条**，不再写死「北京」
+        return I18n.tr(endpoints().firstOrNull()?.labelKey ?: "线路")
     }
 
     /** 当前正在用的是不是直连。*/
@@ -2945,57 +3181,33 @@ object Api {
     private fun race(candidates: List<String>): String? {
         val pool = candidates.distinct().take(2)
         if (pool.isEmpty()) return null
-        if (pool.size == 1) {
-            val only = pool[0]
-            val ok = runCatching {
-                val c = (URL(only + "/v1/app/config").openConnection() as HttpURLConnection)
-                c.requestMethod = "GET"
-                c.connectTimeout = RACE_TIMEOUT
-                c.readTimeout = RACE_TIMEOUT
-                val code = c.responseCode
-                runCatching { c.disconnect() }
-                code > 0
-            }.getOrDefault(false)
-            return if (ok) only else null
+
+        val t0 = System.currentTimeMillis()
+        // 每条候选一个线程，各自打 `/v1/ping`（走 Http 的探测客户端，4s/6s 超时）。
+        // 输的那条不"取消" —— 它把连接建起来正好留给业务请求复用，不算浪费。
+        val hit = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        val threads = pool.map { host ->
+            Thread {
+                val r = Http.exec("GET", host + "/v1/ping", probe = true)
+                if (r.code > 0) hit[host] = r.rttMs
+            }.apply { isDaemon = true; start() }
+        }
+        // 最多等一个探测超时；到点就按已回来的结果判
+        val deadline = System.currentTimeMillis() + RACE_TIMEOUT
+        for (t in threads) {
+            val left = deadline - System.currentTimeMillis()
+            if (left > 0) runCatching { t.join(left) }
         }
 
-        val done = java.util.concurrent.CountDownLatch(1)
-        val win = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        val t0 = System.currentTimeMillis()
-        pool.forEach { host ->
-            Thread {
-                var c: HttpURLConnection? = null
-                try {
-                    c = (URL(host + "/v1/app/config").openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = RACE_TIMEOUT
-                        readTimeout = RACE_TIMEOUT
-                        // 让晚到的那条尽快收摊
-                        useCaches = false
-                    }
-                    val code = c.responseCode
-                    if (code > 0) {
-                        win.compareAndSet(null, host)
-                        done.countDown()
-                    }
-                } catch (_: Exception) {
-                    // 这条慢/挂了 —— 不打扰另一条
-                } finally {
-                    if (win.get() != host) runCatching { c?.disconnect() }
-                }
-            }.apply { isDaemon = true }.start()
-        }
-        val ok = runCatching {
-            done.await((RACE_TIMEOUT + 500).toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
-        }.getOrDefault(false)
-        val winner = if (ok) win.get() else null
+        val winner = hit.minByOrNull { it.value }?.key
         if (winner != null) {
             activeHost = winner
             activeAt = System.currentTimeMillis()
             lineFailStreak = 0
             android.util.Log.i(
                 "AevisLine",
-                "竞速结果 = ${labelOf(winner)} ${System.currentTimeMillis() - t0}ms（对手 ${pool.size - 1} 条）"
+                "竞速结果 = ${labelOf(winner)} RTT ${hit[winner]}ms" +
+                    "（对手 ${pool.size - 1} 条，总耗时 ${System.currentTimeMillis() - t0}ms）"
             )
         } else {
             android.util.Log.w("AevisLine", "竞速失败：${pool.size} 条都没通")
@@ -3028,47 +3240,63 @@ object Api {
     }
 
     /**
-     * 一次线路探测的结果（2026-11-16，114）。
+     * 一次线路探测的结果（2026-11-16，114；2026-11-29 改 RTT 口径）。
      *
-     * 以前只返回 `Long`（-1 = 失败），界面只能说「超时」—— 用户拿截图来问，
-     * 谁也分不清是弱网、证书没信任、还是服务端 500。现在把 `fail` 和 `detail`
-     * 一起带回去，界面四态显示，一眼定位。
+     * ⚠️ 2026-11-29 用户拍板：**别再把握手成本算成「线路慢」**。
+     * 以前 [ms] 是「DNS + TCP + TLS + 首包」全趟，冷连接 60–70ms 里几乎全是握手，
+     * 服务器明明 20ms，看着像线路烂。现在：
+     * - [ms] = **连接复用后的 RTT**（连打 3 次取最小值），这才是网络质量；
+     * - [handshakeMs] = 单独量的建连 + 握手成本（复用连接时为 0，界面显示「已复用」）；
+     * - [reused] = 这一次有没有吃连接池。
      */
     data class PingResult(
         val ms: Long,
         val fail: PingFail = PingFail.NONE,
         val detail: String = "",
         // 2026-11-25：`/v1/ping` 的 `data.busy`（人多）。状态页据此显示「繁忙」并排到后面。
-        val busy: Boolean = false
+        val busy: Boolean = false,
+        /** 复用连接上的最小 RTT（= [ms]，单独留一个字段给界面读，语义更清楚）。*/
+        val rttMs: Long = -1L,
+        /** 建连 + TLS 握手耗时；0 = 连接被复用。*/
+        val handshakeMs: Long = 0L,
+        /** 是否有连接复用。*/
+        val reused: Boolean = false
     )
 
-    /** 一次 `/v1/ping` 的结果：往返耗时 + 服务端负载标记。*/
+    /** 一次 `/v1/ping` 的结果：RTT + 服务端负载标记 + 握手成本。*/
     data class PingDetail(
         val ms: Long,
         val busy: Boolean,
         val fail: PingFail = PingFail.NONE,
-        val detail: String = ""
+        val detail: String = "",
+        val handshakeMs: Long = 0L,
+        val reused: Boolean = false
     )
 
     /**
-     * 测一条线路的往返耗时（ms）。
+     * 测一条线路的质量（2026-11-29 改口径）。
      *
-     * 打的是最轻的 `/v1/app/config`（不需要登录、响应体很小）。
-     * 114 放宽了门槛：**连接 4s / 读取 6s / 总超时 6s** ——
-     * 中转那条 curl 1.4s，但 App 里要 TLS 握手 + 首字节，弱网下 3s 很容易被误判成超时。
-     * 这样「真慢」和「真死」才分得开。
-     * ⚠️ 只在打开线路面板时测，**不要常驻轮询** —— 那是纯浪费流量和电。
-     * ⚠️ 界面里每条线路各自一个 `LaunchedEffect(id)` 调它 → **天然并发**，
-     *    不会串行把 6 秒叠加成 18 秒。
+     * 做法：先打一次**预热请求**把连接建起来（这一次的耗时就是「握手 xx ms」），
+     * 再在**同一条复用连接**上连打 3 次 `/v1/ping`，取最小值当 RTT
+     * （最小值能滤掉服务端偶发抖动和手机侧调度噪声）。
+     *
+     * ⚠️ 只在打开线路面板 / 自动换线评估时测，**不要常驻轮询**。
+     * ⚠️ 界面里每条线路各自一个 `LaunchedEffect(id)` 调它 → 天然并发，不会串行叠加。
      */
     fun pingLineById(id: Int): PingResult {
         val host = endpoints().firstOrNull { it.id == id }?.host
             ?: return PingResult(-1, PingFail.NET, "未配置")
-        // 2026-11-25：探针改打 `/v1/ping`（零 DB / 零鉴权 / no-store），
-        // 一次请求同时拿到 RTT 和 `data.busy`；读不到负载时 busy=false，探针照常算通。
         val p = probeDetail(host)
         val detail = if (p.detail.isNotBlank()) p.detail else p.fail.name
-        val r = PingResult(p.ms, p.fail, detail, p.busy)
+        val r = PingResult(
+            ms = p.ms,
+            fail = p.fail,
+            detail = detail,
+            busy = p.busy,
+            rttMs = p.ms,
+            handshakeMs = p.handshakeMs,
+            reused = p.reused
+        )
         noteProbe(host, p)
         return r
     }
@@ -3083,47 +3311,179 @@ object Api {
     }
 
     /**
-     * 打 `/v1/ping` 读 `data.busy`（人多 = true），同时量 RTT。
-     * 负载读不到时 busy=false、**不让探针失败**。
+     * 打 `/v1/ping`（零 DB / 零鉴权 / no-store）：
+     * 预热 1 次量握手 → 复用连接 3 次取最小 RTT，同时读 `data.busy`。
+     * 负载读不到时 busy=false，**不让探针失败**。
      */
     private fun probeDetail(host: String): PingDetail {
-        val t0 = System.currentTimeMillis()
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(host + "/v1/ping").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4000
-                readTimeout = 6000
-                useCaches = false
-            }
-            val code = conn.responseCode
-            val dt = System.currentTimeMillis() - t0
-            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()?.use { it.readText() } ?: ""
-            val busy = runCatching {
-                val j = JSONObject(text)
-                (j.optJSONObject("data") ?: j).optBoolean("busy", false)
-            }.getOrDefault(false)
-            when {
-                dt >= 6000 -> PingDetail(-1, false, PingFail.TIMEOUT)
-                // 4xx 也算通：链路和证书都活着，只是这个探针路径不被允许
-                code >= 500 -> PingDetail(dt, busy, PingFail.HTTP, code.toString())
-                else -> PingDetail(dt, busy)
-            }
-        } catch (e: javax.net.ssl.SSLException) {
-            PingDetail(-1, false, PingFail.TLS, e.javaClass.simpleName)
-        } catch (e: java.security.cert.CertificateException) {
-            PingDetail(-1, false, PingFail.TLS, e.javaClass.simpleName)
-        } catch (e: java.net.SocketTimeoutException) {
-            PingDetail(-1, false, PingFail.TIMEOUT)
-        } catch (e: Exception) {
-            PingDetail(-1, false, PingFail.NET, e.javaClass.simpleName)
-        } finally {
-            runCatching { conn?.disconnect() }
+        val url = host + "/v1/ping"
+        // ① 预热：这一次承担 DNS + TCP + TLS，专门用来量「握手」
+        val warm = Http.exec("GET", url, probe = true)
+        if (warm.code <= 0) {
+            return PingDetail(-1, false, classifyFail(warm.body), warm.body.take(60))
+        }
+        val busy = parseBusy(warm.body)
+        if (warm.code >= 500) {
+            return PingDetail(warm.rttMs, busy, PingFail.HTTP, warm.code.toString(), warm.handshakeMs, warm.reused)
+        }
+        // ② 复用连接打 3 次，取最小值当 RTT
+        var best = warm.rttMs
+        repeat(3) {
+            val r = Http.exec("GET", url, probe = true)
+            if (r.code > 0 && r.rttMs > 0 && r.rttMs < best) best = r.rttMs
+        }
+        return PingDetail(
+            ms = best,
+            busy = busy,
+            fail = PingFail.NONE,
+            detail = "",
+            handshakeMs = warm.handshakeMs,
+            reused = warm.reused
+        )
+    }
+
+    /** 从 `/v1/ping` 的响应里读负载标记（读不到就当不忙）。*/
+    private fun parseBusy(text: String): Boolean = runCatching {
+        val j = JSONObject(text)
+        (j.optJSONObject("data") ?: j).optBoolean("busy", false)
+    }.getOrDefault(false)
+
+    /**
+     * 网络层异常归类。OkHttp 把原因塞在 message 里，这里按关键字分三档 ——
+     * 界面要能分开「超时」「证书不认」「其它」。
+     */
+    private fun classifyFail(msg: String): PingFail {
+        val m = msg.lowercase()
+        return when {
+            m.contains("timeout") || m.contains("timed out") -> PingFail.TIMEOUT
+            m.contains("ssl") || m.contains("certificat") || m.contains("handshake") ||
+                m.contains("trust") -> PingFail.TLS
+            else -> PingFail.NET
         }
     }
 
-    /** 探测所有候选线路（内置 ∪ 云端），结果写回 [probed] 供排序/自动换线用。*/
+    /**
+     * 网络路径变化 / 回前台时**重新竞速**（2026-11-30）。
+     *
+     * 为什么要有这个：之前只有在「当前线路连续 2 次失败 / 连续慢请求」时才换线。
+     * 但用户是江西的「WiFi=电信、流量=移动」：
+     *   · 电信到厦门（福建主库）同网 ≈20ms → 竞速赢了福建，`activeHost` 记住它；
+     *   · 切到移动流量后，到厦门跨网稳定 80+ms，到北京 BGP 只有 30ms；
+     *   · 福建并没有「失败」，只是变慢，所以老逻辑永远不会换 → 「独立 IP 还是稳在 80 多 ms」。
+     *
+     * 现在按**相对差距**判断，比「超过 3 秒才算慢」敏感得多：
+     * 最优线比当前快 ≥25% **且** 至少快 15ms 才换（80→30 切；45→40 不切，避免来回抖）。
+     *
+     * ⚠️ 用户手动钉了某条线（[pinnedLine] != 0）时**完全不动状态** —— 手动选择优先。
+     * ⚠️ 25 秒内重复调用直接返回（网络回调和回前台可能连着触发）。
+     */
+    fun reevaluateLines(reason: String) {
+        if (pinnedLine != 0) return
+        val now = System.currentTimeMillis()
+        if (now - lastReevalAt < REEVAL_MIN_GAP_MS) return
+        lastReevalAt = now
+        val eps = endpoints()
+        if (eps.isEmpty()) return
+        Thread {
+            // 串行探：线路只有 2–3 条，串行还能让后一条吃到前一条刚建好的连接池
+            val results = ArrayList<Pair<Endpoint, PingResult>>(eps.size)
+            for (e in eps.take(3)) {
+                results.add(e to pingLineById(e.id))
+            }
+            if (pinnedLine != 0) return@Thread          // 探测期间用户手动选了线
+            val ok = results.filter {
+                it.second.fail == PingFail.NONE && it.second.ms > 0 && !it.second.busy
+            }
+            if (ok.isEmpty()) return@Thread
+            val best = ok.minByOrNull { it.second.ms } ?: return@Thread
+            val cur = activeHost ?: baseUrl()
+            val curMs = results.firstOrNull { it.first.host == cur }?.second?.ms
+                ?.takeIf { it > 0 } ?: Long.MAX_VALUE
+            val bestMs = best.second.ms
+            val gain = bestMs <= curMs * REEVAL_GAIN && (curMs - bestMs) >= REEVAL_MIN_DELTA_MS
+            if (best.first.host == cur || !gain) {
+                android.util.Log.i(
+                    "AutoLine",
+                    "$reason: 保持 ${labelOf(cur)} ${if (curMs == Long.MAX_VALUE) "?" else "${curMs}ms"}" +
+                        "（最优 ${labelOf(best.first.host)} ${bestMs}ms）"
+                )
+                return@Thread
+            }
+            if (pinnedLine != 0) return@Thread
+            activeHost = best.first.host
+            activeAt = System.currentTimeMillis()
+            lineFailStreak = 0
+            android.util.Log.i(
+                "AutoLine",
+                "$reason: ${if (curMs == Long.MAX_VALUE) "?" else "${curMs}ms"}" +
+                    " -> ${labelOf(best.first.host)} ${bestMs}ms"
+            )
+        }.apply { isDaemon = true; name = "aevis-relines" }.start()
+    }
+
+    /** 重新竞速的最小间隔（网络回调 + 回前台容易连着触发）。*/
+    private const val REEVAL_MIN_GAP_MS = 25_000L
+
+    /** 候选至少快 25% 才值得换（80→30 换，45→40 不换）。*/
+    private const val REEVAL_GAIN = 0.75
+
+    /** 并且绝对差距至少 15ms —— 3ms 的差别是测量噪声，不值得换线。*/
+    private const val REEVAL_MIN_DELTA_MS = 15L
+
+    @Volatile
+    private var lastReevalAt = 0L
+
+    // ---------------- 网络路径监听（2026-11-30）----------------
+
+    /** 只注册一次（Activity 会重建，`init` 也会被重复调）。*/
+    @Volatile
+    private var netRegistered = false
+
+    /** 上一次的接入方式（wifi / cell / eth / other）。只有**类型变了**才重测。*/
+    @Volatile
+    private var lastTransport = ""
+
+    /**
+     * 监听接入方式变化（WiFi ⇄ 流量），变了就重新竞速。
+     *
+     * 用 `applicationContext` 注册、只注册一次；回调线程**不是主线程**，
+     * 所以这里只做「判断类型 + 起后台线程」，不阻塞回调、不碰 UI。
+     * 同一个 WiFi 里重连不触发（transport 没变）。
+     */
+    private fun watchNetwork(ctx: Context) {
+        if (netRegistered) return
+        netRegistered = true
+        runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as android.net.ConnectivityManager
+            val req = android.net.NetworkRequest.Builder()
+                .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(
+                req,
+                object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(
+                        network: android.net.Network,
+                        caps: android.net.NetworkCapabilities
+                    ) {
+                        val t = when {
+                            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+                            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "eth"
+                            else -> "other"
+                        }
+                        if (t != lastTransport) {
+                            lastTransport = t
+                            // 真正的探测在自己的 IO 线程里跑，别占回调线程
+                            reevaluateLines("网络变化:$t")
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+
     private fun probeAll(): Map<String, PingDetail> {
         val hosts = (endpoints().map { it.host } + cloudBases).distinct()
         val out = LinkedHashMap<String, PingDetail>()
@@ -3202,22 +3562,9 @@ object Api {
     fun pingLine(direct: Boolean): Long {
         // 2026-11-25：非直连改测北京
         val host = if (direct) DIRECT else FASTLINE
-        val t0 = System.currentTimeMillis()
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(host + "/v1/app/config").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 3000
-                readTimeout = 3000
-            }
-            conn.responseCode          // 拿到状态码就算通（4xx 也说明链路活着）
-            val dt = System.currentTimeMillis() - t0
-            if (dt >= 3000) -1L else dt
-        } catch (e: Exception) {
-            -1L
-        } finally {
-            runCatching { conn?.disconnect() }
-        }
+        // 2026-11-29：走全局 Http（连接池复用后这里量的基本就是 RTT）
+        val r = Http.exec("GET", host + "/v1/app/config", probe = true)
+        return if (r.code > 0) r.rttMs else -1L
     }
 
     /**
@@ -3422,6 +3769,13 @@ object Api {
         return out to d.optString("nextCursor")
     }
 
+    /**
+     * 写请求（带额外头）的候选顺序 —— 与服务端线路表一致，最后才是内置引导地址。
+     * 2026-11-29：不再写死「直连 / 北京」两条常量。
+     */
+    private fun writeOrder(): List<String> =
+        (endpoints().map { it.host } + bootstrapOrder()).distinct().take(4)
+
     /** 需要额外头的 POST（站内信认 `X-Account`）。*/
     private fun postWith(
         path: String,
@@ -3430,9 +3784,7 @@ object Api {
         token: String?
     ): Pair<Int, JSONObject> {
         var last: Pair<Int, JSONObject> = -1 to JSONObject().put("msg", "网络异常")
-        // 2026-11-25：两条候选改直连 / 北京
-        for (base in listOf(if (preferDirect) DIRECT else FASTLINE,
-                            if (preferDirect) FASTLINE else DIRECT)) {
+        for (base in writeOrder()) {
             val r = callOnce(base, "POST", path, body, token, headers)
             if (r.first > 0) return r
             last = r
@@ -3450,9 +3802,7 @@ object Api {
     private fun getWith(path: String, headers: Map<String, String>,
                         token: String?): Pair<Int, JSONObject> {
         var last: Pair<Int, JSONObject> = -1 to JSONObject().put("msg", "网络异常")
-        // 2026-11-25：两条候选改直连 / 北京
-        for (base in listOf(if (preferDirect) DIRECT else FASTLINE,
-                            if (preferDirect) FASTLINE else DIRECT)) {
+        for (base in writeOrder()) {
             val r = callOnce(base, "GET", path, null, token, headers)
             if (r.first > 0) return r
             last = r
@@ -3462,6 +3812,12 @@ object Api {
 
     private fun call(method: String, path: String, body: JSONObject?,
                      token: String?): Pair<Int, JSONObject> {
+        // 2026-11-29 空壳模式：**断网只读**。
+        // 写操作（发消息 / 下单 / 签到 / 改资料 / 领奖励…）在没网时一律不放行，
+        // 直接把「需要联网」交给调用方去显示 —— 不去假装成功、也不排队重发。
+        if (method != "GET" && !online()) {
+            return -1 to JSONObject().put("msg", "需要联网才能操作")
+        }
         val eps = endpoints()
         val pinnedHost = eps.firstOrNull { it.id == pinnedLine }?.host
         val fresh = activeIsFresh()
@@ -3558,34 +3914,29 @@ object Api {
         return last
     }
 
+    /**
+     * 打一条线路（**不重试、不换线**，换线交给 [call]）。
+     *
+     * 2026-11-29：改用 [Http]（全局 OkHttp 单例 + 连接池）。
+     * 老实现有个致命细节：`finally { conn?.disconnect() }` —— 成功了也断，
+     * keep-alive 全废，每个请求都重握手。现在 OkHttp 读完 body 就把连接还回池子，
+     * 同域名第二个请求只剩服务端处理时间。
+     */
     private fun callOnce(host: String, method: String, path: String, body: JSONObject?,
                          token: String?, extra: Map<String, String> = emptyMap())
             : Pair<Int, JSONObject> {
-        val t0 = System.currentTimeMillis()
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(host + path).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 8000
-                readTimeout = 20000
-                setRequestProperty("Content-Type", "application/json")
-                if (!token.isNullOrEmpty()) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
-                for ((k, v) in extra) if (v.isNotEmpty()) setRequestProperty(k, v)
-                if (body != null) doOutput = true
-            }
-            if (body != null) conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = conn.responseCode
-            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()?.use { it.readText() } ?: ""
-            // 2026-11-25：成功请求记耗时，连续 2 次 >3s（或当前线忙）触发自动换线评估
-            if (code > 0) noteRequestLatency(host, System.currentTimeMillis() - t0)
-            code to (runCatching { JSONObject(text) }.getOrElse { JSONObject() })
-        } catch (e: Exception) {
-            -1 to JSONObject().put("msg", e.message ?: "网络异常")
-        } finally {
-            conn?.disconnect()
+        val headers = HashMap<String, String>(extra.size + 1)
+        if (!token.isNullOrEmpty()) headers["Authorization"] = "Bearer $token"
+        for ((k, v) in extra) if (v.isNotEmpty()) headers[k] = v
+
+        val r = Http.exec(method, host + path, body?.toString(), headers)
+        // 2026-11-25：成功请求记耗时，连续 2 次 >3s（或当前线忙）触发自动换线评估
+        if (r.code > 0) noteRequestLatency(host, r.rttMs)
+        if (r.code <= 0) {
+            return -1 to JSONObject().put("msg", r.body.ifBlank { "网络异常" })
         }
+        val json = runCatching { JSONObject(r.body) }
+            .getOrElse { JSONObject().put("msg", r.body.take(200)) }
+        return r.code to json
     }
 }

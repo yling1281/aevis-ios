@@ -495,23 +495,40 @@ private fun ServerRow(
             Text(tr("最快"), fontSize = 10.sp, color = Color(0xFF3FBF6F))
         }
         Spacer(Modifier.weight(1f))
-        Text(
-            when {
-                ping == null -> "—"
-                ping.fail == Api.PingFail.NONE -> "${ping.ms} ms"
-                ping.fail == Api.PingFail.TIMEOUT -> tr("超时")
-                ping.fail == Api.PingFail.TLS -> tr("TLS 失败")
-                ping.fail == Api.PingFail.HTTP -> "HTTP ${ping.detail}"
-                else -> tr("网络错误")
-            },
-            fontSize = 12.sp,
-            color = when {
-                ping == null -> ink.copy(alpha = 0.3f)
-                ping.fail == Api.PingFail.NONE -> ink.copy(alpha = 0.6f)
-                ping.fail == Api.PingFail.TIMEOUT -> Color(0xFFE0902E)
-                else -> V2.alert.copy(alpha = 0.9f)
+        // 2026-11-29：显示改成 **RTT**（复用连接上的往返回路），握手成本单独一行小字。
+        // 以前把「DNS+TCP+TLS+首包」全算成延迟，60ms 里几乎全是握手，看着像服务器慢。
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                when {
+                    ping == null -> "—"
+                    ping.fail == Api.PingFail.NONE -> {
+                        val v = if (ping.rttMs > 0) ping.rttMs else ping.ms
+                        "RTT $v ms"
+                    }
+                    ping.fail == Api.PingFail.TIMEOUT -> tr("超时")
+                    ping.fail == Api.PingFail.TLS -> tr("TLS 失败")
+                    ping.fail == Api.PingFail.HTTP -> "HTTP ${ping.detail}"
+                    else -> tr("网络错误")
+                },
+                fontSize = 12.sp,
+                color = when {
+                    ping == null -> ink.copy(alpha = 0.3f)
+                    ping.fail == Api.PingFail.NONE -> ink.copy(alpha = 0.6f)
+                    ping.fail == Api.PingFail.TIMEOUT -> Color(0xFFE0902E)
+                    else -> V2.alert.copy(alpha = 0.9f)
+                }
+            )
+            if (ping != null && ping.fail == Api.PingFail.NONE) {
+                val sub = when {
+                    ping.reused -> tr("已复用连接")
+                    ping.handshakeMs > 0 -> tr("握手 %d ms", ping.handshakeMs)
+                    else -> ""
+                }
+                if (sub.isNotEmpty()) {
+                    Text(sub, fontSize = 9.5.sp, color = ink.copy(alpha = 0.32f))
+                }
             }
-        )
+        }
         if (selected) {
             Spacer(Modifier.width(8.dp))
             Icon(

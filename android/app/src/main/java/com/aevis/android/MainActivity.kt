@@ -31,6 +31,22 @@ class MainActivity : ComponentActivity() {
     private val webLoginReq = mutableStateOf<WebLoginRequest?>(null)
     private val webLoginBusy = mutableStateOf(false)
 
+    // ---------------- 启动门禁（2026-11-29，空壳 App）----------------
+    //
+    // 用户拍板：「把安卓也改成空壳 + 服务器最大权限」。所以启动顺序变成：
+    //   崩溃上报 → 签名自检 → **Gate.check()（联网 + 签名校验）** → 才画主界面。
+    // `ALLOW` 之外**一律不进门**：没有缓存直进、没有离线兜底、没有深链旁路。
+    private val gateState = mutableStateOf(com.aevis.android.core.Gate.State.CHECKING)
+    private val gateMsg = mutableStateOf("")
+
+    /** 门禁是否已放行。深链（`aevis://`）也要看它 —— 没过门禁的跳转一律丢掉。*/
+    @Volatile
+    private var gatePassed = false
+
+    /** 防止「重试」连点起一堆线程。*/
+    @Volatile
+    private var gateBusy = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 崩溃上报（2026-11-16，101）：**必须最先装**，否则早期崩溃抓不到。
@@ -72,7 +88,9 @@ class MainActivity : ComponentActivity() {
         com.aevis.android.core.LocalPersonaStore.init(this)
         com.aevis.android.core.GroupStore.init(this)
         signedInState.value = Api.signedIn()
-        handleIntent(intent)
+        // 2026-11-29：**先过门禁**。这里不再 `handleIntent(intent)` ——
+        // 深链要等 allow==true 之后才处理（否则 `aevis://login?token=…` 能绕过门禁）。
+        runGate()
 
         setContent {
             AevisTheme {
@@ -81,6 +99,17 @@ class MainActivity : ComponentActivity() {
                 // 所以背景由各页面的 `PageBackdrop {}` 自己画（解码结果走进程级缓存，
                 // 不会每页解一次）。根这里只留一个普通 Box。
                 Box(Modifier.fillMaxSize()) {
+
+                    // 2026-11-29：门禁是**唯一入口**。没过就停占位页，
+                    // 连登录页都不画（登录本身也要联网，画出来只会让人白填邮箱）。
+                    val gate = gateState.value
+                    if (gate != com.aevis.android.core.Gate.State.ALLOW) {
+                        com.aevis.android.ui.GateScreen(
+                            state = gate,
+                            message = gateMsg.value,
+                            onRetry = { runGate() }
+                        )
+                    } else {
 
                     val signedIn by signedInState
                     // 收到支付回跳就重建一次「我」页（余额会重新拉）
@@ -114,6 +143,7 @@ class MainActivity : ComponentActivity() {
                             onDeny = { denyWebLogin(r) },
                         )
                     }
+                    }
                 }
             }
         }
@@ -125,7 +155,43 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    /**
+     * 过一次启动门禁（2026-11-29）。
+     *
+     * 后台线程跑（要联网 + HMAC 校验），结果回主线程改状态：
+     * - `ALLOW` → 画主界面，并把**等着的深链**补上
+     * - 其它 → 停在占位页，用户点「重试」再走一遍
+     *
+     * 注意：**不看本地缓存决定放不放行**。缓存只能让进门之后的骨架先出现。
+     */
+    private fun runGate() {
+        if (gateBusy) return
+        gateBusy = true
+        gateState.value = com.aevis.android.core.Gate.State.CHECKING
+        Thread {
+            val r = runCatching { com.aevis.android.core.Gate.check(this) }
+                .getOrElse {
+                    com.aevis.android.core.Gate.Result(
+                        com.aevis.android.core.Gate.State.NEED_NETWORK,
+                        it.message ?: "启动失败"
+                    )
+                }
+            runOnUiThread {
+                gateBusy = false
+                gateMsg.value = r.message
+                gateState.value = r.state
+                if (r.state == com.aevis.android.core.Gate.State.ALLOW) {
+                    gatePassed = true
+                    // 门禁过了才认深链 —— 之前挂起的 intent 在这里消费
+                    handleIntent(intent)
+                }
+            }
+        }.start()
+    }
+
     private fun handleIntent(intent: Intent?) {
+        // 2026-11-29：没过门禁的跳转一律丢掉（防 `aevis://login?token=` 绕过门禁）。
+        if (!gatePassed) return
         val uri = intent?.data ?: return
         if (uri.scheme != "aevis") return
         when (uri.host) {
@@ -244,6 +310,9 @@ class MainActivity : ComponentActivity() {
         runCatching {
             Thread { runCatching { com.aevis.android.core.InboxBadge.refresh() } }.start()
         }
+        // 2026-11-29：**回前台就刷一次配置**（功能开关 / 线路 / 模型）。
+        // 用户要求「服务端改完立刻生效」，切回 App 是最自然的时机；内部有 20 秒节流。
+        runCatching { com.aevis.android.data.Api.refreshConfig() }
     }
 
     /**
