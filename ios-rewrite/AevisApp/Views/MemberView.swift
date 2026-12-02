@@ -565,7 +565,16 @@ struct MemberView: View {
             let order = try await APIClient.memberOrder(
                 productID: prod.id, payType: channel.rawValue, token: token)
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
-            // 2.8：微信 / 支付宝都进同一个聚合二维码弹窗，不再跳外部浏览器。
+            // 2026-12-02 用户要求：点「立即支付」直接跳系统浏览器，在网页收银台里
+            // 选支付方式、出码、扫码；App 内不再弹二维码半窗。
+            PayReturnCenter.shared.rememberPending(order.orderID)
+            let link = order.qrContent
+            if link.lowercased().hasPrefix("http"), let u = URL(string: link) {
+                UIApplication.shared.open(u, options: [:], completionHandler: nil)
+                showTip("已打开浏览器，付款后回到 App 会自动到账")
+                return
+            }
+            // 兜底：浏览器打不开才走 App 内二维码
             activePay = ActivePay(
                 order: order,
                 title: "开通 AEVIS 会员 · \(prod.days) 天",

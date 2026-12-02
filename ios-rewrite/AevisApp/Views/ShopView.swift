@@ -618,12 +618,18 @@ struct ShopView: View {
             // 记一笔未完成订单：回前台 / 重启 App 会自己再对一次账。
             // 微信里「回到 App」深链常被拦，这条才是真正兜得住的路（2026-12-02）。
             PayReturnCenter.shared.rememberPending(order.orderID)
-            // 2.8：微信 / 支付宝不再分两套流程 —— 两边都进同一个聚合二维码弹窗。
+            // 2026-12-02 用户要求：点「立即支付」**直接跳系统浏览器** —— 在网页收银台里
+            // 选支付方式、出码、扫码。App 内不再弹二维码半窗（那个码在微信里长按识别
+            // 体验差，而且渠道切换要重开 App）。
+            let link = order.qrContent
+            if link.lowercased().hasPrefix("http"), let u = URL(string: link) {
+                UIApplication.shared.open(u, options: [:], completionHandler: nil)
+                showTip("已打开浏览器，付款后回到 App 会自动到账")
+                return
+            }
+            // 浏览器打不开（理论上不会）才回落 App 内二维码
             activePay = ActivePay(order: order, title: title, channel: channel.rawValue,
                                   isQuota: isQuota, priceYuan: priceYuan)
-            // 2026-11-28：渠道选择器还在收起时立刻present第二个sheet，iOS 会把这次
-            // 展示丢掉 —— 表现就是「第一次点支付没有二维码，退出来再点一次才有」。
-            // 等它收完再present，一次就出码。
             try? await Task.sleep(nanoseconds: 500_000_000)
             showWeChatQR = true
         } catch {

@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 208
+        versionCode = 209
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -48,7 +48,7 @@ android {
         // 2026-11-30：1.1.108。空壳化：启动严格门禁（/v1/app/gate）+ 缓存签名防篡改 +
         //             功能开关/线路/模型全接口驱动 + 更新日志两种口径兼容；
         //             同时换成 OkHttp 单例连接池（复用连接，测速改显示 RTT）。
-        versionName = "1.1.108"
+        versionName = "1.1.109"
     }
 
     signingConfigs {

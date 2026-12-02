@@ -422,6 +422,23 @@ internal fun PaySheetHost() {
             codeUrl = r.codeUrl
             payLink = r.payLink
             phase = 1
+            // 2026-12-02 用户要求：拿到收银台链接就**直接跳系统浏览器** ——
+            // 在网页里自己选微信/支付宝、出码、扫码。App 内不再弹二维码半窗
+            // （半窗里的码在微信里长按识别别扭，换渠道还得重开）。
+            val link = r.payLink.ifBlank { r.url }
+            if (link.startsWith("http")) {
+                runCatching {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                    // 非 Activity 上下文（Compose 里偶尔拿到 application）必须带 NEW_TASK
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(i)
+                }.onFailure {
+                    Toast.makeText(ctx, "打不开浏览器：" + (it.message ?: ""),
+                        Toast.LENGTH_SHORT).show()
+                }
+                PayState.clear()
+                return@LaunchedEffect
+            }
         }
     }
 
