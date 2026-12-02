@@ -607,6 +607,9 @@ struct ShopView: View {
                 title = "充值 \(pkg.points) 墨点"
             } else { return }
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
+            // 记一笔未完成订单：回前台 / 重启 App 会自己再对一次账。
+            // 微信里「回到 App」深链常被拦，这条才是真正兜得住的路（2026-12-02）。
+            PayReturnCenter.shared.rememberPending(order.orderID)
             // 2.8：微信 / 支付宝不再分两套流程 —— 两边都进同一个聚合二维码弹窗。
             activePay = ActivePay(order: order, title: title, channel: channel.rawValue, isQuota: isQuota)
             // 2026-11-28：渠道选择器还在收起时立刻present第二个sheet，iOS 会把这次

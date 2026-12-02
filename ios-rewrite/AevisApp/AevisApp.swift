@@ -218,6 +218,10 @@ struct AevisApp: App {
                     Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
                     Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }
+                    // 上次下单没走完的：回前台自己对一次账。
+                    // 微信里付完款多半是被拦回 App / 直接杀进程，深链根本走不通，
+                    // 这条才是真能兜住的路（2026-12-02）。
+                    PayReturnCenter.shared.checkPendingIfNeeded()
                 }
             }
             .sheet(isPresented: updateBinding) {
@@ -251,6 +255,31 @@ final class PayReturnCenter: ObservableObject {
     /// 同一单号只处理一次：微信里连点两下按钮不该连弹两个成功页
     private var handled: Set<String> = []
 
+    /// 记账用的 key：下单时记一笔未完成订单，回前台自动对账。
+    /// 这条**不依赖 aevis:// 深链**——微信拦 scheme、用户直接杀进程回桌面都能兜住。
+    private let pendingKey = "aevisPendingOrderID"
+
+    /// 下单成功（拿到单号）时调用。
+    func rememberPending(_ orderID: String) {
+        guard !orderID.isEmpty else { return }
+        UserDefaults.standard.set(orderID, forKey: pendingKey)
+    }
+
+    /// 回前台 / 启动时补查上次那笔未完成订单。
+    func checkPendingIfNeeded() {
+        guard success == nil else { return }
+        guard let oid = UserDefaults.standard.string(forKey: pendingKey),
+              !oid.isEmpty else { return }
+        NSLog("[PayReturn] 回前台补查 \(oid)")
+        Task { await confirm(oid) }
+    }
+
+    private func clearPending(_ oid: String) {
+        if UserDefaults.standard.string(forKey: pendingKey) == oid {
+            UserDefaults.standard.removeObject(forKey: pendingKey)
+        }
+    }
+
     func handle(_ url: URL) {
         guard url.scheme?.lowercased() == "aevis" else { return }
         let host = (url.host ?? "").lowercased()
@@ -273,6 +302,7 @@ final class PayReturnCenter: ObservableObject {
                 return
             }
             success = PayReturnInfo(orderID: oid, state: st)
+            clearPending(oid)
         } catch {
             NSLog("[PayReturn] 查单失败 \(error.localizedDescription)")
         }
