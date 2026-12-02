@@ -107,6 +107,11 @@ jobs:
           echo "-- 产物 app 内 --" >> errors.txt
           ls -l build/Release-iphoneos/*.app 2>/dev/null >> errors.txt || true
           head -60 errors.txt
+          # 把编译错误本身打成 annotation：日志正文拿不到的时候，
+          # 这一层是唯一能在 API 里读到「到底哪一行报的什么错」的通道。
+          grep -m 10 "error:" build.log 2>/dev/null | while IFS= read -r L; do
+            echo "::error::$L"
+          done || true
 
       - name: Package unsigned ipa
         if: always() && steps.build.outcome == 'success'
