@@ -393,12 +393,17 @@ struct APIClient {
         method: String = "GET",
         body: [String: Any]? = nil,
         token: String? = nil,
-        account: String? = nil
+        account: String? = nil,
+        /// 允许**原样返回**而不抛错的业务码。默认空 = 维持原有「非 200/0 就抛」行为。
+        /// 目前只给支付下单开 `[4521]` 一个口子：那个业务码带 `can_fallback`，
+        /// 必须让调用方看到响应体才能自动换渠道重试（见 `pointsRecharge` / `memberOrder`）。
+        allowedBizCodes: Set<Int> = []
     ) async throws -> [String: Any] {
         let started = Date()
         do {
             let json = try await performRequest(
-                path, method: method, body: body, token: token, account: account)
+                path, method: method, body: body, token: token, account: account,
+                allowedBizCodes: allowedBizCodes)
             await noteRequestDuration(Date().timeIntervalSince(started))
             return json
         } catch {
@@ -413,7 +418,8 @@ struct APIClient {
         method: String,
         body: [String: Any]?,
         token: String?,
-        account: String?
+        account: String?,
+        allowedBizCodes: Set<Int>
     ) async throws -> [String: Any] {
         // 离线只读骨架（2026-12-01）：客户端已确认「所有线路都不通」时，**写操作直接拒绝**。
         // 这是全 App 唯一的写闸门 —— 发消息、下单、签到、改资料、绑邀请码全部走 `request`，
@@ -433,7 +439,8 @@ struct APIClient {
         for (idx, line) in ordered.enumerated() {
             do {
                 let json = try await attemptRequest(
-                    path, method: method, body: body, token: token, account: account, line: line)
+                    path, method: method, body: body, token: token, account: account,
+                    line: line, allowedBizCodes: allowedBizCodes)
                 clearLineFailed(line.id)
                 if preferredLineID != line.id {
                     // 记住更优线路（例如直连失败后落到北京），下次启动直接用
@@ -566,7 +573,8 @@ struct APIClient {
         body: [String: Any]?,
         token: String?,
         account: String?,
-        line: Line
+        line: Line,
+        allowedBizCodes: Set<Int>
     ) async throws -> [String: Any] {
         let host = line.base
         guard !host.isEmpty else { throw APIError.http(0, "线路暂不可用") }
@@ -597,7 +605,7 @@ struct APIClient {
         // 于是 json["token"] 和 json["data"]["token"] 两种写法都能取到，全线兼容。
         var json = raw
         if let biz = (raw["code"] as? NSNumber)?.intValue {
-            if biz != 200 && biz != 0 {
+            if biz != 200 && biz != 0 && !allowedBizCodes.contains(biz) {
                 let msg = (raw["msg"] as? String) ?? "请求失败（\(biz)）"
                 throw APIError.http(biz, msg)
             }
@@ -1435,8 +1443,12 @@ struct APIClient {
 
     // MARK: - 支付下单 / 查单（第 3 轮）
     //
-    // 两套商品走各自的服务端接口，pay_url 都是易支付收银台（submit.php?...），
+    // 两套商品走各自的服务端接口，pay_url 是易支付收银台（submit.php?...），
     // platform=ios 时服务端把 return_url 设成 aevis://pay?order=<单号>，付完能回 App。
+    //
+    // 2026-12-01 起微信默认走码支付 `wx_sjt`：成功时返回 `qrUrl`（liteapp 短链，
+    // 客户端二维码优先编码它）、`channel`、`sjtOutNo`；失败返回 4521 + can_fallback，
+    // 客户端用 `fallbackPayType` 自动重新下一单（新 orderNo）。支付宝始终 `alipay`。
     // 确认到账以「查单」为准，不信任前端跳转/回调：
     //   墨点 POST /v1/points/recharge       → orderNo / payUrl
     //        GET  /v1/points/recharge/<no>  → state(pending|paid|refunded) / points
@@ -1452,12 +1464,48 @@ struct APIClient {
         /// 2.8 聚合短链：`https://aevis.lingyan.cyou/prod-api/aevis/v1/shop/paylink/<订单号>`，
         /// 按扫码 App 的 UA 自动跳微信或支付宝。空串 = 老服务端还没下发。
         var payLink: String = ""
-        var uses: Int = 0        // 按次订单：购买的次数（后端 order 响应新增）
+        var uses: Int = 0        // 按次订单：购买的次数（后端 order 响应新增)
+        /// 2026-12-01 微信码支付（`wx_sjt`）返回的 liteapp 短链。
+        /// **优先级最高**：非空时二维码直接编码它（用户扫一下跳微信开单收款）。
+        /// 空串 = 后端没走码支付 / 降级到了易支付，此时回落老流程。
+        var qrURL: String = ""
+        /// 服务端实际走的渠道（`wx_sjt` / `wxpay` / `alipay`）。仅展示与埋点，
+        /// 不参与二维码内容判定 —— 内容只看 `qrURL` / `payLink` / `payURL` 的优先级。
+        var channel: String = ""
+        /// 微信开单收款单号（查单 / 对账用，iOS 只透传不展示）
+        var sjtOutNo: String = ""
         var id: String { kind.rawValue + "-" + orderID }
 
-        /// 二维码真正编码的内容：有聚合短链就用它，否则回落收银台地址。
-        var qrContent: String { payLink.isEmpty ? payURL : payLink }
-        var hasAggregateLink: Bool { !payLink.isEmpty }
+        /// 二维码真正编码的内容。优先级：
+        /// 1. `qrURL` —— 微信码支付 liteapp 短链（微信专属）；
+        /// 2. `payLink` —— 聚合短链（微信/支付宝都能扫，老后端）；
+        /// 3. `payURL` —— 易支付收银台地址（最老的一版）。
+        var qrContent: String {
+            if !qrURL.isEmpty { return qrURL }
+            if !payLink.isEmpty { return payLink }
+            return payURL
+        }
+        /// 只有**聚合短链**才是「一个码两边都能扫」。
+        /// `wx_sjt` 的 liteapp 短链是微信专属，不能给 `PayQRView` 传 true，
+        /// 否则文案会诱使用户拿支付宝去扫，扫不开还以为支付坏了。
+        var hasAggregateLink: Bool { qrURL.isEmpty && !payLink.isEmpty }
+        /// 本次是否走微信码支付（决定状态页 / 埋点口径）
+        var isSjtQR: Bool { !qrURL.isEmpty }
+    }
+
+    /// 支付下单返回 `code=4521, can_fallback=true` 时，取出后端指定的兜底渠道。
+    ///
+    /// 字段名大小写 / 下划线两种写法都认（后端 Python 用 `fallbackPayType`，
+    /// 若依侧的 JSON 序列化偶尔会变成 snake_case）。`fallbackPayType` 缺失时返回 nil ——
+    /// 宁可把错误弹给用户，也不要客户端自己猜一个渠道去重试。
+    private static func paymentFallbackPayType(_ json: [String: Any]) -> String? {
+        guard let code = (json["code"] as? NSNumber)?.intValue, code == 4521 else { return nil }
+        guard AppJSON.bool(json["can_fallback"]) || AppJSON.bool(json["canFallback"]) else { return nil }
+        let t = ((json["fallbackPayType"] as? String)
+            ?? (json["fallback_pay_type"] as? String)
+            ?? (json["fallbackPaytype"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     /// 查单结果：paid 表示已到账；amount 是到账墨点数或天数；unit 是展示单位。
@@ -1467,22 +1515,55 @@ struct APIClient {
         let unit: String
     }
 
-    /// 墨点充值下单。payType 只接受 alipay / wxpay（服务端其它值回落 wxpay）。
-    static func pointsRecharge(package code: String, payType: String, token: String) async throws -> PayOrder {
+    /// 墨点充值下单。
+    ///
+    /// 2026-12-01 渠道契约（用户拍板）：
+    /// - **微信默认 `wx_sjt`**（微信码支付，费率 0.1%），失败降级 `wxpay`（易支付）；
+    /// - 支付宝 `alipay`（码支付，不走易支付）。
+    ///
+    /// 调用方通过 `channel.payType` 传值；这里做的是**自动降级**：
+    /// 后端返回 `code=4521, can_fallback=true, fallbackPayType=wxpay` 时，用指定渠道
+    /// 重新下一单（后端会生成**新的 orderNo**），用户侧只看到一次下单，不弹错误。
+    /// `allowFallback` 是递归防环开关：重试那一次若再失败，就把错误照常抛出去。
+    static func pointsRecharge(
+        package code: String,
+        payType: String,
+        token: String,
+        allowFallback: Bool = true
+    ) async throws -> PayOrder {
         let json = try await request(
             "/v1/points/recharge", method: "POST",
-            body: ["package": code, "payType": payType, "platform": "ios"],
-            token: token
+            // 同时发 `payType` 与 `pay_type`：老部署读后者、新部署读前者。
+            // 多一个未知字段不会影响 JSON 接口，但能避免"客户端更新了、后端没跟上"的窗口期。
+            body: ["package": code, "payType": payType, "pay_type": payType, "platform": "ios"],
+            token: token,
+            allowedBizCodes: [4521]
         )
+
+        if allowFallback, let fallback = paymentFallbackPayType(json),
+           fallback.lowercased() != payType.lowercased() {
+            NSLog("[Pay] 墨点下单 4521，自动降级 \(payType) -> \(fallback)（重新建单）")
+            return try await pointsRecharge(
+                package: code, payType: fallback, token: token, allowFallback: false)
+        }
+        // 4521 但不可降级（或重试后又 4521）：抛真正的业务错误，不要伪装成「没有订单号」
+        if let biz = (json["code"] as? NSNumber)?.intValue, biz != 200 && biz != 0 {
+            let msg = (json["msg"] as? String) ?? "下单失败（\(biz)）"
+            throw APIError.http(biz, msg)
+        }
+
         let d = (json["data"] as? [String: Any]) ?? json
         guard let no = d["orderNo"] as? String, !no.isEmpty else {
             throw APIError.decode("下单没有返回订单号")
         }
         return PayOrder(
             orderID: no,
-            payURL: (d["payUrl"] as? String) ?? "",
+            payURL: (d["payUrl"] as? String) ?? (d["pay_url"] as? String) ?? "",
             kind: .points,
-            payLink: (d["pay_link"] as? String) ?? (d["payLink"] as? String) ?? ""
+            payLink: (d["pay_link"] as? String) ?? (d["payLink"] as? String) ?? "",
+            qrURL: (d["qrUrl"] as? String) ?? (d["qr_url"] as? String) ?? "",
+            channel: (d["channel"] as? String) ?? "",
+            sjtOutNo: (d["sjtOutNo"] as? String) ?? (d["sjt_out_no"] as? String) ?? ""
         )
     }
 
@@ -1507,23 +1588,47 @@ struct APIClient {
         }
     }
 
-    /// 会员下单。productID 为字符串主键（p30/p90/p365），pay_type 只接受 alipay / wxpay。
-    static func memberOrder(productID: String, payType: String, token: String) async throws -> PayOrder {
+    /// 会员 / 按次 / 额度包下单（都走 `/v1/shop/order`）。productID 为字符串主键。
+    ///
+    /// 与 `pointsRecharge` 完全相同的渠道契约：`wx_sjt` 默认、4521 自动降级一次、
+    /// 重试由后端生成新 `order_id`（绝不复用第一次失败的单号）。
+    static func memberOrder(
+        productID: String,
+        payType: String,
+        token: String,
+        allowFallback: Bool = true
+    ) async throws -> PayOrder {
         let json = try await request(
             "/v1/shop/order", method: "POST",
-            body: ["product_id": productID, "pay_type": payType],
-            token: token
+            body: ["product_id": productID, "pay_type": payType, "payType": payType],
+            token: token,
+            allowedBizCodes: [4521]
         )
+
+        if allowFallback, let fallback = paymentFallbackPayType(json),
+           fallback.lowercased() != payType.lowercased() {
+            NSLog("[Pay] 会员下单 4521，自动降级 \(payType) -> \(fallback)（重新建单）")
+            return try await memberOrder(
+                productID: productID, payType: fallback, token: token, allowFallback: false)
+        }
+        if let biz = (json["code"] as? NSNumber)?.intValue, biz != 200 && biz != 0 {
+            let msg = (json["msg"] as? String) ?? "下单失败（\(biz)）"
+            throw APIError.http(biz, msg)
+        }
+
         let d = (json["data"] as? [String: Any]) ?? json
         guard let oid = d["order_id"] as? String, !oid.isEmpty else {
             throw APIError.decode("下单没有返回订单号")
         }
         return PayOrder(
             orderID: oid,
-            payURL: (d["pay_url"] as? String) ?? "",
+            payURL: (d["pay_url"] as? String) ?? (d["payUrl"] as? String) ?? "",
             kind: .member,
             payLink: (d["pay_link"] as? String) ?? (d["payLink"] as? String) ?? "",
-            uses: (d["uses"] as? NSNumber)?.intValue ?? 0
+            uses: (d["uses"] as? NSNumber)?.intValue ?? 0,
+            qrURL: (d["qrUrl"] as? String) ?? (d["qr_url"] as? String) ?? "",
+            channel: (d["channel"] as? String) ?? "",
+            sjtOutNo: (d["sjtOutNo"] as? String) ?? (d["sjt_out_no"] as? String) ?? ""
         )
     }
 

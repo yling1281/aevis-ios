@@ -43,10 +43,14 @@ enum PayBrand: String, CaseIterable, Identifiable {
         }
     }
 
-    /// 下单用的 payType（与后端 `epay`/`memberOrder` 的 `pay_type` 对齐）
+    /// 下单用的 payType（2026-12-01 用户拍板）：
+    /// - 微信走 **`wx_sjt`**（微信码支付，费率 0.1%，失败由客户端自动降级 `wxpay`）；
+    /// - 支付宝走 **`alipay`**（码支付，不经易支付）。
+    ///
+    /// 后端 `create_recharge` / `/v1/shop/order` 同时兼容 `payType` 与 `pay_type`。
     var payType: String {
         switch self {
-        case .wechat: return "wxpay"
+        case .wechat: return "wx_sjt"
         case .alipay: return "alipay"
         }
     }
