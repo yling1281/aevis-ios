@@ -167,6 +167,8 @@ struct AevisApp: App {
                     amount: info.amount,
                     unit: info.unit,
                     subtitle: info.subtitle,
+                    orderNo: info.orderID,
+                    priceYuan: info.state.amountYuan,
                     onDone: { PayReturnCenter.shared.success = nil }
                 )
                 .presentationDetents([.medium])

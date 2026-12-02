@@ -40,6 +40,8 @@ struct MemberView: View {
         let title: String
         /// 用户下单时选的渠道；聚合码下两边二维码一样，仅用于回落文案。
         let channel: String
+        /// 实付金额（形如 "19.90"）：成功页跟网页一样显示 ¥。
+        var priceYuan: String = ""
     }
     @State private var showChannelPicker = false
     @State private var activePay: ActivePay? = nil
@@ -567,7 +569,8 @@ struct MemberView: View {
             activePay = ActivePay(
                 order: order,
                 title: "开通 AEVIS 会员 · \(prod.days) 天",
-                channel: channel.rawValue
+                channel: channel.rawValue,
+                priceYuan: String(format: "%.2f", Double(prod.priceCents) / 100)
             )
             showWeChatQR = true
         } catch {
@@ -670,6 +673,8 @@ struct MemberView: View {
                     amount: r.amount,
                     unit: r.unit,
                     subtitle: "会员有效期已续期",
+                    orderNo: activePay?.order.orderID ?? "",
+                    priceYuan: activePay?.priceYuan ?? "",
                     onDone: { Task { await load() } }
                 )
             }

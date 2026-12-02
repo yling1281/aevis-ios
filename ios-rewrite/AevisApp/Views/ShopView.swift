@@ -50,6 +50,8 @@ struct ShopView: View {
         let channel: String
         /// 额度包订单：到账是墨点（grant_points），不是会员天数
         var isQuota: Bool = false
+        /// 实付金额（形如 "19.90"）：成功页要跟网页一样显示 ¥，不能拿「到账次数」冒充金额。
+        var priceYuan: String = ""
     }
     @State private var showChannelPicker = false
     @State private var activePay: ActivePay? = nil
@@ -589,9 +591,11 @@ struct ShopView: View {
             let order: APIClient.PayOrder
             let title: String
             var isQuota = false
+            var priceYuan = ""
             if tab == 2, let use = selectedUse {
                 order = try await APIClient.memberOrder(productID: use.id, payType: channel.rawValue, token: token)
                 title = "购买 \(use.uses) 次"
+                priceYuan = String(format: "%.2f", Double(use.priceCents) / 100)
             } else if tab == 3, let q = selectedQuota {
                 // 额度包走同一个下单接口（/v1/shop/order），kind=quota 由服务端识别
                 order = try await APIClient.memberOrder(productID: q.id, payType: channel.rawValue, token: token)
@@ -601,17 +605,20 @@ struct ShopView: View {
                 let wan = Int((Double(tokensTotal) / 10000.0).rounded())
                 title = "购买聊天额度 · \(wan) 万 token"
                 isQuota = true
+                priceYuan = String(format: "%.2f", Double(q.priceCents) / 100)
             } else if let pkg = selectedPackage {
                 order = try await APIClient.pointsRecharge(
                     package: pkg.code, payType: channel.rawValue, token: token)
                 title = "充值 \(pkg.points) 墨点"
+                priceYuan = String(format: "%.2f", Double(pkg.priceCents) / 100)
             } else { return }
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
             // 记一笔未完成订单：回前台 / 重启 App 会自己再对一次账。
             // 微信里「回到 App」深链常被拦，这条才是真正兜得住的路（2026-12-02）。
             PayReturnCenter.shared.rememberPending(order.orderID)
             // 2.8：微信 / 支付宝不再分两套流程 —— 两边都进同一个聚合二维码弹窗。
-            activePay = ActivePay(order: order, title: title, channel: channel.rawValue, isQuota: isQuota)
+            activePay = ActivePay(order: order, title: title, channel: channel.rawValue,
+                                  isQuota: isQuota, priceYuan: priceYuan)
             // 2026-11-28：渠道选择器还在收起时立刻present第二个sheet，iOS 会把这次
             // 展示丢掉 —— 表现就是「第一次点支付没有二维码，退出来再点一次才有」。
             // 等它收完再present，一次就出码。
@@ -739,6 +746,8 @@ struct ShopView: View {
                     unit: r.unit,
                     subtitle: isQuota ? "聊天额度已加满 · 不占每周额度"
                         : (r.unit == "次" ? "DeepSeek 按次次数已到账" : "墨点余额已更新"),
+                    orderNo: activePay?.order.orderID ?? "",
+                    priceYuan: activePay?.priceYuan ?? "",
                     onDone: { Task { await load() } }
                 )
             }

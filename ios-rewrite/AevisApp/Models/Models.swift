@@ -31,6 +31,9 @@ enum AE {
     static let cardStroke = Color.adaptive(dark: Color.hex(0x3A404E), light: .white)
     /// 支付宝品牌色（深色提亮一档，保持辨识度又不刺眼）
     static let payAlipay = Color.adaptive(dark: Color.hex(0x5AA0FF), light: Color.hex(0x1677FF))
+    /// 支付成功页的强调色：和网页结果页 `--accent:#1677FF` 同一个值，保证 App 与 H5 观感一致。
+    /// ⚠️ 只给支付结果用，别扩散成全站主色。
+    static let payAccent = Color.adaptive(dark: Color.hex(0x5AA0FF), light: Color.hex(0x1677FF))
     /// 微信支付品牌色（深色提亮一档）
     static let payWechat = Color.adaptive(dark: Color.hex(0x5FD07A), light: Color.hex(0x1AAD19))
     /// 强调色柔和底：卡片内分组 / 未读胶囊 / 头像底
