@@ -53,7 +53,11 @@ android {
     signingConfigs {
         if (hasReleaseKey) {
             create("release") {
-                storeFile = file(ksProps.getProperty("storeFile"))
+                // 2026-12-04：用 **rootProject** 解析（`android/keystore.properties` 里的
+                // storeFile 约定是相对 android/ 的路径）。之前用 `file(...)` 会按 app/ 解析，
+                // CI 还原出来的 android/aevis-release.jks 就找不到 → 静默回退 debug 签名 →
+                // 用户装上覆盖失败。
+                storeFile = rootProject.file(ksProps.getProperty("storeFile"))
                 storePassword = ksProps.getProperty("storePassword")
                 keyAlias = ksProps.getProperty("keyAlias")
                 keyPassword = ksProps.getProperty("keyPassword")

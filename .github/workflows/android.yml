@@ -29,6 +29,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 2026-12-04（用户报「装不上/覆盖不了」）：**必须用正式 keystore 签名**。
+      # 之前 CI 上根本没有 keystore.properties → hasReleaseKey=false → 出的是 debug 签名包，
+      # 和线上正式包签名不同，Android 会直接拒绝安装/覆盖。
+      # 这里从 Secrets 还原（Secret 里是 .jks 的 base64）：
+      #   ANDROID_KEYSTORE_B64 / KEYSTORE_PASSWORD / KEY_ALIAS
+      # storeFile 写**相对 android/ 的路径**（gradle 侧用 rootProject.file 解析）。
+      - name: Restore keystore
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -e
+          if [ -z "$KS_B64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_B64 未配置 —— 本次产物会是 debug 签名，签名校验那一步会失败并拒绝发布"
+            exit 0
+          fi
+          echo "$KS_B64" | base64 -d > aevis-release.jks
+          ls -l aevis-release.jks
+          cat > keystore.properties <<EOF
+          storeFile=aevis-release.jks
+          storePassword=${KS_PASS}
+          keyAlias=${KS_ALIAS}
+          keyPassword=${KS_PASS}
+          EOF
+          echo "keystore 已还原：$(wc -c < aevis-release.jks) 字节，alias=${KS_ALIAS}"
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -64,13 +91,15 @@ jobs:
           gradle-version: '8.13'
 
       # 第一次跑要下 AGP / Compose 那一堆依赖，慢是正常的
-      # 出**可安装的 debug APK**：跳过 R8 minify / shrinkResources，
-      # 既符合「侧载安装」目标，也少一个内存/规则出错的环节。
-      - name: Build debug APK
+      # 2026-12-04：改成 **assembleRelease**（不再是 assembleDebug）。
+      # debug buildType 无论有没有 keystore 都只会用 debug key 签，装不上线上包；
+      # release 在 build.gradle.kts 里已经关掉 minify/shrinkResources（避免 R8 内存问题），
+      # 且 signingConfig 会取正式 keystore。
+      - name: Build release APK
         run: |
           set -o pipefail
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          gradle assembleDebug --no-daemon --stacktrace \
+          gradle assembleRelease --no-daemon --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx3072m -XX:ReservedCodeCacheSize=256m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8" \
             2>&1 | tee build.log
 
@@ -88,11 +117,15 @@ jobs:
       - name: Collect APK
         run: |
           set -e
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           echo "产物：$APK"
           test -s "$APK" || { echo "没有 APK"; exit 1; }
+          # 两个名字发同一份文件：
+          #   Aevis-android.apk       = 新名字（正式签名）
+          #   Aevis-android-debug.apk = 旧链接兼容（更新接口/官网可能还指着它）
+          cp "$APK" Aevis-android.apk
           cp "$APK" Aevis-android-debug.apk
-          ls -lh Aevis-android-debug.apk
+          ls -lh Aevis-android.apk
 
       # 2026-12-03：发布前先**从 APK 自己身上**读出 versionName / versionCode，
       # 再和 build.gradle.kts 对一遍。以前只看 gradle 文件，一旦构建没吃到新版本号
@@ -103,7 +136,7 @@ jobs:
         run: |
           set -e
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          APK=Aevis-android-debug.apk
+          APK=Aevis-android.apk
           "$BT/aapt" dump badging "$APK" | head -1 | tee badging.txt
           VNAME=$(grep -o "versionName='[^']*'" badging.txt | head -1 | cut -d"'" -f2)
           VCODE=$(grep -o "versionCode='[^']*'" badging.txt | head -1 | cut -d"'" -f2)
@@ -112,6 +145,21 @@ jobs:
           echo "APK: name=${VNAME} code=${VCODE}  |  gradle: name=${GNAME} code=${GCODE}"
           test "$VNAME" = "$GNAME" || { echo "versionName 不一致：APK=${VNAME} gradle=${GNAME}"; exit 1; }
           test "$VCODE" = "$GCODE" || { echo "versionCode 不一致：APK=${VCODE} gradle=${GCODE}"; exit 1; }
+
+          # 2026-12-04：**签名门禁**。必须是线上正式证书（用户装不上就是因为这条没人管）。
+          # 证书 MD5 期望值来自 team-lead 用 apksigner 从线上 release 包读出来的结果。
+          # ⚠️ 这里刻意用 md5，和 iOS/历史记录同一口径；换 keystore 时必须同步改这里。
+          EXPECT_MD5="EC4CD9B1EBEDDA734618F706C7503EAE"
+          SIGOUT=$("$BT/apksigner" verify --print-certs "$APK" 2>&1 || true)
+          echo "$SIGOUT"
+          GOT_MD5=$(echo "$SIGOUT" | grep -i "MD5" | head -1 | awk '{print $NF}' | tr 'a-f' 'A-F' | tr -d ':')
+          echo "signature MD5: ${GOT_MD5:-<空>} (期望 $EXPECT_MD5)"
+          if [ "${GOT_MD5:-}" != "$EXPECT_MD5" ]; then
+            echo "::error::APK 签名不是正式证书（得到 ${GOT_MD5:-空}，期望 $EXPECT_MD5）。"
+            echo "::error::多半是 ANDROID_KEYSTORE_B64 / KEYSTORE_PASSWORD / KEY_ALIAS 三个 Secret 没配，"
+            echo "::error::或 keystore.properties 的 storeFile 路径不对。已拒绝发布（这个包装到用户手机上会覆盖失败）。"
+            exit 1
+          fi
           SIZE=$(stat -c%s "$APK")
           SHA=$(sha256sum "$APK" | cut -d' ' -f1)
           echo "size=${SIZE} sha256=${SHA}"
@@ -133,12 +181,15 @@ jobs:
           name: Aevis Android ${{ steps.ver.outputs.VNAME }}
           prerelease: true
           body: |
-            安卓版安装包（debug 签名，直接侧载安装）。
+            安卓版安装包（**正式 keystore 签名**，可直接覆盖安装线上版）。
 
             - versionName: `${{ steps.ver.outputs.VNAME }}`
             - versionCode: `${{ steps.ver.outputs.VCODE }}`
             - 大小: ${{ steps.ver.outputs.SIZE }} 字节
             - sha256: `${{ steps.ver.outputs.SHA }}`
+            - 签名 MD5: `EC4CD9B1EBEDDA734618F706C7503EAE`（与线上正式包一致）
             - 提交: `${{ github.sha }}`
-            - 安装: 手机允许「安装未知来源应用」后点开 apk
-          files: android/Aevis-android-debug.apk
+            - 资产: `Aevis-android.apk`（新名）与 `Aevis-android-debug.apk`（旧链接兼容，内容相同）
+          files: |
+            android/Aevis-android.apk
+            android/Aevis-android-debug.apk
