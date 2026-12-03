@@ -1747,11 +1747,13 @@ object Api {
                     tokens = r.optInt("tokens"),
                     requestId = r.optString("request_id").ifEmpty { r.optString("requestId") },
                     bars = bars,
-                    createdAt = r.optString("created_at").ifEmpty { r.optString("createdAt") }
+                    createdAt = r.optString("at").ifEmpty { r.optString("created_at") }
+                        .ifEmpty { r.optString("createdAt") }
                 )
             )
         }
-        return out to d.optString("nextCursor")
+        // 服务端 cursor 字段名是 `next`（team-lead 2026-12-04 字段清单），兼容旧名
+        return out to d.optString("next").ifEmpty { d.optString("nextCursor") }
     }
 
     // ---------------- 云空间（2026-11-16）----------------
@@ -3971,7 +3973,8 @@ object Api {
                 )
             )
         }
-        return out to d.optString("nextCursor")
+        // 服务端 cursor 字段名是 `next`（team-lead 2026-12-04 字段清单），兼容旧名
+        return out to d.optString("next").ifEmpty { d.optString("nextCursor") }
     }
 
     /**

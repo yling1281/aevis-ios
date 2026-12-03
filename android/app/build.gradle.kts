@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 215
+        versionCode = 214
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -47,7 +47,7 @@ android {
         //             全部改成永不抛异常，头像读不到就显示「我」字。
         // 2026-12-04：1.1.115。①换正式 keystore 签名（114 及更早是 debug 签名，用户装不上）；
         //             ②对话日志改成数据看板。114 那个 tag 是坏包，不再用，官网/更新接口指 115。
-        versionName = "1.1.115"
+        versionName = "1.1.114"
     }
 
     signingConfigs {
