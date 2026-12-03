@@ -1377,6 +1377,13 @@ private fun SubPageHost(
                 title = "商城", isPlaza = false
             )
         }
+        // 2026-12-04：首页「用量提升」直接落到**额度**分类（用户明确反对跳会员）
+        route == "mallquota" -> FeatureGate("shop", back) {
+            MallScreen(
+                onBack = back, onOpenPersona = { go("persona:" + it) },
+                title = "商城", isPlaza = false, startTab = 1
+            )
+        }
         route == "mallpt" -> FeatureGate("shop", back) {
             MallScreen(
                 onBack = back, onOpenPersona = { go("persona:" + it) },
@@ -1898,11 +1905,11 @@ private fun HomeTab(
                 Spacer(Modifier.weight(1f))
                 // 2026-11-25：会员 / 商城入口按 flag 门禁（默认关）
                 if (Api.featureEnabled("member")) {
-                    // 用量提升：黄底猫头，跳会员 / 套餐页
+                    // 用量提升：黄底猫头 —— 2026-12-04 改成跳**额度**分类（用户反对跳会员）
                     Row(
                         Modifier.clip(squircle(9.dp))
                             .background(Color(0xFFFFD66B))
-                            .tapable { onOpenPage("mall") }
+                            .tapable { onOpenPage("mallquota") }
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
