@@ -2756,6 +2756,10 @@ object Api {
         runCatching {
             com.aevis.android.core.Gate.loadSkeleton(ctx)?.let { applySnapshot(it) }
         }
+        // 2026-11-30：监听 WiFi ⇄ 流量切换 —— 换了接入方式就重新竞速
+        // （用户江西：电信 WiFi→厦门 20ms，移动流量→厦门 80ms、→北京 30ms，
+        //  不重新竞速就会一直挂在慢线上）。
+        runCatching { watchNetwork(appCtx) }
         refreshConfig()
     }
 
@@ -2956,8 +2960,8 @@ object Api {
         return last
     }
 
-    /** 冷启动时还不知道服务端线路 → 用内置的两个引导地址探路。*/
-    private fun bootstrapOrder(): List<String> = listOf(FASTLINE, MAIN, DIRECT).distinct()
+    /** 冷启动时还不知道服务端线路 → 用内置的两个引导地址探路（北京 → 福建）。*/
+    private fun bootstrapOrder(): List<String> = listOf(FASTLINE, MAIN).distinct()
 
     /**
      * 现在到底有没有网（2026-11-29，空壳模式：断网只读）。
@@ -3088,13 +3092,17 @@ object Api {
     /**
      * 引导线路（**不是**展示用线路）：只在内置配置还没到手时用来打 `/v1/app/gate`。
      *
-     * 顺序按 2026-11-29 实测：4-4 直连 25ms（复用）/ 70ms（冷连接）→ 北京 ≈20ms →
-     * 主域名 101 转发 145ms（多绕两个 RTT，**不做默认首选**）。
+     * 2026-11-30 收敛成**只有福建 + 北京**两条：
+     * - 香港（`aevis.lingyan.cyou`）900–1900ms、偶发 502，已从云端线路表删除，
+     *   客户端也不能再留 —— 留着只会让冷启动白等一次超时。
+     * - 旧 4-4 直连（自签 CA）也不再进引导表：用户实测「独立 IP 稳定 80 多 ms」，
+     *   比北京（30ms）慢一倍多，没必要让它抢在最前面。
+     *
+     * 顺序按实测：北京 BGP ≈20–36ms（复用）→ 福建主库 ≈21ms（同网）/100ms（跨网）。
      */
     private val BOOTSTRAP_LINES: List<Endpoint> = listOf(
-        Endpoint(1, DIRECT, "直连", "4-4 机房"),
-        Endpoint(2, FASTLINE, "北京", "隧道反代"),
-        Endpoint(3, MAIN, "主域名", "转发")
+        Endpoint(1, FASTLINE, "北京", "BGP"),
+        Endpoint(2, MAIN, "福建", "主库")
     )
 
     /**

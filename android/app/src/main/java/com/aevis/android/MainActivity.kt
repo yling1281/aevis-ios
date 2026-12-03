@@ -313,6 +313,9 @@ class MainActivity : ComponentActivity() {
         // 2026-11-29：**回前台就刷一次配置**（功能开关 / 线路 / 模型）。
         // 用户要求「服务端改完立刻生效」，切回 App 是最自然的时机；内部有 20 秒节流。
         runCatching { com.aevis.android.data.Api.refreshConfig() }
+        // 2026-11-30：回前台也重新竞速一次（可能在后台换了网络，回调没收到）。
+        // 内部 25 秒节流 + 手动选线时直接不动作。
+        runCatching { com.aevis.android.data.Api.reevaluateLines("回前台") }
     }
 
     /**

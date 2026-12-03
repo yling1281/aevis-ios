@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 210
+        versionCode = 211
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -45,10 +45,10 @@ android {
         // 2026-11-29：1.1.107。修聊天页打开闪退：MainActivity 漏 init AvatarStore，
         //             MeBubbleAvatar 读 file("me") 时 ctxRef!! 空指针；同时 dir()/load()
         //             全部改成永不抛异常，头像读不到就显示「我」字。
-        // 2026-11-30：1.1.108。空壳化：启动严格门禁（/v1/app/gate）+ 缓存签名防篡改 +
-        //             功能开关/线路/模型全接口驱动 + 更新日志两种口径兼容；
-        //             同时换成 OkHttp 单例连接池（复用连接，测速改显示 RTT）。
-        versionName = "1.1.110"
+        // 2026-11-30：1.1.111。网络路径变化监听（WiFi⇄流量）+ 回前台重新竞速：
+        //             最优线比当前快 ≥25% 且 ≥15ms 才换（80→30 切，45→40 不切）；
+        //             引导线路收敛为「北京 + 福建」两条（香港 900ms、旧 4-4 直连 80ms 都退出）。
+        versionName = "1.1.111"
     }
 
     signingConfigs {
@@ -67,8 +67,8 @@ android {
             // 有正式密钥就用正式的；没有（比如 CI）才退回 debug，保证还能出包。
             signingConfig = if (hasReleaseKey) signingConfigs.getByName("release")
                             else signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // 先出可安装的 debug 包，签名在 CI 里用 debug key（侧载够用）
         }
