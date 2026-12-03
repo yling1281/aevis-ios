@@ -176,6 +176,8 @@ fun MallScreen(
     // 2026-12-04：会员折扣**只认后端** `/v1/shop/member-discount`。
     // null = 还没拉到 / 接口失败 → 一律按「无折扣」处理（不显示折扣字样、价格用 price_cents）。
     var discount by remember { mutableStateOf<Api.MemberDiscount?>(null) }
+    // 2026-12-04：会员状态卡数据（档位/到期/周额度）。null = 未取到或未登录。
+    var memberState by remember { mutableStateOf<Api.MemberQuota?>(null) }
 
     // 广场里点表情 → 大图预览（跟表情页同一个 sheet）
     var preview by remember { mutableStateOf<String?>(null) }
@@ -250,6 +252,10 @@ fun MallScreen(
             // 折扣与商品同批拉：失败就保持 null（= 无折扣），绝不猜测折扣力度
             discount = withContext(Dispatchers.IO) {
                 runCatching { Api.memberDiscount() }.getOrNull()
+            }
+            // 会员态（未开通 / 到期 / 本周剩余次数）
+            memberState = withContext(Dispatchers.IO) {
+                runCatching { Api.wallet()?.member }.getOrNull()
             }
             if (fresh.isNotEmpty()) {
                 products = fresh
@@ -486,6 +492,34 @@ fun MallScreen(
                         val memberProducts = products.filter {
                             it.kind == "member" && it.priceCents > 0
                         }
+                        // ① 会员状态卡（未开通 → 「未开通」+ 开通 CTA）
+                        // ② 折扣横幅（只有后端 enabled=true 才出现，端上不造折扣字样）
+                        MemberStatusCard(
+                            member = memberState,
+                            priceLabel = memberProducts.firstOrNull()?.let {
+                                "¥%.1f".format(java.util.Locale.US, it.priceCents / 100.0)
+                            } ?: "",
+                            onCta = {
+                                memberProducts.firstOrNull()?.let { buyShopProduct(it) }
+                            }
+                        )
+                        val md = discount
+                        if (md != null && md.enabled && md.label.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = V2.gutter)
+                                    .clip(squircle(11.dp))
+                                    .background(V2.alert.copy(alpha = 0.10f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    md.label, fontSize = V2.micro, color = V2.alert,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
                         if (memberProducts.isEmpty()) {
                             Text(
                                 tr("套餐加载中或暂不可用"),
@@ -2881,6 +2915,63 @@ fun MyAvatarPicker(url: String, name: String) {
                 tint = V2.accent,
                 modifier = Modifier.size(13.dp)
             )
+        }
+    }
+}
+
+/**
+ * 会员状态卡（2026-12-04，对齐 iOS 结构）。
+ *
+ * 未开通 → 「未开通会员」+ 开通 CTA（价格取服务端 price_cents，端上不换算）；
+ * 已开通 → 档位/到期日/本周剩余次数。**拿不到就按未开通显示，不编造到期日**。
+ */
+@Composable
+private fun MemberStatusCard(
+    member: Api.MemberQuota?,
+    priceLabel: String,
+    onCta: () -> Unit
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val active = member?.active == true
+    V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (active) tr("Aevis 会员") else tr("未开通会员"),
+                    fontSize = V2.sub, fontWeight = FontWeight.SemiBold, color = ink
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (active) {
+                        buildString {
+                            val end = member?.planEnd.orEmpty()
+                            if (end.isNotBlank()) append(tr("到期 %s", end))
+                            val left = member?.weekLeft ?: 0
+                            val total = member?.weekTotal ?: 0
+                            if (total > 0) {
+                                if (isNotEmpty()) append(" · ")
+                                append(tr("本周剩 %d 次", left))
+                            }
+                        }.ifBlank { tr("已开通") }
+                    } else {
+                        tr("开通后可享每周额度与每日签到翻倍")
+                    },
+                    fontSize = V2.micro, color = ink.copy(alpha = 0.5f), lineHeight = 17.sp
+                )
+            }
+            if (!active) {
+                Box(
+                    Modifier.clip(squircle(11.dp))
+                        .background(V2.accent)
+                        .tapable { onCta() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        if (priceLabel.isBlank()) tr("去开通") else tr("%s 开通", priceLabel),
+                        fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Medium
+                    )
+                }
+            }
         }
     }
 }
