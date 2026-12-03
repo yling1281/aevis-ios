@@ -246,14 +246,24 @@ struct AccountCenterView: View {
             }
             let path = try await APIClient.uploadImage(
                 token: token, data: jpg, filename: "avatar.jpg")
+            // 写回服务端用**干净路径**（不带 query），否则这个时间戳会被存进数据库。
             _ = try await APIClient.updateProfile(token: token, avatar: path)
-            // 立刻刷新本地：头部大图 + 首页问候区都读这份
-            info.avatar = path
-            session.applyAvatar(path)
+            // 立刻刷新本地：头部大图 + 首页问候区都读这份。
+            // 2026-12-03：必须拼 `?t=<秒级时间戳>` —— CDN / URLCache 按 URL 缓存，
+            // 路径不变就会拿旧图，用户看到「改了头像但界面还是旧的」。
+            let busted = Self.cacheBusted(path)
+            info.avatar = busted
+            session.applyAvatar(busted)
         } catch {
             avatarError = error.localizedDescription
             showAvatarError = true
         }
+    }
+
+    /// 给图片路径拼一个秒级时间戳，绕开 CDN / URLCache 的旧图缓存。
+    private static func cacheBusted(_ path: String) -> String {
+        let t = Int(Date().timeIntervalSince1970)
+        return path.contains("?") ? path + "&t=\(t)" : path + "?t=\(t)"
     }
 
     /// 等比缩到长边 maxSide（小于就原样返回，不放大）。

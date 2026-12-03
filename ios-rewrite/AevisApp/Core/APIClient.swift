@@ -1956,6 +1956,12 @@ struct APIClient {
         req.httpMethod = "POST"
         req.timeoutInterval = 30
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        // 上传走的是独立 URLSession（multipart），不经过 `request(...)` 那条公共头兜底，
+        // 所以这里必须自己补 `X-Account` —— 否则后端按 account 分组找不到人，
+        // 前端看到的就是「缺少 X-Account」。
+        if let acc = storedAccountEmail {
+            req.setValue(acc, forHTTPHeaderField: "X-Account")
+        }
         req.setValue("multipart/form-data; boundary=" + boundary,
                      forHTTPHeaderField: "Content-Type")
 
