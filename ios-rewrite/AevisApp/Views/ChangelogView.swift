@@ -48,6 +48,9 @@ struct ChangelogView: View {
             .padding(.bottom, 40)
         }
         .background(Color.paper)
+        // 下拉刷新（2026-12-03 用户要求「下拉刷新」）：内容全部来自 `/v1/app/changelog`，
+        // 服务端加一条，用户下拉一次就能看到，不用等 App 发版。
+        .refreshable { await load() }
         .navigationTitle("更新日志")
         .navigationBarTitleDisplayMode(.inline)
         // 从设置 tab push 进来时收起底部 TabBar（与其它二级页同一写法）

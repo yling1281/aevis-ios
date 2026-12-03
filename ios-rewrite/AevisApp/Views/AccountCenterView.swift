@@ -291,24 +291,32 @@ struct AccountCenterView: View {
         }
     }
 
-    /// 关于：纯展示版本号，没有二级页面，所以不做成按钮、也不画箭头。
+    /// 关于：点整行进二级页（2026-12-03 用户：「点关于看不到应有内容」）。
+    /// 以前这里是一行纯文字、没有箭头也没有跳转，等于死行。
     private var aboutRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "info.circle")
-                .font(.system(size: 16.5, weight: .medium))
-                .foregroundStyle(AE.accent)
-                .frame(width: 24, alignment: .center)
-            Text("关于")
-                .font(.system(size: 15.5))
-                .foregroundStyle(AE.textPrimary)
-            Spacer(minLength: 8)
-            Text(versionText)
-                .font(.system(size: 13))
-                .foregroundStyle(AE.textSecondary)
-                .monospacedDigit()
+        NavigationLink { AboutView() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 16.5, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 24, alignment: .center)
+                Text("关于")
+                    .font(.system(size: 15.5))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 8)
+                Text(versionText)
+                    .font(.system(size: 13))
+                    .foregroundStyle(AE.textSecondary)
+                    .monospacedDigit()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.7))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 54)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16)
-        .frame(height: 54)
+        .buttonStyle(.plain)
     }
 
     // MARK: - 退出登录
@@ -464,5 +472,198 @@ struct AccountCenterView: View {
             info = m
             loadFailed = false
         }
+    }
+}
+
+// MARK: - 关于页（2026-12-03）
+
+/// 关于：以前只有一个版本号、点了没反应。现在分三块：
+/// 关于本机（版本/系统/设备/线路/会员）、法律入口（隐私政策 / 用户协议 / 第三方 SDK）、
+/// 联系方式（官网 / 客服 QQ）。
+///
+/// 所有「本机」字段都是**真读**，读不到就显示「—」，不写死。
+struct AboutView: View {
+    @EnvironmentObject private var session: Session
+
+    @State private var memberDays: Int? = nil
+    @State private var doc: AgreementContentStore.Name? = nil
+    @State private var showSDK = false
+
+    private var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "—"
+    }
+    private var build: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "—"
+    }
+    private var systemText: String {
+        "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
+    }
+    /// `UIDevice.current.model` 只给机型大类（iPhone / iPad）；精确型号要 uname，
+    /// App Store 也不鼓励展示，这里补一个屏幕宽度帮助区分。
+    private var deviceText: String {
+        let d = UIDevice.current
+        let w = UIScreen.main.nativeBounds.width / UIScreen.main.nativeScale
+        return "\(d.model)（宽 \(Int(w))pt）"
+    }
+    private var lineText: String {
+        let l = APIClient.activeLine
+        return l.base.isEmpty ? "—" : l.name
+    }
+    private var memberText: String {
+        guard let d = memberDays else { return "—" }
+        return d > 0 ? "会员 · 剩余 \(d) 天" : "非会员"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                card("关于本机") {
+                    infoRow("App 版本", "\(version)（\(build)）")
+                    divider
+                    infoRow("系统版本", systemText)
+                    divider
+                    infoRow("设备型号", deviceText)
+                    divider
+                    infoRow("当前线路", lineText)
+                    divider
+                    infoRow("会员状态", memberText)
+                }
+
+                card("法律") {
+                    docRow("隐私政策", "lock.shield") { doc = .privacy }
+                    divider
+                    docRow("用户协议", "doc.text") { doc = .terms }
+                    divider
+                    docRow("第三方 SDK 清单", "shippingbox") { showSDK = true }
+                }
+
+                Text("Aevis \(version) · build \(build)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 4)
+
+                card("联系我们") {
+                    Link(destination: URL(string: "https://aevis.cn")!) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "globe").font(.system(size: 14))
+                                .foregroundStyle(AE.accent).frame(width: 24)
+                            Text("官网 aevis.cn")
+                                .font(.system(size: 14)).foregroundStyle(AE.textPrimary)
+                            Spacer(minLength: 8)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 11)).foregroundStyle(AE.textSecondary)
+                        }
+                        .padding(.horizontal, 14).frame(height: 46)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    divider
+                    infoRow("客服 QQ", "3951214172")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 40)
+        }
+        .background(Color.paper)
+        .navigationTitle("关于")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            if let d = try? await APIClient.membershipDays(token: session.token ?? "") {
+                memberDays = d
+            }
+        }
+        .sheet(item: $doc) { n in
+            AgreementWebView(name: n)
+        }
+        .sheet(isPresented: $showSDK) { sdkSheet }
+    }
+
+    private var sdkSheet: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("本 App 只使用 Apple 系统框架，不接入第三方广告、统计、社交 SDK，也不采集 IDFA。")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(AE.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("使用到的系统框架")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary)
+                    ForEach(["WebKit（协议与隐私政策渲染）",
+                             "AVFoundation / Speech（语音输入）",
+                             "CoreImage（生成二维码）",
+                             "CoreLocation（天气定位，可拒绝）",
+                             "CryptoKit（本地缓存完整性校验）",
+                             "UserNotifications（消息提醒，可关闭）"], id: \.self) { s in
+                        Text("· " + s)
+                            .font(.system(size: 13))
+                            .foregroundStyle(AE.textPrimary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+            }
+            .navigationTitle("第三方 SDK 清单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showSDK = false }
+                }
+            }
+        }
+    }
+
+    private func card<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+                .padding(.leading, 4)
+            VStack(spacing: 0) { content() }
+                .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.18)
+        }
+    }
+
+    private func infoRow(_ k: String, _ v: String) -> some View {
+        HStack(spacing: 12) {
+            Text(k).font(.system(size: 14)).foregroundStyle(AE.textSecondary)
+            Spacer(minLength: 8)
+            Text(v)
+                .font(.system(size: 13.5))
+                .foregroundStyle(AE.textPrimary)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+    }
+
+    private func docRow(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 24)
+                Text(title).font(.system(size: 14)).foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.7))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(AE.textSecondary.opacity(0.12))
+            .frame(height: 0.7)
+            .padding(.leading, 14)
     }
 }

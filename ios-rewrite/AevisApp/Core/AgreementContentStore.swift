@@ -20,9 +20,12 @@ final class AgreementContentStore: ObservableObject {
     static let shared = AgreementContentStore()
 
     /// 协议类型
-    enum Name: String, CaseIterable {
+    enum Name: String, CaseIterable, Identifiable {
         case terms = "terms"
         case privacy = "privacy"
+
+        /// 给 `.sheet(item:)` 用（关于页里点哪条开哪条）
+        var id: String { rawValue }
         
         /// 显示名称
         var displayName: String {

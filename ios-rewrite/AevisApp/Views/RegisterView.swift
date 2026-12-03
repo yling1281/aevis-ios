@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 /// 注册页（独立全屏页，从登录页「去注册」跳入）。
 ///
@@ -377,13 +378,20 @@ struct AgreementWebView: View {
     
     var body: some View {
         NavigationView {
-            ScrollView {
-                Text(attributedContent)
-                    .font(.system(size: 14))
-                    .foregroundStyle(AE.brandInk)
-                    .padding(16)
+            VStack(spacing: 0) {
+                if content.isEmpty {
+                    // 内容还没读出来（首帧或云端拉取中）：先给个占位，别白屏
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    // 2026-12-03：改成真正的 WebView 渲染。
+                    // 旧实现把 HTML 当纯文本：`replacingOccurrences(of: "<[^>]+>", ...)` 只剥标签，
+                    // `<style>` 里那一坨 CSS 会被原样打印出来 —— 用户说的「上面一堆乱码」就是它。
+                    // WebView 会把 `<style>` 当排版用，正文才开始显示。
+                    HTMLWebView(html: content)
+                        .background(Color.paper)
+                }
             }
-            .background(Color.paper.ignoresSafeArea())
             .navigationTitle(name.displayName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -407,23 +415,7 @@ struct AgreementWebView: View {
         }
         .onAppear { loadContent() }
     }
-    
-    private var attributedContent: AttributedString {
-        // 简单处理：直接显示 HTML 内容
-        // 实际项目中可以用 WKWebView 或 Markdown 解析
-        // 这里为了 iOS 16 兼容，用纯文本显示
-        let html = content
-        // 移除 HTML 标签（粗略处理）
-        let text = html
-            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&amp;", with: "&")
-        
-        return AttributedString(text)
-    }
-    
+
     private func loadContent() {
         content = store.content(name)
     }
@@ -433,5 +425,58 @@ struct AgreementWebView: View {
         await store.refresh(name)
         loadContent()
         isRefreshing = false
+    }
+}
+
+// MARK: - HTML 渲染（协议 / 隐私政策）
+
+/// 协议正文的 WebView 渲染（2026-12-03）。
+///
+/// 为什么必须用 WebView 而不是 `Text`：
+/// 服务端下发的是**完整 HTML**（`<h1>…</h1><style>…</style><p>…</p>`）。
+/// 旧实现只剥标签，`<style>` 里的 CSS 会被当正文打印出来 —— 用户看到的
+/// 「上面一堆乱码，下面才是正文」就是这段 CSS。
+/// WebView 会把 `<style>` 当排版用，正文才开始显示，这才是服务端给 HTML 的本意。
+struct HTMLWebView: UIViewRepresentable {
+    let html: String
+
+    func makeUIView(context: Context) -> WKWebView {
+        let v = WKWebView()
+        v.isOpaque = false
+        v.backgroundColor = .clear
+        v.scrollView.backgroundColor = .clear
+        // 长文档不需要左右横跳
+        v.scrollView.showsHorizontalScrollIndicator = false
+        return v
+    }
+
+    func updateUIView(_ v: WKWebView, context: Context) {
+        v.loadHTMLString(Self.withCharset(html), baseURL: nil)
+    }
+
+    /// 注入 `charset=utf-8` 与 viewport。
+    ///
+    /// 服务端那份 HTML **不一定带 `<meta charset>`**；不显式声明的话 WebKit 会按
+    /// 系统默认编码解析，中文直接变乱码。这里两种形态都处理：
+    /// 1. 已经是完整文档（有 `<head ...>`）：把 meta 插到 head 起始标签之后；
+    /// 2. 只是片段（有 `<style>`/`<h1>` 但没有 head）：整段包进一个带 meta 的文档。
+    static func withCharset(_ raw: String) -> String {
+        let meta = "<meta charset=\"utf-8\">"
+            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            + "<style>body{margin:0;padding:16px;"
+            + "font:15px -apple-system;line-height:1.75;"
+            + "color:#1F2D3F;background:transparent;}"
+            + "img{max-width:100%;height:auto;}"
+            + "a{color:#2F3A56;}</style>"
+
+        let pattern = "<head[^>]*>"
+        if let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+           let m = re.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
+           let r = Range(m.range, in: raw) {
+            var s = raw
+            s.insert(contentsOf: meta, at: r.upperBound)
+            return s
+        }
+        return "<!DOCTYPE html><html><head>\(meta)</head><body>\(raw)</body></html>"
     }
 }

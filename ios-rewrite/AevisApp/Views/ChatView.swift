@@ -62,6 +62,8 @@ struct ChatView: View {
     /// 不拦住就会「往上翻历史时每个气泡都重新弹一次」，非常廉价。
     /// 打开页面时先用已加载的历史把集合填满，只有之后新到/新发的 id 才走弹跳。
     @State private var poppedIDs: Set<UUID> = []
+    /// 发送瞬间输入条的回弹开关（0.98 → 1）
+    @State private var inputBounce = false
 
     // MARK: - 右上角三点 · 自绘二级菜单（2026-11-29 按用户要求移回右上）
     @State private var showMoreMenu = false
@@ -132,7 +134,11 @@ struct ChatView: View {
                             ForEach(msgs) { m in
                                 row(m).id(m.id)
                             }
-                            if sending {
+                            // 2026-12-03「Q 弹」：列表插入/删除都走同一条弹簧。
+                            // 只跟 `msgs.count` 走 —— 流式增量时 count 不变，
+                            // 不会把整列表跟着重排（那会抖）。
+                            .animation(.spring(response: 0.34, dampingFraction: 0.7),
+                                       value: msgs.count)                            if sending {
                                 HStack {
                                     Text("正在输入…").font(.footnote).foregroundStyle(.secondary)
                                     Spacer()
@@ -247,7 +253,8 @@ struct ChatView: View {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 26))
                         }
-                        .buttonStyle(.plain)
+                        // 按下 0.92、松手回 1（2026-12-03 用户要的「Q 弹」）
+                        .buttonStyle(PressScaleButtonStyle())
                         .disabled(sending)
                         .accessibilityLabel("发送")
                     }
@@ -261,6 +268,8 @@ struct ChatView: View {
                             light: Color.white.opacity(0.72)
                         ))
                 )
+                // 发送瞬间输入条轻微回弹 0.98 → 1（2026-12-03 用户要的「Q 弹」）
+                .scaleEffect(inputBounce ? 0.98 : 1)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
@@ -839,6 +848,13 @@ struct ChatView: View {
         }
         input = ""
         atBottom = true                     // 用户主动发送 → 允许回到底部跟随
+        // 输入条回弹：先压到 0.98，下一个 runloop 再用 0.18s 的弹簧弹回 1
+        inputBounce = true
+        DispatchQueue.main.async {
+            withAnimation(.spring(response: 0.18, dampingFraction: 0.75)) {
+                inputBounce = false
+            }
+        }
         await performSend(text: text, allowLineRetry: true)
     }
 
@@ -1242,5 +1258,20 @@ private struct BubblePopIn: ViewModifier {
                     }
                 }
             }
+    }
+}
+
+/// 按下缩小、松手回弹的按钮样式（2026-12-03「Q 弹」）。
+///
+/// `.plain` 的按钮按下去只有一点点系统高亮，聊天发送键几乎没反馈；
+/// 这里给到 0.92 的按下缩放 + 一条短弹簧，手感才跟得上气泡动效。
+private struct PressScaleButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.92
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.7),
+                       value: configuration.isPressed)
     }
 }
