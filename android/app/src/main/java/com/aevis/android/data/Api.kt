@@ -2345,12 +2345,19 @@ object Api {
         val orderId: String,
         val payUrl: String,
         val payLink: String,
+        /// 2026-11-30：`/pay` 返回的二维码内容（可能是 `wxp://`、`https://liteapp…`、
+        /// `https://qrs-…`、`https://qr.alipay.com/…`）。**是内容，不是图片地址。**
+        val qrcode: String,
         val kind: String,
         val days: Int,
         val points: Int,
         val uses: Int
     ) {
-        val qrContent: String get() = payLink.ifBlank { payUrl }
+        /**
+         * 二维码真正要编码的内容：`qrcode` → 聚合短链 → `payurl`。
+         * 后端保证 `qrcode` 与 `payurl` 都会非空，客户端这层兜底只是防灰度期。
+         */
+        val qrContent: String get() = qrcode.ifBlank { payLink.ifBlank { payUrl } }
     }
 
     /** POST /v1/shop/order。失败返回 null，原因进 [lastPayError]。*/
@@ -2372,8 +2379,11 @@ object Api {
         if (oid.isBlank()) { lastPayError = "下单没有返回订单号"; return null }
         return ShopOrder(
             orderId = oid,
-            payUrl = d.optString("pay_url"),
+            payUrl = d.optString("pay_url").ifBlank { d.optString("payUrl") },
             payLink = d.optString("pay_link").ifBlank { d.optString("payLink") },
+            // 2026-11-30：`/pay` 回来的二维码**内容**（wxp:// / liteapp / qrs- / qr.alipay.com），
+            // 客户端一律当内容画码，绝不当图片 URL。
+            qrcode = d.optString("qrcode").ifBlank { d.optString("qr_code") },
             kind = d.optString("kind", "member"),
             days = d.optInt("days"),
             points = d.optInt("points"),

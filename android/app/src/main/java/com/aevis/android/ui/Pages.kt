@@ -226,7 +226,9 @@ fun MallScreen(
                             isUses -> "uses"
                             else -> "member"
                         },
-                        shop = true
+                        shop = true,
+                        // 2026-11-30：收银台地址给「在浏览器打开」，也是 qrcode 为空时的兜底
+                        payUrl = o.payUrl.ifBlank { o.payLink }
                     )
                 }
             }

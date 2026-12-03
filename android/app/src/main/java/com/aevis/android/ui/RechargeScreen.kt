@@ -137,7 +137,8 @@ fun RechargeScreen(onBack: () -> Unit) {
                             amountYuan = "%.2f".format(java.util.Locale.US, p.priceCents / 100.0),
                             qty = "%d 天".format(if (o.days > 0) o.days else p.days),
                             qrContent = o.qrContent,
-                            kind = "member", shop = true
+                            kind = "member", shop = true,
+                            payUrl = o.payUrl.ifBlank { o.payLink }
                         )
                     }
                 }
@@ -1071,7 +1072,10 @@ internal data class PayInfo(
     val qty: String, val qrContent: String, val kind: String,
     /// 2026-11-27：商城订单（/v1/shop/order）查单走 /v1/shop/orders/<id>，
     /// 墨点充值仍走 /v1/points/recharge/<no>。两个接口的 state 字段口径一致。
-    val shop: Boolean = false
+    val shop: Boolean = false,
+    /// 2026-11-30：服务端给的收银台地址（`payurl`）。用于「在浏览器打开」，
+    /// 以及 `qrcode` 为空时兜底画码。**不要**自己拼这个 URL。
+    val payUrl: String = ""
 )
 
 /**
@@ -1081,13 +1085,34 @@ internal data class PayInfo(
  * 轮询用 `LaunchedEffect(orderNo)` + `while (isActive)`：关层即取消。
  * 形态降级：`http://` 裸 IP（submit 降级）**不出码**，只给「打开收银台」。
  */
+/**
+ * 扫码支付弹层（2026-11-18，182；2026-11-30 重做渲染口径）。
+ *
+ * 二维码**本地画**（zxing core），不 WebView。
+ *
+ * ⚠️ 2026-11-30 修（用户：「点了立即支付什么都不出」）：
+ * `/v1/shop/paylink/<oid>/pay` 回来的 `qrcode` 可能是
+ * `wxp://…`、`https://liteapp…`、`https://qrs-…`、`https://qr.alipay.com/…` ——
+ * 这些**全都是「要编码进二维码的内容」**，不是图片 URL。
+ * 以前只要内容以 `http://` 开头就不出码（当成图片/收银台链接），结果部分通道直接空白。
+ * 现在的规矩：
+ *   1. 有 `qrcode` 就一定当内容画码（不看协议前缀）；
+ *   2. `qrcode` 为空 → 用 `payurl` 兜底画码（后端保证两者会非空，客户端仍然兜一层）；
+ *   3. `payurl` 单独给一个「在浏览器打开」按钮，走系统浏览器；
+ *   4. 两个都空才显示「通道繁忙」。
+ */
 @Composable
 internal fun PayDialog(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     val ctx = LocalContext.current
-    val bareHttp = info.qrContent.startsWith("http://")
-    val bmp = remember(info.qrContent) {
-        if (bareHttp) null else payQrBitmap(info.qrContent, 480)
+    // 画码内容：qrcode 优先，空则 payurl 兜底
+    val qrContent = info.qrContent.trim().ifBlank { info.payUrl.trim() }
+    // 浏览器打开用：payurl 优先，没有就用 http(s) 的 qrcode
+    val openUrl = info.payUrl.trim().ifBlank {
+        if (qrContent.startsWith("http")) qrContent else ""
+    }
+    val bmp = remember(qrContent) {
+        if (qrContent.isBlank()) null else payQrBitmap(qrContent, 480)
     }
     var secs by remember(info.orderNo) { mutableIntStateOf(120) }
     var paid by remember(info.orderNo) { mutableStateOf(false) }
@@ -1216,21 +1241,22 @@ internal fun PayDialog(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> U
                             contentAlignment = Alignment.Center
                         ) { Text("我已完成支付", fontSize = 13.sp, color = Color.White) }
                     }
-                    if (bareHttp) {
+                    if (openUrl.isNotBlank()) {
                         Box(
                             Modifier.weight(1f).heightIn(min = 42.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(V2.accent.copy(alpha = 0.12f))
                                 .tapable {
+                                    // 2026-11-30：走系统浏览器，别在 App 内套 WebView
                                     runCatching {
                                         ctx.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(info.qrContent))
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(openUrl))
                                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         )
                                     }
                                 },
                             contentAlignment = Alignment.Center
-                        ) { Text("打开收银台", fontSize = 13.sp, color = V2.accent) }
+                        ) { Text("在浏览器打开", fontSize = 13.sp, color = V2.accent) }
                     }
                     Box(
                         Modifier.weight(1f).heightIn(min = 42.dp)
