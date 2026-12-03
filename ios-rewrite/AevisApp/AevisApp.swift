@@ -162,18 +162,15 @@ struct AevisApp: App {
             .onOpenURL { url in
                 PayReturnCenter.shared.handle(url)
             }
-            .sheet(item: $payReturn.success) { info in
-                PaySuccessView(
-                    amount: info.amount,
-                    unit: info.unit,
-                    subtitle: info.subtitle,
-                    orderNo: info.orderID,
-                    priceYuan: info.state.amountYuan,
+            // 成功卡：**只有 owner == "root" 时根视图才弹**。
+            // 商城 / 会员是 fullScreenCover，根视图在 present cover 期间再弹 sheet 会被
+            // UIKit 拒绝（"already presenting"），那正是「付完切回来什么都没有」的原因；
+            // 所以那两个页面自己弹，这里只负责其余页面（首页/聊天/设置/深链）。
+            .sheet(item: payReturn.successFor("root")) { info in
+                PayReturnSuccessSheet(
+                    info: info,
                     onDone: { PayReturnCenter.shared.success = nil }
                 )
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.hidden)
-                .glassSheetBackground()
             }
             .environmentObject(session)
             // 跟随设置页的「外观」三档（themeMode）——挂在根视图上，全 App 一起变
@@ -181,6 +178,9 @@ struct AevisApp: App {
             // 全局轻提示（离线点了写操作之类）。挂在最外层，任何页面都能看到。
             .overlay(alignment: .top) { toastBar }
             .animation(.easeInOut(duration: 0.2), value: gate.toast)
+            // 「正在确认到账」等待层（2026-12-02）。全屏页（商城/会员）会在自己身上
+            // 再挂一层，否则它们会盖住根视图这一层，用户就看不到等待反馈了。
+            .payWaitingOverlay()
             .task {
                 guard !isDemo else { return }        // CI 截图模式不发网络请求
                 // 恢复直连的一次性迁移：老用户 apiLineId=bj / apiFailedLines 含 direct 时，
@@ -251,29 +251,114 @@ struct AevisApp: App {
 final class PayReturnCenter: ObservableObject {
     static let shared = PayReturnCenter()
 
-    /// 非 nil 时根视图弹成功动效（sheet item 驱动）
+    /// 非 nil 时对应层弹成功卡（sheet item 驱动）
     @Published var success: PayReturnInfo?
+
+    /// **等待态**开关（2026-12-02 用户：跳浏览器回来要有个等待，不能干瞪着主界面）。
+    /// true → 根视图 / 商城 / 会员页顶一层轻量遮罩，转圈「正在确认到账…」。
+    @Published private(set) var checking = false
+    /// 20 秒还没查到到账时的提示文案；非 nil 就把遮罩切成「重新检测」卡片。
+    @Published private(set) var failed: String?
+    /// 成功卡版本号。`PayReturnInfo` 不是 `Equatable`，SwiftUI 的 `onChange` 吃不了；
+    /// 每确认到账一次 +1，全屏页观察它来"消费"这张卡（消费后把 `success` 置 nil）。
+    @Published private(set) var successTick = 0
+
+    /// 成功卡该由**哪一层**弹：`root` / `shop` / `member`。
+    ///
+    /// 为什么需要这个：ShopView / MemberView 是 `fullScreenCover`，
+    /// 从根视图上弹 `.sheet` 时根 VC 已经在 present cover 了，UIKit 会拒绝第二次
+    /// presentation —— 表现就是「付完切回来什么都没有」。所以发起支付的那一层
+    /// 自己弹卡片，卡片才能出现在用户**当下停留的页面**上。
+    @Published private(set) var owner = "root"
 
     /// 同一单号只处理一次：微信里连点两下按钮不该连弹两个成功页
     private var handled: Set<String> = []
+    /// 正在轮询的单号。防止「回前台」和「深链」同时触发两套轮询，把接口打成双倍。
+    private var pollingOrderID: String?
+    /// 等待窗口代号。每开一个新窗口 +1，旧循环发现代号变了就**什么都不写**退出 ——
+    /// 否则用户在浏览器里待了 3 分钟切回来，旧循环的 20 秒早过期，会立刻把界面
+    /// 打成「还没确认到账」，把刚起的新窗口顶掉。
+    private var waitGeneration = 0
+
+    /// 等待态总时长上限（用户要求 20 秒）。
+    static let waitTimeout: TimeInterval = 20
+    /// 轮询间隔：太密打服务端，太疏用户以为卡死了。
+    static let pollInterval: TimeInterval = 2.5
 
     /// 记账用的 key：下单时记一笔未完成订单，回前台自动对账。
     /// 这条**不依赖 aevis:// 深链**——微信拦 scheme、用户直接杀进程回桌面都能兜住。
     private let pendingKey = "aevisPendingOrderID"
+    /// 记账订单是从哪一层发起的（决定成功卡由谁弹，见 `owner`）
+    private let ownerKey = "aevisPendingOrderOwner"
 
-    /// 下单成功（拿到单号）时调用。
-    func rememberPending(_ orderID: String) {
+    /// 下单成功（拿到单号）时调用。`owner` 只在支付入口调用时传。
+    func rememberPending(_ orderID: String, owner: String? = nil) {
         guard !orderID.isEmpty else { return }
         UserDefaults.standard.set(orderID, forKey: pendingKey)
+        if let owner, !owner.isEmpty {
+            UserDefaults.standard.set(owner, forKey: ownerKey)
+            self.owner = owner
+        }
+    }
+
+    /// 当前记着的那笔未完成订单号（没有则 nil）。
+    var pendingOrderID: String? {
+        let v = UserDefaults.standard.string(forKey: pendingKey) ?? ""
+        return v.isEmpty ? nil : v
     }
 
     /// 回前台 / 启动时补查上次那笔未完成订单。
+    ///
+    /// 2026-12-02：不再是一次性 `confirm`，而是进入**等待态**并轮询到 20 秒 ——
+    /// 用户从浏览器切回来时，钱可能正好还在路上，一次查不到不代表没付。
     func checkPendingIfNeeded() {
         guard success == nil else { return }
-        guard let oid = UserDefaults.standard.string(forKey: pendingKey),
-              !oid.isEmpty else { return }
+        guard let oid = pendingOrderID else { return }
         NSLog("[PayReturn] 回前台补查 \(oid)")
-        Task { await confirm(oid) }
+        // 等待窗口按「回到 App 的那一刻」重新起算：用户可能在浏览器收银台待了几分钟，
+        // 旧窗口的 20 秒早就过了，不能让他一回来就看见「还没确认到账」。
+        // 新旧窗口靠 `waitGeneration` 区分，旧循环不会写任何终态。
+        beginWaiting(oid)
+    }
+
+    /// 打开浏览器后调用：进入等待态 → 每 2.5s 查一次 → 最多 20s。
+    func beginWaiting(_ orderID: String, owner: String? = nil) {
+        guard !orderID.isEmpty else { return }
+        rememberPending(orderID, owner: owner)
+        failed = nil
+        checking = true
+        waitGeneration &+= 1
+        let generation = waitGeneration
+        pollingOrderID = orderID
+        Task { await waitForArrival(orderID, generation: generation) }
+    }
+
+    /// 等待态卡片上的「重新检测」。
+    func retryCheck() {
+        guard let oid = pendingOrderID else { return }
+        beginWaiting(oid)
+    }
+
+    /// 用户主动放弃这次确认。订单仍记在 pending 里，下次回前台还会自动补查。
+    func dismissWaiting() {
+        checking = false
+        failed = nil
+    }
+
+    /// 发起支付的页面退出时调用：那一层没了，成功卡改由根视图弹，避免卡片永远不出现。
+    func demoteOwner(_ who: String) {
+        guard owner == who else { return }
+        owner = "root"
+        UserDefaults.standard.set("root", forKey: ownerKey)
+    }
+
+    /// 给某一层用的成功卡绑定：只有 `owner` 匹配才非 nil。
+    /// 这样根视图和全屏页不会抢同一个 sheet（抢的结果是两边都不弹或闪一下）。
+    func successFor(_ who: String) -> Binding<PayReturnInfo?> {
+        Binding(
+            get: { self.owner == who ? self.success : nil },
+            set: { newValue in if newValue == nil { self.success = nil } }
+        )
     }
 
     private func clearPending(_ oid: String) {
@@ -292,22 +377,58 @@ final class PayReturnCenter: ObservableObject {
         guard !oid.isEmpty, !handled.contains(oid) else { return }
         handled.insert(oid)
         NSLog("[PayReturn] 收到回跳 order=\(oid)")
-        Task { await confirm(oid) }
+        // 深链和「回前台」是同一条路的两个入口：谁先到谁起轮询，
+        // 另一个被 `pollingOrderID` 挡掉，不会起两套。
+        if pollingOrderID == nil { beginWaiting(oid) }
     }
 
-    /// 主动查一次（免鉴权，订单号即凭证）。没到账就静默返回，不打扰用户。
-    func confirm(_ oid: String) async {
+    /// 等 20 秒：每 2.5 秒查一次，查到就弹卡，到点没查到就给「重新检测」。
+    ///
+    /// 为什么轮询而不是只查一次：用户刚付完那几秒，服务端（易支付 / 微信）的回调
+    /// 可能还没落账 —— 一次查空就把等待态撤掉，用户会以为「付了但没到账」。
+    private func waitForArrival(_ oid: String, generation: Int) async {
+        let deadline = Date().addingTimeInterval(Self.waitTimeout)
+        while Date() < deadline {
+            // 被更新的窗口取代了：本轮什么都不写，直接退
+            if generation != waitGeneration { return }
+            if await confirmOnce(oid) { return }
+            if Task.isCancelled { return }
+            try? await Task.sleep(nanoseconds: UInt64(Self.pollInterval * 1_000_000_000))
+        }
+        guard generation == waitGeneration else { return }
+        if pollingOrderID == oid { pollingOrderID = nil }
+        // 到点还没结果：撤掉转圈换成「重新检测」，不要一直转下去
+        if success == nil {
+            checking = false
+            failed = "还没收到到账确认。若已完成付款，请点「重新检测」。"
+            NSLog("[PayReturn] \(oid) \(Int(Self.waitTimeout)) 秒内未确认到账")
+        }
+    }
+
+    /// 查一次单。已付 → 返回 true 并弹卡；未付 / 出错 → false（调用方决定继续等还是放弃）。
+    private func confirmOnce(_ oid: String) async -> Bool {
         do {
             let st = try await APIClient.paylinkState(orderID: oid)
             guard st.paid else {
                 NSLog("[PayReturn] \(oid) 仍未到账")
-                return
+                return false
             }
+            pollingOrderID = nil
+            checking = false
+            failed = nil
             success = PayReturnInfo(orderID: oid, state: st)
+            successTick &+= 1
             clearPending(oid)
+            return true
         } catch {
             NSLog("[PayReturn] 查单失败 \(error.localizedDescription)")
+            return false
         }
+    }
+
+    /// 主动查一次（免鉴权，订单号即凭证）。保留旧入口，其它调用点不用改。
+    func confirm(_ oid: String) async {
+        _ = await confirmOnce(oid)
     }
 }
 

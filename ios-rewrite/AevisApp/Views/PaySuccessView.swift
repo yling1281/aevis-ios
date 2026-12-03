@@ -132,7 +132,11 @@ struct PaySuccessView: View {
             .padding(.bottom, 26)
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 8)
+            // 2026-12-02 用户要的「弹跳动效」：0.82 → 1 的 spring 缩放。
+            // 用 spring 而不是 easeOut 才有一点点过冲的"弹上来"手感；
+            // damping 0.62 略欠阻尼，尾部只有一次很轻的回弹，不是那种弹三下的廉价感。
+            // 刻意**不加**光晕 / 脉冲 / 渐变 —— 用户明确讨厌那套（见文件头注释）。
+            .scaleEffect(appeared ? 1 : 0.82)
         }
         .onAppear { play() }
     }
@@ -152,7 +156,8 @@ struct PaySuccessView: View {
     }
 
     private func play() {
-        withAnimation(.easeOut(duration: 0.32)) { appeared = true }
+        // 弹跳进场（2026-12-02 用户要求）
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.62)) { appeared = true }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 90_000_000)
             withAnimation(.easeOut(duration: 0.42)) { checkProgress = 1 }
@@ -171,5 +176,131 @@ private struct CheckmarkShape: Shape {
         p.addLine(to: b)
         p.addLine(to: c)
         return p
+    }
+}
+
+// MARK: - 回跳等待态 / 成功卡适配（2026-12-02）
+
+/// 「正在确认到账」遮罩（轻量，不是 sheet）。
+///
+/// 用户原话：「跳转回去的话应该是有个等待」。所以从浏览器切回 App 的那几秒，
+/// 必须有一个明确的等待反馈，而不是让用户瞪着没变化的主界面猜「到底付没付上」。
+///
+/// 为什么用 `.overlay` 而不是 `.sheet`：sheet 会盖住底部支付栏、还要用户手动关；
+/// 这里只是一个**不可交互的说明层**，查到到账就自动消失换成成功卡。
+/// 失败态才让按钮可点（重新检测 / 关闭）。
+struct PayWaitingMask: View {
+    /// 失败文案；nil = 正在转圈
+    let failed: String?
+    let onRetry: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+
+            VStack(spacing: 12) {
+                if failed == nil {
+                    ProgressView()
+                        .controlSize(.regular)
+                        .tint(AE.payAccent)
+                    Text("正在确认到账…")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                    Text("付款完成后会自动关闭")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                } else {
+                    Image(systemName: "questionmark.circle")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(AE.textSecondary)
+                    Text("还没确认到账")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                    Text(failed ?? "")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                    HStack(spacing: 10) {
+                        Button(action: onDismiss) {
+                            Text("关闭")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(AE.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 40)
+                                .background(AE.textSecondary.opacity(0.10),
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        Button(action: onRetry) {
+                            Text("重新检测")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 40)
+                                .background(AE.payAccent,
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 22)
+            .frame(maxWidth: 300)
+            .background(Color.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+        }
+    }
+}
+
+/// 给任意页面挂等待态遮罩。根视图 / 商城 / 会员页各挂一次 —— 谁在最上面谁可见，
+/// 这样用户停在哪个页面都能看到等待反馈（全屏页会挡住根视图那层）。
+struct PayWaitingOverlay: ViewModifier {
+    @ObservedObject private var pay = PayReturnCenter.shared
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if pay.checking || pay.failed != nil {
+                    PayWaitingMask(
+                        failed: pay.failed,
+                        onRetry: { pay.retryCheck() },
+                        onDismiss: { pay.dismissWaiting() }
+                    )
+                    .zIndex(9)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: pay.checking)
+    }
+}
+
+extension View {
+    /// `.payWaitingOverlay()`
+    func payWaitingOverlay() -> some View { modifier(PayWaitingOverlay()) }
+}
+
+/// 回跳成功卡：把 `PayReturnInfo` 适配成 `PaySuccessView` 的入参。
+/// 三个入口（根视图 / 商城 / 会员）共用同一套，避免各处拼参数拼出不一致的版式。
+struct PayReturnSuccessSheet: View {
+    let info: PayReturnInfo
+    var onDone: () -> Void
+
+    var body: some View {
+        PaySuccessView(
+            amount: info.amount,
+            unit: info.unit,
+            subtitle: info.subtitle,
+            orderNo: info.orderID,
+            priceYuan: info.state.amountYuan,
+            onDone: onDone
+        )
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.hidden)
+        .glassSheetBackground()
     }
 }

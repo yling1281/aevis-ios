@@ -48,6 +48,10 @@ struct MemberView: View {
     @State private var showWeChatQR = false
     @State private var showSuccess = false
     @State private var successResult: APIClient.PayVerifyResult? = nil
+    /// 2026-12-02：从浏览器回跳确认到的成功单（跳浏览器那条路径没有 `activePay`）
+    @State private var returnInfo: PayReturnInfo? = nil
+    /// 支付回跳中心：等待态 + 成功卡路由（owner == "member" 时由本页弹）
+    @ObservedObject private var payReturn = PayReturnCenter.shared
 
     /// 会员权益（本地兜底文案）。后端 `/v1/shop/products` 已下发 `benefits[]`（4 条），
     /// 只有老服务端缺字段时才用这里，保证权益区不空白。
@@ -136,6 +140,19 @@ struct MemberView: View {
         .sheet(isPresented: $showChannelPicker) { channelPicker }
         .sheet(isPresented: $showWeChatQR) { weChatQRSheet }
         .sheet(isPresented: $showSuccess) { successSheet }
+        // 回跳确认到账 → 复用本页已有的成功卡
+        .onChange(of: payReturn.successTick) { _ in
+            guard let info = payReturn.success, payReturn.owner == "member" else { return }
+            returnInfo = info
+            successResult = APIClient.PayVerifyResult(
+                paid: true, amount: info.amount, unit: info.unit)
+            payReturn.success = nil
+            withAnimation { showSuccess = true }
+            Task { await load() }
+        }
+        // 等待态遮罩（会员页是 fullScreenCover，会盖住根视图那一层）
+        .payWaitingOverlay()
+        .onDisappear { payReturn.demoteOwner("member") }
     }
 
     /// 底部固定「立即开通」栏。现价用 `%.1f` 保住 .9 尾数，切档位时数字联动滚动。
@@ -567,14 +584,17 @@ struct MemberView: View {
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
             // 2026-12-02 用户要求：点「立即支付」直接跳系统浏览器，在网页收银台里
             // 选支付方式、出码、扫码；App 内不再弹二维码半窗。
-            PayReturnCenter.shared.rememberPending(order.orderID)
             let link = order.qrContent
             if link.lowercased().hasPrefix("http"), let u = URL(string: link) {
+                // 先记订单 + 进等待态，再跳浏览器：切回来时遮罩已经在，
+                // 用户看到的是「正在确认到账…」（owner="member" → 成功卡由本页弹，
+                // 根视图被 fullScreenCover 挡住弹不出来）。
+                payReturn.beginWaiting(order.orderID, owner: "member")
                 UIApplication.shared.open(u, options: [:], completionHandler: nil)
-                showTip("已打开浏览器，付款后回到 App 会自动到账")
                 return
             }
             // 兜底：浏览器打不开才走 App 内二维码
+            payReturn.rememberPending(order.orderID, owner: "member")
             activePay = ActivePay(
                 order: order,
                 title: "开通 AEVIS 会员 · \(prod.days) 天",
@@ -682,13 +702,19 @@ struct MemberView: View {
                     amount: r.amount,
                     unit: r.unit,
                     subtitle: "会员有效期已续期",
-                    orderNo: activePay?.order.orderID ?? "",
-                    priceYuan: activePay?.priceYuan ?? "",
-                    onDone: { Task { await load() } }
+                    // 跳浏览器那条路径没有 `activePay`，单号/实付从回跳查单结果里取
+                    orderNo: returnInfo?.orderID ?? activePay?.order.orderID ?? "",
+                    priceYuan: returnInfo?.state.amountYuan ?? activePay?.priceYuan ?? "",
+                    onDone: {
+                        returnInfo = nil
+                        showSuccess = false
+                        Task { await load() }
+                    }
                 )
             }
         }
         .presentationDetents([.medium])
+        .presentationDragIndicator(.hidden)
         .glassSheetBackground()
     }
 }

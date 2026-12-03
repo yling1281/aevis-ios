@@ -58,6 +58,11 @@ struct ShopView: View {
     @State private var showWeChatQR = false
     @State private var showSuccess = false
     @State private var successResult: APIClient.PayVerifyResult? = nil
+    /// 2026-12-02：从浏览器回跳确认到的成功单。非 nil 时成功卡用它的单号/实付，
+    /// 因为跳浏览器那条路径根本没有 `activePay`（下完单就 return 了）。
+    @State private var returnInfo: PayReturnInfo? = nil
+    /// 支付回跳中心：等待态 + 成功卡路由（owner == "shop" 时由本页弹）
+    @ObservedObject private var payReturn = PayReturnCenter.shared
 
     /// 按次 tab 热更新开关：以后上线只改这个开关即可显示真内容，无需更新 App。
     @AppStorage("aevisPayPerUseEnabled") private var perUseEnabled = false
@@ -133,6 +138,21 @@ struct ShopView: View {
         .sheet(isPresented: $showChannelPicker) { channelPicker }
         .sheet(isPresented: $showWeChatQR) { weChatQRSheet }
         .sheet(isPresented: $showSuccess) { successSheet }
+        // 回跳确认到账 → 复用本页已有的成功卡（不新开第二个 sheet，
+        // 同一个视图上挂两个 `.sheet` 会互相顶掉，只弹得出来一个）。
+        .onChange(of: payReturn.successTick) { _ in
+            guard let info = payReturn.success, payReturn.owner == "shop" else { return }
+            returnInfo = info
+            successResult = APIClient.PayVerifyResult(
+                paid: true, amount: info.amount, unit: info.unit)
+            payReturn.success = nil      // 消费掉，避免根视图那一层也来抢
+            withAnimation { showSuccess = true }
+            Task { await load() }
+        }
+        // 等待态遮罩：商城是 fullScreenCover，会盖住根视图那一层，必须自己挂一份
+        .payWaitingOverlay()
+        // 用户关掉商城时把 owner 交回根视图 —— 否则他在首页等，卡片永远不出现
+        .onDisappear { payReturn.demoteOwner("shop") }
     }
 
     /// 贴底支付栏：按当前 tab 决定按钮文案与可用性；重置卡 tab 无支付，整条不出现。
@@ -615,19 +635,20 @@ struct ShopView: View {
                     : pkg.amountYuan
             } else { return }
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
-            // 记一笔未完成订单：回前台 / 重启 App 会自己再对一次账。
-            // 微信里「回到 App」深链常被拦，这条才是真正兜得住的路（2026-12-02）。
-            PayReturnCenter.shared.rememberPending(order.orderID)
             // 2026-12-02 用户要求：点「立即支付」**直接跳系统浏览器** —— 在网页收银台里
             // 选支付方式、出码、扫码。App 内不再弹二维码半窗（那个码在微信里长按识别
             // 体验差，而且渠道切换要重开 App）。
             let link = order.qrContent
             if link.lowercased().hasPrefix("http"), let u = URL(string: link) {
+                // 先记订单 + 进等待态，**再**跳浏览器：切回来时遮罩已经在了，
+                // 用户看到的是「正在确认到账…」而不是一个没反应的主界面。
+                // owner = "shop" → 成功卡由本页弹（根视图被 fullScreenCover 挡住弹不出来）。
+                payReturn.beginWaiting(order.orderID, owner: "shop")
                 UIApplication.shared.open(u, options: [:], completionHandler: nil)
-                showTip("已打开浏览器，付款后回到 App 会自动到账")
                 return
             }
             // 浏览器打不开（理论上不会）才回落 App 内二维码
+            payReturn.rememberPending(order.orderID, owner: "shop")
             activePay = ActivePay(order: order, title: title, channel: channel.rawValue,
                                   isQuota: isQuota, priceYuan: priceYuan)
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -754,13 +775,20 @@ struct ShopView: View {
                     unit: r.unit,
                     subtitle: isQuota ? "聊天额度已加满 · 不占每周额度"
                         : (r.unit == "次" ? "DeepSeek 按次次数已到账" : "墨点余额已更新"),
-                    orderNo: activePay?.order.orderID ?? "",
-                    priceYuan: activePay?.priceYuan ?? "",
-                    onDone: { Task { await load() } }
+                    // 跳浏览器那条路径没有 `activePay`（下完单就 return 了），
+                    // 单号 / 实付都要从回跳查单的结果里取，否则成功卡上是空的。
+                    orderNo: returnInfo?.orderID ?? activePay?.order.orderID ?? "",
+                    priceYuan: returnInfo?.state.amountYuan ?? activePay?.priceYuan ?? "",
+                    onDone: {
+                        returnInfo = nil
+                        showSuccess = false
+                        Task { await load() }
+                    }
                 )
             }
         }
         .presentationDetents([.medium])
+        .presentationDragIndicator(.hidden)
         .glassSheetBackground()
     }
 }
