@@ -149,8 +149,9 @@ struct ShopView: View {
             withAnimation { showSuccess = true }
             Task { await load() }
         }
-        // 等待态遮罩：商城是 fullScreenCover，会盖住根视图那一层，必须自己挂一份
-        .payWaitingOverlay()
+        // 等待弹窗：商城是 fullScreenCover，会盖住根视图那一层，必须自己挂一份。
+        // 用 `Color.clear` 承载，不和本页已有的 4 个 `.sheet` 抢 presenter。
+        .background(PayWaitingSheetHost(who: "shop"))
         // 用户关掉商城时把 owner 交回根视图 —— 否则他在首页等，卡片永远不出现
         .onDisappear { payReturn.demoteOwner("shop") }
     }
@@ -640,10 +641,10 @@ struct ShopView: View {
             // 体验差，而且渠道切换要重开 App）。
             let link = order.qrContent
             if link.lowercased().hasPrefix("http"), let u = URL(string: link) {
-                // 先记订单 + 进等待态，**再**跳浏览器：切回来时遮罩已经在了，
-                // 用户看到的是「正在确认到账…」而不是一个没反应的主界面。
-                // owner = "shop" → 成功卡由本页弹（根视图被 fullScreenCover 挡住弹不出来）。
-                payReturn.beginWaiting(order.orderID, owner: "shop")
+                // 先记账 + 打「为付款离开」标记，**再**跳浏览器；等待弹窗等真的
+                // 从浏览器切回来才弹（见 `PayReturnCenter.checkPendingIfNeeded`），
+                // 避免跳走的瞬间闪一下。owner = "shop" → 弹窗/成功卡都由本页负责。
+                payReturn.armForBrowser(order.orderID, owner: "shop")
                 UIApplication.shared.open(u, options: [:], completionHandler: nil)
                 return
             }

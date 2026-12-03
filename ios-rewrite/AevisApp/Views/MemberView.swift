@@ -150,8 +150,8 @@ struct MemberView: View {
             withAnimation { showSuccess = true }
             Task { await load() }
         }
-        // 等待态遮罩（会员页是 fullScreenCover，会盖住根视图那一层）
-        .payWaitingOverlay()
+        // 等待弹窗（会员页是 fullScreenCover，会盖住根视图那一层）
+        .background(PayWaitingSheetHost(who: "member"))
         .onDisappear { payReturn.demoteOwner("member") }
     }
 
@@ -586,10 +586,9 @@ struct MemberView: View {
             // 选支付方式、出码、扫码；App 内不再弹二维码半窗。
             let link = order.qrContent
             if link.lowercased().hasPrefix("http"), let u = URL(string: link) {
-                // 先记订单 + 进等待态，再跳浏览器：切回来时遮罩已经在，
-                // 用户看到的是「正在确认到账…」（owner="member" → 成功卡由本页弹，
-                // 根视图被 fullScreenCover 挡住弹不出来）。
-                payReturn.beginWaiting(order.orderID, owner: "member")
+                // 先记账 + 打「为付款离开」标记，再跳浏览器；等待弹窗等真的切回来才弹。
+                // owner="member" → 弹窗/成功卡都由本页负责（根视图被 cover 挡住）。
+                payReturn.armForBrowser(order.orderID, owner: "member")
                 UIApplication.shared.open(u, options: [:], completionHandler: nil)
                 return
             }

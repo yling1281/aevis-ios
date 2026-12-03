@@ -178,9 +178,10 @@ struct AevisApp: App {
             // 全局轻提示（离线点了写操作之类）。挂在最外层，任何页面都能看到。
             .overlay(alignment: .top) { toastBar }
             .animation(.easeInOut(duration: 0.2), value: gate.toast)
-            // 「正在确认到账」等待层（2026-12-02）。全屏页（商城/会员）会在自己身上
-            // 再挂一层，否则它们会盖住根视图这一层，用户就看不到等待反馈了。
-            .payWaitingOverlay()
+            // 「正在确认到账」弹窗（2026-12-03：改成与强制更新同款的半屏 sheet）。
+            // 用 `Color.clear` 子视图承载，避免和上面两个 `.sheet` 抢同一个 presenter；
+            // 全屏页（商城/会员）会各自再挂一份，因为 cover 会盖住根视图这一层。
+            .background(PayWaitingSheetHost(who: "root"))
             .task {
                 guard !isDemo else { return }        // CI 截图模式不发网络请求
                 // 恢复直连的一次性迁移：老用户 apiLineId=bj / apiFailedLines 含 direct 时，
@@ -257,8 +258,14 @@ final class PayReturnCenter: ObservableObject {
     /// **等待态**开关（2026-12-02 用户：跳浏览器回来要有个等待，不能干瞪着主界面）。
     /// true → 根视图 / 商城 / 会员页顶一层轻量遮罩，转圈「正在确认到账…」。
     @Published private(set) var checking = false
-    /// 20 秒还没查到到账时的提示文案；非 nil 就把遮罩切成「重新检测」卡片。
+    /// 20 秒还没查到到账时的提示文案；非 nil 就把弹窗切成「重新检测」。
     @Published private(set) var failed: String?
+    /// 等待弹窗是否显示（驱动 `PayWaitingSheetHost` 的 `.sheet`）。
+    ///
+    /// 2026-12-03 用户：「刷后台之后就不弹知道吗？」——所以这个开关**不是**由
+    /// 「有没有未完成订单」决定，而是由 `leftAppForPay` 决定。只是切后台看别的 App
+    /// 再回来，根本不会进等待态（静默对账，不打断）。
+    @Published private(set) var showWaiting = false
     /// 成功卡版本号。`PayReturnInfo` 不是 `Equatable`，SwiftUI 的 `onChange` 吃不了；
     /// 每确认到账一次 +1，全屏页观察它来"消费"这张卡（消费后把 `success` 置 nil）。
     @Published private(set) var successTick = 0
@@ -280,6 +287,13 @@ final class PayReturnCenter: ObservableObject {
     /// 打成「还没确认到账」，把刚起的新窗口顶掉。
     private var waitGeneration = 0
 
+    /// **是不是为了付款才离开 App 的**（2026-12-03）。
+    ///
+    /// 用户原话：「刷后台之后就不弹知道吗？」——只在 `UIApplication.open(收银台)`
+    /// 之后置 true；只有它为 true 时，回前台才弹「正在确认到账」。
+    /// 取消 / 确认到账 / 用户切后台看别的 App 回来（非支付离开）都不会弹。
+    private var leftAppForPay = false
+
     /// 等待态总时长上限（用户要求 20 秒）。
     static let waitTimeout: TimeInterval = 20
     /// 轮询间隔：太密打服务端，太疏用户以为卡死了。
@@ -288,17 +302,16 @@ final class PayReturnCenter: ObservableObject {
     /// 记账用的 key：下单时记一笔未完成订单，回前台自动对账。
     /// 这条**不依赖 aevis:// 深链**——微信拦 scheme、用户直接杀进程回桌面都能兜住。
     private let pendingKey = "aevisPendingOrderID"
-    /// 记账订单是从哪一层发起的（决定成功卡由谁弹，见 `owner`）
-    private let ownerKey = "aevisPendingOrderOwner"
 
     /// 下单成功（拿到单号）时调用。`owner` 只在支付入口调用时传。
+    ///
+    /// `owner` **不持久化**：它表达的是「这次是哪个全屏页在管线里」，只在本次进程内
+    /// 有意义。以前存到 UserDefaults，冷启动后 owner 还是上一次的 "shop"，
+    /// 而那个 fullScreenCover 根本不存在 → 没有任何一层去弹卡片，界面就永远静默。
     func rememberPending(_ orderID: String, owner: String? = nil) {
         guard !orderID.isEmpty else { return }
         UserDefaults.standard.set(orderID, forKey: pendingKey)
-        if let owner, !owner.isEmpty {
-            UserDefaults.standard.set(owner, forKey: ownerKey)
-            self.owner = owner
-        }
+        if let owner, !owner.isEmpty { self.owner = owner }
     }
 
     /// 当前记着的那笔未完成订单号（没有则 nil）。
@@ -314,19 +327,41 @@ final class PayReturnCenter: ObservableObject {
     func checkPendingIfNeeded() {
         guard success == nil else { return }
         guard let oid = pendingOrderID else { return }
-        NSLog("[PayReturn] 回前台补查 \(oid)")
-        // 等待窗口按「回到 App 的那一刻」重新起算：用户可能在浏览器收银台待了几分钟，
-        // 旧窗口的 20 秒早就过了，不能让他一回来就看见「还没确认到账」。
-        // 新旧窗口靠 `waitGeneration` 区分，旧循环不会写任何终态。
+        // 2026-12-03 用户：「刷后台之后就不弹知道吗？」——
+        // 只有「为了付款离开过 App」才弹等待弹窗；单纯切后台看别的 App 再回来，
+        // 静默对一次账就行，查到就更新（成功卡），没查到也绝不打断。
+        guard leftAppForPay else {
+            guard pollingOrderID == nil else { return }
+            NSLog("[PayReturn] 回前台静默对账 \(oid)")
+            Task { _ = await confirmOnce(oid) }
+            return
+        }
+        NSLog("[PayReturn] 支付返回，进等待态 \(oid)")
+        // 20 秒窗口按「回到 App 的那一刻」重新起算：用户可能在收银台待了几分钟，
+        // 旧窗口早过期了。新旧窗口靠 `waitGeneration` 区分，旧循环不写任何终态。
         beginWaiting(oid)
     }
 
-    /// 打开浏览器后调用：进入等待态 → 每 2.5s 查一次 → 最多 20s。
+    /// 点「立即支付 → 跳浏览器」**之前**调用：只记账 + 打标记，不弹窗、不轮询。
+    ///
+    /// 为什么不在跳转前就 `beginWaiting`：那一瞬间弹窗会跟着 App 一起被切到后台，
+    /// 回来时系统可能已经把 sheet 收掉了，观感是"闪一下"。等真的回到前台
+    /// （`scenePhase == .active` → `checkPendingIfNeeded`）再进等待态才稳。
+    func armForBrowser(_ orderID: String, owner: String) {
+        guard !orderID.isEmpty else { return }
+        rememberPending(orderID, owner: owner)
+        leftAppForPay = true
+    }
+
+    /// 回到前台 / 收到深链时进入等待态：弹窗 + 每 2.5s 查一次 → 最多 20s。
     func beginWaiting(_ orderID: String, owner: String? = nil) {
         guard !orderID.isEmpty else { return }
         rememberPending(orderID, owner: owner)
         failed = nil
         checking = true
+        // 真的为了付款离开过 App（`beginWaiting` 只在点「立即支付 → 跳浏览器」后调用）
+        leftAppForPay = true
+        showWaiting = true
         waitGeneration &+= 1
         let generation = waitGeneration
         pollingOrderID = orderID
@@ -339,17 +374,25 @@ final class PayReturnCenter: ObservableObject {
         beginWaiting(oid)
     }
 
-    /// 用户主动放弃这次确认。订单仍记在 pending 里，下次回前台还会自动补查。
-    func dismissWaiting() {
+    /// 弹窗上的「取消」（2026-12-03 硬要求，任何状态都必须能点）。
+    ///
+    /// 语义：**立刻**关弹窗 + 停止轮询，但**不清**待对账订单 —— 用户只是不想现在等，
+    /// 不代表这笔钱没付。取消之后 `leftAppForPay` 也清掉，所以下次切后台再回来
+    /// 不会再弹；只有他重新点「立即支付」跳一次浏览器才会重新进等待态。
+    func cancelWaiting() {
+        waitGeneration &+= 1          // 让正在跑的那一轮轮询立刻作废（它不会写任何终态）
+        pollingOrderID = nil
         checking = false
         failed = nil
+        showWaiting = false
+        leftAppForPay = false
+        NSLog("[PayReturn] 用户取消等待，订单仍记账：\(pendingOrderID ?? "-")")
     }
 
     /// 发起支付的页面退出时调用：那一层没了，成功卡改由根视图弹，避免卡片永远不出现。
     func demoteOwner(_ who: String) {
         guard owner == who else { return }
         owner = "root"
-        UserDefaults.standard.set("root", forKey: ownerKey)
     }
 
     /// 给某一层用的成功卡绑定：只有 `owner` 匹配才非 nil。
@@ -358,6 +401,18 @@ final class PayReturnCenter: ObservableObject {
         Binding(
             get: { self.owner == who ? self.success : nil },
             set: { newValue in if newValue == nil { self.success = nil } }
+        )
+    }
+
+    /// 给某一层用的**等待弹窗**绑定：只有 `owner` 匹配才为 true。
+    /// 与 `successFor` 同一个路由思路 —— 否则根视图和全屏页会同时 present，谁都不出来。
+    /// 下滑关闭等同于「取消」：先把轮询停掉，再让系统收掉 sheet。
+    func waitingBinding(for who: String) -> Binding<Bool> {
+        Binding(
+            get: { self.owner == who && self.showWaiting },
+            set: { newValue in
+                if !newValue && self.owner == who && self.showWaiting { self.cancelWaiting() }
+            }
         )
     }
 
@@ -416,6 +471,8 @@ final class PayReturnCenter: ObservableObject {
             pollingOrderID = nil
             checking = false
             failed = nil
+            showWaiting = false        // 先收等待弹窗，再弹成功卡（否则两层 sheet 打架）
+            leftAppForPay = false
             success = PayReturnInfo(orderID: oid, state: st)
             successTick &+= 1
             clearPending(oid)

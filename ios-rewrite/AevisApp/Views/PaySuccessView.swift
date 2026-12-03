@@ -179,109 +179,128 @@ private struct CheckmarkShape: Shape {
     }
 }
 
-// MARK: - 回跳等待态 / 成功卡适配（2026-12-02）
+// MARK: - 回跳等待弹窗 / 成功卡适配（2026-12-03 第 2 版）
 
-/// 「正在确认到账」遮罩（轻量，不是 sheet）。
+/// 「正在确认到账」弹窗。
 ///
-/// 用户原话：「跳转回去的话应该是有个等待」。所以从浏览器切回 App 的那几秒，
-/// 必须有一个明确的等待反馈，而不是让用户瞪着没变化的主界面猜「到底付没付上」。
+/// 用户原话：「它不是这种弹窗，它是一个，就是跟我们那个强制更新的那个弹窗一样，
+/// 还要留一个取消键」——所以这一版**不再用**原来那层全屏半透明遮罩，
+/// 改成和 `Views/UpdateSheet.swift` 同一套视觉规格的半屏 sheet：
+/// 磨砂背板 → 马灯 logo + 左对齐标题/副标题 → 一张磨砂说明卡 → 深藏青实心主按钮 → 低调取消。
 ///
-/// 为什么用 `.overlay` 而不是 `.sheet`：sheet 会盖住底部支付栏、还要用户手动关；
-/// 这里只是一个**不可交互的说明层**，查到到账就自动消失换成成功卡。
-/// 失败态才让按钮可点（重新检测 / 关闭）。
-struct PayWaitingMask: View {
-    /// 失败文案；nil = 正在转圈
-    let failed: String?
-    let onRetry: () -> Void
-    let onDismiss: () -> Void
+/// **硬要求：任何时候都必须有「取消」**（转圈中、超时后、重新检测时都在）。
+/// 取消 = 立刻关弹窗 + 停止轮询，但**不清**待对账订单 —— 下次真的离开 App 去付款回来还会再查。
+struct PayConfirmSheet: View {
+    @ObservedObject private var pay = PayReturnCenter.shared
+
+    private var ink: Color { AE.accent }
+    private var timedOut: Bool { pay.failed != nil }
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.28)
-                .ignoresSafeArea()
+            GlassBackdrop()
 
-            VStack(spacing: 12) {
-                if failed == nil {
-                    ProgressView()
-                        .controlSize(.regular)
-                        .tint(AE.payAccent)
-                    Text("正在确认到账…")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                    Text("付款完成后会自动关闭")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AE.textSecondary)
-                } else {
-                    Image(systemName: "questionmark.circle")
-                        .font(.system(size: 26, weight: .light))
-                        .foregroundStyle(AE.textSecondary)
-                    Text("还没确认到账")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                    Text(failed ?? "")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AE.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
-                    HStack(spacing: 10) {
-                        Button(action: onDismiss) {
-                            Text("关闭")
-                                .font(.system(size: 13.5, weight: .medium))
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // 头部：与 UpdateSheet 同款「logo + 标题 + 副标题」左对齐版式
+                    HStack(alignment: .center, spacing: 12) {
+                        AevisMascot(size: 46)
+                            .shadow(color: AE.shadowColor, radius: 6, y: 2)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(timedOut ? "还没确认到账" : "正在确认到账")
+                                .font(.system(size: 19, weight: .bold, design: .rounded))
+                                .foregroundStyle(ink)
+                            Text(timedOut ? "可以再检测一次，也可以先关掉"
+                                          : "付款完成后会自动关闭")
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(AE.textSecondary)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 40)
-                                .background(AE.textSecondary.opacity(0.10),
-                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .buttonStyle(.plain)
-                        Button(action: onRetry) {
-                            Text("重新检测")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 40)
-                                .background(AE.payAccent,
-                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
+                        Spacer(minLength: 0)
                     }
-                    .padding(.top, 4)
+                    .padding(.top, 2)
+
+                    // 正文：一张磨砂说明卡，版式与 UpdateSheet 的【更新内容】卡一致
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(timedOut ? "【结果】" : "【确认中】")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(ink)
+                        HStack(alignment: .top, spacing: 10) {
+                            if timedOut {
+                                Image(systemName: "questionmark.circle")
+                                    .font(.system(size: 16, weight: .light))
+                                    .foregroundStyle(AE.textSecondary)
+                                    .padding(.top, 1)
+                            } else {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .padding(.top, 2)
+                            }
+                            Text(pay.failed
+                                 ?? "正在向服务器确认这笔订单，通常几秒内完成。关闭这个弹窗后仍会在下次回到 App 时继续对账。")
+                                .font(.system(size: 14))
+                                .lineSpacing(6)
+                                .foregroundStyle(AE.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassCard(cornerRadius: 18, material: .thin, tintOpacity: 0.20)
+
+                    // 主按钮：深藏青实心大按钮（与 UpdateSheet 的「确定」同规格）
+                    Button { pay.retryCheck() } label: {
+                        Text(timedOut ? "重新检测" : "我已完成付款")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .background(AE.accentDeep,
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .shadow(color: AE.accentDeep.opacity(0.28), radius: 10, y: 4)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 6)
+
+                    // 取消：硬要求，任何状态都在。点了立刻关、停止轮询，订单留着下次再查。
+                    Button { pay.cancelWaiting() } label: {
+                        Text("取消")
+                            .font(.system(size: 13))
+                            .foregroundStyle(AE.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                    }
+                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 22)
+                .padding(.top, 20)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 22)
-            .frame(maxWidth: 300)
-            .background(Color.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .transition(.opacity.combined(with: .scale(scale: 0.94)))
         }
     }
 }
 
-/// 给任意页面挂等待态遮罩。根视图 / 商城 / 会员页各挂一次 —— 谁在最上面谁可见，
-/// 这样用户停在哪个页面都能看到等待反馈（全屏页会挡住根视图那层）。
-struct PayWaitingOverlay: ViewModifier {
+/// 把等待弹窗挂到某个页面上的宿主。
+///
+/// 为什么不直接在页面根上加 `.sheet`：商城 / 会员页根上已经挂了 4 个 `.sheet`
+/// （渠道选择 / 二维码 / 成功卡 / …），同一个视图再叠一个，SwiftUI 在部分版本会让
+/// 后一个顶掉前一个。挂到 `Color.clear` 子视图上，presentation 互不干扰。
+///
+/// 必须持有 `@ObservedObject`：Binding 的 get 要在 body 求值时读到最新状态，
+/// 否则 `showWaiting` 变了这一层不重算，sheet 永远弹不出来。
+struct PayWaitingSheetHost: View {
+    let who: String
     @ObservedObject private var pay = PayReturnCenter.shared
 
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                if pay.checking || pay.failed != nil {
-                    PayWaitingMask(
-                        failed: pay.failed,
-                        onRetry: { pay.retryCheck() },
-                        onDismiss: { pay.dismissWaiting() }
-                    )
-                    .zIndex(9)
-                }
+    var body: some View {
+        Color.clear
+            .sheet(isPresented: pay.waitingBinding(for: who)) {
+                PayConfirmSheet()
+                    .presentationDetents([.medium])
+                    .presentationDragIndicator(.hidden)
+                    .glassSheetBackground()
             }
-            .animation(.easeInOut(duration: 0.2), value: pay.checking)
     }
-}
-
-extension View {
-    /// `.payWaitingOverlay()`
-    func payWaitingOverlay() -> some View { modifier(PayWaitingOverlay()) }
 }
 
 /// 回跳成功卡：把 `PayReturnInfo` 适配成 `PaySuccessView` 的入参。

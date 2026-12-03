@@ -550,6 +550,59 @@ internal fun PaySheetHost() {
         PayState.clear()
     }
 
+    // 2026-12-03 用户：「它不是这种弹窗，它要跟我们那个强制更新的弹窗一样，还要留一个取消键」。
+    // Phase 3/4（跳浏览器后的确认态）不再用底部抽屉，改成 `AlertDialog` ——
+    // 这就是本 App 里「更新 / 确认」这类弹窗同一族的样式，并且**一定有「取消」**。
+    if (phase == 3 || phase == 4) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { PayState.clear() },   // 点外面 / 返回键 = 取消
+            containerColor = frostedSheetColor(),
+            title = {
+                Text(
+                    if (phase == 4) "还没确认到账" else "正在确认到账",
+                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column {
+                    if (phase == 3) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            color = V2.accent, strokeWidth = 2.5.dp
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    Text(
+                        if (phase == 4) {
+                            PayState.failed ?: "还没收到到账确认"
+                        } else {
+                            "正在向服务器确认这笔订单，通常几秒内完成。付款完成后会自动关闭。"
+                        },
+                        fontSize = 13.sp, color = ink.copy(alpha = 0.7f), lineHeight = 20.sp
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    PayState.failed = null
+                    phase = 3
+                    confirmRetry += 1
+                }) {
+                    Text(
+                        if (phase == 4) "重新检测" else "我已完成付款",
+                        color = V2.accent, fontWeight = FontWeight.Medium
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { PayState.clear() }) {
+                    Text("取消", color = ink.copy(alpha = 0.6f))
+                }
+            }
+        )
+        return
+    }
+
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = { PayState.clear() },
         // 2026-11-24：支付半窗背后磨砂（用户点名"支付宝/微信那个"要磨砂不要透明）
