@@ -796,7 +796,10 @@ fun Shell(onSignOut: () -> Unit) {
                 // 这里把 Scaffold 自带的 inset 关掉（bottomBar 自己已经 navigationBarsPadding，
                 // 不关会双倍），改由内容层显式 statusBarsPadding。
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                bottomBar = {
+                bottomBar = dock@{
+                    // 2026-12-03：QQ 接入是**独立页**。用户原话：「点 QQ 接入下面那个
+                    // Doc 栏居然还在，这不是单独的吗」—— 进这一页就把 Dock 收起来。
+                    if (sub?.startsWith("qqbind") == true) return@dock
                     // iOS 的**悬浮胶囊 Dock**。
                     // 2026-11-14 用户：「下面那个圆圈拉长一点」「下面那个 Dock 栏可以拉长一点」——
                     // 通栏底栏 + 细分割线是最"安卓"的两个特征，所以改成：
@@ -1386,8 +1389,24 @@ private fun SubPageHost(
             onBack = back,
             onOpenChangelog = { go("changelog") },
             // 2026-11-25：线路状态基础入口永远可达，不受 serverStatus 开关影响
-            onOpenServerStatus = { go("serverstatus") }
+            onOpenServerStatus = { go("serverstatus") },
+            // 2026-12-03：法律文档在 App 内用 WebView(UTF-8) 渲染，不再跳浏览器
+            onOpenLegal = { key -> go("legal:" + key) }
         )
+        // 隐私政策 / 用户协议 / 第三方 SDK 清单（2026-12-03）
+        route.startsWith("legal:") -> {
+            val key = route.removePrefix("legal:")
+            LegalScreen(
+                key = key,
+                title = when (key) {
+                    "privacy" -> tr("隐私政策")
+                    "terms" -> tr("用户协议")
+                    "sdk" -> tr("第三方 SDK 清单")
+                    else -> tr("文档")
+                },
+                onBack = back
+            )
+        }
         route == "changelog" -> ChangeLogScreen(onBack = back)
         route == "music" -> MusicScreen(onBack = back)
         route == "chatlook" ->

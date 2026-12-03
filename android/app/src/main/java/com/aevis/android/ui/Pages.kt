@@ -1315,7 +1315,10 @@ fun InboxScreen(onBack: () -> Unit) {
 fun AboutScreen(
     onBack: () -> Unit,
     onOpenChangelog: () -> Unit = {},
-    onOpenServerStatus: () -> Unit = {}
+    onOpenServerStatus: () -> Unit = {},
+    // 2026-12-03：法律文档改成**应用内 WebView 渲染**（用户在骂「隐私政策一堆乱码」）。
+    // 传 key，由 SubPageHost 路由到 LegalScreen。
+    onOpenLegal: (String) -> Unit = {}
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     val ctx = LocalContext.current
@@ -1357,6 +1360,36 @@ fun AboutScreen(
                 )
             }
 
+            // ---------- 关于本机（2026-12-03 新增）----------
+            // 用户问「我这是什么版本/什么机子」，客服排查第一句也是这个 —— 一屏能看到。
+            V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 5.dp), pad = 0.dp) {
+                AboutRow("App 版本", "v${BuildConfig.VERSION_NAME}", hint = "build ${BuildConfig.VERSION_CODE}")
+                RowDividerPublic()
+                AboutRow("系统", "Android ${android.os.Build.VERSION.RELEASE}", hint = "SDK ${android.os.Build.VERSION.SDK_INT}")
+                RowDividerPublic()
+                AboutRow("机型", android.os.Build.MODEL ?: "—")
+                RowDividerPublic()
+                AboutRow("当前线路", line)
+                RowDividerPublic()
+                AboutRow(
+                    "会员状态",
+                    Api.cachedMe()?.membership?.ifEmpty { "未开通" } ?: "未开通"
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // ---------- 法律入口（2026-12-03：改成应用内 WebView，UTF-8 渲染）----------
+            V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 5.dp), pad = 0.dp) {
+                AboutActionRow(tr("隐私政策")) { onOpenLegal("privacy") }
+                RowDividerPublic()
+                AboutActionRow(tr("用户协议")) { onOpenLegal("terms") }
+                RowDividerPublic()
+                AboutActionRow(tr("第三方 SDK 清单")) { onOpenLegal("sdk") }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
             // ---------- 官方链接（2026-11-16 补齐：用户说「隐私政策也没有、官网打不开」）----------
                         // 更新日志（2026-11-16，104）：内容全在服务端，客户端不写死
             V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 5.dp), pad = 0.dp) {
@@ -1372,11 +1405,25 @@ fun AboutScreen(
             }
 
 V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
-                AboutLink("官网", "https://aevis.lingyan.cyou")
+                AboutLink("官网", "https://aevis.cn")
                 RowDividerPublic()
-                AboutLink("隐私政策", "https://aevis.lingyan.cyou/privacy")
-                RowDividerPublic()
-                AboutLink("服务条款", "https://aevis.lingyan.cyou/terms")
+                AboutRow(
+                    "客服 QQ", "3951214172",
+                    onClick = {
+                        // 复制 QQ 号：比「跳 QQ」可靠（不一定装了 QQ）
+                        runCatching {
+                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                as android.content.ClipboardManager
+                            cm.setPrimaryClip(
+                                android.content.ClipData.newPlainText("qq", "3951214172")
+                            )
+                            android.widget.Toast.makeText(
+                                ctx, "客服 QQ 号已复制", android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    hint = "点一下复制"
+                )
                 RowDividerPublic()
                 AboutRow(
                     "检查更新",
@@ -1449,6 +1496,25 @@ V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
 private fun AboutLink(label: String, url: String) {
     val ctx = LocalContext.current
     AboutRow(label, url.removePrefix("https://"), onClick = { openUrl(ctx, url) })
+}
+
+/**
+ * 关于页里「点进应用内页面」的行（2026-12-03）。
+ * 和 [AboutLink] 的区别：这个不走浏览器，走 `onOpenLegal` → `LegalScreen`，
+ * 因为隐私政策/协议必须**在 App 内以 UTF-8 渲染**，跳浏览器会遇到网页端编码问题。
+ */
+@Composable
+private fun AboutActionRow(label: String, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().tapable { onClick() }
+            .padding(horizontal = V2.gutter, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = V2.body)
+        Spacer(Modifier.weight(1f))
+        Text("›", fontSize = 18.sp, color = ink.copy(alpha = 0.3f))
+    }
 }
 
 @Composable

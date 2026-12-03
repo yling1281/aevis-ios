@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 212
+        versionCode = 213
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -45,9 +45,10 @@ android {
         // 2026-11-29：1.1.107。修聊天页打开闪退：MainActivity 漏 init AvatarStore，
         //             MeBubbleAvatar 读 file("me") 时 ctxRef!! 空指针；同时 dir()/load()
         //             全部改成永不抛异常，头像读不到就显示「我」字。
-        // 2026-11-30：1.1.112。含支付渲染修正（qrcode 一律当内容画码 + payurl 走系统浏览器）。
-        // 1.1.111 已经发过（f8dbf3b），**不能复用同名 tag**，否则同一 tag 两次不同内容。
-        versionName = "1.1.112"
+        // 2026-12-03：1.1.113。法律文档（隐私/协议/SDK）改应用内 WebView + UTF-8 渲染
+        //             （修「隐私政策一堆乱码」）；关于页补「关于本机」+ 官网 aevis.cn + 客服 QQ；
+        //             QQ 接入页隐藏底部 Dock。
+        versionName = "1.1.113"
     }
 
     signingConfigs {

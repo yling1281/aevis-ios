@@ -1594,6 +1594,34 @@ object Api {
         return out
     }
 
+    // ---------------- 法律文档（2026-12-03）----------------
+    //
+    // 隐私政策 / 用户协议 / 第三方 SDK 清单。内容全在服务端（`aevis_app_doc.privacy`），
+    // 客户端只负责**渲染**（WebView + UTF-8），一个字都不写死。
+    // 路径做了三种兼容：`/v1/app/doc?key=`（现行）/ `/v1/app/legal/<key>` / `/v1/app/docs/<key>`，
+    // 后端换实现也不用再发版。
+
+    /** 拿一份法律文档的 HTML。拿不到返回 null（调用方回落到线上页面）。*/
+    fun appDoc(key: String): String? {
+        if (key.isBlank()) return null
+        val paths = listOf(
+            "/v1/app/doc?key=" + URLEncoder.encode(key, "UTF-8"),
+            "/v1/app/legal/" + URLEncoder.encode(key, "UTF-8"),
+            "/v1/app/docs/" + URLEncoder.encode(key, "UTF-8")
+        )
+        for (p in paths) {
+            val (code, json) = get(p, null)
+            if (code !in 200..299) continue
+            val d = json.optJSONObject("data") ?: json
+            val html = d.optString("html")
+                .ifBlank { d.optString("content") }
+                .ifBlank { d.optString("body") }
+                .ifBlank { if (d === json) json.optString("data") else "" }
+            if (html.isNotBlank() && html.contains("<")) return html
+        }
+        return null
+    }
+
     // ---------------- 云空间（2026-11-16）----------------
     //
     // `GET /v1/cloud/usage` → { used, quota, percent, chat_bytes, chat_at }
