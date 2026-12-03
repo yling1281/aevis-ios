@@ -57,7 +57,7 @@ struct ServerStatusView: View {
 
     // MARK: - 数据模型
 
-    private struct ModelStatus: Identifiable {
+    fileprivate struct ModelStatus: Identifiable {
         let id: String          // model 名
         let live: LiveStatus    // 实时状态（来自 providers[].alive，最近一次探测）
         let rate: Double        // 0...1，时间范围内的成功率
@@ -77,7 +77,7 @@ struct ServerStatusView: View {
     /// 实时状态。**不用 history 推**：history 是 30 分钟聚合，模型刚挂时那一桶还是绿的，
     /// 最多滞后半小时（用户就是这么发现「挂了还显示正常」的）。
     /// 这里取 `rows[].providers[].alive`，那个是监控进程每 60 秒探一次的最新结论。
-    private enum LiveStatus: Equatable {
+    fileprivate enum LiveStatus: Equatable {
         case ok          // 至少一条 alive，且没有失败计数
         case unstable    // 至少一条 alive，但最近失败过（正在恢复）
         case down        // 一条 alive 都没有（全挂了）
@@ -1204,7 +1204,7 @@ extension ServerStatusView {
 
     /// 一行一只模型：状态点 + 名称 + 实时状态 + 平均响应 + 检测时间 + 可用率 + chevron。
     @ViewBuilder
-    func modelRow(_ m: ServerStatusView.ModelStatus) -> some View {
+    fileprivate func modelRow(_ m: ServerStatusView.ModelStatus) -> some View {
         HStack(spacing: 10) {
             Circle()
                 .fill(dotColor(m.live))
