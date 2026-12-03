@@ -1601,25 +1601,25 @@ object Api {
     // 路径做了三种兼容：`/v1/app/doc?key=`（现行）/ `/v1/app/legal/<key>` / `/v1/app/docs/<key>`，
     // 后端换实现也不用再发版。
 
-    /** 拿一份法律文档的 HTML。拿不到返回 null（调用方回落到线上页面）。*/
+    /**
+     * 拿一份法律文档的 HTML 片段。
+     *
+     * ⚠️ 2026-12-04 team-lead 线上 curl 确认：**只有一条真实路径**
+     * `GET /v1/app/legal/<kind>`（kind = privacy / terms / sdk），返回
+     * `{"code":200,"data":{"html":"…片段…"}}`。之前那三条猜测路径已删。
+     *
+     * 片段没有 `<html>` 外壳，渲染方（`LegalScreen`）必须自己套一层带
+     * `meta charset=utf-8` 的文档，否则 WebView 会按 latin-1 猜 → 中文乱码。
+     */
     fun appDoc(key: String): String? {
         if (key.isBlank()) return null
-        val paths = listOf(
-            "/v1/app/doc?key=" + URLEncoder.encode(key, "UTF-8"),
-            "/v1/app/legal/" + URLEncoder.encode(key, "UTF-8"),
-            "/v1/app/docs/" + URLEncoder.encode(key, "UTF-8")
-        )
-        for (p in paths) {
-            val (code, json) = get(p, null)
-            if (code !in 200..299) continue
-            val d = json.optJSONObject("data") ?: json
-            val html = d.optString("html")
-                .ifBlank { d.optString("content") }
-                .ifBlank { d.optString("body") }
-                .ifBlank { if (d === json) json.optString("data") else "" }
-            if (html.isNotBlank() && html.contains("<")) return html
-        }
-        return null
+        val (code, json) = get("/v1/app/legal/" + URLEncoder.encode(key, "UTF-8"), null)
+        if (code !in 200..299) return null
+        val d = json.optJSONObject("data") ?: json
+        val html = d.optString("html")
+            .ifBlank { d.optString("content") }
+            .ifBlank { d.optString("body") }
+        return html.ifBlank { null }
     }
 
     // ---------------- 云空间（2026-11-16）----------------
@@ -2083,7 +2083,9 @@ object Api {
         val qqGroup: String = "",
         val officialUrl: String = "", val appid: String = "",
         val botName: String = "", val state: String = "", val err: String = "",
-        val boundMine: Boolean = false
+        val boundMine: Boolean = false,
+        /** 2026-12-04：QQ 机器人回复用的模型（空 = 默认）。和聊天页互不影响。*/
+        val model: String = ""
     )
 
     /** 最近一次 QQ 接口失败原因（界面直接显示服务端原话）。*/
@@ -2111,8 +2113,33 @@ object Api {
             botName = d.optString("bot_name"),
             state = d.optString("state"),
             err = d.optString("err"),
-            boundMine = d.optBoolean("bound_mine")
+            boundMine = d.optBoolean("bound_mine"),
+            // 2026-12-04：QQ 机器人自己用的模型（空 = 默认，跟随聊天页）
+            model = d.optString("model")
         )
+    }
+
+    /**
+     * 设置 QQ 机器人回复用的模型（2026-12-04）。
+     *
+     * `POST /v1/qqbot/model`，body `{"account":"<bot_uin>","model":"<id>"}`；
+     * `model = ""` 表示回到默认。**和聊天页的模型选择互不影响** ——
+     * QQ 侧是独立的会话，所以这里单独存一份。
+     */
+    fun qqSetModel(account: String, model: String): Boolean {
+        lastQqError = ""
+        val body = JSONObject().put("account", account).put("model", model)
+        val (c, j) = post("/v1/qqbot/model", body, token())
+        if (c !in 200..299) {
+            lastQqError = j.optString("msg").ifBlank { "HTTP $c" }
+            return false
+        }
+        val code = j.optInt("code", 0)
+        if (code != 200 && code != 0) {
+            lastQqError = j.optString("msg").ifBlank { "保存失败" }
+            return false
+        }
+        return true
     }
 
     /**

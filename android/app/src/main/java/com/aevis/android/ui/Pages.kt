@@ -1339,7 +1339,11 @@ fun AboutScreen(
                 // 现在直接**用 App 的启动图标**（圆角裁切），哪怕图标是纯色块也不会是空白。
                 Box(
                     Modifier.size(64.dp).clip(squircle(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        // 2026-12-04（暗色 logo）：图标本身是深色描边，暗色主题下贴在
+                        // 深色背景上等于看不见。这里垫一块**奶白色底板**（亮度固定，
+                        // 不跟主题走），亮色/暗色都能看清笔画 —— 只改这一个图标位，
+                        // 不做全量扫色（容易把别处的语义色改坏）。
+                        .background(androidx.compose.ui.graphics.Color(0xFFF6EFE2).copy(alpha = 0.92f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(

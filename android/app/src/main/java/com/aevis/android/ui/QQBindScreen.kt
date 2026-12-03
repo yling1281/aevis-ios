@@ -2,6 +2,7 @@ package com.aevis.android.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -73,6 +74,12 @@ fun QQBindScreen(onBack: () -> Unit) {
 
     var persona by remember { mutableStateOf("") }
     var persons by remember { mutableStateOf<List<Api.Persona>>(emptyList()) }
+    // 2026-12-04：QQ 侧独立模型选择（和聊天页互不影响）
+    var model by remember { mutableStateOf("") }
+    var models by remember { mutableStateOf<List<Api.ModelInfo>>(emptyList()) }
+    var botUin by remember { mutableStateOf("") }
+    var modelSaving by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
 
     suspend fun applyStatus() {
@@ -88,6 +95,8 @@ fun QQBindScreen(onBack: () -> Unit) {
         linkState = st.state
         if (st.officialUrl.isNotBlank()) officialUrl = st.officialUrl
         if (st.persona.isNotBlank()) persona = st.persona
+        if (st.botUin.isNotBlank()) botUin = st.botUin
+        model = st.model
         if (bound && stage == STAGE_SCAN) stage = STAGE_DONE
     }
 
@@ -108,6 +117,10 @@ fun QQBindScreen(onBack: () -> Unit) {
             runCatching { com.aevis.android.core.PersonaLib.merged() }.getOrElse { emptyList() }
         }
         if (persona.isBlank() && persons.isNotEmpty()) persona = persons.first().id
+        // QQ 侧模型清单（与聊天页同一个来源，但选择存的是 QQ 自己那一份）
+        models = withContext(Dispatchers.IO) {
+            runCatching { Api.modelList() }.getOrElse { emptyList() }
+        }
         ready = true
         if (enabled && !bound) loadEntry()
     }
@@ -344,6 +357,82 @@ fun QQBindScreen(onBack: () -> Unit) {
                                 Text(p.name, fontSize = 10.5.sp, maxLines = 1,
                                     color = if (on) V2.accent else ink.copy(alpha = 0.6f))
                             }
+                        }
+                    }
+                }
+            }
+
+            // ---------- QQ 回复用哪个模型（2026-12-04）----------
+            // 用户：「QQ 接入要能单独选模型」。这里存的是 QQ 那一份，**不改聊天页**。
+            Spacer(Modifier.height(16.dp))
+            Text(
+                tr("QQ 里用哪个模型回复"), fontSize = V2.sub,
+                fontWeight = FontWeight.Medium, color = ink.copy(alpha = 0.5f),
+                modifier = Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)
+            )
+            Text(
+                tr("和聊天页的选择互不影响，改完立即对 QQ 回复生效"),
+                fontSize = 11.sp, color = ink.copy(alpha = 0.36f),
+                modifier = Modifier.padding(horizontal = V2.gutter)
+            )
+            if (models.isEmpty()) {
+                Text(
+                    tr("模型列表暂时拿不到，检查网络后重试"),
+                    fontSize = 12.sp, color = ink.copy(alpha = 0.4f),
+                    modifier = Modifier.padding(horizontal = V2.gutter, vertical = 8.dp)
+                )
+            } else {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = V2.gutter, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // 默认 = 空串（服务端按账号默认策略走）
+                    val options = listOf("" to tr("默认")) +
+                        models.map { it.id to it.label.ifBlank { Api.shortLabel(it.id) } }
+                    options.forEach { (id, name) ->
+                        val on = id == model
+                        Box(
+                            Modifier.clip(squircle(11.dp))
+                                .background(
+                                    if (on) V2.accent.copy(alpha = 0.14f)
+                                    else ink.copy(alpha = 0.05f)
+                                )
+                                .tapable {
+                                    if (modelSaving || id == model) return@tapable
+                                    modelSaving = true
+                                    val acct = botUin.ifBlank { "3951214172" }
+                                    scope.launch {
+                                        val ok = withContext(Dispatchers.IO) {
+                                            runCatching { Api.qqSetModel(acct, id) }
+                                                .getOrDefault(false)
+                                        }
+                                        modelSaving = false
+                                        if (ok) {
+                                            model = id
+                                            Toast.makeText(
+                                                ctx,
+                                                if (id.isEmpty()) tr("已恢复默认模型")
+                                                else tr("已切换 QQ 回复模型"),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } else {
+                                            Toast.makeText(
+                                                ctx,
+                                                Api.lastQqError.ifBlank { tr("保存失败") },
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                name, fontSize = 12.sp, maxLines = 1,
+                                color = if (on) V2.accent else ink.copy(alpha = 0.65f),
+                                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+                            )
                         }
                     }
                 }
