@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -29,11 +30,18 @@ import kotlinx.coroutines.withContext
 fun ChangeLogScreen(onBack: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     var logs by remember { mutableStateOf<List<Api.ChangeLog>?>(null) }
+    // 2026-11-30：失败态 + 重试。用户点「重试」只 +1 这个计数器，
+    // LaunchedEffect 重跑一次；不白屏、不静默。
+    var reload by remember { mutableIntStateOf(0) }
+    var failed by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reload) {
+        failed = false
         logs = withContext(Dispatchers.IO) {
-            runCatching { Api.changeLog() }.getOrDefault(emptyList())
+            // 三条线路都试过了还拿不到 → null（区别于「服务端就是空列表」）
+            runCatching { Api.changeLog() }.getOrNull()
         }
+        if (logs == null) failed = true
     }
 
     // 用 SubPageHeader 而不是 Pages.kt 里的 PageScaffold（那是 private 的）
@@ -50,19 +58,50 @@ fun ChangeLogScreen(onBack: () -> Unit) {
                     Modifier.fillMaxWidth().padding(vertical = 60.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        tr("正在加载…"), fontSize = V2.tiny,
-                        color = ink.copy(alpha = 0.45f)
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            if (failed) tr("暂无更新日志") else tr("正在加载…"),
+                            fontSize = V2.tiny,
+                            color = ink.copy(alpha = 0.45f)
+                        )
+                        if (failed) {
+                            Spacer(Modifier.height(12.dp))
+                            Box(
+                                Modifier.clip(squircle(11.dp))
+                                    .background(V2.accent.copy(alpha = 0.12f))
+                                    .tapable { reload++ }
+                                    .padding(horizontal = 18.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    tr("重试"), fontSize = 12.5.sp, color = V2.accent,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
                 }
                 items.isEmpty() -> Box(
                     Modifier.fillMaxWidth().padding(vertical = 60.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        tr("还没有更新日志"), fontSize = V2.tiny,
-                        color = ink.copy(alpha = 0.45f)
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            tr("暂无更新日志"), fontSize = V2.tiny,
+                            color = ink.copy(alpha = 0.45f)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Box(
+                            Modifier.clip(squircle(11.dp))
+                                .background(V2.accent.copy(alpha = 0.12f))
+                                .tapable { reload++ }
+                                .padding(horizontal = 18.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                tr("刷新"), fontSize = 12.5.sp, color = V2.accent,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
                 else -> items.forEach { lg ->
                     V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 5.dp)) {
