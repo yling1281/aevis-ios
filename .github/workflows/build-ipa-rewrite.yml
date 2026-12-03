@@ -47,6 +47,24 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      # 2026-12-03：**编译前**再加一道纯语法闸门。
+      #
+      # 为什么需要：`_ios_selfcheck.py` 是启发式扫描（括号 / 漏 await / async let 那几类），
+      # 抓不到「把 `.animation` 链在 `ForEach` 上、中间被注释打断」这种结构性语法错误 ——
+      # 那种错要等 xcodebuild 跑两三分钟才在 build.log 里出现，白烧一次 runner。
+      # `swiftc -parse` 只做语法分析、不需要类型信息，全量扫一遍几秒钟。
+      - name: Swift syntax gate (swiftc -parse)
+        run: |
+          set -euxo pipefail
+          files=$(find AevisApp -name '*.swift' | sort)
+          echo "$files" | wc -l
+          if ! xcrun swiftc -parse $files 2> parse-errors.txt; then
+            echo "::error::Swift 语法检查失败"
+            head -40 parse-errors.txt
+            exit 1
+          fi
+          echo "swiftc -parse OK"
+
       # 2026-11-28：冒烟改打**香港的 AEVIS 域名** https://aevis.cn。
       # 为什么：GitHub runner 在美国，对 api.lingyan.cyou 这条国内线路会整体超时
       # （run 65 三个接口全 "The request timed out."），北京那条更是 DNS 都解不出来。
