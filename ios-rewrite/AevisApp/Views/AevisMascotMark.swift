@@ -101,7 +101,11 @@ private extension AevisMascotMark {
         }
         return Palette(
             ink: AE.brandInk,                    // #1F2D3F（深色模式自动提亮）
-            face: .white,                        // 官网白脸
+            // 2026-12-03 暗色修复：这里原来写死 `.white`，而 `brandInk` 在暗色模式会提亮成
+            // 近白 —— 结果**白脸 + 白笔画**糊成一团，用户原话「暗色下糊成一块」。
+            // 换成 `brandCream`（亮色 #FFF8EC ≈ 白 / 暗色 #1E1B24 暖黑）后，
+            // 亮色是白脸深笔画、暗色是深脸浅笔画，两边都有对比度。
+            face: AE.brandCream,
             ear: AE.brandLilac,                  // #F1EAFF 淡紫耳
             blush: Color.hex(0xFF9BB0).opacity(0.50)   // 官网粉腮红（与 icon-new.svg 一致）
         )

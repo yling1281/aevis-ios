@@ -26,6 +26,8 @@ struct MemberView: View {
     @State private var memberDays: Int? = nil
     @State private var selectedProduct: APIClient.ShopProduct? = nil
     @State private var tip = ""
+    /// 周额度状态：主页「用量提升」跳到这里时，页首要说明**为什么**跳过来（2026-12-03）。
+    @State private var quota: APIClient.QuotaState? = nil
 
     /// 九折弹窗日期键：yyyy-MM-dd（本地日历）。空串 = 从未弹过。
     @AppStorage("aevisMemberDiscountLastShownDate") private var lastShownDate: String = ""
@@ -79,6 +81,41 @@ struct MemberView: View {
         return (list?.isEmpty == false) ? list! : benefitItems
     }
 
+    /// 页首「用量」说明条：从主页「用量提升」跳进来时，用户得知道**为什么**到了会员页
+    /// （2026-12-03：以前点了不知道跳哪，现在跳到会员页并且把周额度剩余讲清楚）。
+    @ViewBuilder
+    private var usageBanner: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AE.memberBadge)
+                Text(quotaText)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 0)
+            }
+            Text("开通会员可提升每周额度；额度包可额外加满，不占周额度。")
+                .font(.system(size: 11))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AE.memberBadge.opacity(0.10),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+    }
+
+    /// 没有数据时显示「—」，不写死 0%（与主页同一口径）。
+    private var quotaText: String {
+        guard let q = quota else { return "本周用量：—" }
+        if q.leftPct <= 0 || !q.hasQuota { return "本周用量已用尽" }
+        return "本周剩余额度 \(q.leftPct)%"
+    }
+
     /// 本地日期（yyyy-MM-dd），用于九折键；POSIX locale 只为固定格式，时区仍用本地。
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -114,6 +151,8 @@ struct MemberView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
+
+            usageBanner
 
             ZStack {
                 memberTab
@@ -334,6 +373,7 @@ struct MemberView: View {
         }
         async let s = APIClient.shopProducts()
         async let days = APIClient.membershipDays(token: session.token ?? "")
+        async let q: APIClient.QuotaState? = try? APIClient.quotaState(token: session.token)
         let prods = (try? await s) ?? []
         // ⚠️ `/v1/shop/products` 是**混合数组**：会员四档（kind="member"）+ 按次两档
         // （kind="uses"，ds_use_100 / ds_use_200）共用同一个接口，靠 `kind` 区分。
@@ -343,9 +383,11 @@ struct MemberView: View {
         // 容错：`kind` 解析时缺键默认 "member"（见 APIClient.shopProducts），所以老服务端不受影响。
         let memberProds = prods.filter { $0.kind == "member" }
         let mDays = (try? await days)
+        let qState = try? await q
         await MainActor.run {
             products = memberProds
             memberDays = mDays
+            quota = qState
             // 选中项必须来自**过滤后**的数组。原来写的是 `prods.first`，
             // 一旦数组首元素是按次商品，就会选中一个根本不在列表里的档位，
             // 底部按钮会显示「开通 按次 用量 · 0 天 ¥2.0」并发出会员下单请求。

@@ -51,6 +51,21 @@ struct QQBindView: View {
     /// 解除绑定的二次确认（危险操作，不允许一点就走）
     @State private var showUnbindConfirm = false
 
+    /// 选择器（人设 / 模型）：用一个 `.sheet(item:)` 承载两种弹窗。
+    /// 不在同一个视图上挂两个 `.sheet` —— SwiftUI 在部分版本会让后一个顶掉前一个。
+    private enum QQPicker: String, Identifiable {
+        case persona, model
+        var id: String { rawValue }
+    }
+    @State private var picker: QQPicker?
+
+    /// QQ 回复用哪个模型（2026-12-03 用户要求「这一页要能选模型」）。
+    /// 与聊天页同一个模型列表（`/v1/llm/models`），但存**独立的 key**：
+    /// QQ 里用的模型不该和 App 内聊天互相覆盖。
+    @AppStorage("qqModel") private var qqModel: String = ""
+    @State private var models: [APIClient.LLMModel] = []
+    @State private var modelsLoading = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -86,6 +101,15 @@ struct QQBindView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .onDisappear { stateTask?.cancel() }
+        // 2026-12-03 用户：「点击 QQ 接入下面那个 Doc 栏居然还在，这不是一个单独的吗」——
+        // 这一页是从设置页 push 进来的二级页，底部 TabBar 必须收起（与更新日志等页同一写法）。
+        .toolbar(.hidden, for: .tabBar)
+        .sheet(item: $picker) { kind in
+            switch kind {
+            case .persona: personaPickerSheet
+            case .model: modelPickerSheet
+            }
+        }
         .alert("解除绑定？", isPresented: $showUnbindConfirm) {
             Button("取消", role: .cancel) {}
             Button("解除绑定", role: .destructive) { Task { await doUnbind() } }
@@ -159,11 +183,13 @@ struct QQBindView: View {
         }
 
         // ---- 人设 ----
+        // 2026-12-03 用户要求：这里的「人设」行要能**切换已有人设**，
+        // 不要直接进「创建人设」。创建走人设广场/我的人设那条路，
+        // 而且创建完还要单独决定要不要提交到广场 —— 两条路径不能混在一个按钮里。
         groupTitle("人设")
         card {
-            NavigationLink {
-                PersonaCreateView { _ in Task { await load() } }
-                    .environmentObject(session)
+            Button {
+                picker = .persona
             } label: {
                 HStack(spacing: 12) {
                     personaAvatar(boundPersona)
@@ -172,8 +198,9 @@ struct QQBindView: View {
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
-                        Text(boundPersona?.tagline.isEmpty == false
-                             ? (boundPersona?.tagline ?? "") : "点这里去创建 / 更换")
+                        Text(personas.isEmpty
+                             ? "还没有人设，先去「人设广场」创建"
+                             : "点这里切换 QQ 里用的人设")
                             .font(.system(size: 11))
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
@@ -182,6 +209,46 @@ struct QQBindView: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(AE.textSecondary.opacity(0.7))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(personas.isEmpty)
+        }
+
+        // ---- 模型 ----
+        // 和聊天页同一个模型列表（`/v1/llm/models`），选择存在 `qqModel`。
+        groupTitle("模型")
+        card {
+            Button {
+                picker = .model
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 14))
+                        .foregroundStyle(AE.accent)
+                        .frame(width: 38, height: 38)
+                        .background(AE.accent.opacity(0.12), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(currentModelLabel)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(AE.textPrimary)
+                            .lineLimit(1)
+                        Text("QQ 里回复用这个模型")
+                            .font(.system(size: 11))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if modelsLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(AE.textSecondary.opacity(0.7))
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
@@ -320,6 +387,139 @@ struct QQBindView: View {
         _ = try? await APIClient.request(
             "/v1/qqbot/bind/start", method: "POST",
             body: ["persona": want], token: token)
+    }
+
+    // MARK: - 选择器（人设 / 模型）
+
+    private var currentModelLabel: String {
+        if let m = models.first(where: { $0.id == qqModel }) { return m.label }
+        return qqModel.isEmpty ? "跟随服务器默认" : qqModel
+    }
+
+    /// 人设切换弹窗：**只切换已有的人设**，不在这里创建。
+    /// 创建走「人设广场 / 我的人设」，那条路才有「创建后是否提交广场」的分叉。
+    private var personaPickerSheet: some View {
+        NavigationStack {
+            List {
+                ForEach(personas) { p in
+                    Button {
+                        persona = p.id
+                        picker = nil
+                        Task { await applyPersona() }
+                    } label: {
+                        HStack(spacing: 12) {
+                            personaAvatar(p)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(p.name)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(AE.textPrimary)
+                                if !p.tagline.isEmpty {
+                                    Text(p.tagline)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(AE.textSecondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if p.id == persona {
+                                Image(systemName: "checkmark").foregroundStyle(AE.accent)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .navigationTitle("切换人设")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { picker = nil }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var modelPickerSheet: some View {
+        NavigationStack {
+            List {
+                if modelsLoading && models.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在拉取模型列表…").font(.system(size: 13))
+                    }
+                }
+                ForEach(models) { m in
+                    Button {
+                        qqModel = m.id
+                        picker = nil
+                        Task { await applyModel() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.label)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(AE.textPrimary)
+                                if !m.note.isEmpty {
+                                    Text(m.note)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(AE.textSecondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            if m.id == qqModel {
+                                Image(systemName: "checkmark").foregroundStyle(AE.accent)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                if models.isEmpty && !modelsLoading {
+                    Text("服务器没有下发模型列表")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                }
+            }
+            .navigationTitle("选择模型")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { picker = nil }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .task { await loadModels() }
+    }
+
+    private func loadModels() async {
+        guard models.isEmpty else { return }
+        modelsLoading = true
+        defer { modelsLoading = false }
+        if let list = try? await APIClient.llmModels() {
+            models = list.models
+            if qqModel.isEmpty { qqModel = list.defaultID }
+        }
+    }
+
+    /// 人设切换：借现有 `bind/start` 的 `persona` 参数同步（不新增接口）。
+    private func applyPersona() async {
+        guard let token = session.token, !token.isEmpty else { return }
+        _ = try? await APIClient.request(
+            "/v1/qqbot/bind/start", method: "POST",
+            body: ["persona": persona], token: token)
+    }
+
+    /// 模型切换：后端目前**没有**「单独改 QQ 机器人模型」的接口，
+    /// 这里把选择塞进现有 `bind/start` 的 body（多一个 `model` 字段，旧后端会忽略），
+    /// 同时落到本地 `qqModel`，换绑时也会带上去。
+    /// ⚠️ 要让「选完立刻对 QQ 回复生效」，需要后端加一个能持久化 model 的接口。
+    private func applyModel() async {
+        guard let token = session.token, !token.isEmpty else { return }
+        _ = try? await APIClient.request(
+            "/v1/qqbot/bind/start", method: "POST",
+            body: ["persona": persona, "model": qqModel], token: token)
     }
 
     // MARK: - 步骤条
@@ -656,6 +856,8 @@ struct QQBindView: View {
             stage = (mine || (bound && !appid.isEmpty)) ? Self.stageBound : Self.stageScan
             // 服务端没给 persona = 没开"带人设回消息"，开关照实反映，不要猜成开
             chatEnabled = !persona.isEmpty
+            // 服务端如果回了 model 就以它为准（覆盖本地缓存）
+            if let m = d["model"] as? String, !m.isEmpty { qqModel = m }
         }
         if let list = try? await APIClient.myPersonas(token: token, email: session.email) {
             personas = list
@@ -663,6 +865,8 @@ struct QQBindView: View {
             // 已绑定时服务端没配人设就是没配，不能拿列表第一条冒名顶替。
             if persona.isEmpty, stage != Self.stageBound, let f = list.first { persona = f.id }
         }
+        // 模型列表只有已绑定时才用得上（绑定前那一步没有选模型的入口）
+        if stage == Self.stageBound { await loadModels() }
         if stage != Self.stageBound && enabled {
             await loadEntry()
         }
@@ -692,7 +896,9 @@ struct QQBindView: View {
         let body: [String: Any] = [
             "appid": appidIn.trimmingCharacters(in: .whitespacesAndNewlines),
             "secret": secretIn.trimmingCharacters(in: .whitespacesAndNewlines),
-            "persona": persona
+            "persona": persona,
+            // 换绑时把 QQ 用的模型一起带上（后端若还不认这个字段会忽略，不影响绑定）
+            "model": qqModel
         ]
         let j = try? await APIClient.request("/v1/qqbot/bind/cred", method: "POST",
                                              body: body, token: token)

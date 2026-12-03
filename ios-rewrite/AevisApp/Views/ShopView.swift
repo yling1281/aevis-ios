@@ -56,6 +56,8 @@ struct ShopView: View {
     @State private var showChannelPicker = false
     @State private var activePay: ActivePay? = nil
     @State private var showWeChatQR = false
+    /// 四类入口里的「会员」：打开 MemberView（它自己一套商品与下单）
+    @State private var showMember = false
     @State private var showSuccess = false
     @State private var successResult: APIClient.PayVerifyResult? = nil
     /// 2026-12-02：从浏览器回跳确认到的成功单。非 nil 时成功卡用它的单号/实付，
@@ -102,13 +104,30 @@ struct ShopView: View {
             .padding(.horizontal, 18)
             .padding(.top, 10)
 
-            SegmentedTabs(tabs: ["墨点", "重置卡", "按次", "额度"], selected: Binding(
-                get: { tab },
-                set: { new in if new != tab { prevTab = tab; tab = new } }
-            ))
-                .frame(height: 38)
+            // 四类商品分开入口（2026-12-03 用户：「会员是一个，按次又是一个，墨点还是一个，
+            // 额度又是一个，你的支付怎么乱七八糟的」）。
+            // 这一版**只改入口结构**，价格与下单流程一行没动：
+            // 会员 → MemberView（它自己一套下单）；按次/墨点/额度 → 本页对应内容。
+            categoryGrid
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
+
+            // 重置卡不在「会员/按次/墨点/额度」四类里，但功能不能删，
+            // 收成一行小入口保持可达。
+            HStack(spacing: 6) {
+                Text("其它：")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                Button { prevTab = tab; tab = 1 } label: {
+                    Text("重置卡")
+                        .font(.system(size: 11.5, weight: tab == 1 ? .semibold : .regular))
+                        .foregroundStyle(tab == 1 ? AE.accent : AE.textSecondary)
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
 
             ZStack {
                 contentForTab(tab)
@@ -138,6 +157,8 @@ struct ShopView: View {
         .sheet(isPresented: $showChannelPicker) { channelPicker }
         .sheet(isPresented: $showWeChatQR) { weChatQRSheet }
         .sheet(isPresented: $showSuccess) { successSheet }
+        // 会员：从商城四类入口进来时全屏打开（独立页面，不和商城抢 sheet）
+        .fullScreenCover(isPresented: $showMember) { MemberView() }
         // 回跳确认到账 → 复用本页已有的成功卡（不新开第二个 sheet，
         // 同一个视图上挂两个 `.sheet` 会互相顶掉，只弹得出来一个）。
         .onChange(of: payReturn.successTick) { _ in
@@ -599,6 +620,104 @@ struct ShopView: View {
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             await MainActor.run { withAnimation { tip = "" } }
+        }
+    }
+
+    // MARK: - 四类入口（2026-12-03）
+
+    /// 商城四类：会员 / 按次 / 墨点 / 额度。
+    /// 分类依据仍是商品 `kind`：`member` / `uses` / `points`(充值档) / `quota`；
+    /// 未知 kind 的商品仍走原来的「墨点」内容（后端给对照表后只需改这里的分派）。
+    private enum ShopCategory: String, CaseIterable, Identifiable {
+        case member, uses, points, quota
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .member: return "会员"
+            case .uses:   return "按次"
+            case .points: return "墨点"
+            case .quota:  return "额度"
+            }
+        }
+        var subtitle: String {
+            switch self {
+            case .member: return "月卡 / 档位"
+            case .uses:   return "次数包"
+            case .points: return "充值墨点"
+            case .quota:  return "周额度 / 加油包"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .member: return "crown.fill"
+            case .uses:   return "repeat.circle.fill"
+            case .points: return "circle.hexagongrid.fill"
+            case .quota:  return "bolt.circle.fill"
+            }
+        }
+    }
+
+    private var categoryGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+            spacing: 10
+        ) {
+            ForEach(ShopCategory.allCases) { c in
+                Button { openCategory(c) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: c.symbol)
+                            .font(.system(size: 16))
+                            .foregroundStyle(AE.accent)
+                            .frame(width: 34, height: 34)
+                            .background(AE.accent.opacity(0.12), in: Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(c.title)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(AE.textPrimary)
+                            Text(c.subtitle)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(AE.textSecondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AE.card,
+                                in: RoundedRectangle(cornerRadius: AE.cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AE.cardRadius, style: .continuous)
+                            .stroke(isActiveCategory(c) ? AE.accent.opacity(0.55) : .clear,
+                                    lineWidth: 1.2)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func isActiveCategory(_ c: ShopCategory) -> Bool {
+        switch c {
+        case .member: return false
+        case .uses:   return tab == 2
+        case .points: return tab == 0
+        case .quota:  return tab == 3
+        }
+    }
+
+    private func openCategory(_ c: ShopCategory) {
+        switch c {
+        case .member:
+            // 会员是**另一套商品与下单**（MemberView 自成一体），这里只负责打开它
+            showMember = true
+        case .uses:
+            if tab != 2 { prevTab = tab; tab = 2 }
+        case .points:
+            if tab != 0 { prevTab = tab; tab = 0 }
+        case .quota:
+            if tab != 3 { prevTab = tab; tab = 3 }
         }
     }
 
