@@ -413,10 +413,13 @@ fun ChatScreen(
             }
 
             // ── 消息列表 ──────────────────────────────────────────────────
-            // 已"弹"过的消息 id。首帧就把当前已有的历史全塞进去，之后新出现的
-            // 才播进场动效（`BubblePopIn`）。用普通 MutableSet 就够 —— 它只是
-            // 一个一次性的去重标记，不需要触发重组。
-            val poppedIds = remember { msgs.mapTo(mutableSetOf<String>()) { it.id } }
+            // 已"弹"过的消息。`Api.Msg` **没有 id 字段**（只有 role/content/who/img/skip/quote），
+            // 所以这里用「在 msgs 里的绝对下标」当身份：列表只在末尾追加
+            // （`resend` 会截断重发，属于可接受的例外），下标是稳定的。
+            // 首帧把已有下标全塞进去，之后只有新出现的下标才播进场动效；
+            // 滚动出屏再回来（重新 compose）时命中集合，一帧都不播。
+            val renderOffset = msgs.size - render.size
+            val poppedIds = remember { msgs.indices.mapTo(mutableSetOf<Int>()) { it } }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -447,13 +450,14 @@ fun ChatScreen(
                         }
                     }
                 }
-                itemsIndexed(render) { _, m ->
+                itemsIndexed(render) { index, m ->
                     val mine = m.role == "user"
-                    // 只有"第一次见到这个 id"才弹：`add` 返回 true 表示新插入。
-                    // 打开聊天页时 `poppedIds` 已经用全部历史 id 预置过，
-                    // 所以历史消息进来时 add 返回 false —— 不会一屏气泡同时弹；
+                    // 只有"第一次见到这个下标"才弹：`add` 返回 true 表示新插入。
+                    // `render` 是 `msgs.takeLast(shown)` 的切片，所以要加上 `renderOffset`
+                    // 才是 msgs 里的绝对下标。历史消息首帧已预置 → add 返回 false；
                     // 滚动把它们移出再移回（重新 compose）时同样返回 false。
-                    val isNew = remember(m.id) { poppedIds.add(m.id) }
+                    val absIndex = renderOffset + index
+                    val isNew = remember(absIndex) { poppedIds.add(absIndex) }
                     val showAvatar = when {
                         mine -> avatarMode == 0
                         else -> avatarMode != 2
