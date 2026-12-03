@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
  * 另有：活动列表、邀请码绑定、对话日志（用户可见部分）。
  */
 @Composable
-fun GrowthScreen(onBack: () -> Unit) {
+fun GrowthScreen(onBack: () -> Unit, onOpenLogs: () -> Unit = {}) {
     val ctx = LocalContext.current
     val ink = MaterialTheme.colorScheme.onSurface
     val cached = remember { GrowthCache.load(ctx) }
@@ -197,27 +197,31 @@ fun GrowthScreen(onBack: () -> Unit) {
                 }
             }
 
-            // ---- 对话日志（第一页，growth 开关）----
-            if (Api.featureEnabled("growth") && logs.isNotEmpty()) {
+            // ---- 对话日志（2026-12-04 改成入口卡，点进去是数据看板）----
+            // 以前这里直接铺 20 条正文，信息量为零、还占一屏；现在只留一个入口，
+            // 具体统计 / 趋势 / 每轮日志在 ChatLogScreen。
+            if (Api.featureEnabled("growth")) {
                 Spacer(Modifier.height(14.dp))
-                Text(tr("对话记录"), fontSize = V2.sub, fontWeight = FontWeight.SemiBold,
+                Text(tr("对话日志"), fontSize = V2.sub, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = V2.gutter))
                 V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 6.dp), pad = 0.dp) {
-                    logs.take(20).forEachIndexed { i, e ->
-                        if (i > 0) androidx.compose.material3.HorizontalDivider(
-                            Modifier.padding(start = V2.gutter), thickness = 0.5.dp,
-                            color = ink.copy(alpha = 0.07f)
-                        )
-                        Column(Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().tapable { onOpenLogs() }
+                            .padding(horizontal = V2.gutter, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("查看使用统计与每轮日志"), fontSize = V2.body)
+                            Spacer(Modifier.height(2.dp))
                             Text(
-                                (if (e.role == "user") tr("我") else tr("助手")) +
-                                    if (e.createdAt.isNotEmpty()) " · ${e.createdAt}" else "",
-                                fontSize = V2.micro, color = ink.copy(alpha = 0.4f)
+                                tr("轮数 · 模型占比 · token 趋势"),
+                                fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
                             )
-                            Spacer(Modifier.height(3.dp))
-                            Text(e.content, fontSize = V2.tiny, color = ink.copy(alpha = 0.75f),
-                                maxLines = 4)
                         }
+                        androidx.compose.material3.Icon(
+                            painterResource(R.drawable.ic_chevron_right), null,
+                            tint = ink.copy(alpha = 0.3f), modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }

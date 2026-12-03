@@ -1460,7 +1460,11 @@ private fun SubPageHost(
             onOpen = { go(it) }
         )
         // 2026-11-25：社区与活动（增长链接热更新 / 邀请码 / 活动 / 对话日志）
-        route == "growth" -> FeatureGate("growth", back) { GrowthScreen(onBack = back) }
+        route == "growth" -> FeatureGate("growth", back) {
+            GrowthScreen(onBack = back, onOpenLogs = { go("chatlogs") })
+        }
+        // 2026-12-04：对话日志数据看板（统计 / 趋势 / 模型占比 / 每轮日志）
+        route == "chatlogs" -> ChatLogScreen(onBack = back)
         // 线路状态属于基础入口：不受 serverStatus 开关隐藏，否则配错会把自己锁死
         route == "serverstatus" -> ServerStatusScreen(onBack = back)
         route == "settings2" -> FeatureGate("plugins", back) {

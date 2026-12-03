@@ -1622,6 +1622,138 @@ object Api {
         return html.ifBlank { null }
     }
 
+    // ---------------- 对话日志看板（2026-12-04）----------------
+    //
+    // 接口（team-lead 已用真实数据验证）：
+    //   GET /v1/chat/logs/stats?range=today|7d|30d|all
+    //   GET /v1/chat/logs?range=&q=&role=&model=&status=&cursor=
+    //
+    // 口径要点（**别自己发明**）：
+    // · 轮数以 `rounds` 为准，**不能按条数除 2**（user 行 tokens 恒为 0，token 只记在 assistant）；
+    // · 历史行 `tokens=0`（`est=1`）→ 界面显示「—」，不是 0；
+    // · `bars` 固定 16 段，按最大值归一化画彩条。
+
+    /** 一个时间范围的聚合统计。*/
+    data class ChatLogStats(
+        val rounds: Int = 0,
+        val failed: Int = 0,
+        val topModel: String = "",
+        val topShare: Double = 0.0,
+        val tokensPerRound: Int = 0,
+        val tokensTotal: Int = 0,
+        val pointsPerRound: Int = 0,
+        val pointsTotal: Int = 0,
+        /** 按天柱状：d=日期，label=周几，tokens=当天 token。*/
+        val series: List<SeriesPoint> = emptyList(),
+        /** 模型占比（color 由服务端给，端上不配色）。*/
+        val modelShare: List<ModelShare> = emptyList()
+    ) {
+        data class SeriesPoint(val d: String, val label: String, val tokens: Int)
+        data class ModelShare(val name: String, val rounds: Int, val share: Double, val color: String)
+    }
+
+    /** 一条日志。`bars` 是 16 段字数分布。*/
+    data class ChatLogRow(
+        val persona: String,
+        val model: String,
+        val status: String,
+        val chars: Int,
+        val tokens: Int,
+        val requestId: String,
+        val bars: List<Int>,
+        val createdAt: String = ""
+    )
+
+    /** 拉统计。失败返回 null（界面保留上一次 / 显示重试）。*/
+    fun chatLogStats(range: String): ChatLogStats? {
+        val (code, json) = get("/v1/chat/logs/stats?range=$range", token())
+        if (code !in 200..299) return null
+        val d = json.optJSONObject("data") ?: json
+        val top = d.optJSONObject("top_model")
+        val tokens = d.optJSONObject("tokens")
+        val points = d.optJSONObject("points")
+        val series = ArrayList<ChatLogStats.SeriesPoint>()
+        d.optJSONArray("series")?.let { a ->
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                series.add(
+                    ChatLogStats.SeriesPoint(
+                        o.optString("d"), o.optString("label"), o.optInt("tokens")
+                    )
+                )
+            }
+        }
+        val share = ArrayList<ChatLogStats.ModelShare>()
+        d.optJSONArray("model_share")?.let { a ->
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                share.add(
+                    ChatLogStats.ModelShare(
+                        o.optString("name"), o.optInt("rounds"),
+                        o.optDouble("share", 0.0), o.optString("color")
+                    )
+                )
+            }
+        }
+        return ChatLogStats(
+            rounds = d.optInt("rounds"),
+            failed = d.optInt("failed"),
+            topModel = top?.optString("name").orEmpty(),
+            topShare = top?.optDouble("share", 0.0) ?: 0.0,
+            tokensPerRound = tokens?.optInt("per_round") ?: 0,
+            tokensTotal = tokens?.optInt("total") ?: 0,
+            pointsPerRound = points?.optInt("per_round") ?: 0,
+            pointsTotal = points?.optInt("total") ?: 0,
+            series = series,
+            modelShare = share
+        )
+    }
+
+    /** 拉日志行。返回 (行, nextCursor)；网络失败返回 null（区分「空列表」）。*/
+    fun chatLogRows(
+        range: String,
+        q: String = "",
+        role: String = "",
+        model: String = "",
+        status: String = "",
+        cursor: String = "",
+        limit: Int = 30
+    ): Pair<List<ChatLogRow>, String>? {
+        val sb = StringBuilder("/v1/chat/logs?range=").append(range)
+            .append("&limit=").append(limit)
+        fun enc(k: String, v: String) {
+            if (v.isNotBlank()) sb.append('&').append(k).append('=')
+                .append(java.net.URLEncoder.encode(v, "UTF-8"))
+        }
+        enc("q", q); enc("role", role); enc("model", model)
+        enc("status", status); enc("cursor", cursor)
+        val (code, json) = get(sb.toString(), token())
+        if (code !in 200..299) return null
+        val d = json.optJSONObject("data") ?: json
+        val arr = d.optJSONArray("rows") ?: d.optJSONArray("items") ?: return emptyList<ChatLogRow>() to ""
+        val out = ArrayList<ChatLogRow>(arr.length())
+        for (i in 0 until arr.length()) {
+            val r = arr.optJSONObject(i) ?: continue
+            val bars = ArrayList<Int>(16)
+            r.optJSONArray("bars")?.let { b ->
+                for (j in 0 until b.length()) bars.add(b.optInt(j))
+            }
+            out.add(
+                ChatLogRow(
+                    persona = r.optString("persona"),
+                    model = r.optString("model"),
+                    status = r.optString("status"),
+                    chars = r.optInt("chars"),
+                    tokens = r.optInt("tokens"),
+                    requestId = r.optString("request_id").ifEmpty { r.optString("requestId") },
+                    bars = bars,
+                    createdAt = r.optString("created_at").ifEmpty { r.optString("createdAt") }
+                )
+            )
+        }
+        return out to d.optString("nextCursor")
+    }
+
     // ---------------- 云空间（2026-11-16）----------------
     //
     // `GET /v1/cloud/usage` → { used, quota, percent, chat_bytes, chat_at }
