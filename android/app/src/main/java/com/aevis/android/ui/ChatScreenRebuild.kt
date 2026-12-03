@@ -13,12 +13,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -411,6 +413,10 @@ fun ChatScreen(
             }
 
             // ── 消息列表 ──────────────────────────────────────────────────
+            // 已"弹"过的消息 id。首帧就把当前已有的历史全塞进去，之后新出现的
+            // 才播进场动效（`BubblePopIn`）。用普通 MutableSet 就够 —— 它只是
+            // 一个一次性的去重标记，不需要触发重组。
+            val poppedIds = remember { msgs.mapTo(mutableSetOf<String>()) { it.id } }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -443,6 +449,11 @@ fun ChatScreen(
                 }
                 itemsIndexed(render) { _, m ->
                     val mine = m.role == "user"
+                    // 只有"第一次见到这个 id"才弹：`add` 返回 true 表示新插入。
+                    // 打开聊天页时 `poppedIds` 已经用全部历史 id 预置过，
+                    // 所以历史消息进来时 add 返回 false —— 不会一屏气泡同时弹；
+                    // 滚动把它们移出再移回（重新 compose）时同样返回 false。
+                    val isNew = remember(m.id) { poppedIds.add(m.id) }
                     val showAvatar = when {
                         mine -> avatarMode == 0
                         else -> avatarMode != 2
@@ -457,23 +468,27 @@ fun ChatScreen(
                             Spacer(Modifier.width(bubbleGap))
                         }
                         if (mine) Spacer(Modifier.weight(1f, fill = false).widthIn(min = 24.dp))
-                        Box(
-                            Modifier.widthIn(max = maxBubble)
-                                .clip(bubbleShape)
-                                .background(bubbleFill(mine))
-                                .padding(horizontal = 12.dp, vertical = 9.dp)
-                        ) {
-                            if (m.img.isNotBlank()) {
-                                EmojiImage(
-                                    url = m.img,
-                                    modifier = Modifier.size(120.dp),
-                                    radius = V2.bubbleRadius
-                                )
-                            } else {
-                                Text(
-                                    text = chatAnnotated(m.content, bubbleText, dimInk, dimEnabled = annotDim),
-                                    fontSize = fontSp.sp, lineHeight = lineSp.sp
-                                )
+                        // 气泡弹跳进场（2026-12-03）：只有新到/新发的那条 animate=true，
+                        // 滚动复用重新 compose 时 animate=false，不会重复弹。
+                        BubblePopIn(animate = isNew) {
+                            Box(
+                                Modifier.widthIn(max = maxBubble)
+                                    .clip(bubbleShape)
+                                    .background(bubbleFill(mine))
+                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                            ) {
+                                if (m.img.isNotBlank()) {
+                                    EmojiImage(
+                                        url = m.img,
+                                        modifier = Modifier.size(120.dp),
+                                        radius = V2.bubbleRadius
+                                    )
+                                } else {
+                                    Text(
+                                        text = chatAnnotated(m.content, bubbleText, dimInk, dimEnabled = annotDim),
+                                        fontSize = fontSp.sp, lineHeight = lineSp.sp
+                                    )
+                                }
                             }
                         }
                         if (mine) {
@@ -820,4 +835,30 @@ private class AndroidSpeech(
         val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
         if (text.isNotBlank()) onText(base + text)
     }
+}
+/**
+ * 气泡弹跳进场（2026-12-03）。
+ *
+ * `AnimatedVisibility + scaleIn(0.86 → 1, spring(dampingRatio = 0.68, StiffnessMediumLow)) + fadeIn`
+ * —— 与 iOS 的 `scaleEffect 0.86→1 + spring(0.34, 0.68)` 同一套手感。
+ *
+ * `animate = false`（历史消息 / 滚动复用）时初始就是 `visible = true`，一帧都不播，
+ * 避免「往上翻历史，每屏气泡重新弹一次」这种廉价感。
+ */
+@Composable
+private fun BubblePopIn(animate: Boolean, content: @Composable () -> Unit) {
+    var visible by remember { mutableStateOf(!animate) }
+    LaunchedEffect(animate) {
+        if (animate) visible = true
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + scaleIn(
+            initialScale = 0.86f,
+            animationSpec = spring(
+                dampingRatio = 0.68f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    ) { content() }
 }

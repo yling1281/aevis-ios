@@ -857,14 +857,102 @@ struct APIClient {
         return (d["code"] as? String) ?? (json["code"] as? String) ?? ""
     }
 
+    // MARK: - 人设（2026-12-03 用户：「聊天不带人设」）
+
+    /// 一轮对话要带给服务端的人设。
+    ///
+    /// ## 为什么客户端也要拼一份 system 文本
+    /// 后端有**两条**聊天路由，行为不一样：
+    /// - `POST /v1/ai/chat`（`srv_edit/aevis_ai.py`）会读请求体里的 `persona` 对象，
+    ///   用 `_persona_prompt()` 拼成 system；不传就是一份空人设 —— 等于裸模型。
+    /// - `POST /v1/llm/chat`（`srv_edit/aevis_llm.py`，**iOS 实际走的就是这条**）
+    ///   **完全不读 `persona`**，只把 `messages` 原样（+ 一段保密声明）送上游。
+    ///
+    /// 所以只加 `persona` 字段对 iOS 这条链路是无效的。这里两头都做：
+    /// 1. body 里带 `persona`（字段名与 `_persona_prompt()` 读的 key 一模一样，
+    ///    `/v1/ai/chat` 一旦接管这条请求就能直接用）；
+    /// 2. 同时自己拼一条 system 消息放进 `messages`，让 `/v1/llm/chat` 也真的有人设。
+    ///
+    /// 两条路由都不会因为多出来的东西报错：`/v1/ai/chat` 忽略我们这条 system（它只认
+    /// `system` 字段做覆盖，我们没传），`/v1/llm/chat` 忽略 body 里的 `persona`。
+    struct ChatPersona {
+        var name: String = ""
+        /// lover / friend / mentor / family / rival / colleague（与 `_persona_prompt` 同词表）
+        var relation: String = "lover"
+        var personality: String = ""
+        var appearance: String = ""
+        var worldview: String = ""
+
+        /// 有名字或性格才算可用；空人设宁可不发，让后端走自己的默认提示。
+        var isUsable: Bool {
+            !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !personality.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        /// `_persona_prompt(p)` 实际 `p.get(...)` 的 key，一个不多一个不少：
+        /// `name` / `relation` / `personality` / `appearance` / `worldview`。
+        /// （没有 `tagline`、没有 `speechStyle` —— 别自己起名，后端读不到就等于没传。）
+        var json: [String: Any] {
+            var d: [String: Any] = [:]
+            let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !n.isEmpty { d["name"] = n }
+            let rel = relation.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rel.isEmpty { d["relation"] = rel }
+            for (k, v) in [("personality", personality),
+                           ("appearance", appearance),
+                           ("worldview", worldview)] {
+                let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { d[k] = t }
+            }
+            return d
+        }
+
+        /// 与 `aevis_ai._persona_prompt()` **逐句同格式**，保证两条路由下模型看到的人设一致。
+        var systemPrompt: String {
+            let relCN: [String: String] = [
+                "lover": "恋人", "friend": "朋友", "mentor": "师长",
+                "family": "家人", "rival": "对手", "colleague": "同事",
+            ]
+            let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rel = relCN[relation.trimmingCharacters(in: .whitespacesAndNewlines)] ?? "恋人"
+            let per = personality.trimmingCharacters(in: .whitespacesAndNewlines)
+            let app = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
+            let world = worldview.trimmingCharacters(in: .whitespacesAndNewlines)
+            return [
+                "你是\(n.isEmpty ? "TA" : String(n.prefix(24)))，与用户的关系是\(rel)。",
+                "性格：\(per.isEmpty ? "温和、有分寸" : per)",
+                "外貌：\(app.isEmpty ? "未设定" : app)",
+                "世界观：\(world.isEmpty ? "当下这座城市" : world)",
+                "说话规则：短句为主，单条不超过 60 字；不用 Markdown；不自称 AI；"
+                    + "动作与神态用全角括号，最多每三条一次；不知道的事就说不知道。",
+            ].joined(separator: "\n")
+        }
+    }
+
+    /// 把 person 拼进 messages 的最前面（已有 system 就不重复插）。
+    static func messagesWithPersona(
+        _ messages: [[String: String]], persona: ChatPersona?
+    ) -> [[String: String]] {
+        guard let persona, persona.isUsable else { return messages }
+        // 已经有人自己带了 system，就不硬塞第二条（两段 system 会互相稀释）
+        if messages.first?["role"] == "system" { return messages }
+        return [["role": "system", "content": persona.systemPrompt]] + messages
+    }
+
     /// 发一轮对话（骨架阶段用非流式；流式留给下一版接 SSE）。
     static func sendChat(
         token: String,
         model: String,
         messages: [[String: String]],
-        temperature: Double? = nil
+        temperature: Double? = nil,
+        persona: ChatPersona? = nil
     ) async throws -> String {
-        var body: [String: Any] = ["model": model, "messages": messages, "stream": false]
+        var body: [String: Any] = [
+            "model": model,
+            "messages": messagesWithPersona(messages, persona: persona),
+            "stream": false,
+        ]
+        if let persona, persona.isUsable { body["persona"] = persona.json }
         if let temperature { body["temperature"] = temperature }
         let json = try await request(
             "/v1/llm/chat", method: "POST",
@@ -895,8 +983,14 @@ struct APIClient {
         model: String,
         messages: [[String: String]],
         temperature: Double? = nil,
+        persona: ChatPersona? = nil,
         onDelta: @escaping (String) -> Void
     ) async throws -> String {
+        // 人设在这里一次性拼好，回落循环里每条线路都用同一份（不要在循环里重复拼，
+        // 否则换线重试时 system 会越插越多）。
+        let outgoing = messagesWithPersona(messages, persona: persona)
+        let personaJSON: [String: Any]? =
+            (persona?.isUsable == true) ? persona?.json : nil
         // 线路回落：按 orderedLines（直连→北京）逐条试，线路级错误才换线。
         // 注意流式一旦开始吐字就不能中途换线，否则会出现半截回复 —— 故回落只在
         // 「连接阶段失败（一个增量都没出）」时进行；已出字后失败由上层原地提示重发。
@@ -908,8 +1002,8 @@ struct APIClient {
             var emitted = false
             do {
                 let (full, gotAny) = try await attemptChatStream(
-                    line: line, token: token, model: model, messages: messages,
-                    temperature: temperature,
+                    line: line, token: token, model: model, messages: outgoing,
+                    temperature: temperature, personaJSON: personaJSON,
                     onDelta: { d in emitted = true; onDelta(d) })
                 clearLineFailed(line.id)
                 if preferredLineID != line.id {
@@ -944,6 +1038,7 @@ struct APIClient {
     private static func attemptChatStream(
         line: Line, token: String, model: String,
         messages: [[String: String]], temperature: Double?,
+        personaJSON: [String: Any]?,
         onDelta: @escaping (String) -> Void
     ) async throws -> (String, Bool) {
         let host = line.base
@@ -960,6 +1055,8 @@ struct APIClient {
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         var body: [String: Any] = ["model": model, "messages": messages, "stream": true]
         if let temperature { body["temperature"] = temperature }
+        // 人设对象：`/v1/ai/chat` 认它，`/v1/llm/chat` 忽略它（那条靠上面的 system 消息）。
+        if let personaJSON { body["persona"] = personaJSON }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         // 该线路独立 session（直连走自签 pinning）

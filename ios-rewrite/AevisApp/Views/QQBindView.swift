@@ -44,11 +44,22 @@ struct QQBindView: View {
     @State private var persona = ""
     @State private var stateTask: Task<Void, Never>?
 
+    /// 「在 QQ 里用这个人设回消息」的开关（2026-12-03）。
+    /// 初值由服务端状态里的 `persona` 推导（非空 = 开）；切换后走现有 `bind/start`
+    /// 的 persona 参数同步，不新增接口。
+    @State private var chatEnabled = true
+    /// 解除绑定的二次确认（危险操作，不允许一点就走）
+    @State private var showUnbindConfirm = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !enabled {
                     emptyCard("QQ 接入暂未开放", "后台打开开关后这里就能用")
+                } else if stage == Self.stageBound {
+                    // 2026-12-03 用户给了参考图：绑定完之后不该还是「一张卡 + 一个按钮」，
+                    // 要按「接入 / 聊天 / 人设 / 机器人 / 解绑」分组。
+                    boundSections
                 } else {
                     stepBar
                     Text("机器人是你在 QQ 开放平台自己注册的，Aevis 只提供一条通道：帮你连上、帮你回消息、按你的账号扣墨点。")
@@ -62,8 +73,7 @@ struct QQBindView: View {
                             .padding(.horizontal, 4)
                     }
                     actionButton
-                    if stage != Self.stageBound { personaSection }
-                    if stage == Self.stageBound { unbindRow }
+                    personaSection
                     if !qqGroup.isEmpty { groupRow }
                 }
             }
@@ -76,6 +86,240 @@ struct QQBindView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .onDisappear { stateTask?.cancel() }
+        .alert("解除绑定？", isPresented: $showUnbindConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("解除绑定", role: .destructive) { Task { await doUnbind() } }
+        } message: {
+            Text("解除后 QQ 里就不能再用这个机器人回消息了，重新绑定要再填一次 AppID / AppSecret。")
+        }
+    }
+
+    // MARK: - 已绑定：分组列表（2026-12-03 重做）
+
+    @ViewBuilder
+    private var boundSections: some View {
+        // ---- QQ 接入 ----
+        groupTitle("QQ 接入")
+        card {
+            HStack(spacing: 12) {
+                // QQ 头像：服务端没给图片就退化成品牌色首字，绝不空白
+                Circle()
+                    .fill(AE.accent.opacity(0.15))
+                    .frame(width: 42, height: 42)
+                    .overlay(
+                        Text(String((botName.isEmpty ? "Q" : botName).prefix(1)))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(AE.accent)
+                    )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(botName.isEmpty ? "QQ 机器人" : botName)
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
+                    Text(appid.isEmpty ? "已绑定" : "AppID \(appid)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text(linkBadgeText)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(linkColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(linkColor.opacity(0.12), in: Capsule())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+
+        // ---- 聊天 ----
+        groupTitle("聊天")
+        card {
+            HStack(spacing: 10) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("在 QQ 里用这个人设回消息")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(AE.textPrimary)
+                    Text(chatEnabled ? "开 · 回复时会带上人设" : "关 · 只做普通对话")
+                        .font(.system(size: 11))
+                        .foregroundStyle(AE.textSecondary)
+                }
+                Spacer(minLength: 8)
+                Toggle("", isOn: $chatEnabled)
+                    .labelsHidden()
+                    .tint(AE.accent)
+                    .onChange(of: chatEnabled) { _ in Task { await applyChatToggle() } }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+
+        // ---- 人设 ----
+        groupTitle("人设")
+        card {
+            NavigationLink {
+                PersonaCreateView { _ in Task { await load() } }
+                    .environmentObject(session)
+            } label: {
+                HStack(spacing: 12) {
+                    personaAvatar(boundPersona)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(boundPersona?.name ?? "还没有选择人设")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(AE.textPrimary)
+                            .lineLimit(1)
+                        Text(boundPersona?.tagline.isEmpty == false
+                             ? (boundPersona?.tagline ?? "") : "点这里去创建 / 更换")
+                            .font(.system(size: 11))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary.opacity(0.7))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+
+        // ---- 机器人 ----
+        groupTitle("机器人")
+        card {
+            infoRow("机器人账号",
+                    botName.isEmpty ? "—" : (appid.isEmpty ? botName : "\(botName) · \(appid)"))
+            divider
+            infoRow("连接状态", linkText)
+            divider
+            Button {
+                // 换绑 = 回到填密钥那一步，不动已有绑定
+                stage = Self.stageCred
+                appidIn = ""
+                secretIn = ""
+                err = ""
+            } label: {
+                HStack {
+                    Text("换绑机器人")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(AE.accent)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary.opacity(0.7))
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+
+        if !qqGroup.isEmpty { groupRow }
+
+        // ---- 唯一的危险操作 ----
+        Button {
+            showUnbindConfirm = true
+        } label: {
+            Text("解除绑定")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Color.hex(0xE5484D))
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(AE.card)
+                .clipShape(RoundedRectangle(cornerRadius: AE.cardRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .padding(.top, 4)
+    }
+
+    private var linkBadgeText: String {
+        switch linkState {
+        case "online": return "已连接"
+        case "error": return "连接异常"
+        default: return "连接中"
+        }
+    }
+
+    /// 当前绑定的人设（`persona` 存的是 id）
+    private var boundPersona: Persona? {
+        personas.first(where: { $0.id == persona })
+    }
+
+    @ViewBuilder
+    private func personaAvatar(_ p: Persona?) -> some View {
+        let url = (p?.avatar).flatMap { APIClient.mediaURL($0) }
+        if let url {
+            CachedRemoteImage(url: url, scope: "qqpersona:\(p?.id ?? "")") {
+                Circle().fill(AE.accent.opacity(0.15))
+            }
+            .frame(width: 38, height: 38)
+            .clipShape(Circle())
+        } else {
+            Circle()
+                .fill(AE.accent.opacity(0.15))
+                .frame(width: 38, height: 38)
+                .overlay(
+                    Text(String((p?.name ?? "?").prefix(1)))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AE.accent)
+                )
+        }
+    }
+
+    private func infoRow(_ k: String, _ v: String) -> some View {
+        HStack(spacing: 12) {
+            Text(k)
+                .font(.system(size: 13.5))
+                .foregroundStyle(AE.textSecondary)
+            Spacer(minLength: 8)
+            Text(v)
+                .font(.system(size: 13.5))
+                .foregroundStyle(AE.textPrimary)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(AE.textSecondary.opacity(0.12))
+            .frame(height: 0.7)
+            .padding(.leading, 14)
+    }
+
+    private func groupTitle(_ s: String) -> some View {
+        Text(s)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(AE.textSecondary)
+            .padding(.leading, 4)
+            .padding(.top, 2)
+    }
+
+    private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        VStack(spacing: 0) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AE.card)
+            .clipShape(RoundedRectangle(cornerRadius: AE.cardRadius, style: .continuous))
+    }
+
+    /// 开关变化 → 用现有 `bind/start` 的 persona 参数同步（不新增接口）。
+    /// 关掉时传空串，服务端就会按"不带人设"处理。
+    private func applyChatToggle() async {
+        guard let token = session.token, !token.isEmpty else { return }
+        let want = chatEnabled ? persona : ""
+        _ = try? await APIClient.request(
+            "/v1/qqbot/bind/start", method: "POST",
+            body: ["persona": want], token: token)
     }
 
     // MARK: - 步骤条
@@ -410,10 +654,14 @@ struct QQBindView: View {
             let mine = (d["bound_mine"] as? Bool) ?? false
             let bound = (d["bound"] as? Bool) ?? false
             stage = (mine || (bound && !appid.isEmpty)) ? Self.stageBound : Self.stageScan
+            // 服务端没给 persona = 没开"带人设回消息"，开关照实反映，不要猜成开
+            chatEnabled = !persona.isEmpty
         }
         if let list = try? await APIClient.myPersonas(token: token, email: session.email) {
             personas = list
-            if persona.isEmpty, let f = list.first { persona = f.id }
+            // 只有「还没绑定」时才默认选第一个（填密钥那步要带 persona）。
+            // 已绑定时服务端没配人设就是没配，不能拿列表第一条冒名顶替。
+            if persona.isEmpty, stage != Self.stageBound, let f = list.first { persona = f.id }
         }
         if stage != Self.stageBound && enabled {
             await loadEntry()

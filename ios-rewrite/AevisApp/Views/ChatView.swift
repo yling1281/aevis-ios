@@ -56,6 +56,12 @@ struct ChatView: View {
     @State private var stickerTip = ""
     /// 人设改名后本地标题跟着变（不重建 ChatView）。
     @State private var titleName = ""
+    /// 已经"弹"过（或本来就在）的气泡 id（2026-12-03 气泡弹跳）。
+    ///
+    /// 为什么要记这个集合：`LazyVStack` 滚出屏幕再滚回来会重建行、重新触发 `onAppear`，
+    /// 不拦住就会「往上翻历史时每个气泡都重新弹一次」，非常廉价。
+    /// 打开页面时先用已加载的历史把集合填满，只有之后新到/新发的 id 才走弹跳。
+    @State private var poppedIDs: Set<UUID> = []
 
     // MARK: - 右上角三点 · 自绘二级菜单（2026-11-29 按用户要求移回右上）
     @State private var showMoreMenu = false
@@ -96,6 +102,24 @@ struct ChatView: View {
 
     /// 三档字号（与安卓 msgSize 一致；行高 = ×1.45）
     private var fontSize: CGFloat { AE.chatFont(msgSize) }
+
+    /// 本轮要带给服务端的人设（2026-12-03）。
+    ///
+    /// 字段来源：
+    /// - `name` 用 `titleName`（角色卡改过名就以本地覆盖为准，跟标题一致）；
+    /// - `personality` 用 `persona.tagline` —— `Persona.init(json:)` 已经把服务端的
+    ///   `personality` / `persona` 兜进了 `tagline`，客户端没有再单独存一份；
+    /// - `relation` / `appearance` / `worldview` 客户端目前没有编辑入口，
+    ///   按后端默认走（`relation` 缺省即「恋人」，两个空串后端会填「未设定 / 当下这座城市」）。
+    private var chatPersona: APIClient.ChatPersona {
+        APIClient.ChatPersona(
+            name: titleName.isEmpty ? persona.name : titleName,
+            relation: "lover",
+            personality: persona.tagline,
+            appearance: "",
+            worldview: ""
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -381,6 +405,9 @@ struct ChatView: View {
             #else
             msgs = LocalStore.load(pid: persona.id)
             #endif
+            // 历史消息全部标记为"已弹过"：打开聊天页时不能让一屏气泡同时弹，
+            // 那看起来像抽搐。只有这之后新到/新发的才播进场动效。
+            poppedIDs = Set(msgs.map { $0.id })
             reloadPersonaConfig()
         }
     }
@@ -569,6 +596,7 @@ struct ChatView: View {
                 .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
                 .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
                     .fill(bubbleFill(mine: mine)))
+                .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs))
             } else {
                 Text(annotated(m.content))
                     .font(.system(size: fontSize))
@@ -580,6 +608,7 @@ struct ChatView: View {
                     .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
                         .fill(bubbleFill(mine: mine)))
                     .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
+                    .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs))
             }
 
             if !mine { Spacer(minLength: 40) }
@@ -904,6 +933,10 @@ struct ChatView: View {
         return try await APIClient.sendChatStream(
             token: token, model: model, messages: payload,
             temperature: temperature,
+            // 2026-12-03：**每轮都带人设**。不传的话 `/v1/llm/chat` 拿到的是一份
+            // 没有 system 的裸对话，模型只能按自己的默认人格回答 —— 就是用户说的
+            // 「聊天不带人设」。这里传的是"当前选中的这个人"，不是首条才传。
+            persona: chatPersona,
             onDelta: { delta in
                 // onDelta 在 URLSession 后台线程回调，切回主线程改 @State 并触发滚动
                 DispatchQueue.main.async {
@@ -1170,5 +1203,44 @@ final class SpeechInput: ObservableObject {
         tapInstalled = false
         recording = false
         hint = ""
+    }
+}
+
+// MARK: - 气泡弹跳进场（2026-12-03）
+
+/// 新气泡进场：`0.86 → 1` 的 spring 缩放 + 淡入（用户原话「聊天的弹跳动效也没有」）。
+///
+/// 三条约束（都是踩过的坑）：
+/// 1. **只对新的那条做**。滚动复用时 `LazyVStack` 会重建行、重新触发 `onAppear`，
+///    所以用 `popped` 集合挡住 —— 里面已经有这个 id 就直接把 `shown` 置 true，不播动画。
+/// 2. **锚点跟着对齐方向**：我的消息贴右，锚在 `.bottomTrailing`；对方的贴左，锚在
+///    `.bottomLeading`。锚错边的话气泡会从"离自己最远的那只角"展开，看着像甩出来。
+/// 3. 动画放到下一个 runloop 起：和首帧布局在同一个事务里改状态，SwiftUI 会直接跳过动画、
+///    变成"啪"地出现 —— 这是这类 `onAppear` 动效最常见的失效原因。
+/// 只动 `scaleEffect` + `opacity`，不加光晕/脉冲，深浅色下都只是气泡本身在动。
+private struct BubblePopIn: ViewModifier {
+    let id: UUID
+    let isMine: Bool
+    @Binding var popped: Set<UUID>
+
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown ? 1 : 0.86,
+                         anchor: isMine ? .bottomTrailing : .bottomLeading)
+            .opacity(shown ? 1 : 0)
+            .onAppear {
+                if popped.contains(id) {
+                    shown = true
+                    return
+                }
+                popped.insert(id)
+                DispatchQueue.main.async {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.68)) {
+                        shown = true
+                    }
+                }
+            }
     }
 }
