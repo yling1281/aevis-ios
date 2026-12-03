@@ -314,6 +314,29 @@ fun MallScreen(
         }
     }
 
+    // 2026-11-30：商城改「入口卡片 → 二级列表」（用户：「会员是一个，按次又是一个，
+    // 墨点还是一个，额度又是一个」）。`section < 0` = 在入口页；>=0 = 进了某一类列表。
+    // 路由 `mallpt`（startTab=2 墨点）/ `mallcall`（startTab=3 按次）直接落到列表，不经过入口页。
+    var section by remember {
+        mutableIntStateOf(if (isPlaza) 0 else if (startTab > 0) startTab else -1)
+    }
+
+    // ---------- 商城入口页 ----------
+    // 四张卡：会员 / 额度 / 按次 / 墨点。
+    // ⚠️ 前三个走 `/v1/shop/products` + `/v1/shop/order`；
+    //    墨点**不在那张表里**，走 `Api.rechargeQr` → `/v1/points/recharge`，是另一条链路。
+    if (!isPlaza && section < 0) {
+        PageScaffold(title, onBack) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                ShopEntryGrid(onPick = { i ->
+                    tab = i
+                    section = i
+                })
+            }
+        }
+        return
+    }
+
     PageScaffold(title, onBack) {
         // ---------- 余额（2026-11-29：按 iOS ShopView 的玻璃余额卡重做）----------
         if (!isPlaza) {
@@ -365,6 +388,20 @@ fun MallScreen(
         }
 
         // ---------- 分段（2026-11-16 换成公共的 SegmentedTabs：有滑动指示块 + 内容过渡）----------
+        // 2026-11-30：进了某一类之后给一条「‹ 全部分类」回入口（购物类二级列表都该能回去）
+        if (!isPlaza) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .tapable { section = -1 }
+                    .padding(horizontal = V2.gutter + 2.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    tr("‹ 全部分类"), fontSize = V2.micro,
+                    color = V2.accent, fontWeight = FontWeight.Medium
+                )
+            }
+        }
         SegmentedTabs(tabs = tabNames, selected = tab, onSelect = { tab = it })
 
         Spacer(Modifier.height(10.dp))
@@ -2787,6 +2824,98 @@ fun MyAvatarPicker(url: String, name: String) {
                 contentDescription = "更换头像",
                 tint = V2.accent,
                 modifier = Modifier.size(13.dp)
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 商城入口页（2026-11-30）
+// ---------------------------------------------------------------------------
+
+/** 一个商城分类入口。`idx` 就是 `MallScreen` 里 `tab` 的下标。*/
+private data class ShopEntry(
+    val idx: Int,
+    val title: String,
+    val note: String,
+    val tag: String
+)
+
+/**
+ * 商城首页的四张入口卡（会员 / 额度 / 按次 / 墨点）。
+ *
+ * 用户原话：「会员是一个，按次又是一个，墨点还是一个，额度又是一个」
+ * —— 所以不是把四类商品堆在一个列表里，而是**先选分类，再看该类商品**。
+ *
+ * 数据来源要说清（这是这一版最容易搞错的地方）：
+ * - 会员 / 额度 / 按次：`GET /v1/shop/products` 的 `kind` = member / quota / uses，
+ *   下单统一 `POST /v1/shop/order`；
+ * - 墨点：**不在 `shop_product` 表**，走 `Api.rechargeQr` → `/v1/points/recharge`，
+ *   是独立的充值链路，绝不能塞进 `/v1/shop/order`。
+ */
+@Composable
+private fun ShopEntryGrid(onPick: (Int) -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val entries = listOf(
+        ShopEntry(0, tr("会员"), tr("身份与每日赠送"), tr("月卡")),
+        ShopEntry(1, tr("额度"), tr("聊天额度 · 按万 token"), tr("加量")),
+        ShopEntry(3, tr("按次"), tr("DeepSeek 按次次数"), tr("按次"))
+    )
+    Column(
+        Modifier.padding(horizontal = V2.gutter, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        entries.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { e ->
+                    Box(Modifier.weight(1f)) {
+                        ShopEntryCard(e) { onPick(e.idx) }
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+
+        // 墨点单独一张通栏卡：付款链路不同，视觉上也分开，避免用户以为它和会员同源
+        val pointEntry = ShopEntry(2, tr("墨点充值"), tr("1 元 = 100 墨点 · 独立结算"), tr("充值"))
+        ShopEntryCard(pointEntry, full = true) { onPick(2) }
+
+        Spacer(Modifier.height(4.dp))
+        Text(
+            tr("会员给的是身份与每日赠送，额度买的是聊天量，两者可叠加、互不替代。"),
+            fontSize = V2.micro, color = ink.copy(alpha = 0.42f), lineHeight = 17.sp
+        )
+        Spacer(Modifier.height(20.dp))
+    }
+}
+
+/** 入口卡：标题 + 说明 + 右侧角标箭头。整卡可点。*/
+@Composable
+private fun ShopEntryCard(e: ShopEntry, full: Boolean = false, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    V2Card(Modifier.fillMaxWidth(), pad = 14.dp) {
+        Row(
+            Modifier.fillMaxWidth().tapable { onClick() },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    e.title, fontSize = if (full) V2.sub else 15.sp,
+                    fontWeight = FontWeight.SemiBold, color = ink
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(e.note, fontSize = V2.micro, color = ink.copy(alpha = 0.45f))
+            }
+            Text(
+                e.tag, fontSize = 10.sp, color = V2.accent,
+                modifier = Modifier.clip(squircle(6.dp))
+                    .background(V2.accent.copy(alpha = 0.13f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                painterResource(R.drawable.ic_chevron_right), null,
+                tint = ink.copy(alpha = 0.28f), modifier = Modifier.size(15.dp)
             )
         }
     }

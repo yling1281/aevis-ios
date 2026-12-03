@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 211
+        versionCode = 212
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -45,10 +45,9 @@ android {
         // 2026-11-29：1.1.107。修聊天页打开闪退：MainActivity 漏 init AvatarStore，
         //             MeBubbleAvatar 读 file("me") 时 ctxRef!! 空指针；同时 dir()/load()
         //             全部改成永不抛异常，头像读不到就显示「我」字。
-        // 2026-11-30：1.1.111。网络路径变化监听（WiFi⇄流量）+ 回前台重新竞速：
-        //             最优线比当前快 ≥25% 且 ≥15ms 才换（80→30 切，45→40 不切）；
-        //             引导线路收敛为「北京 + 福建」两条（香港 900ms、旧 4-4 直连 80ms 都退出）。
-        versionName = "1.1.111"
+        // 2026-11-30：1.1.112。含支付渲染修正（qrcode 一律当内容画码 + payurl 走系统浏览器）。
+        // 1.1.111 已经发过（f8dbf3b），**不能复用同名 tag**，否则同一 tag 两次不同内容。
+        versionName = "1.1.112"
     }
 
     signingConfigs {
