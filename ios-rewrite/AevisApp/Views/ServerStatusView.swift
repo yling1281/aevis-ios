@@ -52,6 +52,8 @@ struct ServerStatusView: View {
     /// 「数据是新的」。history 的 `t` 是真实探测桶的起始时间（epoch，跨时区安全），
     /// 非空桶的 `t + bucket_sec` 才是「数据实际覆盖到哪一刻」，监控停了它就不动了。
     @State private var probeCoverageEnd: Int?
+    /// 点开的那只模型的详情（2026-12-03：模型区改成每模型一行，点整行进详情）
+    @State private var detailModel: ModelStatus?
 
     // MARK: - 数据模型
 
@@ -67,6 +69,9 @@ struct ServerStatusView: View {
         let hasData: Bool       // false = 没有任何时间序列数据
         let coverageMinutes: Int // 服务端 coverage_minutes：实际有探测数据的分钟数（老服务端 0）
         let recentSource: String // 服务端 recent_source："provider_aggregate"（老服务端空串）
+        /// 官方状态来源文案（`rows[].official_status`，可能没有）。
+        /// 2026-12-03：详情页要显示"官方状态来源"，服务端没给就留空，界面上如实说没有，不编。
+        var official: String = ""
     }
 
     /// 实时状态。**不用 history 推**：history 是 30 分钟聚合，模型刚挂时那一桶还是绿的，
@@ -192,6 +197,10 @@ struct ServerStatusView: View {
             }
         }
         .task { await refreshAll() }
+        // 模型详情（2026-12-03）：点某一行打开
+        .sheet(item: $detailModel) { m in
+            ModelDetailSheet(model: m, coverageEnd: probeCoverageEnd, rangeLabel: seriesRangeLabel)
+        }
     }
 
     // MARK: - 顶部：当前状态
@@ -503,7 +512,11 @@ struct ServerStatusView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(g.models) { m in
-                        modelCard(m)
+                        // 2026-12-03：卡片改成**一行**，点整行看详情
+                        Button { detailModel = m } label: {
+                            modelRow(m)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -1024,7 +1037,19 @@ struct ServerStatusView: View {
             for spec in groupSpecs where model.contains(spec.key) {
                 matchedCount[spec.id, default: 0] += 1
             }
-            if let m = build(row) { parsed.append(m) }
+            if let m = build(row) {
+                var mm = m
+                // 官方状态来源：可能是字符串，也可能是 {detail/text/source} 对象，两种都认
+                if let s = row["official_status"] as? String {
+                    mm.official = s
+                } else if let o = row["official_status"] as? [String: Any] {
+                    mm.official = (o["detail"] as? String)
+                        ?? (o["text"] as? String)
+                        ?? (o["source"] as? String)
+                        ?? ""
+                }
+                parsed.append(mm)
+            }
         }
 
         return groupSpecs.map { spec in
@@ -1167,5 +1192,155 @@ struct ServerStatusView: View {
         }
         if aliveCount == 0 { return .down }
         return aliveFailSum > 0 ? .unstable : .ok
+    }
+}
+
+// MARK: - 模型：一行一只 + 详情（2026-12-03）
+
+/// 用 extension 而不是插进原 struct：`private` 在 Swift 里是**文件级**可见，
+/// 同文件 extension 照样能拿到 `ModelStatus` / `LiveStatus` / 配色常量，
+/// 这样不用在原文件中间做括号手术，改动面最小。
+extension ServerStatusView {
+
+    /// 一行一只模型：状态点 + 名称 + 实时状态 + 平均响应 + 检测时间 + 可用率 + chevron。
+    @ViewBuilder
+    func modelRow(_ m: ServerStatusView.ModelStatus) -> some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(dotColor(m.live))
+                .frame(width: 7, height: 7)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(m.id)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(AE.textPrimary)
+                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(m.live.text)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(dotColor(m.live))
+                    if let ms = m.avgLatency {
+                        Text(String(format: "%.2fs", ms))
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(AE.textSecondary)
+                    }
+                    Text(coverageLabel)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(AE.textSecondary)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Text(m.hasData ? "\(Int((m.rate * 100).rounded()))%" : "—")
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(m.hasData ? dotColor(m.live) : AE.textSecondary)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(AE.textSecondary.opacity(0.6))
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 54)
+        .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    private func dotColor(_ s: LiveStatus) -> Color {
+        switch s {
+        case .ok:       return goodGreen
+        case .unstable: return warnOrange
+        case .down:     return badRed
+        case .unknown:  return AE.textSecondary
+        }
+    }
+
+    /// 「检测于 HH:mm」——用**探测数据覆盖时刻**而不是请求时刻（接口的 `at` 永远显示“刚刚”）。
+    private var coverageLabel: String {
+        guard let e = probeCoverageEnd else { return "暂无检测时间" }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return "检测于 " + f.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
+    }
+}
+
+/// 模型详情页。
+///
+/// 只展示**服务端真给了的**字段：
+/// - 24 小时可用率：用 `history[]` 算出来的 `rate` + 服务端给的 `rangeLabel`；
+/// - 最近 5 次失败原因：`rows[]` 里**没有这个字段**，如实写「接口暂未提供」，不编；
+/// - 官方状态来源：`official_status` 解析出来的文案，没有就写「未配置」。
+private struct ModelDetailSheet: View {
+    let model: ServerStatusView.ModelStatus
+    let coverageEnd: Int?
+    let rangeLabel: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    private var coverageText: String {
+        guard let e = coverageEnd else { return "—" }
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        return f.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
+    }
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    info("模型", model.id)
+                    info("实时状态", model.live.text)
+                    info("可用率", model.hasData
+                         ? "\(Int((model.rate * 100).rounded()))%（\(rangeLabel)）"
+                         : "暂无数据")
+                    info("平均响应", model.avgLatency.map { String(format: "%.2f s", $0) } ?? "—")
+                    info("探测次数", "\(model.probes)")
+                    info("数据覆盖", coverageText)
+
+                    sectionTitle("最近 5 次失败原因")
+                    Text("接口暂未提供失败原因明细（`/v1/models/status` 的 `rows[]` 里没有该字段）。后端下发后这里会显示。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    sectionTitle("官方状态来源")
+                    Text(model.official.isEmpty ? "未配置官方状态来源" : model.official)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+            }
+            .background(Color.paper)
+            .navigationTitle(model.id)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func sectionTitle(_ s: String) -> some View {
+        Text(s)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(AE.textPrimary)
+            .padding(.top, 4)
+    }
+
+    private func info(_ k: String, _ v: String) -> some View {
+        HStack(spacing: 12) {
+            Text(k).font(.system(size: 13)).foregroundStyle(AE.textSecondary)
+            Spacer(minLength: 8)
+            Text(v)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(AE.textPrimary)
+                .multilineTextAlignment(.trailing)
+        }
+        .frame(minHeight: 30)
     }
 }

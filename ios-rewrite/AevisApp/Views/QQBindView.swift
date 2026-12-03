@@ -65,6 +65,8 @@ struct QQBindView: View {
     @AppStorage("qqModel") private var qqModel: String = ""
     @State private var models: [APIClient.LLMModel] = []
     @State private var modelsLoading = false
+    /// 绑定页里的机器人 QQ（`/v1/qqbot/model` 的 account 参数）
+    @State private var botAccount = ""
 
     var body: some View {
         ScrollView {
@@ -122,6 +124,15 @@ struct QQBindView: View {
 
     @ViewBuilder
     private var boundSections: some View {
+        // 保存失败之类的即时提示（2.5 秒自动消失）
+        if !err.isEmpty {
+            Text(err)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+        }
+
         // ---- QQ 接入 ----
         groupTitle("QQ 接入")
         card {
@@ -515,11 +526,39 @@ struct QQBindView: View {
     /// 这里把选择塞进现有 `bind/start` 的 body（多一个 `model` 字段，旧后端会忽略），
     /// 同时落到本地 `qqModel`，换绑时也会带上去。
     /// ⚠️ 要让「选完立刻对 QQ 回复生效」，需要后端加一个能持久化 model 的接口。
+    /// 模型切换（2026-12-03 接口已上线）：
+    /// `POST /v1/qqbot/model`，body `{"account": <机器人QQ>, "model": <id>}`；
+    /// `model: ""` = 恢复默认。
+    ///
+    /// 本地 `@AppStorage("qqModel")` **先记住**（离线也能选），接口失败只提示，不回滚选择 ——
+    /// 用户选了就该看到选中态，网络问题不该让他反复点。
     private func applyModel() async {
         guard let token = session.token, !token.isEmpty else { return }
-        _ = try? await APIClient.request(
-            "/v1/qqbot/bind/start", method: "POST",
-            body: ["persona": persona, "model": qqModel], token: token)
+        guard !botAccount.isEmpty else {
+            err = "没取到机器人 QQ，模型只在本地生效"
+            clearErrLater()
+            return
+        }
+        do {
+            let json = try await APIClient.request(
+                "/v1/qqbot/model", method: "POST",
+                body: ["account": botAccount, "model": qqModel], token: token)
+            let code = (json["code"] as? NSNumber)?.intValue ?? 0
+            if code != 0 && code != 200 {
+                err = (json["msg"] as? String) ?? "保存失败"
+                clearErrLater()
+            }
+        } catch {
+            err = "保存失败：\(error.localizedDescription)"
+            clearErrLater()
+        }
+    }
+
+    private func clearErrLater() {
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            await MainActor.run { if !err.isEmpty { err = "" } }
+        }
     }
 
     // MARK: - 步骤条
@@ -848,6 +887,9 @@ struct QQBindView: View {
             appid = (d["appid"] as? String) ?? ""
             botName = (d["bot_name"] as? String) ?? ""
             linkState = (d["state"] as? String) ?? ""
+            botAccount = (d["bot_account"] as? String)
+                ?? (d["qq"] as? String)
+                ?? (d["uin"] as? String) ?? ""
             persona = (d["persona"] as? String) ?? ""
             qqGroup = (d["qq_group"] as? String) ?? ""
             if qqGroup.isEmpty { qqGroup = (d["join_url"] as? String) ?? "" }
@@ -896,9 +938,7 @@ struct QQBindView: View {
         let body: [String: Any] = [
             "appid": appidIn.trimmingCharacters(in: .whitespacesAndNewlines),
             "secret": secretIn.trimmingCharacters(in: .whitespacesAndNewlines),
-            "persona": persona,
-            // 换绑时把 QQ 用的模型一起带上（后端若还不认这个字段会忽略，不影响绑定）
-            "model": qqModel
+            "persona": persona
         ]
         let j = try? await APIClient.request("/v1/qqbot/bind/cred", method: "POST",
                                              body: body, token: token)

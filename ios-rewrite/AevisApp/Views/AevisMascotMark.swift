@@ -287,3 +287,33 @@ private extension AevisMascotMark {
         return p
     }
 }
+
+// MARK: - 图标底板（2026-12-03）
+
+/// 给「深色位图图标」垫一层浅色底板，保证暗色模式下不糊在背景里。
+///
+/// 规格按需求：24×24、圆角 6、`AE.brandCream.opacity(0.9)`。
+/// 用法：`Image("xxx").iconPlate()`；图标本身不必换色。
+///
+/// 注意：**只该用在这类"深色固定位图"上**。矢量图标（`AevisMascotMark`、
+/// 各 SF Symbol）自带自适应配色，垫底板反而会多出一个白方块。
+struct IconPlate: ViewModifier {
+    var side: CGFloat = 24
+    var radius: CGFloat = 6
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: side, height: side)
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(AE.brandCream.opacity(0.9))
+            )
+    }
+}
+
+extension View {
+    /// `.iconPlate()` / `.iconPlate(side:radius:)`
+    func iconPlate(side: CGFloat = 24, radius: CGFloat = 6) -> some View {
+        modifier(IconPlate(side: side, radius: radius))
+    }
+}
