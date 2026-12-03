@@ -517,6 +517,18 @@ struct AboutView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                // 顶部品牌位（2026-12-03 用户要求给 logo 加浅色底板，
+                // 暗色模式下深色笔画才不会糊进背景）
+                HStack(spacing: 10) {
+                    AevisMascotMark(pose: .front, size: 40)
+                        .iconPlate(side: 52, radius: 12, inset: 6)
+                    Text("Aevis")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(AE.textPrimary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.bottom, 2)
+
                 card("关于本机") {
                     infoRow("App 版本", "\(version)（\(build)）")
                     divider

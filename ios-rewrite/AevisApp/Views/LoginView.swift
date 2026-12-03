@@ -241,6 +241,7 @@ struct LoginView: View {
     private func header(compact: Bool) -> some View {
         HStack(alignment: .center, spacing: 12) {
             AevisMascot(size: compact ? 36 : 40)
+                .iconPlate(side: 52, radius: 12, inset: 6)
             VStack(alignment: .leading, spacing: 3) {
                 Text("登录")
                     .font(.system(size: 22, weight: .semibold))
@@ -861,6 +862,7 @@ struct WxQRView: View {
             // 标题区：logo 40 + 标题 17 semibold + 说明 12.5（网页版 aql-hd 的层级）
             HStack(spacing: 12) {
                 AevisMascot(size: 40)
+                    .iconPlate(side: 52, radius: 12, inset: 6)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("扫码登录")
                         .font(.system(size: 17, weight: .semibold))

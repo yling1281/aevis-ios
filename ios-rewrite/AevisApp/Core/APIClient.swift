@@ -578,7 +578,14 @@ struct APIClient {
         req.timeoutInterval = 15
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        if let account { req.setValue(account, forHTTPHeaderField: "X-Account") }
+        // 2026-12-03 用户报「换头像提示缺少 X-Account」：
+        // 以前只有调用方**显式传** `account:` 才会带这个头，上传图 / 改资料 / 社交那几处忘传了。
+        // 现在统一兜底：没传就用登录时存下的真实邮箱（`Session` 写入 UserDefaults "email"）。
+        // 注意用的是**登录返回的真实 email**，不是 `/v1/me` 里被 mask 成 `a***@qq.com` 的那个。
+        let accountHeader = account ?? Self.storedAccountEmail
+        if let accountHeader, !accountHeader.isEmpty {
+            req.setValue(accountHeader, forHTTPHeaderField: "X-Account")
+        }
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
 
         let sess = makeSession(for: line)       // 直连带 PinDelegate，其它用 shared
@@ -618,6 +625,17 @@ struct APIClient {
     /// 不用 token —— token 会轮换，一换就读不到上次缓存；email 在设备上是稳定的。
     static var cacheScope: String {
         UserDefaults.standard.string(forKey: "email") ?? ""
+    }
+
+    /// 登录时存下的**真实**账号邮箱（`Session.applyLogin` 写入）。
+    ///
+    /// 为什么要单独一个名字：`/v1/me` 返回的 email 是**被 mask 过的**（`a***@qq.com`），
+    /// 拿它当 `X-Account` 后端按 account 分组就找不到人 —— 这正是「换头像提示缺少 X-Account」
+    /// （或改了没生效）的根因。空串表示未登录，调用方不要发这个头。
+    static var storedAccountEmail: String? {
+        let v = UserDefaults.standard.string(forKey: "email") ?? ""
+        let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
     }
 
     /// 同步读缓存，给 View 在 `.onAppear` 里立刻种 state，不等网络。

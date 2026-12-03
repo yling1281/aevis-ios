@@ -298,12 +298,19 @@ private extension AevisMascotMark {
 /// 注意：**只该用在这类"深色固定位图"上**。矢量图标（`AevisMascotMark`、
 /// 各 SF Symbol）自带自适应配色，垫底板反而会多出一个白方块。
 struct IconPlate: ViewModifier {
+    /// 底板最小边长（小于内容时以内容为准）
     var side: CGFloat = 24
     var radius: CGFloat = 6
+    /// 内容与底板边缘的留白
+    var inset: CGFloat = 4
 
     func body(content: Content) -> some View {
         content
-            .frame(width: side, height: side)
+            .padding(inset)
+            // 用 padding + minWidth 而不是固定 frame：
+            // 直接 `.frame(width: 24)` 套在 36–40pt 的 logo 上会**把它压扁/裁掉**，
+            // 这是第一版写成固定尺寸时埋的坑。
+            .frame(minWidth: side, minHeight: side)
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(AE.brandCream.opacity(0.9))
@@ -313,7 +320,7 @@ struct IconPlate: ViewModifier {
 
 extension View {
     /// `.iconPlate()` / `.iconPlate(side:radius:)`
-    func iconPlate(side: CGFloat = 24, radius: CGFloat = 6) -> some View {
-        modifier(IconPlate(side: side, radius: radius))
+    func iconPlate(side: CGFloat = 24, radius: CGFloat = 6, inset: CGFloat = 4) -> some View {
+        modifier(IconPlate(side: side, radius: radius, inset: inset))
     }
 }
