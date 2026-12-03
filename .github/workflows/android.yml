@@ -94,15 +94,51 @@ jobs:
           cp "$APK" Aevis-android-debug.apk
           ls -lh Aevis-android-debug.apk
 
+      # 2026-12-03：发布前先**从 APK 自己身上**读出 versionName / versionCode，
+      # 再和 build.gradle.kts 对一遍。以前只看 gradle 文件，一旦构建没吃到新版本号
+      # （缓存 / 改错文件），发出去的包和数据库里写的版本号就对不上，用户永远更新不到。
+      # 顺便把 size / sha256 打进 release 正文，避免每次都要人工量一遍。
+      - name: Verify APK (aapt + sha256)
+        id: ver
+        run: |
+          set -e
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          APK=Aevis-android-debug.apk
+          "$BT/aapt" dump badging "$APK" | head -1 | tee badging.txt
+          VNAME=$(grep -o "versionName='[^']*'" badging.txt | head -1 | cut -d"'" -f2)
+          VCODE=$(grep -o "versionCode='[^']*'" badging.txt | head -1 | cut -d"'" -f2)
+          GNAME=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          GCODE=$(grep -o 'versionCode = [0-9]*' app/build.gradle.kts | head -1 | awk '{print $3}')
+          echo "APK: name=${VNAME} code=${VCODE}  |  gradle: name=${GNAME} code=${GCODE}"
+          test "$VNAME" = "$GNAME" || { echo "versionName 不一致：APK=${VNAME} gradle=${GNAME}"; exit 1; }
+          test "$VCODE" = "$GCODE" || { echo "versionCode 不一致：APK=${VCODE} gradle=${GCODE}"; exit 1; }
+          SIZE=$(stat -c%s "$APK")
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          echo "size=${SIZE} sha256=${SHA}"
+          {
+            echo "VNAME=$VNAME"
+            echo "VCODE=$VCODE"
+            echo "SIZE=$SIZE"
+            echo "SHA=$SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      # 2026-12-03：tag 改成 apk-<versionName>（原来是 apk-<run_number>）。
+      # 原因：run_number 每次都变，更新接口里没法写死；版本号才是有意义的稳定标识，
+      # 而且同一版本重打时 softprops 会**更新同一个 release、覆盖同名资产**，
+      # 所以 `apk-1.1.110` 这个链接可以一直用。
       - name: Publish APK release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: apk-${{ github.run_number }}
-          name: Aevis Android ${{ github.run_number }}
+          tag_name: apk-${{ steps.ver.outputs.VNAME }}
+          name: Aevis Android ${{ steps.ver.outputs.VNAME }}
           prerelease: true
           body: |
             安卓版安装包（debug 签名，直接侧载安装）。
 
-            - 提交：`${{ github.sha }}`
-            - 安装：手机允许「安装未知来源应用」后点开 apk
+            - versionName: `${{ steps.ver.outputs.VNAME }}`
+            - versionCode: `${{ steps.ver.outputs.VCODE }}`
+            - 大小: ${{ steps.ver.outputs.SIZE }} 字节
+            - sha256: `${{ steps.ver.outputs.SHA }}`
+            - 提交: `${{ github.sha }}`
+            - 安装: 手机允许「安装未知来源应用」后点开 apk
           files: android/Aevis-android-debug.apk
