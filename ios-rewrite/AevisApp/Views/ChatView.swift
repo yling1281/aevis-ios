@@ -131,14 +131,15 @@ struct ChatView: View {
                 GeometryReader { geo in
                     ScrollView {
                         LazyVStack(spacing: 10) {
+                            // 2026-12-03「Q 弹」：列表插入/删除走同一条弹簧。
+                            // 只跟 `msgs.count` 走 —— 流式增量时 count 不变，不会整列表重排。
                             ForEach(msgs) { m in
                                 row(m).id(m.id)
                             }
-                            // 2026-12-03「Q 弹」：列表插入/删除都走同一条弹簧。
-                            // 只跟 `msgs.count` 走 —— 流式增量时 count 不变，
-                            // 不会把整列表跟着重排（那会抖）。
                             .animation(.spring(response: 0.34, dampingFraction: 0.7),
-                                       value: msgs.count)                            if sending {
+                                       value: msgs.count)
+
+                            if sending {
                                 HStack {
                                     Text("正在输入…").font(.footnote).foregroundStyle(.secondary)
                                     Spacer()
