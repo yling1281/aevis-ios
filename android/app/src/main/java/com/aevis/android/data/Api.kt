@@ -1756,6 +1756,35 @@ object Api {
         return out to d.optString("next").ifEmpty { d.optString("nextCursor") }
     }
 
+    /**
+     * 会员折扣（2026-12-04）。
+     *
+     * `GET /v1/shop/member-discount` → `{"enabled":bool,"rate":0.9,"label":"限时九折","ends_at":"…"}`
+     *
+     * 规矩：**折扣只认后端**。客户端算折扣那套（"没有原价就按 9 折反推"）已删除 ——
+     * 那是写死的假折扣，后台关掉折扣后界面还在喊"九折"。
+     * 接口失败/未上线 → 返回 null，调用方按「无折扣」处理（不划线、不显示折扣字样、价格用 price_cents）。
+     */
+    data class MemberDiscount(
+        val enabled: Boolean = false,
+        val rate: Double = 1.0,
+        val label: String = "",
+        val endsAt: String = ""
+    )
+
+    fun memberDiscount(): MemberDiscount? {
+        val (code, json) = get("/v1/shop/member-discount", null)
+        if (code !in 200..299) return null
+        val d = json.optJSONObject("data") ?: json
+        // 字段缺失时按「未启用」——宁可少显示折扣，也不许凭空造折扣
+        return MemberDiscount(
+            enabled = d.optBoolean("enabled", false),
+            rate = d.optDouble("rate", 1.0).takeIf { it > 0.0 && it <= 1.0 } ?: 1.0,
+            label = d.optString("label"),
+            endsAt = d.optString("ends_at").ifEmpty { d.optString("endsAt") }
+        )
+    }
+
     // ---------------- 云空间（2026-11-16）----------------
     //
     // `GET /v1/cloud/usage` → { used, quota, percent, chat_bytes, chat_at }

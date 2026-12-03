@@ -173,6 +173,10 @@ fun MallScreen(
     var products by remember {
         mutableStateOf<List<Api.ShopProduct>>(com.aevis.android.core.ColdCache.loadProducts(ctx))
     }
+    // 2026-12-04：会员折扣**只认后端** `/v1/shop/member-discount`。
+    // null = 还没拉到 / 接口失败 → 一律按「无折扣」处理（不显示折扣字样、价格用 price_cents）。
+    var discount by remember { mutableStateOf<Api.MemberDiscount?>(null) }
+
     // 广场里点表情 → 大图预览（跟表情页同一个 sheet）
     var preview by remember { mutableStateOf<String?>(null) }
 
@@ -242,6 +246,10 @@ fun MallScreen(
             }
             val fresh = withContext(Dispatchers.IO) {
                 runCatching { Api.shopProducts() }.getOrDefault(emptyList())
+            }
+            // 折扣与商品同批拉：失败就保持 null（= 无折扣），绝不猜测折扣力度
+            discount = withContext(Dispatchers.IO) {
+                runCatching { Api.memberDiscount() }.getOrNull()
             }
             if (fresh.isNotEmpty()) {
                 products = fresh
@@ -488,13 +496,16 @@ fun MallScreen(
                             memberProducts.forEachIndexed { pi, p ->
                                 if (pi > 0) Spacer(Modifier.height(14.dp))
                                 val cents = p.priceCents / 100.0
-                                val orig = if (p.listPriceCents > 0) p.listPriceCents / 100.0
-                                           else (cents / 0.9).let { k ->
-                                               Math.ceil(k * 10) / 10.0 - 0.1
-                                           }
+                                // 2026-12-04：折扣只认后端。enabled=false / 接口失败 = 不划线、不提折扣。
+                                // 删掉「没有原价就按 0.9 反推」那套端上算法（写死的假折扣）。
+                                val hasDiscount = discount?.enabled == true
+                                val orig = if (hasDiscount && p.listPriceCents > 0) {
+                                    p.listPriceCents / 100.0
+                                } else 0.0
                                 MemberCard(
                                     tier = p.label.ifBlank { tr("月卡") },
-                                    origPrice = "¥%.1f".format(java.util.Locale.US, orig),
+                                    origPrice = if (orig > 0.0) "¥%.1f".format(java.util.Locale.US, orig) else "",
+                                    discountLabel = if (hasDiscount) discount?.label.orEmpty() else "",
                                     price = "¥%.1f".format(java.util.Locale.US, cents),
                                     days = tr("/ %d 天", p.days),
                                     weeklyPoints = p.weekTotal,
@@ -619,7 +630,8 @@ fun MallScreen(
 @Composable
 private fun MemberCard(
     tier: String,           // 档位短名（服务端 label，兜"月卡"）
-    origPrice: String,      // 划线原价（服务端 list_price_cents / 现价推算）
+    origPrice: String,      // 划线原价；空串 = 后端没给折扣，不画
+    discountLabel: String = "", // 后端给的折扣文案（"限时九折"），空 = 不显示
     price: String,          // 现价（服务端 price_cents，如 ¥19.9）
     days: String,           // "/ 30 天"
     weeklyPoints: Int,      // 每周刷新的额度
@@ -649,14 +661,25 @@ private fun MemberCard(
         }
         Spacer(Modifier.height(10.dp))
 
-        // 价格：划线原价 + 现价（2026-11-24「所有价格标面」）
-        Row(verticalAlignment = Alignment.Bottom) {
+        // 价格：划线原价 + 现价（2026-12-04：原价只在后端给折扣时才显示）
+        if (discountLabel.isNotBlank()) {
             Text(
-                origPrice, fontSize = 12.sp, color = ink.copy(alpha = 0.38f),
-                textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
-                modifier = Modifier.padding(bottom = 6.dp)
+                discountLabel, fontSize = 10.sp, color = V2.alert,
+                modifier = Modifier.clip(squircle(6.dp))
+                    .background(V2.alert.copy(alpha = 0.12f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
             )
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.height(8.dp))
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            if (origPrice.isNotBlank()) {
+                Text(
+                    origPrice, fontSize = 12.sp, color = ink.copy(alpha = 0.38f),
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                Spacer(Modifier.width(7.dp))
+            }
             Text(
                 price, fontSize = 30.sp, fontWeight = FontWeight.Bold,
                 color = V2.accent, letterSpacing = (-1).sp
