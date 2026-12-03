@@ -104,30 +104,15 @@ struct ShopView: View {
             .padding(.horizontal, 18)
             .padding(.top, 10)
 
-            // 四类商品分开入口（2026-12-03 用户：「会员是一个，按次又是一个，墨点还是一个，
-            // 额度又是一个，你的支付怎么乱七八糟的」）。
-            // 这一版**只改入口结构**，价格与下单流程一行没动：
-            // 会员 → MemberView（它自己一套下单）；按次/墨点/额度 → 本页对应内容。
-            categoryGrid
+            // 2026-12-03 用户：「我要的还是以前那个」—— 2.30 的 2×2 四卡片入口**已回退**，
+            // 恢复成原来的分段 tab。价格与下单逻辑一行没动。
+            SegmentedTabs(tabs: ["墨点", "重置卡", "按次", "额度"], selected: Binding(
+                get: { tab },
+                set: { new in if new != tab { prevTab = tab; tab = new } }
+            ))
+                .frame(height: 38)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
-
-            // 重置卡不在「会员/按次/墨点/额度」四类里，但功能不能删，
-            // 收成一行小入口保持可达。
-            HStack(spacing: 6) {
-                Text("其它：")
-                    .font(.system(size: 11))
-                    .foregroundStyle(AE.textSecondary)
-                Button { prevTab = tab; tab = 1 } label: {
-                    Text("重置卡")
-                        .font(.system(size: 11.5, weight: tab == 1 ? .semibold : .regular))
-                        .foregroundStyle(tab == 1 ? AE.accent : AE.textSecondary)
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
 
             ZStack {
                 contentForTab(tab)

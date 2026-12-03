@@ -72,6 +72,9 @@ struct ServerStatusView: View {
         /// 官方状态来源文案（`rows[].official_status`，可能没有）。
         /// 2026-12-03：详情页要显示"官方状态来源"，服务端没给就留空，界面上如实说没有，不编。
         var official: String = ""
+        /// 最近失败记录（`rows[].recent_errors[]`，后端 2026-12-03 上线）。
+        /// 空数组 = 近期没失败，**不是**错误态。
+        var recentErrors: [String] = []
     }
 
     /// 实时状态。**不用 history 推**：history 是 30 分钟聚合，模型刚挂时那一桶还是绿的，
@@ -1048,6 +1051,21 @@ struct ServerStatusView: View {
                         ?? (o["source"] as? String)
                         ?? ""
                 }
+                if let arr = row["recent_errors"] as? [[String: Any]] {
+                    mm.recentErrors = arr.prefix(5).map { e in
+                        let raw = (e["at"] as? String) ?? ""
+                        // "2026-12-03T13:57:35Z" → "12-03 13:57"
+                        var at = raw
+                        if let t = raw.firstIndex(of: "T") {
+                            let d = String(raw[raw.startIndex..<t])
+                            let rest = String(raw[raw.index(after: t)...].prefix(5))
+                            at = d.count >= 10 ? String(d.suffix(5)) + " " + rest : rest
+                        }
+                        let prov = (e["provider"] as? String) ?? ""
+                        let reason = (e["reason"] as? String) ?? ""
+                        return [at, prov, reason].filter { !$0.isEmpty }.joined(separator: " · ")
+                    }
+                }
                 parsed.append(mm)
             }
         }
@@ -1292,18 +1310,31 @@ private struct ModelDetailSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     info("模型", model.id)
                     info("实时状态", model.live.text)
+                    // 2026-12-03 后端澄清：`history[]` = 48 格 × 30 分钟 = **24 小时**，
+                    // 所以这里不再用服务端给的 rangeLabel（老文案写的是「近 30 分钟」，是错的）。
                     info("可用率", model.hasData
-                         ? "\(Int((model.rate * 100).rounded()))%（\(rangeLabel)）"
+                         ? "\(Int((model.rate * 100).rounded()))%（近 24 小时）"
                          : "暂无数据")
                     info("平均响应", model.avgLatency.map { String(format: "%.2f s", $0) } ?? "—")
                     info("探测次数", "\(model.probes)")
                     info("数据覆盖", coverageText)
 
                     sectionTitle("最近 5 次失败原因")
-                    Text("接口暂未提供失败原因明细（`/v1/models/status` 的 `rows[]` 里没有该字段）。后端下发后这里会显示。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AE.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if model.recentErrors.isEmpty {
+                        // 后端约定：空数组 = 近期没失败。**不是**加载失败，别画成错误态。
+                        Text("暂无失败记录")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(AE.textSecondary)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(model.recentErrors, id: \.self) { e in
+                                Text(e)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(AE.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
 
                     sectionTitle("官方状态来源")
                     Text(model.official.isEmpty ? "未配置官方状态来源" : model.official)

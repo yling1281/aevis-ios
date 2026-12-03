@@ -42,7 +42,8 @@ struct MainTabView: View {
                 // 传 nil 后 HomeView 内部的兜底弹层也不会被触发（入口格已隐藏）。
                 onShop: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 0; showShop = true } : nil,
                 onMember: AevisHosts.featureEnabled("member") ? { showMember = true } : nil,
-                onBuyQuota: AevisHosts.featureEnabled("member") ? { showMember = true } : nil,
+                // 2026-12-03 用户反对「用量提升」跳会员页：改成跳**商城的额度分类**（tab 3）。
+                onBuyQuota: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 3; showShop = true } : nil,
                 onPerUse: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 2; showShop = true } : nil,
                 onPlaza: (AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")) ? { tab in
                     plazaTab = tab

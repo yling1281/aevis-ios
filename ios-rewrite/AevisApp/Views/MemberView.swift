@@ -294,9 +294,10 @@ struct MemberView: View {
 
     /// 只在真的弹出来时才写日期键，保证「同日不重复」且不会因为加载失败白白消耗一次。
     private func maybeShowDailyDiscount() {
-        guard !products.isEmpty, shouldShowDiscount() else { return }
-        showDiscount = true
-        markDiscountShown()
+        // 2026-12-03 用户明确要求：**不再每天首次进入自动弹**。
+        // 现在只保留页面顶部那条可点的「限时 X 折」横幅（用户想点再点）。
+        // 函数保留（还有调用点），直接 return。
+        return
     }
 
     /// 九折弹窗展示的档位：优先用户选中的，否则第一个会员档。
