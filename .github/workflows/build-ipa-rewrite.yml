@@ -171,7 +171,7 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ipa-rw-${{ github.run_number }}
+          tag_name: ${{ github.ref_name }}
           name: Aevis rewrite ${{ github.run_number }}
           prerelease: true
           body: |
