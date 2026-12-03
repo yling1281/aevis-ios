@@ -42,9 +42,15 @@ jobs:
           KS_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -e
+          # 2026-12-04（team-lead 要求）：**缺密钥就直接失败**，不允许再默默产出
+          # debug 签名的包 —— 那种包用户装不上/覆盖不了，发出去只是制造 bug。
           if [ -z "$KS_B64" ]; then
-            echo "::warning::ANDROID_KEYSTORE_B64 未配置 —— 本次产物会是 debug 签名，签名校验那一步会失败并拒绝发布"
-            exit 0
+            echo "::error::缺少签名密钥，拒绝产出不可安装的包"
+            echo "::error::请在仓库 Settings → Secrets and variables → Actions 添加："
+            echo "::error::  ANDROID_KEYSTORE_B64（aevis-release.jks 的 base64）"
+            echo "::error::  KEYSTORE_PASSWORD"
+            echo "::error::  KEY_ALIAS（aevis）"
+            exit 1
           fi
           echo "$KS_B64" | base64 -d > aevis-release.jks
           ls -l aevis-release.jks
@@ -152,12 +158,17 @@ jobs:
           EXPECT_MD5="EC4CD9B1EBEDDA734618F706C7503EAE"
           SIGOUT=$("$BT/apksigner" verify --print-certs "$APK" 2>&1 || true)
           echo "$SIGOUT"
+          # 正式证书（2026-12-04 用 keytool+openssl 实测确认）：
+          #   DN: CN=Aevis, OU=Mobile, O=Aevis, L=Beijing, ST=Beijing, C=CN
+          #   MD5: ec4cd9b1ebedda734618f706c7503eae
+          #   SHA-256: 999d9c4f73a7923ea19fc13c9c940241df8ba26bd3016db7cdc954d36d6b6b1f
           GOT_MD5=$(echo "$SIGOUT" | grep -i "MD5" | head -1 | awk '{print $NF}' | tr 'a-f' 'A-F' | tr -d ':')
           echo "signature MD5: ${GOT_MD5:-<空>} (期望 $EXPECT_MD5)"
           if [ "${GOT_MD5:-}" != "$EXPECT_MD5" ]; then
             echo "::error::APK 签名不是正式证书（得到 ${GOT_MD5:-空}，期望 $EXPECT_MD5）。"
+            echo "::error::这个包装到用户手机上会覆盖失败，已拒绝发布。"
             echo "::error::多半是 ANDROID_KEYSTORE_B64 / KEYSTORE_PASSWORD / KEY_ALIAS 三个 Secret 没配，"
-            echo "::error::或 keystore.properties 的 storeFile 路径不对。已拒绝发布（这个包装到用户手机上会覆盖失败）。"
+            echo "::error::或 keystore.properties 的 storeFile 路径不对。"
             exit 1
           fi
           SIZE=$(stat -c%s "$APK")

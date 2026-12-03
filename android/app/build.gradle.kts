@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 214
+        versionCode = 215
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -45,9 +45,9 @@ android {
         // 2026-11-29：1.1.107。修聊天页打开闪退：MainActivity 漏 init AvatarStore，
         //             MeBubbleAvatar 读 file("me") 时 ctxRef!! 空指针；同时 dir()/load()
         //             全部改成永不抛异常，头像读不到就显示「我」字。
-        // 2026-12-04：1.1.114。法务文档只认 /v1/app/legal/<kind> + 自己套 UTF-8 外壳（修乱码）；
-        //             QQ 接入页独立选模型（POST /v1/qqbot/model）；关于页 logo 加奶白圆角底板（暗色可辨）。
-        versionName = "1.1.114"
+        // 2026-12-04：1.1.115。只为把「正式 keystore 签名」这条闭环 ——
+        // 1.1.114 及更早的 CI 包都是 debug 签名（证书 CN=Android Debug），用户装不上/覆盖不了。
+        versionName = "1.1.115"
     }
 
     signingConfigs {
