@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 215
+        versionCode = 216
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -45,9 +45,9 @@ android {
         // 2026-11-29：1.1.107。修聊天页打开闪退：MainActivity 漏 init AvatarStore，
         //             MeBubbleAvatar 读 file("me") 时 ctxRef!! 空指针；同时 dir()/load()
         //             全部改成永不抛异常，头像读不到就显示「我」字。
-        // 2026-12-04：1.1.115。①换正式 keystore 签名（114 及更早是 debug 签名，用户装不上）；
-        //             ②对话日志改成数据看板。114 那个 tag 是坏包，不再用，官网/更新接口指 115。
-        versionName = "1.1.115"
+        // 2026-12-04：1.1.116。①维护遮罩 /v1/app/maintenance（可暂时关闭 + 悬浮入口）；
+        //             ②更新日志离线可看（签名缓存）；③persona/parse 双模式接口层就绪（UI 进 117）。
+        versionName = "1.1.116"
     }
 
     signingConfigs {
