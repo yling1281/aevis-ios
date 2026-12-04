@@ -24,6 +24,8 @@ struct PersonaCreateView: View {
 
     // 2026-12-04 用户改需求：人设创建改成「用一整段话描述，后端解析」。
     @State private var rawText = ""
+    /// 解析模式（2026-12-04 后端新增）：raw = 逐字保存原文，ai = 模型整理
+    @State private var mode = "ai"
     @State private var parsing = false
     /// 解析出来的预览（nil = 还没解析成功）
     @State private var parsed: ParsedPersona? = nil
@@ -213,6 +215,13 @@ extension PersonaCreateView {
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            // 模式开关：我自己写好了（原文保存） / 帮我整理一下（默认）
+            HStack(spacing: 8) {
+                modeChip("ai", "帮我整理一下")
+                modeChip("raw", "我自己写好了")
+                Spacer(minLength: 0)
+            }
+
             ZStack(alignment: .topLeading) {
                 if rawText.isEmpty {
                     Text("她叫什么、多大、做什么、性格怎么样、怎么说话…想到什么写什么")
@@ -336,13 +345,29 @@ extension PersonaCreateView {
     ///
     /// 失败（含 422「没读懂」）**不清空输入**，只把服务端 msg 显示出来 —— 用户写了一百字
     /// 被清空是最糟的体验。
+    /// 两个模式切换片
+    @ViewBuilder
+    func modeChip(_ value: String, _ label: String) -> some View {
+        let on = mode == value
+        Button { mode = value } label: {
+            Text(label)
+                .font(.system(size: 12, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? .white : AE.textSecondary)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(on ? AE.accent : AE.textSecondary.opacity(0.10),
+                            in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
     func parse() async {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !parsing else { return }
         parsing = true
         defer { parsing = false }
         do {
-            parsed = try await APIClient.personaParse(token: session.token, text: text)
+            parsed = try await APIClient.personaParse(token: session.token, text: text, mode: mode)
         } catch {
             tip = error.localizedDescription
         }
@@ -377,10 +402,11 @@ extension APIClient {
     /// `persona`（也接受 `personality`、`description`），拿不到名字就抛错让界面提示
     /// 「没读懂」，绝不自己编一个人名出来。
     static func personaParse(
-        token: String?, text: String
+        token: String?, text: String, mode: String = "ai"
     ) async throws -> PersonaCreateView.ParsedPersona {
         let json = try await request(
-            "/v1/persona/parse", method: "POST", body: ["text": text], token: token)
+            "/v1/persona/parse", method: "POST",
+            body: ["text": text, "mode": mode], token: token)
         let d = (json["data"] as? [String: Any]) ?? json
         let name = ((d["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let tagline = (d["tagline"] as? String) ?? (d["summary"] as? String) ?? ""

@@ -106,7 +106,7 @@ struct AevisApp: App {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-demo") else { return "chat" }
         let next = i + 1 < args.count ? args[i + 1] : ""
-        return ["chat", "list", "login"].contains(next) ? next : "chat"
+        return ["chat", "list", "login", "settings", "creator"].contains(next) ? next : "chat"
     }
 
     @ViewBuilder
@@ -116,6 +116,14 @@ struct AevisApp: App {
             ChatListView(demo: true)
         case "login":
             LoginView()
+        case "settings":
+            // 2026-12-04：CI 截图用（`-demo settings`），让团队看到真实设置页
+            NavigationStack { SettingsView() }
+                .environmentObject(session)
+        case "creator":
+            // 人设创作者页（`-demo creator`）
+            NavigationStack { PersonaCreateView() }
+                .environmentObject(session)
         default:
             NavigationStack {
                 ChatView(

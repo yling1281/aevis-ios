@@ -274,11 +274,12 @@ jobs:
           xcrun simctl install "$DEV" "$APP"
           echo "DEV=$DEV" >> "$GITHUB_ENV"
 
-      - name: Shoot 3 screens (chat / list / login)
+      # 2026-12-04：加了 settings / creator 两屏，CI 直接出真截图（团队看效果用）
+      - name: Shoot 5 screens (chat / list / login / settings / creator)
         run: |
           set -eux
           mkdir -p shots
-          for MODE in chat list login; do
+          for MODE in chat list login settings creator; do
             xcrun simctl terminate "$DEV" com.aevis.app 2>/dev/null || true
             xcrun simctl launch "$DEV" com.aevis.app -demo "$MODE"
             sleep 7
