@@ -1785,6 +1785,31 @@ object Api {
         )
     }
 
+    // ---------------- 维护公告（2026-12-04）----------------
+    //
+    // `GET /v1/app/maintenance` → `{"enabled":bool,"title":"","message":"","ends_at":""}`
+    // 启动（门禁放行后）读一次；`enabled=true` 时全屏盖一层「服务器正在维修」。
+    // 用户可以暂时关掉，但**留一个悬浮按钮**能再打开 —— 不然关掉就再也看不到了。
+
+    data class Maintenance(
+        val enabled: Boolean = false,
+        val title: String = "",
+        val message: String = "",
+        val endsAt: String = ""
+    )
+
+    fun maintenance(): Maintenance? {
+        val (code, json) = get("/v1/app/maintenance", null)
+        if (code !in 200..299) return null
+        val d = json.optJSONObject("data") ?: json
+        return Maintenance(
+            enabled = d.optBoolean("enabled", false),
+            title = d.optString("title"),
+            message = d.optString("message"),
+            endsAt = d.optString("ends_at").ifEmpty { d.optString("endsAt") }
+        )
+    }
+
     // ---------------- 云空间（2026-11-16）----------------
     //
     // `GET /v1/cloud/usage` → { used, quota, percent, chat_bytes, chat_at }

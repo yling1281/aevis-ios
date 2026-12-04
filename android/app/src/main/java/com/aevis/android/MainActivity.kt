@@ -47,6 +47,12 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var gateBusy = false
 
+    // ---------------- 维护遮罩（2026-12-04）----------------
+    /** null = 没拉到 / 没开维护。*/
+    private val maint = mutableStateOf<com.aevis.android.data.Api.Maintenance?>(null)
+    /** 用户点过「暂时关闭」→ 只留悬浮按钮，不挡界面。*/
+    private val maintDismissed = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 崩溃上报（2026-11-16，101）：**必须最先装**，否则早期崩溃抓不到。
@@ -143,6 +149,25 @@ class MainActivity : ComponentActivity() {
                             onDeny = { denyWebLogin(r) },
                         )
                     }
+
+                    // 维护遮罩（2026-12-04）：盖在业务界面之上；「暂时关闭」后只留悬浮按钮
+                    val mm = maint.value
+                    if (mm != null && mm.enabled) {
+                        if (!maintDismissed.value) {
+                            com.aevis.android.ui.MaintenanceOverlay(mm) {
+                                maintDismissed.value = true
+                            }
+                        } else {
+                            Box(
+                                Modifier.fillMaxSize(),
+                                contentAlignment = androidx.compose.ui.Alignment.BottomEnd
+                            ) {
+                                com.aevis.android.ui.MaintenanceFab {
+                                    maintDismissed.value = false
+                                }
+                            }
+                        }
+                    }
                     }
                 }
             }
@@ -184,6 +209,13 @@ class MainActivity : ComponentActivity() {
                     gatePassed = true
                     // 门禁过了才认深链 —— 之前挂起的 intent 在这里消费
                     handleIntent(intent)
+                }
+            }
+            // 维护公告：门禁放行后才有意义（维护时后端通常仍 allow，用它来挡界面）
+            if (r.state == com.aevis.android.core.Gate.State.ALLOW) {
+                val m = runCatching { com.aevis.android.data.Api.maintenance() }.getOrNull()
+                if (m != null && m.enabled) {
+                    runOnUiThread { maint.value = m }
                 }
             }
         }.start()
