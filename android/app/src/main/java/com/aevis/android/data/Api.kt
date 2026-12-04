@@ -190,6 +190,25 @@ object Api {
         featureVer++
     }
 
+    /**
+     * 把 HTTP 状态码翻成**人话**（2026-12-04）。
+     *
+     * 规矩（team-lead 定的，iOS 同口径）：
+     * · `code >= 500` → 「网络不太稳定，点重试」（绝对不把 502 这种给用户看）
+     * · `401`        → 「登录已过期，请重新登录」
+     * · 4xx 且有服务端 msg → 用服务端 msg（那才是给用户看的）
+     * · 其它          → 「网络不太稳定，点重试」
+     *
+     * ⚠️ **任何时候不要把状态码拼进用户可见文案**。
+     */
+    fun friendlyError(code: Int, serverMsg: String = ""): String = when {
+        code == 401 -> "登录已过期，请重新登录"
+        code >= 500 -> "网络不太稳定，点重试"
+        serverMsg.isNotBlank() -> serverMsg
+        code <= 0 -> serverMsg.ifBlank { "网络不太稳定，点重试" }
+        else -> "网络不太稳定，点重试"
+    }
+
     // ---------------- 登录的三种方式（与 iOS LoginView 一一对应）----------------
 
     /** 验证码登录第 1 步：给邮箱发 6 位码。**只发给已注册的邮箱**。 */
@@ -378,7 +397,7 @@ object Api {
             "/v1/points/recharge/qr",
             JSONObject().put("pkg", pkg).put("type", type), token()
         )
-        if (c !in 200..299) { lastPayError = "HTTP $c"; return null }
+        if (c !in 200..299) { lastPayError = friendlyError(c, j.optString("msg")); return null }
         if (j.optInt("code", -1) != 200 && j.optInt("code", -1) != 0) {
             lastPayError = j.optString("msg").ifBlank { "下单失败" }
             return null
@@ -403,7 +422,7 @@ object Api {
     fun memberQr(plan: String): MemberQr? {
         lastPayError = ""
         val (c, j) = post("/v1/pay/member/qr", JSONObject().put("plan", plan), token())
-        if (c !in 200..299) { lastPayError = "HTTP $c"; return null }
+        if (c !in 200..299) { lastPayError = friendlyError(c, j.optString("msg")); return null }
         val code = j.optInt("code", -1)
         if (code != 200 && code != 0) {
             lastPayError = j.optString("msg").ifBlank { "下单失败" }
@@ -1888,7 +1907,7 @@ object Api {
         val (c, j) = post("/v1/persona/parse", body, token())
         if (c !in 200..299) {
             // 422 是「没读懂」，把服务端话术原样带回去，界面不能清空用户原文
-            return null to j.optString("msg").ifBlank { "HTTP $c" }
+            return null to friendlyError(c, j.optString("msg"))
         }
         val code = j.optInt("code", 0)
         if (code != 200 && code != 0) {
@@ -2257,7 +2276,7 @@ object Api {
         }
         val (c, j) = post("/v1/pay/session", body, token())
         if (c !in 200..299) {
-            lastPayError = "HTTP $c"
+            lastPayError = friendlyError(c, j.optString("msg"))
             return null
         }
         if (j.optInt("code", -1) != 0) {
@@ -2387,7 +2406,7 @@ object Api {
         lastQqError = ""
         val (c, j) = get("/v1/qqbot/status", token())
         if (c !in 200..299) {
-            lastQqError = j.optString("msg").ifBlank { "HTTP $c" }
+            lastQqError = friendlyError(c, j.optString("msg"))
             return null
         }
         val d = j.optJSONObject("data") ?: run { lastQqError = "返回格式不对"; return null }
@@ -2423,7 +2442,7 @@ object Api {
         val body = JSONObject().put("account", account).put("model", model)
         val (c, j) = post("/v1/qqbot/model", body, token())
         if (c !in 200..299) {
-            lastQqError = j.optString("msg").ifBlank { "HTTP $c" }
+            lastQqError = friendlyError(c, j.optString("msg"))
             return false
         }
         val code = j.optInt("code", 0)
@@ -2444,7 +2463,7 @@ object Api {
         lastQqError = ""
         val (c, j) = post("/v1/qqbot/bind/start", JSONObject().put("persona", persona), token())
         if (c !in 200..299) {
-            lastQqError = j.optString("msg").ifBlank { "HTTP $c" }
+            lastQqError = friendlyError(c, j.optString("msg"))
             return null
         }
         val d = j.optJSONObject("data") ?: run { lastQqError = "返回格式不对"; return null }
@@ -2463,7 +2482,7 @@ object Api {
             .put("secret", secret.trim()).put("persona", persona)
         val (c, j) = post("/v1/qqbot/bind/cred", body, token())
         if (c !in 200..299 || j.optInt("code", 1) != 0) {
-            lastQqError = j.optString("msg").ifBlank { "HTTP $c" }
+            lastQqError = friendlyError(c, j.optString("msg"))
             return false
         }
         return true
@@ -2715,7 +2734,7 @@ object Api {
             JSONObject().put("product_id", productId).put("pay_type", payType),
             token()
         )
-        if (c !in 200..299) { lastPayError = "HTTP $c"; return null }
+        if (c !in 200..299) { lastPayError = friendlyError(c, j.optString("msg")); return null }
         val code = j.optInt("code", -1)
         if (code != 200 && code != 0) {
             lastPayError = j.optString("msg").ifBlank { "下单失败" }
