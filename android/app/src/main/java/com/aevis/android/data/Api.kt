@@ -1853,6 +1853,67 @@ object Api {
         }
     }
 
+
+    // ---------------- 人设解析（2026-12-04，创作者页专用）----------------
+    //
+    // `POST /v1/persona/parse {"text":"…","mode":"raw"|"ai"}`
+    //   · raw：**逐字保存用户原文**（后端只 trim 两端），name/tagline 另抽，
+    //          traits / opening / avatar_prompt 一律空 —— 客户端**不许**做任何格式化；
+    //   · ai ：模型整理成结构化（约 4s，慢，UI 必须给加载态）；
+    //   · mode 缺省 = ai；非法 mode → 400；两种模式**都不扣墨点**（响应 charged=0）。
+    //
+    // 自检口径（team-lead 给的）：`data.persona == 输入.trim()`，并且把 `data.mode` 回显出来。
+
+    /** 解析结果。`persona` 是最终要保存的人设正文。*/
+    data class PersonaParse(
+        val persona: String = "",
+        val name: String = "",
+        val tagline: String = "",
+        val traits: List<String> = emptyList(),
+        val opening: String = "",
+        val avatarPrompt: String = "",
+        val mode: String = "",
+        val charged: Int = 0
+    )
+
+    /**
+     * 解析人设文本。
+     *
+     * @param mode `"raw"` = 原文保存 / `"ai"` = 模型整理；传空串等价于 ai（服务端缺省）
+     * @return null = 网络层失败；`ok=false` 时 `msg` 带服务端原话（422 = 没读懂）
+     */
+    fun personaParse(text: String, mode: String): Pair<PersonaParse?, String> {
+        val body = JSONObject().put("text", text)
+        if (mode.isNotBlank()) body.put("mode", mode)
+        val (c, j) = post("/v1/persona/parse", body, token())
+        if (c !in 200..299) {
+            // 422 是「没读懂」，把服务端话术原样带回去，界面不能清空用户原文
+            return null to j.optString("msg").ifBlank { "HTTP $c" }
+        }
+        val code = j.optInt("code", 0)
+        if (code != 200 && code != 0) {
+            return null to j.optString("msg").ifBlank { "解析失败" }
+        }
+        val d = j.optJSONObject("data") ?: return null to "返回格式不对"
+        val traits = ArrayList<String>()
+        d.optJSONArray("traits")?.let { a ->
+            for (i in 0 until a.length()) {
+                val t = a.optString(i)
+                if (t.isNotBlank()) traits.add(t)
+            }
+        }
+        return PersonaParse(
+            persona = d.optString("persona"),
+            name = d.optString("name"),
+            tagline = d.optString("tagline"),
+            traits = traits,
+            opening = d.optString("opening"),
+            avatarPrompt = d.optString("avatar_prompt").ifEmpty { d.optString("avatarPrompt") },
+            mode = d.optString("mode"),
+            charged = d.optInt("charged", 0)
+        ) to ""
+    }
+
     // ---------------- 云空间（2026-11-16）----------------
     //
     // `GET /v1/cloud/usage` → { used, quota, percent, chat_bytes, chat_at }
