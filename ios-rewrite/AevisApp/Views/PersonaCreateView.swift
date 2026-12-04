@@ -409,11 +409,10 @@ extension APIClient {
             body: ["text": text, "mode": mode], token: token)
         let d = (json["data"] as? [String: Any]) ?? json
         let name = ((d["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // 2026-12-04 后端实测字段：`tagline` 是简介、`persona` 是正文。
+        // 保留 `summary` 回退只是防后端以后改名，不是主路径。
         let tagline = (d["tagline"] as? String) ?? (d["summary"] as? String) ?? ""
-        let persona = (d["persona"] as? String)
-            ?? (d["personality"] as? String)
-            ?? (d["description"] as? String)
-            ?? ""
+        let persona = (d["persona"] as? String) ?? ""
         guard !name.isEmpty else {
             throw APIError.decode("没读懂，再具体一点或多写两句")
         }

@@ -14,6 +14,8 @@ struct AevisApp: App {
     /// 「回到 Aevis App」回跳（2026-12-02）：网页结果页按钮打开 `aevis://pay?order=…`。
     /// 本 App 此前**完全没接管**这个 scheme，点了没反应，用户以为没付成功。
     @ObservedObject private var payReturn = PayReturnCenter.shared
+    /// 维护公告（2026-12-04）
+    @ObservedObject private var maint = MaintenanceCenter.shared
 
     /// 冷启动上飘动效：进程启动时 false → onAppear 弹到 true，只飘一次。
     /// 切后台回来 root 不重建，所以不会再飘。
@@ -100,8 +102,37 @@ struct AevisApp: App {
         }
     }
 
+    /// 维护层：`info != nil && !dismissed` 时全屏盖住；关掉后缩成一个悬浮按钮。
+    @ViewBuilder
+    private var maintenanceLayer: some View {
+        if let info = maint.info {
+            if !maint.dismissed {
+                MaintenanceOverlay(info: info) { maint.dismissed = true }
+                    .transition(.opacity)
+            } else {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button { maint.dismissed = false } label: {
+                            Image(systemName: "wrench.and.screwdriver.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 40, height: 40)
+                                .background(AE.accentDeep, in: Circle())
+                                .shadow(color: AE.shadowColor, radius: 8, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 90)
+                    }
+                }
+            }
+        }
+    }
+
     #if DEBUG
-    /// 截图模式：`-demo chat|list|login`
+    /// 截图模式：`-demo chat|list|login|settings|creator`
     private var demoMode: String {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-demo") else { return "chat" }
@@ -190,6 +221,9 @@ struct AevisApp: App {
             // 用 `Color.clear` 子视图承载，避免和上面两个 `.sheet` 抢同一个 presenter；
             // 全屏页（商城/会员）会各自再挂一份，因为 cover 会盖住根视图这一层。
             .background(PayWaitingSheetHost(who: "root"))
+            // 维护遮罩：盖在最上层（但允许关闭，旁边留一个悬浮按钮再打开）
+            .overlay { maintenanceLayer }
+            .task { if !isDemo { await maint.loadIfNeeded() } }
             .task {
                 guard !isDemo else { return }        // CI 截图模式不发网络请求
                 // 恢复直连的一次性迁移：老用户 apiLineId=bj / apiFailedLines 含 direct 时，
@@ -549,5 +583,113 @@ private struct ThemeModeModifier: ViewModifier {
         content.preferredColorScheme(
             themeMode == 1 ? .light : (themeMode == 2 ? .dark : nil)
         )
+    }
+}
+
+// MARK: - 维护公告（2026-12-04）
+
+/// `GET /v1/app/maintenance` → 全屏「服务器正在维修」遮罩。
+///
+/// 三条硬约束（都来自实际风险）：
+/// 1. **请求失败 = 不显示**。网络抖一下就把所有人挡在维修页外面，比不修还糟；
+/// 2. 字段缺失按空处理，**不编文案**（`title` 为空就用默认标题，`body/eta/contact` 空则不显示那一行）；
+/// 3. 可以关掉，但留一个悬浮按钮能再打开 —— 用户不该被永久困住，也不能装作没这回事。
+@MainActor
+final class MaintenanceCenter: ObservableObject {
+    static let shared = MaintenanceCenter()
+
+    struct Info: Equatable {
+        var title: String
+        var body: String
+        var eta: String
+        var contact: String
+    }
+
+    @Published private(set) var info: Info?
+    /// 用户手动关掉后为 true（只影响这一次启动，不持久化）
+    @Published var dismissed = false
+
+    private var loaded = false
+
+    func loadIfNeeded() async {
+        guard !loaded else { return }
+        loaded = true
+        // token: nil —— 这个接口是公开的，未登录也要能看到维修公告
+        guard let json = try? await APIClient.request("/v1/app/maintenance", token: nil) else {
+            info = nil                     // 失败绝不显示
+            return
+        }
+        let d = (json["data"] as? [String: Any]) ?? json
+        guard (d["enabled"] as? Bool) == true else {
+            info = nil
+            return
+        }
+        let title = ((d["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        info = Info(
+            title: title.isEmpty ? "服务器正在维修" : title,
+            body: (d["body"] as? String) ?? "",
+            eta: (d["eta"] as? String) ?? "",
+            contact: (d["contact"] as? String) ?? ""
+        )
+        dismissed = false
+    }
+}
+
+/// 维护遮罩本体（全屏卡片）。视觉沿用 App 的毛玻璃体系，不引入新风格。
+struct MaintenanceOverlay: View {
+    let info: MaintenanceCenter.Info
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+            VStack(spacing: 14) {
+                AevisMascotMark(pose: .sleep, size: 56)
+                    .iconPlate(side: 72, radius: 16, inset: 8)
+
+                Text(info.title)
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .foregroundStyle(AE.textPrimary)
+                    .multilineTextAlignment(.center)
+
+                if !info.body.isEmpty {
+                    ScrollView(showsIndicators: false) {
+                        Text(info.body)
+                            .font(.system(size: 13.5))
+                            .lineSpacing(6)
+                            .foregroundStyle(AE.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 200)
+                }
+                if !info.eta.isEmpty {
+                    Text("预计恢复：\(info.eta)")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(AE.textPrimary)
+                }
+                if !info.contact.isEmpty {
+                    Text(info.contact)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                }
+
+                Button { onDismiss() } label: {
+                    Text("我知道了")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(AE.accentDeep,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            }
+            .padding(20)
+            .frame(maxWidth: 340)
+            .background(.ultraThinMaterial,
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal, 24)
+        }
     }
 }
