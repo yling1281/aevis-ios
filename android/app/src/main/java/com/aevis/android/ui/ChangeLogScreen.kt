@@ -29,7 +29,10 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ChangeLogScreen(onBack: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // 2026-12-04：先读签名缓存立刻显示（离线也能看），再联网刷新写回
     var logs by remember { mutableStateOf<List<Api.ChangeLog>?>(null) }
+    var fromCache by remember { mutableStateOf(false) }
     // 2026-11-30：失败态 + 重试。用户点「重试」只 +1 这个计数器，
     // LaunchedEffect 重跑一次；不白屏、不静默。
     var reload by remember { mutableIntStateOf(0) }
@@ -37,11 +40,25 @@ fun ChangeLogScreen(onBack: () -> Unit) {
 
     LaunchedEffect(reload) {
         failed = false
-        logs = withContext(Dispatchers.IO) {
+        val net = withContext(Dispatchers.IO) {
             // 三条线路都试过了还拿不到 → null（区别于「服务端就是空列表」）
             runCatching { Api.changeLog() }.getOrNull()
         }
-        if (logs == null) failed = true
+        if (net != null) {
+            logs = net
+            fromCache = false
+            // 拉到就写签名缓存（7 天），断网时用它兜底
+            withContext(Dispatchers.IO) { Api.saveChangeLogCache(ctx, net) }
+        } else {
+            val cached = withContext(Dispatchers.IO) { Api.changeLogCached(ctx) }
+            if (cached.isNotEmpty()) {
+                logs = cached
+                fromCache = true
+            } else {
+                logs = null
+                failed = true
+            }
+        }
     }
 
     // 用 SubPageHeader 而不是 Pages.kt 里的 PageScaffold（那是 private 的）
@@ -51,6 +68,13 @@ fun ChangeLogScreen(onBack: () -> Unit) {
             .statusBarsPadding()
     ) {
         SubPageHeader(title = tr("更新日志"), onBack = onBack)
+        if (fromCache) {
+            Text(
+                tr("连不上服务器，显示本地缓存"),
+                fontSize = V2.micro, color = V2.alert,
+                modifier = Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)
+            )
+        }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             val items = logs
             when {

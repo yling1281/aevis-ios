@@ -1810,6 +1810,49 @@ object Api {
         )
     }
 
+
+    /**
+     * 更新日志的本地缓存（2026-12-04）。
+     *
+     * 用户要求「更新日志云同步，离线可看」：拉到就写签名缓存（[CacheSig]），
+     * 断网时用它兜底；**缓存内容同样要防篡改**，所以不直接写明文文件。
+     */
+    fun changeLogCached(ctx: android.content.Context): List<ChangeLog> {
+        val raw = com.aevis.android.core.CacheSig.get(ctx, "changelog_v1") ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            val out = ArrayList<ChangeLog>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val lines = o.optJSONArray("items") ?: org.json.JSONArray()
+                val ls = ArrayList<String>(lines.length())
+                for (j in 0 until lines.length()) {
+                    val t = lines.optString(j)
+                    if (t.isNotBlank()) ls.add(t)
+                }
+                out.add(ChangeLog(o.optString("version"), o.optString("date"), ls))
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    /** 把更新日志写进签名缓存（7 天有效）。*/
+    fun saveChangeLogCache(ctx: android.content.Context, list: List<ChangeLog>) {
+        if (list.isEmpty()) return
+        runCatching {
+            val arr = org.json.JSONArray()
+            list.forEach { lg ->
+                val ls = org.json.JSONArray()
+                lg.items.forEach { ls.put(it) }
+                arr.put(
+                    org.json.JSONObject()
+                        .put("version", lg.version).put("date", lg.date).put("items", ls)
+                )
+            }
+            com.aevis.android.core.CacheSig.put(ctx, "changelog_v1", arr.toString(), 7L * 24 * 3600)
+        }
+    }
+
     // ---------------- 云空间（2026-11-16）----------------
     //
     // `GET /v1/cloud/usage` → { used, quota, percent, chat_bytes, chat_at }
