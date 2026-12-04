@@ -22,6 +22,20 @@ struct PersonaCreateView: View {
     /// 创作者客服链接：来自 `/v1/growth/config`，不写死；没下发就不显示按钮。
     @State private var creatorSupportURL = ""
 
+    // 2026-12-04 用户改需求：人设创建改成「用一整段话描述，后端解析」。
+    @State private var rawText = ""
+    @State private var parsing = false
+    /// 解析出来的预览（nil = 还没解析成功）
+    @State private var parsed: ParsedPersona? = nil
+    /// 高级：手动分字段（原来的表单保留，折叠起来）
+    @State private var showAdvanced = false
+
+    struct ParsedPersona: Equatable {
+        var name: String
+        var tagline: String
+        var persona: String
+    }
+
     var body: some View {
         ZStack {
             GlassBackdrop()
@@ -43,10 +57,31 @@ struct PersonaCreateView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
-                        field("名字 *", text: $name, placeholder: "例：深夜电台的主持人")
-                        field("一句话标签", text: $tagline, placeholder: "温柔、慢热、爱讲冷笑话")
-                        field("人设设定", text: $personality, placeholder: "性格、身份、说话方式…", height: 90)
-                        field("头像链接（可选）", text: $avatarURL, placeholder: "https://…")
+                        // —— 一整段话生成（2026-12-04 主路径）——
+                        composeBlock
+
+                        // —— 高级：手动分字段（老表单保留，默认折叠）——
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) { showAdvanced.toggle() }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text("高级：手动调整")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(AE.textSecondary)
+                                Image(systemName: showAdvanced ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(AE.textSecondary)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if showAdvanced {
+                            field("名字 *", text: $name, placeholder: "例：深夜电台的主持人")
+                            field("一句话标签", text: $tagline, placeholder: "温柔、慢热、爱讲冷笑话")
+                            field("人设设定", text: $personality, placeholder: "性格、身份、说话方式…", height: 90)
+                            field("头像链接（可选）", text: $avatarURL, placeholder: "https://…")
+                        }
 
                         Text("提交后由服务端审核；通过后会出现在人设广场，未通过会返回原因。")
                             .font(.system(size: 11.5))
@@ -159,5 +194,204 @@ struct PersonaCreateView: View {
             sending = false
             tip = "提交失败：\(error.localizedDescription)"
         }
+    }
+}
+
+// MARK: - 一整段话生成人设（2026-12-04）
+
+extension PersonaCreateView {
+
+    /// 主路径：一个大文本框 + 一个「生成人设」按钮。
+    @ViewBuilder
+    var composeBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("用你自己的话，把她写成一个人")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Text("她叫什么、多大、做什么、性格怎么样、怎么说话…想到什么写什么")
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ZStack(alignment: .topLeading) {
+                if rawText.isEmpty {
+                    Text("她叫什么、多大、做什么、性格怎么样、怎么说话…想到什么写什么")
+                        .font(.system(size: 14))
+                        .foregroundStyle(AE.textSecondary.opacity(0.6))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 10)
+                        .allowsHitTesting(false)
+                }
+                TextEditor(text: $rawText)
+                    .font(.system(size: 14))
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 168)          // ≈ 8 行
+                    .padding(4)
+            }
+            .background(AE.textSecondary.opacity(0.07),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            HStack {
+                // 超 2000 **变红但不截断**：让用户看到字数超了，由后端判断要不要拒。
+                Text("\(rawText.count) / 2000")
+                    .font(.system(size: 11.5))
+                    .monospacedDigit()
+                    .foregroundStyle(rawText.count > 2000 ? Color.red : AE.textSecondary)
+                Spacer(minLength: 0)
+            }
+
+            Button { Task { await parse() } } label: {
+                HStack(spacing: 8) {
+                    if parsing { LoadingDots() }
+                    Text(parsing ? "正在读你写的话…" : "生成人设")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? AE.accent.opacity(0.35) : AE.accentDeep,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(parsing || rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if let p = parsed { previewCard(p) }
+        }
+    }
+
+    /// 预览卡：头像占位 + 名字 + 一句话简介 + 前两行人设，底下两个按钮。
+    @ViewBuilder
+    func previewCard(_ p: ParsedPersona) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(AE.accent.opacity(0.15))
+                    .frame(width: 44, height: 44)
+                    .overlay(
+                        Text(String(p.name.prefix(1)))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(AE.accent)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(p.name.isEmpty ? "（没读到名字）" : p.name)
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                    if !p.tagline.isEmpty {
+                        Text(p.tagline)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if !p.persona.isEmpty {
+                Text(p.persona)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AE.textPrimary)
+                    .lineLimit(2)          // 只看前两行，细节进「高级」里看
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    // 「再改改」= 回到文本框，保留原文
+                    withAnimation(.easeInOut(duration: 0.18)) { parsed = nil }
+                } label: {
+                    Text("再改改")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(AE.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(AE.textSecondary.opacity(0.10),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    // 「就这样发」= 把解析结果灌进老表单字段，再走原来的发布流程
+                    name = p.name
+                    tagline = p.tagline
+                    personality = p.persona
+                    showAdvanced = true
+                } label: {
+                    Text("就这样发")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(AE.accentDeep,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    /// 调 `POST /v1/persona/parse`。
+    ///
+    /// 失败（含 422「没读懂」）**不清空输入**，只把服务端 msg 显示出来 —— 用户写了一百字
+    /// 被清空是最糟的体验。
+    func parse() async {
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !parsing else { return }
+        parsing = true
+        defer { parsing = false }
+        do {
+            parsed = try await APIClient.personaParse(token: session.token, text: text)
+        } catch {
+            tip = error.localizedDescription
+        }
+    }
+}
+
+/// 自绘的三点加载态（用户明确不要系统菊花）。
+struct LoadingDots: View {
+    @State private var phase = 0
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Color.white.opacity(phase == i ? 1 : 0.45))
+                    .frame(width: 5, height: 5)
+            }
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: false)) {
+                phase = 1
+            }
+        }
+    }
+}
+
+extension APIClient {
+
+    /// 一整段话 → 结构化人设（`POST /v1/persona/parse`，body `{"text": "…"}`）。
+    ///
+    /// 响应字段后端还没最终定，这里**容错解析**：`data` 里 `name` / `tagline` /
+    /// `persona`（也接受 `personality`、`description`），拿不到名字就抛错让界面提示
+    /// 「没读懂」，绝不自己编一个人名出来。
+    static func personaParse(
+        token: String?, text: String
+    ) async throws -> PersonaCreateView.ParsedPersona {
+        let json = try await request(
+            "/v1/persona/parse", method: "POST", body: ["text": text], token: token)
+        let d = (json["data"] as? [String: Any]) ?? json
+        let name = ((d["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let tagline = (d["tagline"] as? String) ?? (d["summary"] as? String) ?? ""
+        let persona = (d["persona"] as? String)
+            ?? (d["personality"] as? String)
+            ?? (d["description"] as? String)
+            ?? ""
+        guard !name.isEmpty else {
+            throw APIError.decode("没读懂，再具体一点或多写两句")
+        }
+        return PersonaCreateView.ParsedPersona(
+            name: name, tagline: tagline, persona: persona)
     }
 }
