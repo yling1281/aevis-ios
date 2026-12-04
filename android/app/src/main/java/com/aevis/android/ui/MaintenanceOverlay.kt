@@ -1,5 +1,8 @@
 package com.aevis.android.ui
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +35,19 @@ import com.aevis.android.data.Api
 fun MaintenanceOverlay(m: Api.Maintenance, onDismiss: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     Box(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            // 2026-12-04：**吞掉所有触摸** —— 维护时底下任何东西都不能点。
+            // 这里不是 Dialog/AlertDialog/BottomSheet，就是一个全屏 Composable 盖在最上层，
+            // 连状态栏区域一起盖（MainActivity 已 enableEdgeToEdge）。
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent()
+                    }
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -57,6 +72,19 @@ fun MaintenanceOverlay(m: Api.Maintenance, onDismiss: () -> Unit) {
                 fontSize = V2.tiny, lineHeight = 19.sp, textAlign = TextAlign.Center,
                 color = ink.copy(alpha = 0.5f)
             )
+            // 正文可能很长：给滚动，别让长公告把按钮顶出屏幕
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    Text(
+                        m.message.ifBlank {
+                            tr("我们正在升级服务，请稍后再来。历史记录与本地功能不受影响。")
+                        },
+                        fontSize = V2.tiny, lineHeight = 19.sp,
+                        color = ink.copy(alpha = 0.55f)
+                    )
+                }
+            }
             if (m.endsAt.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -71,7 +99,7 @@ fun MaintenanceOverlay(m: Api.Maintenance, onDismiss: () -> Unit) {
                     .padding(horizontal = 22.dp, vertical = 10.dp)
             ) {
                 Text(
-                    tr("暂时关闭"), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    tr("我知道了"), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     color = ink.copy(alpha = 0.7f)
                 )
             }
