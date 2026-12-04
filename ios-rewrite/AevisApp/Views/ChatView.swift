@@ -82,6 +82,10 @@ struct ChatView: View {
     @State private var micPressed = false
     /// 当前是否落在「上滑取消」区（松手就丢弃这段识别）。
     @State private var cancelZone = false
+    /// 语音模式（2026-12-04 用户要求照微信）：点图标先切模式，再「按住说话」才录
+    @State private var voiceMode = false
+    /// 本次按下的起点，用来判「<1 秒 = 说话时间太短」
+    @State private var recordStartedAt: Date? = nil
 
     // MARK: - 微信式滚动（2026-11-24）
     /// 当前是否贴在底部附近。只有贴底时才自动跟随新消息，用户翻历史时绝不拽回。
@@ -230,13 +234,17 @@ struct ChatView: View {
                     AevisMascotMark(pose: .front, size: 24)
                         .accessibilityHidden(true)
 
-                    TextField(
-                        speech.recording ? "正在听你说…" : "发消息",
-                        text: $input, axis: .vertical
-                    )
-                    .lineLimit(1...4)
-                    .textFieldStyle(.plain)
-                    .disabled(speech.recording)
+                    if voiceMode {
+                        holdToTalkButton
+                    } else {
+                        TextField(
+                            speech.recording ? "正在听你说…" : "发消息",
+                            text: $input, axis: .vertical
+                        )
+                        .lineLimit(1...4)
+                        .textFieldStyle(.plain)
+                        .disabled(speech.recording)
+                    }
 
                     if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         // 空输入：右麦 + 加号（参考图形态）
@@ -691,25 +699,60 @@ struct ChatView: View {
 
     /// 输入栏右侧的麦克风：按住说话（微信式），上滑 60pt 取消。
     /// `minimumDistance: 0` = 按下即触发。
+    /// 语音 / 键盘切换按钮（微信式第一步）。
+    /// 2026-12-04 用户：「现在是长按输入框直接开始录音，不对」——改成点一下先切模式。
     private var micGlyph: some View {
-        Image(systemName: speech.recording ? "mic.fill" : "mic")
-            .font(.system(size: 20))
-            .foregroundStyle(micPressed ? (cancelZone ? AE.textSecondary : .red) : AE.accent)
-            .frame(width: 34, height: 34)
+        Button {
+            voiceMode.toggle()
+            if !voiceMode, speech.recording { speech.cancel() }
+        } label: {
+            Image(systemName: voiceMode ? "keyboard" : "mic")
+                .font(.system(size: 20))
+                .foregroundStyle(AE.accent)
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(voiceMode ? "切换到键盘" : "切换到语音")
+    }
+
+    /// 「按住 说话」大按钮（微信式第二步）：按住录音、松手结束、上滑取消。
+    private var holdToTalkButton: some View {
+        Text(speech.recording ? "松开 发送" : "按住 说话")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(speech.recording ? Color.white : AE.textPrimary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(speech.recording
+                          ? (cancelZone ? AE.textSecondary : AE.accent)
+                          : AE.textSecondary.opacity(0.10))
+            )
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
-                        if !micPressed {
-                            micPressed = true
-                            speech.baseText = input     // 保留输入框已有内容
+                        if recordStartedAt == nil {
+                            recordStartedAt = Date()
+                            speech.baseText = input
                             speech.start()
                         }
+                        // 上滑超过 60pt = 取消区
                         cancelZone = v.translation.height < -60
                     }
                     .onEnded { _ in
-                        micPressed = false
-                        if cancelZone { speech.cancel() } else { speech.finish() }
+                        let dur = Date().timeIntervalSince(recordStartedAt ?? Date())
+                        recordStartedAt = nil
+                        if dur < 1.0 {
+                            // <1 秒：整段丢弃并提示，不发送
+                            speech.cancel()
+                            speech.hint = "说话时间太短"
+                        } else if cancelZone {
+                            speech.cancel()
+                        } else {
+                            speech.finish()
+                        }
                         cancelZone = false
                     }
             )

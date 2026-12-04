@@ -24,7 +24,12 @@ enum APIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case let .http(code, msg): return msg.isEmpty ? "网络异常（HTTP \(code)）" : msg
+        case let .http(code, msg):
+            // 2026-12-04 用户报：界面弹「请求失败(502)」——技术话术不该给用户看。
+            // 5xx 统一说人话；401 提示重新登录；4xx 有服务端 msg 就用 msg。
+            if code >= 500 { return "网络不太稳定，点重试" }
+            if code == 401 { return "登录已过期，请重新登录" }
+            return msg.isEmpty ? "网络不太稳定，点重试" : msg
         case let .decode(m): return "数据解析失败：\(m)"
         case .offline: return "当前处于离线状态，该操作需要联网后才能完成。"
         }
