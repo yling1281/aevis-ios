@@ -138,16 +138,8 @@ struct MemberView: View {
                 Spacer()
                 Text("AEVIS 会员").font(.system(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
                 Spacer()
-                // 常驻入口：同日已弹过仍可手动查看九折详情
-                Button { showDiscount = true } label: {
-                    Text("限时九折")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(AE.memberBadge)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(AE.memberBadge.opacity(0.14), in: Capsule())
-                }
-                .buttonStyle(.plain)
+                // 2026-12-04：折扣已在后端彻底关闭（member-discount → enabled:false, rate:1.0），
+                // 这里不再有任何「九折 / 限时」入口，价格一律用接口返回的最终价。
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
@@ -174,7 +166,6 @@ struct MemberView: View {
         .navigationTitle("AEVIS 会员")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .sheet(isPresented: $showDiscount) { discountSheet }
         .sheet(isPresented: $showBenefits) { benefitsSheet }
         .sheet(isPresented: $showChannelPicker) { channelPicker }
         .sheet(isPresented: $showWeChatQR) { weChatQRSheet }
@@ -313,7 +304,7 @@ struct MemberView: View {
                 Circle().fill(AE.memberBadge.opacity(0.16)).frame(width: 60, height: 60)
                 Image(systemName: "gift.fill").font(.system(size: 26)).foregroundStyle(AE.memberBadge)
             }
-            Text("限时九折")
+            Text("价格说明")
                 .font(.system(size: 21, weight: .bold, design: .rounded))
                 .foregroundStyle(AE.memberAccent)
             if let p = discountProduct {
@@ -332,7 +323,7 @@ struct MemberView: View {
                 Text("AEVIS 会员 · 固定 \(p.days) 天")
                     .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
             }
-            Text("划线原价 ¥\(discountProduct.map { String(format: "%.1f", origPriceValue($0.priceCents)) } ?? "—")，现价为原价九折。每天首次进入会员页提醒一次。")
+            Text("以服务端返回的最终价格为准。")
                 .font(.system(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)

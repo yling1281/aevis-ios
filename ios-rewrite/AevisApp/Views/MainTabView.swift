@@ -43,7 +43,7 @@ struct MainTabView: View {
                 onShop: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 0; showShop = true } : nil,
                 onMember: AevisHosts.featureEnabled("member") ? { showMember = true } : nil,
                 // 2026-12-03 用户反对「用量提升」跳会员页：改成跳**商城的额度分类**（tab 3）。
-                onBuyQuota: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 3; showShop = true } : nil,
+                onBuyQuota: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 0; showShop = true } : nil,
                 onPerUse: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 2; showShop = true } : nil,
                 onPlaza: (AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")) ? { tab in
                     plazaTab = tab

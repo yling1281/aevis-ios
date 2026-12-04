@@ -24,7 +24,9 @@ struct ShopView: View {
     @State private var prevTab: Int
 
     init(initialTab: Int = 0) {
-        self.initialTab = min(max(initialTab, 0), 2)
+        // 2026-12-04 修：原来上限写成 2，`额度`(index 3) 会被夹成「按次」，
+        // 于是「用量提升 → 额度」永远落在按次页，看起来像 tab 切换没生效。
+        self.initialTab = min(max(initialTab, 0), 3)
         _tab = State(initialValue: self.initialTab)
         _prevTab = State(initialValue: self.initialTab)
     }
@@ -157,6 +159,13 @@ struct ShopView: View {
         }
         // 等待弹窗：商城是 fullScreenCover，会盖住根视图那一层，必须自己挂一份。
         // 用 `Color.clear` 承载，不和本页已有的 4 个 `.sheet` 抢 presenter。
+        // 同一个 ShopView 实例再次被拉起时，`init` 里的 State 不会重跑 ——
+        // 必须显式跟随 `initialTab`，否则第二次点「按次计费」还停在上一个 tab。
+        .onChange(of: initialTab) { new in
+            guard new != tab else { return }
+            prevTab = tab
+            tab = new
+        }
         .background(PayWaitingSheetHost(who: "shop"))
         // 用户关掉商城时把 owner 交回根视图 —— 否则他在首页等，卡片永远不出现
         .onDisappear { payReturn.demoteOwner("shop") }

@@ -109,6 +109,7 @@ struct AevisApp: App {
             if !maint.dismissed {
                 MaintenanceOverlay(info: info) { maint.dismissed = true }
                     .transition(.opacity)
+                    .zIndex(10)
             } else {
                 VStack {
                     Spacer()
@@ -641,9 +642,11 @@ struct MaintenanceOverlay: View {
     let onDismiss: () -> Void
 
     var body: some View {
+        // 2026-12-04 用户：「像弹窗」——改成**纯全屏页面**：
+        // 不透明底、铺满含安全区、底下任何内容都点不到；不再是居中悬浮卡片。
         ZStack {
-            Color.black.opacity(0.45).ignoresSafeArea()
-            VStack(spacing: 14) {
+            Color(.systemBackground).ignoresSafeArea()
+            VStack(spacing: 16) {
                 AevisMascotMark(pose: .sleep, size: 56)
                     .iconPlate(side: 72, radius: 16, inset: 8)
 
@@ -685,11 +688,12 @@ struct MaintenanceOverlay: View {
                 .buttonStyle(.plain)
                 .padding(.top, 4)
             }
-            .padding(20)
-            .frame(maxWidth: 340)
-            .background(.ultraThinMaterial,
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(.systemBackground).ignoresSafeArea())
         }
+        // 吃掉所有点击：底层界面在维修期间完全不可交互
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0), including: .all)
     }
 }
