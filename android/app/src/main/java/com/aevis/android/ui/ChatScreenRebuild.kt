@@ -1,6 +1,9 @@
 package com.aevis.android.ui
 
 import android.Manifest
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -188,12 +191,25 @@ fun ChatScreen(
     }
     val bubbleText = if (dark) Color(0xFFF2F1EC) else Color(0xFF1C2231)
 
+    // ---------- 语音两步式（2026-12-04，照 iOS 交互）----------
+    // 点 mic 切模式 → 输入框整块换成「按住 说话」→ 只有在这个大按钮上长按才开录；
+    // 松手 <1s 丢弃 / 上滑 >60dp 丢弃；转文字只填输入框，**不自动发送**。
+    var voiceMode by remember { mutableStateOf(false) }
+    var holding by remember { mutableStateOf(false) }
+    var cancelZone by remember { mutableStateOf(false) }
+    var holdAt by remember { mutableStateOf(0L) }
+
     // 语音输入（Android 侧对标 iOS SpeechInput：结果写进输入框，不自动发送）。
     val speech = remember {
-        AndroidSpeech(ctx, onText = { input = it }, onState = { active, hint ->
-            listening = active
-            speechHint = hint
-        })
+        AndroidSpeech(
+            ctx,
+            onText = { input = it },
+            onState = { active, hint ->
+                listening = active
+                speechHint = hint
+            },
+            onRestore = { input = it }
+        )
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) speech.start(input) else speechHint = "未授权麦克风，无法语音输入"
@@ -553,6 +569,7 @@ fun ChatScreen(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
+                    if (!voiceMode) {
                     Box(Modifier.weight(1f).heightIn(min = 30.dp), contentAlignment = Alignment.CenterStart) {
                         if (input.isEmpty()) {
                             Text(if (listening) "正在听你说…" else "发消息", fontSize = V2.body, color = dimInk.copy(alpha = 0.7f))
@@ -575,13 +592,50 @@ fun ChatScreen(
                     if (input.trim().isNotBlank()) {
                         InputCircle(accent) { send() }
                     } else {
-                        InputIcon(R.drawable.ic_row_mic, accent) {
-                            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
-                                == PackageManager.PERMISSION_GRANTED
-                            ) speech.start(input) else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        // 2026-12-04：点一下只切模式，不直接开录（以前按下就录，是错的）
+                        InputIcon(
+                            if (voiceMode) R.drawable.ic_row_mic else R.drawable.ic_row_mic,
+                            accent
+                        ) {
+                            if (voiceMode && listening) speech.cancelListening()
+                            voiceMode = !voiceMode
+                            cancelZone = false
                         }
                         Spacer(Modifier.width(4.dp))
                         PlusKey(accent) { stickerOpen = true }
+                    }
+                    } else {
+                        // 「按住 说话」：只有长按这里才开录（点一下不算）
+                        HoldToTalkBar(
+                            modifier = Modifier.weight(1f),
+                            holding = holding,
+                            cancelZone = cancelZone,
+                            onClickKeyboard = { voiceMode = false; cancelZone = false },
+                            onStart = {
+                                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
+                                    != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    speechHint = "未授权麦克风，无法语音输入"
+                                    micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                } else {
+                                    holding = true
+                                    holdAt = System.currentTimeMillis()
+                                    speech.start(input)
+                                }
+                            },
+                            onStop = { cancelled ->
+                                holding = false
+                                val dur = System.currentTimeMillis() - holdAt
+                                if (cancelled || dur < 1000L) {
+                                    // 取消：结果一律丢弃，输入框恢复原样
+                                    speech.cancelListening()
+                                    speechHint = if (cancelled) "已取消发送" else "说话时间太短"
+                                } else {
+                                    speech.stopListening()
+                                }
+                            },
+                            onZone = { cancelZone = it }
+                        )
                     }
                 }
             }
@@ -799,8 +853,26 @@ private fun dimColor(): Color = inkColor().copy(alpha = 0.4f)
 private class AndroidSpeech(
     ctx: Context,
     private val onText: (String) -> Unit,
-    private val onState: (Boolean, String) -> Unit
+    private val onState: (Boolean, String) -> Unit,
+    /** 取消时把输入框恢复成开始前的内容（上滑取消 / 时长不足）。*/
+    private val onRestore: (String) -> Unit = {}
 ) : RecognitionListener {
+    /** 本次识别的结果是否丢弃。上滑取消 / <1s 取消时置 true。*/
+    @Volatile private var discard = false
+
+    /** 松手：让识别器收尾，正常出结果。*/
+    fun stopListening() = runCatching { recognizer?.stopListening() }
+
+    /**
+     * 取消：**结果一律丢弃**（哪怕系统已经把文字吐回来）。
+     * 注意：Android 的系统识别条会闪一下，这是系统 UI，客户端无法隐藏。
+     */
+    fun cancelListening() {
+        discard = true
+        runCatching { recognizer?.cancel() }
+        onRestore(base)
+        onState(false, "")
+    }
     private val recognizer: SpeechRecognizer? = runCatching { SpeechRecognizer.createSpeechRecognizer(ctx) }.getOrNull()
     private var base = ""
 
@@ -808,6 +880,7 @@ private class AndroidSpeech(
         val r = recognizer
         if (r == null) { onState(false, "语音识别不可用"); return }
         base = current
+        discard = false
         r.setRecognitionListener(this)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -830,12 +903,14 @@ private class AndroidSpeech(
     override fun onEvent(eventType: Int, params: Bundle?) {}
 
     override fun onResults(results: Bundle?) {
+        if (discard) { discard = false; onState(false, ""); return }
         val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
         if (text.isNotBlank()) onText(base + text)
         onState(false, "")
     }
 
     override fun onPartialResults(partialResults: Bundle?) {
+        if (discard) return
         val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
         if (text.isNotBlank()) onText(base + text)
     }
@@ -865,4 +940,79 @@ private fun BubblePopIn(animate: Boolean, content: @Composable () -> Unit) {
             )
         )
     ) { content() }
+}
+
+/**
+ * 「按住 说话」大按钮（2026-12-04，照 iOS 交互）。
+ *
+ * 规则（team-lead 定的，和 iOS 一字对齐）：
+ * - 只有**长按**才开录，点一下不算；
+ * - 松手时 `dur < 1.0s` → 取消 + 提示「说话时间太短」，**不发送、不填框**；
+ * - 手指上滑超过 60dp → 进取消区，提示「松开手指，取消发送」，松手丢弃结果；
+ * - 取消后**绝不把识别结果填进输入框**（哪怕系统已经吐回文字）。
+ *
+ * ⚠️ 安卓用的是系统 `SpeechRecognizer`，取消时系统识别条会闪一下 —— 那是系统 UI，
+ * 客户端无法隐藏；语义上我们保证「结果被丢弃」，不保证「视觉上完全没发生」。
+ */
+@Composable
+private fun HoldToTalkBar(
+    modifier: Modifier = Modifier,
+    holding: Boolean,
+    cancelZone: Boolean,
+    onClickKeyboard: () -> Unit,
+    onStart: () -> Unit,
+    onStop: (Boolean) -> Unit,
+    onZone: (Boolean) -> Unit
+) {
+    var startAt by remember { mutableStateOf(0L) }
+
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.weight(1f).height(36.dp)
+                .clip(squircle(10.dp))
+                .background(
+                    if (cancelZone) V2.alert.copy(alpha = 0.18f)
+                    else if (holding) V2.accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                )
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        startAt = System.currentTimeMillis()
+                        onStart()
+                        var cancelled = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull() ?: break
+                            val dy = ch.position.y - down.position.y
+                            if (dy < -60.dp.toPx()) {
+                                if (!cancelled) { cancelled = true; onZone(true) }
+                            } else if (dy > -30.dp.toPx()) {
+                                if (cancelled) { cancelled = false; onZone(false) }
+                            }
+                            if (!ch.pressed) break
+                        }
+                        val dur = System.currentTimeMillis() - startAt
+                        // <1s 或上滑 = 取消（结果丢弃）
+                        onStop(cancelled || dur < 1000L)
+                        onZone(false)
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                when {
+                    cancelZone -> "松开手指，取消发送"
+                    holding -> "松开 发送"
+                    else -> "按住 说话"
+                },
+                fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                color = if (holding || cancelZone) Color.White
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        InputIcon(R.drawable.ic_row_mic, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)) {
+            onClickKeyboard()
+        }
+    }
 }
