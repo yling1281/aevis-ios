@@ -230,7 +230,13 @@ struct APIClient {
             let rest = usable.filter { !rankedIDs.contains($0.id) }
             let restOK = rest.filter { !failed.contains($0.id) }
             let restBad = rest.filter { failed.contains($0.id) }
-            let result = ranked + restOK + restBad
+            var result = ranked + restOK + restBad
+            // 周期测速刚算出的「最快」提到第一位（同一份 RTT，两者一致时无副作用）。
+            if let fastID = autoFastestLineID,
+               let idx = result.firstIndex(where: { $0.id == fastID }), idx > 0 {
+                let fast = result.remove(at: idx)
+                result.insert(fast, at: 0)
+            }
             if !result.isEmpty { return result }
         }
 
@@ -248,6 +254,21 @@ struct APIClient {
     static var activeLine: Line {
         // orderedLines 已把首选排到第一、过滤掉空地址与已知失败线（全失败时回退完整非空列表）
         orderedLines.first ?? lines[0]
+    }
+
+    /// 自动模式专用：把「当前实测最快」记下来，但**不覆盖**用户手动选择的键。
+    /// 手动模式下这个值被忽略（`orderedLines` 走 preferred 分支）。
+    private static let autoFastestKey = "apiAutoFastestLine"
+    static func promoteAutoLine(_ id: String) {
+        guard autoLineEnabled else { return }
+        let d = UserDefaults.standard
+        if d.string(forKey: autoFastestKey) != id {
+            d.set(id, forKey: autoFastestKey)
+        }
+    }
+
+    static var autoFastestLineID: String? {
+        UserDefaults.standard.string(forKey: autoFastestKey)
     }
 
     static func setActiveLine(_ id: String) {

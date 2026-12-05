@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// 动态下发线路（2026-11-25，集群方案 T02）。
 ///
@@ -233,6 +234,7 @@ enum AevisHosts {
         let reachable = Set(ranked.map { $0.id })
         let unreachable = parsed.filter { !reachable.contains($0.id) }
         let finalLines = ranked + unreachable
+        startAutoProbe()   // 2026-12-05：每 30 秒各测一次，最快的自动生效
         store(finalLines, features: features, synced: parsedFeatures != nil,
               announcement: parseAnnouncement(json))
     }
@@ -329,6 +331,51 @@ enum AevisHosts {
     /// 按 `/v1/ping` 实测结果排序：**非 busy 的按 RTT 升序在前，busy 的排到后面（不删除）**；
     /// 不可达的仍从候选里剔除（连不通的地址只会让回落白等一个超时，比误报更糟）。
     /// 同 RTT / 同 busy 按原序，稳定不跳。
+    // MARK: - 周期测速（自动分流）
+
+    /// 每 30 秒对**每台服务器各测一次**（各自 IP 各自 RTT），
+    /// 谁最快 `orderedLines` 就排谁第一 —— 用户要求「哪台最快自动分配到哪台」。
+    /// 只在自动模式下真正切；手动模式下测速结果只用于状态页展示。
+    private static var autoProbeTimer: DispatchSourceTimer?
+    private static let autoProbeInterval: TimeInterval = 30
+
+    static func startAutoProbe(interval: TimeInterval = autoProbeInterval) {
+        lock.lock()
+        if autoProbeTimer != nil { lock.unlock(); return }
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .seconds(2))
+        timer.setEventHandler {
+            Task { await autoProbeTick() }
+        }
+        timer.resume()
+        autoProbeTimer = timer
+        lock.unlock()
+
+        // 退到后台就停，回前台由下次 refresh() 重新拉起（省电、省流量）。
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { _ in stopAutoProbe() }
+    }
+
+    static func stopAutoProbe() {
+        lock.lock()
+        let timer = autoProbeTimer
+        autoProbeTimer = nil
+        lock.unlock()
+        timer?.cancel()
+    }
+
+    private static func autoProbeTick() async {
+        let cloud = cloudLines
+        guard !cloud.isEmpty else { return }
+        // 内置 + 云端一起测：bootstrap 那两条也要有实时 RTT，冷启动才不会挑错。
+        await probeAndRecord(merge(builtIn: APIClient.bootstrapLines, cloud: cloud))
+        // 自动模式：把最快的一条落到首选（不覆盖用户手动选择，只在该模式下生效）。
+        if APIClient.autoLineEnabled, let fastest = rankByLatency(cloud).first, !fastest.base.isEmpty {
+            APIClient.promoteAutoLine(fastest.id)
+        }
+    }
+
     static func rankByLatency(_ lines: [APIClient.Line]) -> [APIClient.Line] {
         guard !lines.isEmpty else { return [] }
         lock.lock()
