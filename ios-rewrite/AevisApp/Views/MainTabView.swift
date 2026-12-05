@@ -70,6 +70,9 @@ struct MainTabView: View {
                 .tag(2)
         }
         .tint(AE.accent)   // 选中项跟随品牌墨靛蓝（深色模式自动提亮，不用固定 accentDeep）
+        // 2026-12-05 用户报「往上滑顶部变透明」：导航栏同样强制可见 + 纸色底。
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(Color.paper.opacity(0.97), for: .navigationBar)
         .fullScreenCover(isPresented: $showShop) { ShopView(initialTab: shopInitialTab) }
         .fullScreenCover(isPresented: $showMember) { MemberView() }
 
@@ -110,12 +113,13 @@ struct MainTabView: View {
 /// 改成原生 `Material.regular` 磨砂底：明暗自动适配、边框自然消失，与全局
 /// `AppBackground()` 同一质感；iOS 26+ 保留系统 Liquid Glass Dock 不动。
 private struct ClearTabBarBackground: ViewModifier {
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.toolbarBackground(Material.regular, for: .tabBar)
-        }
+        // 2026-12-05 用户报「滑到底 Dock 变透明 / 变浅」：
+        // 之前只给 iOS<26 设材质，iOS 26 的 Liquid Glass 在滚动到底时会自动变清透。
+        // 现在**所有版本**都强制 visible + 一层接近不透明的纸色底，
+        // 背景图再花也不会透上来，滚动到底颜色也不再跳。
+        content
+            .toolbarBackground(.visible, for: .tabBar)
+            .toolbarBackground(Color.paper.opacity(0.97), for: .tabBar)
     }
 }

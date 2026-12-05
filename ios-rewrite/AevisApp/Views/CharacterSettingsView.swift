@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// 角色设置（2026-11-24 新增）。
 ///
@@ -63,6 +64,9 @@ struct CharacterSettingsView: View {
     @State private var showProfileEdit = false
     @State private var editName = ""
     @State private var editAvatar = ""
+    /// 本地头像选择（2026-12-05：只存本地文件，不传云、不拉云）
+    @State private var pickedAvatar: PhotosPickerItem?
+    @State private var localAvatarImage: UIImage?
     @State private var profileTip = ""
 
     // 温度
@@ -175,11 +179,21 @@ struct CharacterSettingsView: View {
         } message: {
             Text("将清空与「\(persona.name)」在本机的全部聊天记录，此操作不可恢复。")
         }
+        .onChange(of: pickedAvatar) { item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let img = UIImage(data: data) {
+                    await MainActor.run { localAvatarImage = img }
+                }
+            }
+        }
         .task {
             let current = Self.applyOverrides(persona)
             editName = current.name
             editAvatar = current.avatar
             showProfileEdit = startInProfileEdit
+            localAvatarImage = LocalAvatarStore.image(personaID: persona.id)
             selectedModelID = UserDefaults.standard.string(forKey: modelKey) ?? ""
             outputStyle = UserDefaults.standard.string(forKey: styleKey) ?? "chat"
             if let t = UserDefaults.standard.object(forKey: tempKey) as? Double {
@@ -262,21 +276,25 @@ struct CharacterSettingsView: View {
                 .padding(.horizontal, 12).frame(height: 40)
                 .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            TextField("头像链接（http/https 或 /v1/media/…）", text: $editAvatar)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .foregroundStyle(AE.textPrimary)
-                .padding(.horizontal, 12).frame(height: 40)
-                .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            if let u = avatarURL(editAvatar) {
-                CachedRemoteImage(url: u, scope: "persona:\(persona.id):preview") {
-                    avatarPlaceholder
+            HStack(spacing: 10) {
+                PhotosPicker(selection: $pickedAvatar, matching: .images) {
+                    Text("从相册选头像")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).frame(height: 36)
+                        .background(AE.accentDeep, in: Capsule())
                 }
-                .frame(width: 44, height: 44)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
+                if let img = localAvatarImage ?? LocalAvatarStore.image(personaID: persona.id) {
+                    Image(uiImage: img)
+                        .resizable().scaledToFill()
+                        .frame(width: 44, height: 44)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
+                }
             }
+            Text("头像只保存在这台设备上，不会上传服务器，也不会从服务器加载。")
+                .font(.system(size: 10.5))
+                .foregroundStyle(AE.textSecondary)
 
             if !profileTip.isEmpty {
                 Text(profileTip).font(.system(size: 11)).foregroundStyle(AE.brandPurple)
@@ -300,11 +318,17 @@ struct CharacterSettingsView: View {
     private func saveProfile() {
         let name = editName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        let avatar = editAvatar.trimmingCharacters(in: .whitespacesAndNewlines)
         let d = UserDefaults.standard
         d.set(name, forKey: Self.nameOverrideKey(persona.id))
-        if avatar.isEmpty { d.removeObject(forKey: Self.avatarOverrideKey(persona.id)) }
-        else { d.set(avatar, forKey: Self.avatarOverrideKey(persona.id)) }
+        // 2026-12-05：头像只写本地文件，UserDefaults 里只存 local:// 标记。
+        if let img = localAvatarImage, let marker = LocalAvatarStore.save(img, personaID: persona.id) {
+            d.set(marker, forKey: Self.avatarOverrideKey(persona.id))
+        } else if LocalAvatarStore.isLocal(editAvatar) {
+            d.set(editAvatar, forKey: Self.avatarOverrideKey(persona.id))
+        } else if editAvatar.isEmpty {
+            LocalAvatarStore.remove(personaID: persona.id)
+            d.removeObject(forKey: Self.avatarOverrideKey(persona.id))
+        }
         NotificationCenter.default.post(
             name: Self.personaUpdated,
             object: nil,
@@ -317,13 +341,19 @@ struct CharacterSettingsView: View {
     @ViewBuilder
     /// 头像：硬缓存（磁盘 + 条件请求 304），AsyncImage 会每次重新下载且断网就没了。
     private var brandAvatar: some View {
-        let url = avatarURL(displayedPersona.avatar)
-        if let url {
-            CachedRemoteImage(url: url, scope: "persona:\(persona.id)") { avatarPlaceholder }
-                .clipShape(Circle())
-                .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
-        } else {
-            avatarPlaceholder
+        Group {
+            if let img = LocalAvatarStore.image(personaID: persona.id) {
+                Image(uiImage: img)
+                    .resizable().scaledToFill()
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
+            } else if let url = avatarURL(displayedPersona.avatar) {
+                CachedRemoteImage(url: url, scope: "persona:\(persona.id)") { avatarPlaceholder }
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
+            } else {
+                avatarPlaceholder
+            }
         }
     }
 
@@ -1005,5 +1035,48 @@ private struct StarBurst: View {
             .stroke(.white, style: StrokeStyle(lineWidth: max(1.6, min(w, h) * 0.1),
                                                lineCap: .round))
         }
+    }
+}
+
+
+/// 角色头像本地存储（2026-12-05 用户要求：头像只在本地，不要访问云服务器）。
+///
+/// 存法：`Documents/Personas/<personaID>.jpg`，UserDefaults 里只记 `local://<personaID>`。
+/// 读取永远走本地文件；`local://` 开头的串**不会**被当成 URL 去发请求。
+enum LocalAvatarStore {
+    private static var dir: URL {
+        let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Personas", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: d.path) {
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        }
+        return d
+    }
+
+    static func fileURL(personaID: String) -> URL {
+        dir.appendingPathComponent("\(personaID).jpg")
+    }
+
+    /// 存一张图，返回要写进 UserDefaults 的串（`local://<id>`）。
+    static func save(_ image: UIImage, personaID: String) -> String? {
+        guard let data = image.jpegData(compressionQuality: 0.88) else { return nil }
+        do {
+            try data.write(to: fileURL(personaID: personaID), options: .atomic)
+            return "local://" + personaID
+        } catch {
+            NSLog("[LocalAvatarStore] save failed: \(error)")
+            return nil
+        }
+    }
+
+    static func image(personaID: String) -> UIImage? {
+        UIImage(contentsOfFile: fileURL(personaID: personaID).path)
+    }
+
+    /// 串是不是本地头像。
+    static func isLocal(_ s: String) -> Bool { s.hasPrefix("local://") }
+
+    static func remove(personaID: String) {
+        try? FileManager.default.removeItem(at: fileURL(personaID: personaID))
     }
 }
