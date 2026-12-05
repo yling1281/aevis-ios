@@ -228,37 +228,42 @@ private struct ClearTabBarBackground: ViewModifier {
 /// - iOS 26+：直接用系统的 Liquid Glass（`.glassEffect`），有折射和高光；
 /// - iOS 16–18：用超薄材质 + 顶部高光 + 细描边模拟，视觉尽量靠近。
 private struct GlassDockBackground: ViewModifier {
-    @ViewBuilder
+    // 2026-12-06：当前 CI 的 Xcode 还没有 iOS 26 的 .glassEffect API
+    // （编译报 "has no member 'glassEffect'"），所以全版本统一用
+    // 「超薄材质 + 顶部高光 + 渐变描边」模拟玻璃，视觉上接近 Liquid Glass。
+    // 等 SDK 支持后再加 `#available(iOS 26.0, *)` 分支换系统实现。
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            // 必须放进 GlassEffectContainer，否则 .glassEffect 不渲染（这是 iOS 26 的要求）
-            GlassEffectContainer {
-                content.glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
-            }
-        } else {
-            content
-                .background(Capsule(style: .continuous).fill(.ultraThinMaterial))
-                .overlay(
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.45), Color.white.opacity(0.08), Color.clear],
-                                startPoint: .topLeading, endPoint: .bottomTrailing
-                            )
+        content
+            .background(
+                ZStack {
+                    Capsule(style: .continuous).fill(.ultraThinMaterial)
+                    Capsule(style: .continuous).fill(Color.white.opacity(0.10))
+                }
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.55),
+                                     Color.white.opacity(0.10),
+                                     Color.clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
-                        .allowsHitTesting(false)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.60), Color.white.opacity(0.12)],
-                                startPoint: .top, endPoint: .bottom
-                            ),
-                            lineWidth: 1
-                        )
-                )
-                .shadow(color: Color.black.opacity(0.16), radius: 16, y: 6)
-        }
+                    )
+                    .allowsHitTesting(false)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.70),
+                                     Color.white.opacity(0.15)],
+                            startPoint: .top, endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: Color.black.opacity(0.18), radius: 16, y: 6)
     }
 }
