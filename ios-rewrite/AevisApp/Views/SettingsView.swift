@@ -21,6 +21,8 @@ struct SettingsView: View {
 
     @AppStorage("themeMode") private var themeMode = 0   // 0 跟随系统 / 1 浅色 / 2 深色
     @AppStorage("msgSize") private var msgSize = 1
+    // 2026-12-05: 输出风格由用户自己选（微信短句 / 括号叙事）
+    @AppStorage("chatOutputStyle") private var outputStyle = "chat"
 
     /// 背景（第 3 轮）：预设索引与 AppBackground.Preset 的 rawValue 对齐。
     /// 详细调节都移到「主题配置」页，这里只读出来显示当前用的是哪套。
@@ -84,6 +86,16 @@ struct SettingsView: View {
 
                     sectionCard(title: "消息大小", icon: "textformat.size") {
                         SettingsSegment(items: ["小", "标准", "大"], index: $msgSize)
+                    }
+
+                    sectionCard(title: "回复风格", icon: "text.bubble") {
+                        SettingsSegment(items: ["微信短句", "括号叙事"], index: Binding(
+                            get: { outputStyle == "narrative" ? 1 : 0 },
+                            set: { outputStyle = ($0 == 1 ? "narrative" : "chat") }
+                        ))
+                        hint(outputStyle == "narrative"
+                             ? "括号里写动作和心理，括号外说话；适合沉浸式剧情。"
+                             : "像微信一样一行一句，不写动作括号；适合日常聊天。")
                     }
 
                     sectionCard(title: "福利与记录", icon: "gift") {

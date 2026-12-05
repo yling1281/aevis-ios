@@ -1003,6 +1003,12 @@ struct APIClient {
     }
 
     /// 发一轮对话（骨架阶段用非流式；流式留给下一版接 SSE）。
+    /// 用户选的输出风格：chat = 微信短句，narrative = 括号叙事（2026-12-05）。
+    static var outputStyle: String {
+        let v = UserDefaults.standard.string(forKey: "chatOutputStyle") ?? "chat"
+        return (v == "narrative") ? "narrative" : "chat"
+    }
+
     static func sendChat(
         token: String,
         model: String,
@@ -1014,6 +1020,7 @@ struct APIClient {
             "model": model,
             "messages": messagesWithPersona(messages, persona: persona),
             "stream": false,
+            "output_style": outputStyle,
         ]
         if let persona, persona.isUsable { body["persona"] = persona.json }
         if let temperature { body["temperature"] = temperature }
@@ -1116,7 +1123,8 @@ struct APIClient {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        var body: [String: Any] = ["model": model, "messages": messages, "stream": true]
+        var body: [String: Any] = ["model": model, "messages": messages, "stream": true,
+                                   "output_style": outputStyle]
         if let temperature { body["temperature"] = temperature }
         // 人设对象：`/v1/ai/chat` 认它，`/v1/llm/chat` 忽略它（那条靠上面的 system 消息）。
         if let personaJSON { body["persona"] = personaJSON }
