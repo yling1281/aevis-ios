@@ -50,6 +50,8 @@ struct APIClient {
         let base: String      // 真实地址；留空 = 暂不可用
         let pinning: Bool     // 仅「直连」为 true（自签证书）
         var note: String = "" // 半窗里的用户向短注（最快/默认/备用）
+        /// 这台服务器自己的公网 IP（服务端下发，用来区分线路 / 展示 / 排查）。空 = 未下发。
+        var ip: String = ""
     }
 
     /// **bootstrap 引导线路**（2026-12-01「空壳化」后的定位，别再看错）。
@@ -215,13 +217,30 @@ struct APIClient {
     /// 有效回落顺序：首选（用户选择）优先，其次按 `lines` 数组顺序，跳过已知失败线路；
     /// 若所有线路都失败过，则回退到完整数组顺序（不能没有线路）。
     static var orderedLines: [Line] {
-        let preferred = preferredLineID
         let failed = failedLineIDs
+        let usable = lines.filter { !$0.base.isEmpty }
+
+        // 2026-12-05（用户要求）：**自动模式 = 按每台服务器自己的实测速度切换**。
+        // 之前自动模式其实还是「用户选的排第一 + 数组顺序」，压根没看延迟。
+        // 现在：用最近一次 /v1/ping 的 RTT 升序（同一台机器、各自 IP 各测各的）；
+        // 没测到的排后面，标记过失败的排最后（只降权、不删除）。
+        if autoLineEnabled {
+            let ranked = AevisHosts.rankByLatency(usable)
+            let rankedIDs = Set(ranked.map { $0.id })
+            let rest = usable.filter { !rankedIDs.contains($0.id) }
+            let restOK = rest.filter { !failed.contains($0.id) }
+            let restBad = rest.filter { failed.contains($0.id) }
+            let result = ranked + restOK + restBad
+            if !result.isEmpty { return result }
+        }
+
+        // 手动模式：尊重用户选择，其余按数组顺序，跳过已知失败线。
+        let preferred = preferredLineID
         var ordered: [Line] = []
-        if let first = lines.first(where: { $0.id == preferred }) { ordered.append(first) }
-        for l in lines where l.id != preferred { ordered.append(l) }
-        let healthy = ordered.filter { !failed.contains($0.id) && !$0.base.isEmpty }
-        return healthy.isEmpty ? ordered.filter { !$0.base.isEmpty } : healthy
+        if let first = usable.first(where: { $0.id == preferred }) { ordered.append(first) }
+        for l in usable where l.id != preferred { ordered.append(l) }
+        let healthy = ordered.filter { !failed.contains($0.id) }
+        return healthy.isEmpty ? ordered : healthy
     }
 
     /// 当前生效线路（重启沿用）。按回落顺序取第一条「地址非空且未标记失败」的线路。

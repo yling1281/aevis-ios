@@ -171,7 +171,9 @@ enum AevisHosts {
                 // 主线路直接被判不通。信任锚必须留在端上（这是 pinning 的意义），
                 // 但「哪条线路要 pin」由地址决定，不由线路表决定。
                 pinning: APIClient.requiresPinning(base: base),
-                note: ""
+                note: "",
+                // 2026-12-05：服务端可给每条线下发 `ip`，用于「按各自 IP 区分/展示」。
+                ip: ((row["ip"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             ))
         }
         return out

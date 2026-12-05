@@ -355,6 +355,14 @@ struct ServerStatusView: View {
                     .font(.system(size: 15.5))
                     .foregroundStyle(AE.textPrimary)
 
+                // 2026-12-05：显示这台服务器自己的 IP —— 自动选线是按「各自 IP 的实测速度」比的，
+                // 不把 IP 露出来，用户看不出现在走的是哪台机器。
+                if !line.ip.isEmpty {
+                    Text(line.ip)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(AE.textSecondary.opacity(0.75))
+                }
+
                 // 「最快」按实测动态判定 displayLines.first；不写回 line.note（它保持静态语义）。
                 // 其余短注（备用等）照旧显示，与登录页线路胶囊文案保持一致。
                 if isFastest(line) {
