@@ -113,6 +113,7 @@ struct ThemeSettingsView: View {
             .padding(.bottom, 40)
         }
         .background(Color.paper)
+        .hidesCapsuleDock()
         .navigationTitle("主题配置")
         .navigationBarTitleDisplayMode(.inline)
         // 从设置 tab push 进来时收起底部原生 TabBar（系统不会自动收，由目的页声明）；

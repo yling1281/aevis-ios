@@ -54,3 +54,38 @@ enum PlazaCacheStore {
         return String(format: "%016llx", h)
     }
 }
+
+// MARK: - 预热（2026-12-06）
+
+extension PlazaCacheStore {
+    private static var warming = false
+
+    /// 启动 / 回前台时在后台把广场数据拉一遍写进磁盘缓存。
+    /// 用户要求：**不打开广场也要自动下载**，这样点进去就是现成的，不用等转圈。
+    /// 失败静默（广场页自己还有一层网络请求兜底）。
+    static func warmUp() {
+        guard !warming else { return }
+        guard AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers") else { return }
+        warming = true
+        Task {
+            defer { Task { @MainActor in warming = false } }
+            do {
+                async let personasTask = APIClient.squarePersonas()
+                async let packsTask = APIClient.emojiPacks(token: Session.shared.token)
+                let personas = (try? await personasTask) ?? []
+                let packs = (try? await packsTask) ?? []
+                guard !personas.isEmpty || !packs.isEmpty else { return }
+                let old = PlazaCacheStore.load()
+                let sig = PlazaCacheStore.signature(personas: personas, packs: packs)
+                if sig == old.signature && !old.personas.isEmpty { return }
+                PlazaCacheStore.save(PlazaCacheStore.Payload(
+                    personas: personas,
+                    packs: packs,
+                    signature: sig,
+                    checkedAt: Date().timeIntervalSince1970
+                ))
+                NSLog("[PlazaCacheStore] warmUp ok personas=\(personas.count) packs=\(packs.count)")
+            }
+        }
+    }
+}

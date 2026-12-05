@@ -41,6 +41,11 @@ struct AevisApp: App {
     /// 配合 `UpdateSheet` 内的 `.interactiveDismissDisabled(true)`，用户无法绕过。
     /// 非强制更新点「稍后」会调 `center.dismiss()` 置 `dismissed = true`，
     /// `shouldPrompt` 随之变 false，sheet 自然关闭 —— 无需 onDismiss 重弹（避免闪烁）。
+    /// 广场预热（2026-12-06）：启动就在后台拉一次，不打开广场也有缓存。
+    private func warmPlazaIfNeeded() {
+        PlazaCacheStore.warmUp()
+    }
+
     @MainActor
     private var updateBinding: Binding<Bool> {
         Binding(
@@ -177,6 +182,9 @@ struct AevisApp: App {
             // 登录页和部分全屏页没有背景，用户切页会看到「背景没了」。
             // 这里只负责铺背景，不加任何底色；页面内一律用 glassCard 半透明材质。
             AppBackgroundHost {
+                // 零尺寸占位：只借它挂 onAppear，不参与布局
+                Color.clear.frame(width: 0, height: 0)
+                    .onAppear { warmPlazaIfNeeded() }
                 Group {
                     #if DEBUG
                     // CI 截图专用：带 `-demo` 启动时直接渲染聊天页（样例数据、不发请求）。

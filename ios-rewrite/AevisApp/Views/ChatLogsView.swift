@@ -55,6 +55,7 @@ struct ChatLogsView: View {
         .background(Color.clear)
         .navigationTitle("对话日志")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesCapsuleDock()
         .task { await load() }
         .toolbar(.hidden, for: .tabBar)
     }

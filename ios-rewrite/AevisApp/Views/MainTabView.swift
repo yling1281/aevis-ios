@@ -31,6 +31,8 @@ struct MainTabView: View {
     /// 用同层 ZStack 覆盖，连底部 Dock 一起盖住；转场统一走 AEMotion.pageTransition。
     @State private var showPlaza = false
     @State private var plazaTab = 0
+    /// 二级页是否要求收起 Dock（由被 push 的页面通过 preference 上报）。
+    @State private var dockHidden = false
 
     var body: some View {
         ZStack {
@@ -73,7 +75,15 @@ struct MainTabView: View {
         // 系统 tab bar 只有 iOS 26+ 才是 Liquid Glass 胶囊，18 及以前是平板一条；
         // 所以这里把系统 bar 整个藏掉，自绘一个浮动胶囊，全版本一致。
         .toolbar(.hidden, for: .tabBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { capsuleDock }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // 2026-12-06：进二级页/详情页时 Dock 要收起来，不能浮在内容上
+            if !dockHidden { capsuleDock.transition(.move(edge: .bottom).combined(with: .opacity)) }
+        }
+        .onPreferenceChange(CapsuleDockHiddenKey.self) { hidden in
+            if dockHidden != hidden {
+                withAnimation(.easeInOut(duration: 0.18)) { dockHidden = hidden }
+            }
+        }
         .tint(AE.accent)   // 选中项跟随品牌墨靛蓝（深色模式自动提亮，不用固定 accentDeep）
         // 2026-12-05 用户报「往上滑顶部变透明」：导航栏同样强制可见 + 纸色底。
         .toolbarBackground(.visible, for: .navigationBar)
@@ -131,28 +141,26 @@ struct MainTabView: View {
     /// 浮动胶囊：选中项展开成实底胶囊，未选中只有图标。
     /// 材质用 `.ultraThinMaterial`，背景图再花也能透出一点，但不会像系统 tab bar 那样整条变透明。
     private var capsuleDock: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 12) {
             ForEach(dockItems) { item in
                 dockButton(item)
             }
         }
-        .padding(6)
-        .background(Capsule(style: .continuous).fill(.ultraThinMaterial))
-        .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.30), lineWidth: 0.8))
-        .shadow(color: Color.black.opacity(0.14), radius: 14, y: 6)
-        .padding(.horizontal, 52)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .modifier(GlassDockBackground())
+        .shadow(color: Color.black.opacity(0.16), radius: 18, y: 8)
+        .padding(.horizontal, 34)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
     }
 
-    /// 单个 Dock 按钮。拆出来是因为整块写在 `capsuleDock` 里会让 Swift 类型检查超时
-    /// （2.48 第一次编译就栽在 "unable to type-check in reasonable time"）。
     @ViewBuilder
     private func dockButton(_ item: DockItem) -> some View {
         let on = (selected == item.id)
         Button {
             if !on {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
                     selected = item.id
                 }
             }
@@ -162,23 +170,41 @@ struct MainTabView: View {
         .buttonStyle(.plain)
     }
 
+    /// 固定宽度（选中 96 / 未选 60）：靠 `frame` 而不是 padding 撑开，
+    /// 这样切换 tab 时其它项不会被推着走（用户说的「撞掉」就是宽度变化导致的挤动）。
     @ViewBuilder
     private func dockLabel(_ item: DockItem, on: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 7) {
             Image(systemName: item.icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 17, weight: .semibold))
             if on {
                 Text(item.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
             }
         }
-        .foregroundStyle(on ? Color.white : AE.textSecondary)
-        .padding(.horizontal, on ? 16 : 18)
-        .frame(height: 44)
-        .background(Capsule(style: .continuous).fill(on ? AE.accentDeep : Color.clear))
+        .foregroundStyle(on ? Color.white : AE.textPrimary.opacity(0.55))
+        .frame(width: on ? 96 : 60, height: 46)
+        .background(
+            Group {
+                if on {
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [AE.accentLift, AE.accentDeep],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(Color.white.opacity(0.28), lineWidth: 0.7)
+                        )
+                        .shadow(color: AE.accentDeep.opacity(0.35), radius: 8, y: 3)
+                }
+            }
+        )
         .contentShape(Capsule())
     }
-
 }
 
 /// Dock 背景（2026-11-24）：系统 tab bar 已在本版隐藏（改自绘胶囊），
@@ -189,5 +215,64 @@ private struct ClearTabBarBackground: ViewModifier {
         content
             .toolbarBackground(.visible, for: .tabBar)
             .toolbarBackground(Color.paper.opacity(0.97), for: .tabBar)
+    }
+}
+
+/// Dock 玻璃底（2026-12-06 用户要「iOS 26 那种玻璃型」）。
+/// - iOS 26+：直接用系统的 Liquid Glass（`.glassEffect`），有折射和高光；
+/// - iOS 16–18：用超薄材质 + 顶部高光 + 细描边模拟，视觉尽量靠近。
+private struct GlassDockBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: Capsule(style: .continuous))
+        } else {
+            content
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(.ultraThinMaterial)
+                )
+                .overlay(
+                    // 顶部高光：从左上到右下的白色渐变，模拟玻璃反光
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.42),
+                                    Color.white.opacity(0.06),
+                                    Color.clear,
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .blendMode(.plusLighter)
+                        .allowsHitTesting(false)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.55), Color.white.opacity(0.12)],
+                                startPoint: .top, endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                )
+        }
+    }
+}
+
+/// 二级页声明「收起 Dock」的通道（2026-12-06）。
+/// 被 push 的页面挂 `.hidesCapsuleDock()`，MainTabView 收到后把胶囊收起来。
+struct CapsuleDockHiddenKey: PreferenceKey {
+    static var defaultValue: Bool = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+extension View {
+    func hidesCapsuleDock() -> some View {
+        preference(key: CapsuleDockHiddenKey.self, value: true)
     }
 }

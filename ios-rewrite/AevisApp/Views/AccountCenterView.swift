@@ -589,6 +589,7 @@ struct AboutView: View {
             .padding(.bottom, 40)
         }
         .background(Color.paper)
+        .hidesCapsuleDock()
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
         .task {

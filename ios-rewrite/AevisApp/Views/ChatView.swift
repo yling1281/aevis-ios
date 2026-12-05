@@ -291,6 +291,7 @@ struct ChatView: View {
         .appBackgroundIntensity(AEGlass.veilChat)
         .navigationTitle(titleName.isEmpty ? persona.name : titleName)
         .navigationBarTitleDisplayMode(.inline)
+        .hidesCapsuleDock()
         // 进聊天详情时收起底部 Dock：系统原生 tab bar 在 push 时不会自动隐藏，
         // 必须由被 push 的目的页声明；加在 ChatListView / 外层会把列表根页的 Dock 也藏掉。
         .toolbar(.hidden, for: .tabBar)

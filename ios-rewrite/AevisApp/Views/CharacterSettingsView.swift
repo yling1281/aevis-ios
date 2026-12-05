@@ -158,6 +158,7 @@ struct CharacterSettingsView: View {
             .padding(.bottom, 30)
         }
         .background(Color.paper)
+        .hidesCapsuleDock()
         .navigationTitle("角色设置")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showModelSheet) { modelSheet }

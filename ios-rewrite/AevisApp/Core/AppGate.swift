@@ -255,7 +255,9 @@ final class AppGate: ObservableObject {
     /// 两次刷新的最小间隔。回前台很频繁（锁屏、切 App 都算），不节流会把接口打爆。
     static let minRefreshInterval: TimeInterval = 60
     /// 后台定时刷新周期（用户要求：每 5 分钟）。
-    static let backgroundRefreshInterval: TimeInterval = 5 * 60
+    /// 2026-12-06 用户要求：功能开关 / 更新 / 封锁都靠轮询，10–20 秒一次。
+    /// 之前是 5 分钟，后台把功能关掉后用户还能继续用很久 —— 不符合「检测到关闭就直接关」。
+    static let backgroundRefreshInterval: TimeInterval = 15
 
     private var lastRefresh: Date = .distantPast
     private var ticker: Task<Void, Never>?

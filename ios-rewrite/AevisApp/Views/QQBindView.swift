@@ -101,6 +101,7 @@ struct QQBindView: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("QQ 接入")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesCapsuleDock()
         .task { await load() }
         .onDisappear { stateTask?.cancel() }
         // 2026-12-03 用户：「点击 QQ 接入下面那个 Doc 栏居然还在，这不是一个单独的吗」——

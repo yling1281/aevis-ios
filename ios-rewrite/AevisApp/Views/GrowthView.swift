@@ -34,6 +34,7 @@ struct GrowthView: View {
         .background(Color.clear)
         .navigationTitle("创作者与活动")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesCapsuleDock()
         .sheet(isPresented: $showQr) { qrSheet }
         .task { await load() }
         // 二级页收起底部 Dock（设置页 push 进来时才会露出 tab 栏）。
