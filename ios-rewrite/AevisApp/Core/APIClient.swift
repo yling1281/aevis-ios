@@ -2219,6 +2219,10 @@ struct APIClient {
         /// 建连（DNS + TCP + TLS）毫秒。`0` = 本次直接复用了连接，没有握手发生。
         let handshake: Int
         let busy: Bool
+        /// 服务器 5 分钟平均负载 / 核数（0 = 没读到）。选线时按它加权，
+        /// 避免「延迟低但已经跑满」的机器被抢着用。
+        var load5: Double = 0
+        var cpus: Int = 1
     }
 
     /// 一次 `/v1/ping` 实测：**连打 3 次取最小 RTT**，并单独给出握手耗时。
@@ -2242,6 +2246,8 @@ struct APIClient {
         var warm: [Int] = []
         var handshake = 0
         var busy = false
+        var load5: Double = 0
+        var cpus: Int = 1
 
         for i in 0..<3 {
             var req = URLRequest(url: url)
@@ -2266,6 +2272,9 @@ struct APIClient {
                     let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
                     let d = (json["data"] as? [String: Any]) ?? json
                     busy = boolLoose(d["busy"] ?? json["busy"])
+                    load5 = doubleLoose(d["load5"] ?? json["load5"])
+                    let c = intLoose(d["cpus"] ?? json["cpus"])
+                    if c > 0 { cpus = c }
                 } else {
                     warm.append(ms)
                 }
@@ -2277,7 +2286,21 @@ struct APIClient {
 
         // 有暖样本就只用暖样本：冷样本里含握手，混进来会把最小值抬高
         guard let rtt = warm.min() ?? cold else { return nil }
-        return PingSample(rtt: rtt, handshake: handshake, busy: busy)
+        return PingSample(rtt: rtt, handshake: handshake, busy: busy, load5: load5, cpus: cpus)
+    }
+
+    private static func doubleLoose(_ any: Any?) -> Double {
+        if let n = any as? NSNumber { return n.doubleValue }
+        if let d = any as? Double { return d }
+        if let s = any as? String, let v = Double(s) { return v }
+        return 0
+    }
+
+    private static func intLoose(_ any: Any?) -> Int {
+        if let n = any as? NSNumber { return n.intValue }
+        if let i = any as? Int { return i }
+        if let s = any as? String, let v = Int(s) { return v }
+        return 0
     }
 
     /// 宽松布尔：真 bool / 1-0 / "true"-"false" 都认。探针读不到时返回 false。

@@ -49,7 +49,7 @@ enum AevisHosts {
     /// 功能开关的内存镜像（`nil` = 还没从磁盘读过）。
     private static var memoFeatures: [String: Bool]?
     /// 最近一次 `/v1/ping`：线路 id → (RTT 毫秒, busy)。排序 / 状态页 / 自动换线共用。
-    private static var pingState: [String: (rtt: Int, busy: Bool)] = [:]
+    private static var pingState: [String: (rtt: Int, busy: Bool, load5: Double, cpus: Int)] = [:]
     /// 服务端下发的握手耗时（毫秒）：线路 id → 建连成本。仅用于状态页展示，不参与排序。
     private static var handshakeState: [String: Int] = [:]
     /// 服务端公告 / 维护文案（空串 = 没有）。
@@ -268,7 +268,8 @@ enum AevisHosts {
             for line in lines where !line.base.isEmpty {
                 group.addTask {
                     if let info = await APIClient.pingInfo(line) {
-                        recordPing(line.id, rtt: info.rtt, busy: info.busy, handshake: info.handshake)
+                        recordPing(line.id, rtt: info.rtt, busy: info.busy, handshake: info.handshake,
+                                   load5: info.load5, cpus: info.cpus)
                     }
                 }
             }
@@ -281,9 +282,10 @@ enum AevisHosts {
     /// `handshake` = 建连（DNS + TCP + TLS）耗时，**只用于展示**。
     /// 2026-12-01 用户反馈「显示 80 多 ms 好慢」：那 80ms 里 60ms 是握手，
     /// 复用连接之后真实往返只有 20ms 出头，两个数字必须分开给用户看。
-    static func recordPing(_ id: String, rtt: Int, busy: Bool, handshake: Int = 0) {
+    static func recordPing(_ id: String, rtt: Int, busy: Bool, handshake: Int = 0,
+                           load5: Double = 0, cpus: Int = 1) {
         lock.lock()
-        pingState[id] = (rtt, busy)
+        pingState[id] = (rtt, busy, load5, cpus)
         handshakeState[id] = handshake
         lock.unlock()
     }
@@ -376,6 +378,15 @@ enum AevisHosts {
         }
     }
 
+    /// 综合评分：`延迟 × (1 + 负载率)`。
+    /// 用户要求「还要根据服务器负载去搞」——只看延迟会把请求堆到一台快但已经跑满的机器上。
+    /// 负载率 = load5 / cpus（≥1 视为满载，最多按 2 倍延迟算，不让它彻底出局）。
+    static func score(_ s: (rtt: Int, busy: Bool, load5: Double, cpus: Int)) -> Double {
+        let cores = max(1, s.cpus)
+        let rate = min(1.0, max(0.0, s.load5 / Double(cores)))
+        return Double(max(1, s.rtt)) * (1.0 + rate)
+    }
+
     static func rankByLatency(_ lines: [APIClient.Line]) -> [APIClient.Line] {
         guard !lines.isEmpty else { return [] }
         lock.lock()
@@ -386,6 +397,8 @@ enum AevisHosts {
                 let sa = pingState[a.element.id]!
                 let sb = pingState[b.element.id]!
                 if sa.busy != sb.busy { return !sa.busy }
+                let qa = score(sa), qb = score(sb)
+                if qa != qb { return qa < qb }
                 if sa.rtt != sb.rtt { return sa.rtt < sb.rtt }
                 return a.offset < b.offset
             }
