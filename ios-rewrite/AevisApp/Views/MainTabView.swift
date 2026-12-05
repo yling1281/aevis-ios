@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 主界面 TabBar（3 tab：主页 / 聊天 / 设置）。
 ///
@@ -52,6 +53,7 @@ struct MainTabView: View {
                     withAnimation(AEMotion.pageAnimation) { showPlaza = true }
                 } : nil
             )
+                .toolbar(.hidden, for: .tabBar)
                 .modifier(ClearTabBarBackground())
                 .tabItem { Label("主页", systemImage: "house.fill") }
                 .tag(0)
@@ -61,12 +63,14 @@ struct MainTabView: View {
             // 开关变化时 `onChange(gate.featuresTick)` 会把 `selected` 从已隐藏的 1 拨回 0。
             if AevisHosts.featureEnabled("chat") {
                 ChatListView()
+                    .toolbar(.hidden, for: .tabBar)
                     .modifier(ClearTabBarBackground())
                     .tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right.fill") }
                     .tag(1)
             }
 
             SettingsView()
+                .toolbar(.hidden, for: .tabBar)
                 .modifier(ClearTabBarBackground())
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
                 .tag(2)
@@ -101,6 +105,9 @@ struct MainTabView: View {
         }
         }
         .animation(AEMotion.pageAnimation, value: showPlaza)
+        // 2026-12-06：上一版出现「两个 Dock」——TabView 上的 toolbar(.hidden) 不生效。
+        // 用 UIKit 外观直接把系统 tab bar 藏掉，双 Dock 立刻消失。
+        .onAppear { UITabBar.appearance().isHidden = true }
         // 功能开关变化 → 把已经打开、但现在被关掉的东西**立刻**收起来。
         // 只隐藏入口是不够的：用户可能正停在商城里，服务端把 shop 关了之后
         // 他还能继续下单（页面已经在内存里）。这一条才是「页面级拦截」。
@@ -149,7 +156,6 @@ struct MainTabView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .modifier(GlassDockBackground())
-        .shadow(color: Color.black.opacity(0.16), radius: 18, y: 8)
         .padding(.horizontal, 34)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -222,57 +228,37 @@ private struct ClearTabBarBackground: ViewModifier {
 /// - iOS 26+：直接用系统的 Liquid Glass（`.glassEffect`），有折射和高光；
 /// - iOS 16–18：用超薄材质 + 顶部高光 + 细描边模拟，视觉尽量靠近。
 private struct GlassDockBackground: ViewModifier {
+    @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: Capsule(style: .continuous))
+            // 必须放进 GlassEffectContainer，否则 .glassEffect 不渲染（这是 iOS 26 的要求）
+            GlassEffectContainer {
+                content.glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
+            }
         } else {
             content
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(.ultraThinMaterial)
-                )
+                .background(Capsule(style: .continuous).fill(.ultraThinMaterial))
                 .overlay(
-                    // 顶部高光：从左上到右下的白色渐变，模拟玻璃反光
                     Capsule(style: .continuous)
                         .fill(
                             LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.42),
-                                    Color.white.opacity(0.06),
-                                    Color.clear,
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                                colors: [Color.white.opacity(0.45), Color.white.opacity(0.08), Color.clear],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
                             )
                         )
-                        .blendMode(.plusLighter)
                         .allowsHitTesting(false)
                 )
                 .overlay(
                     Capsule(style: .continuous)
                         .stroke(
                             LinearGradient(
-                                colors: [Color.white.opacity(0.55), Color.white.opacity(0.12)],
+                                colors: [Color.white.opacity(0.60), Color.white.opacity(0.12)],
                                 startPoint: .top, endPoint: .bottom
                             ),
-                            lineWidth: 0.9
+                            lineWidth: 1
                         )
                 )
+                .shadow(color: Color.black.opacity(0.16), radius: 16, y: 6)
         }
-    }
-}
-
-/// 二级页声明「收起 Dock」的通道（2026-12-06）。
-/// 被 push 的页面挂 `.hidesCapsuleDock()`，MainTabView 收到后把胶囊收起来。
-struct CapsuleDockHiddenKey: PreferenceKey {
-    static var defaultValue: Bool = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
-    }
-}
-
-extension View {
-    func hidesCapsuleDock() -> some View {
-        preference(key: CapsuleDockHiddenKey.self, value: true)
     }
 }
