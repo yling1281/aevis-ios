@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 通用分段控件（SwiftUI 版安卓 `SegmentedTabs.kt`）。
 ///
-/// 三层：① 浅色底槽（圆角 squircle 13）；② 选中态深藏青胶囊，spring 平滑平移；
+/// 三层：① 浅色底槽（2026-12-06 用户要求更圆：13 → 19，等于高度一半，成胶囊）；② 选中态深藏青胶囊，spring 平滑平移；
 /// ③ 每层文字（选中白色粗体、未选中灰色）。平移时胶囊做 squash & stretch：
 /// 用「目标位置」与「动画插值位置」之差（lag）算 scaleX/scaleY，停下 spring 回弹。
 ///
@@ -25,7 +25,7 @@ struct SegmentedTabs: View {
 
                 ZStack(alignment: .leading) {
                     // ① 底槽
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    RoundedRectangle(cornerRadius: 19, style: .continuous)
                         .fill(Color.primary.opacity(0.055))
 
                     // ② 滑动胶囊：target 立即跳新值、pos 由 spring 插值，两者之差驱动形变
@@ -50,7 +50,7 @@ struct SegmentedTabs: View {
                     .padding(.leading, pad)
                 }
                 .padding(pad)
-                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
             }
         }
         .frame(height: height)
@@ -76,7 +76,7 @@ private struct SlidingPill: View, Animatable {
         let lag = min(abs(target - pos), 1)
         let sx = 1 + lag * 0.10
         let sy = 1 - lag * 0.06
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
+        RoundedRectangle(cornerRadius: 17, style: .continuous)
             .fill(AE.accentDeep)
             .frame(width: itemW, height: height - pad * 2)
             .scaleEffect(x: sx, y: sy)

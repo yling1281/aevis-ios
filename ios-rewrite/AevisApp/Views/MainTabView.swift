@@ -69,6 +69,11 @@ struct MainTabView: View {
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
                 .tag(2)
         }
+        // 2026-12-06 用户要求：iOS 18/26/27 都要「胶囊 Dock」。
+        // 系统 tab bar 只有 iOS 26+ 才是 Liquid Glass 胶囊，18 及以前是平板一条；
+        // 所以这里把系统 bar 整个藏掉，自绘一个浮动胶囊，全版本一致。
+        .toolbar(.hidden, for: .tabBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { capsuleDock }
         .tint(AE.accent)   // 选中项跟随品牌墨靛蓝（深色模式自动提亮，不用固定 accentDeep）
         // 2026-12-05 用户报「往上滑顶部变透明」：导航栏同样强制可见 + 纸色底。
         .toolbarBackground(.visible, for: .navigationBar)
@@ -112,6 +117,72 @@ struct MainTabView: View {
 /// `.hidden`，自定义背景从底下透上来但系统分隔线/边框还在，看起来像一条突兀的框。
 /// 改成原生 `Material.regular` 磨砂底：明暗自动适配、边框自然消失，与全局
 /// `AppBackground()` 同一质感；iOS 26+ 保留系统 Liquid Glass Dock 不动。
+
+    // MARK: - 自绘胶囊 Dock（2026-12-06）
+
+    private struct DockItem: Identifiable {
+        let id: Int
+        let title: String
+        let icon: String
+    }
+
+    private var dockItems: [DockItem] {
+        var items: [DockItem] = [DockItem(id: 0, title: "主页", icon: "house.fill")]
+        if AevisHosts.featureEnabled("chat") {
+            items.append(DockItem(id: 1, title: "聊天", icon: "bubble.left.and.bubble.right.fill"))
+        }
+        items.append(DockItem(id: 2, title: "设置", icon: "gearshape.fill"))
+        return items
+    }
+
+    /// 浮动胶囊：选中项展开成实底胶囊，未选中只有图标。
+    /// 材质用 `.ultraThinMaterial`，背景图再花也能透出一点，但不会像系统 tab bar 那样整条变透明。
+    private var capsuleDock: some View {
+        HStack(spacing: 4) {
+            ForEach(dockItems) { item in
+                let on = selected == item.id
+                Button {
+                    guard !on else { return }
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                        selected = item.id
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 16, weight: .semibold))
+                        if on {
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .semibold))
+                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
+                    }
+                    .foregroundStyle(on ? Color.white : AE.textSecondary)
+                    .padding(.horizontal, on ? 16 : 18)
+                    .frame(height: 44)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(on ? AE.accentDeep : Color.clear)
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(6)
+        .background(
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(Color.white.opacity(0.30), lineWidth: 0.8)
+        )
+        .shadow(color: Color.black.opacity(0.14), radius: 14, y: 6)
+        .padding(.horizontal, 52)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+    }
+
 private struct ClearTabBarBackground: ViewModifier {
     func body(content: Content) -> some View {
         // 2026-12-05 用户报「滑到底 Dock 变透明 / 变浅」：
