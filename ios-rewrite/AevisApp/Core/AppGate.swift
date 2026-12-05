@@ -241,6 +241,9 @@ final class AppGate: ObservableObject {
     @Published private(set) var phase: Phase = .checking
     /// 服务端下发的维护公告（`allow=true` 时也可能有，主界面顶部展示）。
     @Published private(set) var maintenanceText: String = ""
+    /// 服务端维护开关（`maintenance=true`）。为真时**整页拦截**，与 allow 无关：
+    /// 用户要求「维修期间只能停在维修页，不能缩起来、不能进 App」。—— 2026-12-05
+    @Published private(set) var maintenance: Bool = false
     /// 功能开关版本号：每次 `/v1/app/config` 刷完 +1，让观察它的视图重绘。
     /// （`AevisHosts` 是纯 static，没有 `objectWillChange`，只能靠这个信号。）
     @Published private(set) var featuresTick: Int = 0
@@ -337,6 +340,17 @@ final class AppGate: ObservableObject {
             maintenanceText = (payload["maintenance_text"] as? String)
                 ?? (payload["notice_text"] as? String)
                 ?? ""
+
+            // 2026-12-05：维护开关优先于 allow。维护期间一律拦截，且没有任何"进 App"的路径。
+            maintenance = AppJSON.bool(payload["maintenance"])
+            if maintenance {
+                let detail = maintenanceText.isEmpty
+                    ? "服务器正在维修，请稍后重试。"
+                    : maintenanceText
+                NSLog("[AppGate] 维护中，整页拦截")
+                block(reason: "服务器正在维修", detail: detail)
+                return
+            }
 
             guard AppJSON.bool(payload["allow"]) else {
                 let detail = maintenanceText.isEmpty

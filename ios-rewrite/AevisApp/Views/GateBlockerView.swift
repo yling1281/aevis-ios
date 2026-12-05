@@ -14,6 +14,8 @@ import SwiftUI
 /// - 离线（`online == false`）：额外补一句"当前无网络"。
 struct GateBlockerView: View {
     @ObservedObject private var gate = AppGate.shared
+    /// 维护页「我知道了」的点击计数：只用来换一句提示，不改变任何状态。
+    @State private var ackTick = 0
 
     var body: some View {
         ZStack {
@@ -45,7 +47,22 @@ struct GateBlockerView: View {
                         .tint(AE.accent)
                         .padding(.top, 4)
                 } else {
-                    retryButton
+                    VStack(spacing: 10) {
+                        retryButton
+                        if gate.maintenance {
+                            // 用户明确要求：点「我知道了」也不许进 App，只给一句提示留在本页。
+                            Button {
+                                ackTick += 1
+                            } label: {
+                                Text(ackTick % 2 == 0 ? "我知道了" : "还在维修中，请稍后重试")
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(AE.textSecondary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
 
                 if !gate.online {
