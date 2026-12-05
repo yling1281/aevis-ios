@@ -1,5 +1,8 @@
 package com.aevis.android.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,6 +34,9 @@ import com.aevis.android.BuildConfig
 import com.aevis.android.R
 import com.aevis.android.core.ChatPrefs
 import com.aevis.android.core.I18n.tr
+import com.aevis.android.core.AevisAccessibilityService
+import com.aevis.android.core.OverlayLockService
+import com.aevis.android.core.PhoneLocker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,6 +79,43 @@ fun Settings2Screen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
     // 手动恢复人设（121）
     var confirmRoleRestore by remember { mutableStateOf(false) }
     var roleBusy by remember { mutableStateOf(false) }
+
+    // ---- 2026-12-05（1.1.118）：回复风格 / 悬浮锁屏 / AI 操控 ----
+    var outputStyle by remember { mutableStateOf(ChatPrefs.outputStyle) }
+    var overlayOn by remember { mutableStateOf(ChatPrefs.overlayLock) }
+    var overlayOk by remember { mutableStateOf(OverlayLockService.canOverlay(ctx)) }
+    var aiOn by remember { mutableStateOf(ChatPrefs.aiControl) }
+    // 无障碍状态：勾选状态（系统设置里）+ 服务是否连着（能力判断）
+    var a11yGranted by remember { mutableStateOf(AevisAccessibilityService.enabledInSettings(ctx)) }
+    var a11yLive by remember { mutableStateOf(AevisAccessibilityService.isConnected()) }
+
+    // 悬浮窗授权：系统页回来重新读一次（`canDrawOverlays` 没有回调，只能这样）
+    val overlayPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        overlayOk = OverlayLockService.canOverlay(ctx)
+        if (overlayOk && ChatPrefs.overlayLock) {
+            OverlayLockService.start(ctx)
+            Toast.makeText(ctx, "悬浮锁屏已开启", Toast.LENGTH_SHORT).show()
+        } else if (!overlayOk) {
+            overlayOn = false
+            ChatPrefs.overlayLock = false
+            Toast.makeText(ctx, "没有悬浮窗权限，开关先关掉", Toast.LENGTH_SHORT).show()
+        }
+    }
+    // 无障碍授权：同样系统页回来重读；服务绑定是异步的，延迟 800ms 再读一次「连着没有」
+    val a11yLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        a11yGranted = AevisAccessibilityService.enabledInSettings(ctx)
+        a11yLive = AevisAccessibilityService.isConnected()
+        if (a11yGranted && !a11yLive) {
+            scope.launch {
+                kotlinx.coroutines.delay(900)
+                a11yLive = AevisAccessibilityService.isConnected()
+            }
+        }
+    }
 
     if (confirmRoleRestore) {
         AlertDialog(
@@ -237,6 +280,182 @@ fun Settings2Screen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
                     tr("从云端恢复人设"),
                     tr("本地已有的角色不会丢，同 id 的按云端那份更新")
                 ) { confirmRoleRestore = true }
+            }
+
+            Spacer(Modifier.height(V2.sectionGap))
+
+            // ---------- 回复风格 / 悬浮锁屏 / AI 操控（2026-12-05，1.1.118）----------
+            //
+            // 这一组都是「跟 iOS 对齐」的新项。三条共同的硬规矩：
+            //   · 需要系统权限的（悬浮窗 / 无障碍）**只把人送到系统设置页**，绝不自动开启；
+            //   · 状态如实显示（未开启 / 已开启 / 已授权但服务未连接）；
+            //   · 关掉开关 = 立刻撤掉能力（停服务 / 不再带 tools）。
+            V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
+                // —— 回复风格：微信短句 / 括号叙事 ——
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("回复风格"), fontSize = V2.body, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            tr("短句像微信聊天，括号叙事会写动作描写"),
+                            fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StyleChip(tr("微信短句"), outputStyle == "chat") {
+                            outputStyle = "chat"
+                            ChatPrefs.outputStyle = "chat"
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        StyleChip(tr("括号叙事"), outputStyle == "narrative") {
+                            outputStyle = "narrative"
+                            ChatPrefs.outputStyle = "narrative"
+                        }
+                    }
+                }
+
+                ThinDivider2()
+
+                // —— 悬浮锁屏 ——
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("悬浮锁屏"), fontSize = V2.body, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (overlayOn && overlayOk) tr("已开启 · 点悬浮球锁屏，长按关闭")
+                            else tr("屏幕上放一个小球，点一下锁屏"),
+                            fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
+                        )
+                    }
+                    Switch(
+                        checked = overlayOn,
+                        onCheckedChange = { want ->
+                            if (want) {
+                                ChatPrefs.overlayLock = true
+                                overlayOn = true
+                                if (!OverlayLockService.canOverlay(ctx)) {
+                                    // 没有悬浮窗权限：跳到系统页，用户自己点允许
+                                    Toast.makeText(
+                                        ctx, "请在系统里允许「显示在其他应用上层」",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    runCatching {
+                                        overlayPermLauncher.launch(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:" + ctx.packageName)
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    OverlayLockService.start(ctx)
+                                }
+                            } else {
+                                ChatPrefs.overlayLock = false
+                                overlayOn = false
+                                OverlayLockService.stop(ctx)
+                            }
+                        }
+                    )
+                }
+                // 没权限时补一句「去授权」，避免用户以为开关坏了
+                if (overlayOn && !overlayOk) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = V2.gutter).padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            tr("还差一步：去系统里允许悬浮窗"),
+                            fontSize = 12.sp, color = V2.accent,
+                            modifier = Modifier.tapable {
+                                runCatching {
+                                    overlayPermLauncher.launch(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:" + ctx.packageName)
+                                        )
+                                    )
+                                }
+                            }.padding(vertical = 4.dp)
+                        )
+                    }
+                }
+
+                ThinDivider2()
+
+                // —— AI 操控手机 ——
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("AI 操控手机"), fontSize = V2.body, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            when {
+                                !a11yGranted -> tr("未开启 · 需要无障碍权限")
+                                a11yLive -> tr("已开启 · 可以让 TA 帮你点、滑、打字")
+                                else -> tr("已授权，服务未连接（重开一下开关）")
+                            },
+                            fontSize = V2.micro,
+                            color = if (a11yLive) V2.accent else ink.copy(alpha = 0.45f)
+                        )
+                    }
+                    Switch(
+                        checked = aiOn,
+                        onCheckedChange = { want ->
+                            aiOn = want
+                            ChatPrefs.aiControl = want
+                            if (want && !AevisAccessibilityService.enabledInSettings(ctx)) {
+                                Toast.makeText(
+                                    ctx,
+                                    "在系统设置里找到 Aevis，打开无障碍开关",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                runCatching {
+                                    a11yLauncher.launch(
+                                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+                if (aiOn) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = V2.gutter).padding(bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (a11yGranted) tr("重新打开无障碍设置") else tr("去开启无障碍权限"),
+                            fontSize = 12.sp, color = V2.accent,
+                            modifier = Modifier.tapable {
+                                runCatching {
+                                    a11yLauncher.launch(
+                                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    )
+                                }
+                            }.padding(vertical = 4.dp)
+                        )
+                        Spacer(Modifier.weight(1f))
+                        // 锁屏权限（设备管理器）——只有点了才引导，不主动弹
+                        Text(
+                            if (PhoneLocker.adminActive(ctx)) tr("锁屏权限已授权")
+                            else tr("授权锁屏"),
+                            fontSize = 12.sp,
+                            color = if (PhoneLocker.adminActive(ctx)) ink.copy(alpha = 0.4f)
+                            else V2.accent,
+                            modifier = Modifier.tapable {
+                                if (!PhoneLocker.adminActive(ctx)) PhoneLocker.requestAdmin(ctx)
+                            }.padding(vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(V2.sectionGap))

@@ -176,6 +176,32 @@ object ChatPrefs {
         get() = getInt("ctxWindow", 12).coerceIn(3, 24)
         set(v) = put("ctxWindow", v.coerceIn(3, 24))
 
+    // ---------------- 回复风格（2026-12-05，对齐 iOS 2.37）----------------
+    //
+    // 用户口径：设置里给两个选项 ——「微信短句」/「括号叙事」。
+    // 存字符串而不是序号，方便以后再加档；请求体字段名 `output_style`，
+    // 服务端已支持（`chat` / `narrative`），端上只负责传，不拼提示词。
+    /** `chat` = 微信短句（默认）/ `narrative` = 括号叙事。*/
+    var outputStyle: String
+        get() = prefs().getString("output_style", "chat")
+            .let { if (it == "narrative") "narrative" else "chat" }
+        set(v) {
+            prefs().edit()
+                .putString("output_style", if (v == "narrative") "narrative" else "chat")
+                .apply()
+            uiVersion++
+        }
+
+    /** 悬浮锁屏（2026-12-05）：默认关 —— 悬浮窗必须用户手动开，不能默认弹。*/
+    var overlayLock: Boolean
+        get() = prefs().getBoolean("overlayLock", false)
+        set(v) = prefs().edit().putBoolean("overlayLock", v).apply()
+
+    /** AI 操控手机（2026-12-05）：默认关。开了才把 tools 放进聊天请求。*/
+    var aiControl: Boolean
+        get() = prefs().getBoolean("aiControl", false)
+        set(v) = prefs().edit().putBoolean("aiControl", v).apply()
+
     /**
      * 逐字速度（2026-11-16，106）：0 慢 / 1 适中 / 2 快 / 3 很快 → 45 / 32 / 22 / 12 ms 每字。
      * 以前速度写死在 18–25ms，设置里那个选项根本没接线。

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  设备管理器策略（2026-12-05）。
+
+  ⚠️ **只有 force-lock 一项**。用户在系统「激活设备管理器」页看到的权限就是
+  「锁屏」—— 没有密码规则、没有恢复出厂、没有相机禁用。
+  加新策略前先想清楚：这里多一行，商店审核和用户信任都更难过。
+-->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <force-lock />
+    </uses-policies>
+</device-admin>

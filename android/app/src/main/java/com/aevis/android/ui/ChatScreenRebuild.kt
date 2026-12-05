@@ -316,7 +316,11 @@ fun ChatScreen(
                 }
                 appendLine("【状态标记】回复最后单独一行输出 [[状态]]两到六个字，用户看不到。")
             }
-            val reply = withContext(Dispatchers.IO) { Api.chat("deepseek-flash", withUser.takeLast(20), sys) }
+            // 2026-12-05：聊天页是**唯一**允许带 tools 的入口（AI 操控手机）。
+            // 开关没开 / 无障碍没连时，Api.chat 内部会自己忽略这个参数。
+            val reply = withContext(Dispatchers.IO) {
+                Api.chat("deepseek-flash", withUser.takeLast(20), sys, allowTools = true)
+            }
             if (reply.isNullOrBlank()) {
                 err = Api.lastChatError.ifBlank { "发送失败，可点右侧重发" }
                 sending = false

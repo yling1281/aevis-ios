@@ -38,6 +38,9 @@ class MainActivity : ComponentActivity() {
     // `ALLOW` 之外**一律不进门**：没有缓存直进、没有离线兜底、没有深链旁路。
     private val gateState = mutableStateOf(com.aevis.android.core.Gate.State.CHECKING)
     private val gateMsg = mutableStateOf("")
+    /** 维护页的标题 / 预计恢复时间（2026-12-05，`maintenance` 是对象时才有）。*/
+    private val gateTitle = mutableStateOf("")
+    private val gateEndsAt = mutableStateOf("")
 
     /** 门禁是否已放行。深链（`aevis://`）也要看它 —— 没过门禁的跳转一律丢掉。*/
     @Volatile
@@ -74,6 +77,9 @@ class MainActivity : ComponentActivity() {
         com.aevis.android.core.FontStore.init(this)
         // 常驻通知（2026-11-16）：默认开；关掉就不起前台服务
         runCatching { com.aevis.android.core.AeviService.apply(this) }
+        // 悬浮锁屏（2026-12-05）：开关开着但服务没跑（重启/被系统回收）就拉起来；
+        // 开关关着却在跑（老包残留）就停掉。**没有悬浮窗权限时这里什么都不会做**。
+        runCatching { com.aevis.android.core.OverlayLockService.sync(this) }
         com.aevis.android.core.ModelPrefs.init(this)
         // 把上次崩的栈 / QQ 登录步骤发出去（后台线程，别卡启动）
         runCatching {
@@ -113,6 +119,8 @@ class MainActivity : ComponentActivity() {
                         com.aevis.android.ui.GateScreen(
                             state = gate,
                             message = gateMsg.value,
+                            title = gateTitle.value,
+                            endsAt = gateEndsAt.value,
                             onRetry = { runGate() }
                         )
                     } else {
@@ -204,6 +212,8 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 gateBusy = false
                 gateMsg.value = r.message
+                gateTitle.value = r.title
+                gateEndsAt.value = r.endsAt
                 gateState.value = r.state
                 if (r.state == com.aevis.android.core.Gate.State.ALLOW) {
                     gatePassed = true

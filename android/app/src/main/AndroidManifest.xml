@@ -131,6 +131,45 @@
                 android:value="展示一条常驻聊天提醒，不做后台计算" />
         </service>
 
+        <!-- 悬浮锁屏（2026-12-05，1.1.118）：前台服务 + 一个可拖动悬浮球。
+             用 specialUse 而不是 overlay 类型（没有专门类型），并在属性里写清用途。 -->
+        <service
+            android:name=".core.OverlayLockService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="展示一个可拖动的悬浮锁屏按钮，点击锁屏，长按关闭" />
+        </service>
+
+        <!-- AI 操控手机（2026-12-05，1.1.118）：无障碍服务。
+             **必须用户手动在系统设置里勾选**，App 只能把人送到设置页（Settings.ACTION_ACCESSIBILITY_SETTINGS）。
+             exported=true + BIND_ACCESSIBILITY_SERVICE 是系统绑定该服务的硬性要求。 -->
+        <service
+            android:name=".core.AevisAccessibilityService"
+            android:exported="true"
+            android:label="@string/a11y_summary"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- 设备管理器（2026-12-05）：**只为 lockNow()**，策略文件里只有 force-lock。 -->
+        <receiver
+            android:name=".core.AevisAdminReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
 
 </application>
 </manifest>

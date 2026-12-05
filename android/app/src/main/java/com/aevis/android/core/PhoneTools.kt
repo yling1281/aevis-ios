@@ -1,0 +1,184 @@
+package com.aevis.android.core
+
+import android.accessibilityservice.AccessibilityService
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * 聊天 → 手机动作的桥（2026-12-05，1.1.118）。
+ *
+ * ## 数据流
+ * ```text
+ * 用户「帮我把刚才那条消息发出去」
+ *   → Api.chat() 带上 tools（仅当 ChatPrefs.aiControl && 无障碍已连接）
+ *   → 模型回 choices[0].message.tool_calls
+ *   → PhoneTools.exec(name, args)   ← 本文件
+ *   → 结果作为 role:"tool" 消息回传，再请求下一轮（最多 5 轮）
+ * ```
+ *
+ * ## 为什么要有「仅当…才带 tools」
+ * 不带 tools 时模型不会想着动手；带了它就会频繁尝试。所以只有
+ * **用户开了「AI 操控手机」且无障碍服务真的连着** 时才把工具表塞进请求体 ——
+ * 否则模型会以为能操作却一直失败，白花墨点。
+ *
+ * ## 线程
+ * `dispatchGesture` 必须在主线程调，而 `Api.chat()` 跑在 IO 线程，
+ * 所以每个动作都 post 到主线程 + `CountDownLatch` 等结果（最多 2.5 秒）。
+ */
+object PhoneTools {
+
+    /** 工具名 → 一句话描述（写进请求体 `tools`，模型靠它决定调哪个）。*/
+    private val DESCS = linkedMapOf(
+        "tap" to "点击屏幕上的一个坐标（像素）",
+        "swipe" to "从一点滑动到另一点，duration 是毫秒",
+        "back" to "按返回键（上一页）",
+        "home" to "回到桌面",
+        "recents" to "打开最近任务",
+        "type" to "往当前输入框输入文字（会覆盖原有内容）",
+        "lock" to "锁屏",
+        "read_screen" to "读取当前屏幕上的文字，用来判断下一步"
+    )
+
+    /**
+     * 参数表：`name → listOf(参数名, 类型, 是否必填, 说明)`。
+     * 只用于拼 JSON Schema，别在这里写业务逻辑。
+     */
+    private val PARAMS: Map<String, List<Triple<String, String, Boolean>>> = mapOf(
+        "tap" to listOf(Triple("x", "integer", true), Triple("y", "integer", true)),
+        "swipe" to listOf(
+            Triple("x1", "integer", true), Triple("y1", "integer", true),
+            Triple("x2", "integer", true), Triple("y2", "integer", true),
+            Triple("duration", "integer", false)
+        ),
+        "type" to listOf(Triple("text", "string", true))
+    )
+
+    /** 现在能不能动手：开关开 + 无障碍连着。*/
+    fun available(): Boolean =
+        ChatPrefs.aiControl && AevisAccessibilityService.isConnected()
+
+    /** 拼 OpenAI 兼容的 `tools` 数组。*/
+    fun spec(): JSONArray {
+        val arr = JSONArray()
+        for ((name, desc) in DESCS) {
+            val props = JSONObject()
+            val required = JSONArray()
+            PARAMS[name]?.forEach { (k, type, req) ->
+                props.put(k, JSONObject().put("type", type))
+                if (req) required.put(k)
+            }
+            val fn = JSONObject()
+                .put("name", name)
+                .put("description", desc)
+                .put("parameters", JSONObject()
+                    .put("type", "object")
+                    .put("properties", props)
+                    .put("required", required))
+            arr.put(JSONObject().put("type", "function").put("function", fn))
+        }
+        return arr
+    }
+
+    /**
+     * 执行一个工具调用。**阻塞**（最多 2.5 秒），返回给模型看的结果文本。
+     * 失败也返回文本（不抛）—— 模型需要知道为什么失败才能换个做法。
+     */
+    fun exec(name: String, args: JSONObject): String {
+        val svc = AevisAccessibilityService.instance
+            ?: return "失败：无障碍服务没连上（用户没授权或已被系统回收）"
+        return when (name) {
+            "tap" -> {
+                val x = args.optDouble("x", Double.NaN)
+                val y = args.optDouble("y", Double.NaN)
+                if (x.isNaN() || y.isNaN()) "失败：tap 需要 x / y"
+                else if (onMain { cb -> svc.tap(x.toFloat(), y.toFloat()) { cb(it) } })
+                    "已点击 (${x.toInt()}, ${y.toInt()})"
+                else "失败：点击没被系统接受"
+            }
+
+            "swipe" -> {
+                val x1 = args.optDouble("x1", Double.NaN)
+                val y1 = args.optDouble("y1", Double.NaN)
+                val x2 = args.optDouble("x2", Double.NaN)
+                val y2 = args.optDouble("y2", Double.NaN)
+                if (x1.isNaN() || y1.isNaN() || x2.isNaN() || y2.isNaN())
+                    "失败：swipe 需要 x1 / y1 / x2 / y2"
+                else if (onMain { cb ->
+                        svc.swipe(
+                            x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(),
+                            args.optLong("duration", 300L)
+                        ) { cb(it) }
+                    }
+                ) "已滑动"
+                else "失败：滑动没被系统接受"
+            }
+
+            "back" -> if (onMainSync {
+                svc.global(AccessibilityService.GLOBAL_ACTION_BACK)
+            }) "已返回" else "失败：返回键没生效"
+
+            "home" -> if (onMainSync {
+                svc.global(AccessibilityService.GLOBAL_ACTION_HOME)
+            }) "已回到桌面" else "失败：回桌面没生效"
+
+            "recents" -> if (onMainSync {
+                svc.global(AccessibilityService.GLOBAL_ACTION_RECENTS)
+            }) "已打开最近任务" else "失败：最近任务没生效"
+
+            "type" -> {
+                val text = args.optString("text")
+                if (text.isEmpty()) "失败：type 需要 text"
+                else {
+                    var res: Pair<Boolean, String> = false to "超时"
+                    onMainSync { res = svc.type(text); true }
+                    res.second
+                }
+            }
+
+            "lock" -> if (PhoneLocker.lockWithService(svc)) "已锁屏" else "失败：这个系统不支持锁屏"
+
+            "read_screen" -> {
+                var text = ""
+                onMainSync { text = svc.readScreen(); true }
+                if (text.isBlank()) "（当前屏幕没有可读文字）" else text
+            }
+
+            else -> "失败：没有这个工具（$name）"
+        }
+    }
+
+    /** 把一段「函数调用」塞进对话，作为 `role:"tool"` 的消息。*/
+    fun toolMessage(callId: String, content: String): JSONObject = JSONObject()
+        .put("role", "tool")
+        .put("tool_call_id", callId)
+        .put("content", content)
+
+    // ---------------- 线程工具 ----------------
+
+    private val main = Handler(Looper.getMainLooper())
+
+    /** 主线程执行一个带回调的动作，等回调（最多 2.5 秒）。*/
+    private fun onMain(block: ((Boolean) -> Unit) -> Unit): Boolean {
+        val latch = CountDownLatch(1)
+        var ok = false
+        main.post { runCatching { block { r -> ok = r; latch.countDown() } } }
+        latch.await(2500, TimeUnit.MILLISECONDS)
+        return ok
+    }
+
+    /** 主线程同步执行，等结果（最多 2.5 秒）。*/
+    private fun onMainSync(block: () -> Boolean): Boolean {
+        val latch = CountDownLatch(1)
+        var ok = false
+        main.post {
+            ok = runCatching { block() }.getOrDefault(false)
+            latch.countDown()
+        }
+        latch.await(2500, TimeUnit.MILLISECONDS)
+        return ok
+    }
+}

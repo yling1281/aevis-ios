@@ -970,6 +970,13 @@ object Api {
     var lastQuotaLeft: Int = -1
 
     /**
+     * AI 操控手机最多几轮工具调用（2026-12-05）。
+     * 每轮都是一次真实扣费请求，所以卡死在 5 轮 —— 够完成「读屏 → 点 → 读屏 → 确认」，
+     * 又不至于让模型自己绕圈子把墨点刷光。
+     */
+    private const val MAX_TOOL_ROUNDS = 5
+
+    /**
      * 发一轮对话，返回助手回复。
      * 失败返回 null，错误信息放进 [lastChatError]（界面直接显示，不吞掉）。
      *
@@ -979,7 +986,17 @@ object Api {
      * 扣费实现在 `/v1/llm/chat`（认用户 token，末尾 `_settle()` 按真实 token 扣，
      * 余额不足返回 402）。单聊、群聊、日记都走这个函数，所以改一处就全生效。
      */
-    fun chat(model: String, history: List<Msg>, systemPrompt: String = ""): String? {
+    fun chat(
+        model: String,
+        history: List<Msg>,
+        systemPrompt: String = "",
+        /**
+         * 2026-12-05：允许这一轮带 `tools`（AI 操控手机）。
+         * **默认 false** —— 只有聊天页主动传 true。日记 / 主动消息 / 群聊这些
+         * 「后台自己发起」的请求一律不带，免得模型在没人看着的时候动手。
+         */
+        allowTools: Boolean = false
+    ): String? {
         lastChatError = ""
         lastChatPoints = 0.0
         lastChatBalance = -1
@@ -1020,6 +1037,9 @@ object Api {
             // 字段名用 `ctx`（服务端文档里没找到正式的，先用这个；你确认后我改）
             .put("ctx", win)
             .put("stream", false)
+            // 2026-12-05（1.1.118）：回复风格。`chat` = 微信短句 / `narrative` = 括号叙事。
+            // 服务端已支持这个字段，端上只负责透传（不拼提示词，免得两端口径漂）。
+            .put("output_style", com.aevis.android.core.ChatPrefs.outputStyle)
             .apply { if (env != null) put("env", env) }
             // 扣费来源（2026-11-16）：会员额度 / 墨点。
             // ⚠️ **只在用户显式选了「墨点优先」时才带这个字段** —— 默认（会员额度优先）就是
@@ -1030,56 +1050,116 @@ object Api {
                 }
             }
 
-        // ⚠️ 扣费的那条接口（别改回 /v1/chat/completions，那条不扣墨点）
-        var (code, json) = post("/v1/llm/chat", body, token())
+        // ---------------- AI 操控手机（2026-12-05，1.1.118）----------------
+        //
+        // **只有「AI 操控」开关打开 + 无障碍服务真的连着** 才把工具表塞进请求体。
+        // 否则不带 —— 带了模型就会一直想动手，动不了还白花墨点。
+        val toolsOn = allowTools && com.aevis.android.core.PhoneTools.available()
+        if (toolsOn) body.put("tools", com.aevis.android.core.PhoneTools.spec())
 
-        // 自动换线（2026-11-16；118 收紧到 **连续 2 次**）：
-        // 只在 `code <= 0`（连不上 / 超时）时触发 —— 402 余额不足、401 登录过期换线路也没用。
-        // 118：不再粗暴翻转 `preferDirect`，而是把"记住的线路"丢掉，让下一次 `call()`
-        // 重新竞速 —— 竞速会自己挑出最快且真的通的那条。
-        if (code <= 0 &&
-            com.aevis.android.core.ChatPrefs.autoLine &&
-            lineFailStreak >= 2
-        ) {
-            activeHost = null
-            activeAt = 0L
-            lineFailStreak = 0
-            val r2 = post("/v1/llm/chat", body, token())
-            code = r2.first
-            json = r2.second
-        }
+        // 多轮循环：模型要动手 → 我们执行 → 把结果当 role:"tool" 回传 → 再问一次。
+        // 最多 MAX_TOOL_ROUNDS 轮，防止模型来回刷（每轮都真扣墨点）。
+        var rounds = 0
+        while (true) {
+            // ⚠️ 扣费的那条接口（别改回 /v1/chat/completions，那条不扣墨点）
+            var (code, json) = post("/v1/llm/chat", body, token())
 
-        if (code !in 200..299) {
-            // 这条接口的错误结构是 `{"code":4011,"msg":"..."}`，**不是** `{"error":{...}}`
-            val biz = json.optInt("code", code)
-            val msg = json.optJSONObject("error")?.optString("message").orEmpty()
-                .ifBlank { json.optString("msg") }
-            lastChatError = when {
-                code == 402 || biz == 402 || msg.contains("余额") || msg.contains("墨点") ->
-                    "墨点不够了，去商城充值"
-                code == 401 || biz == 401 -> "登录过期，重新登录"
-                msg.isNotBlank() -> msg
-                else -> "请求失败（$code）"
+            // 自动换线（2026-11-16；118 收紧到 **连续 2 次**）：
+            // 只在 `code <= 0`（连不上 / 超时）时触发 —— 402 余额不足、401 登录过期换线路也没用。
+            // 118：不再粗暴翻转 `preferDirect`，而是把"记住的线路"丢掉，让下一次 `call()`
+            // 重新竞速 —— 竞速会自己挑出最快且真的通的那条。
+            if (code <= 0 &&
+                com.aevis.android.core.ChatPrefs.autoLine &&
+                lineFailStreak >= 2
+            ) {
+                activeHost = null
+                activeAt = 0L
+                lineFailStreak = 0
+                val r2 = post("/v1/llm/chat", body, token())
+                code = r2.first
+                json = r2.second
             }
-            return null
+
+            if (code !in 200..299) {
+                // 这条接口的错误结构是 `{"code":4011,"msg":"..."}`，**不是** `{"error":{...}}`
+                val biz = json.optInt("code", code)
+                val msg = json.optJSONObject("error")?.optString("message").orEmpty()
+                    .ifBlank { json.optString("msg") }
+                lastChatError = when {
+                    code == 402 || biz == 402 || msg.contains("余额") || msg.contains("墨点") ->
+                        "墨点不够了，去商城充值"
+                    code == 401 || biz == 401 -> "登录过期，重新登录"
+                    msg.isNotBlank() -> msg
+                    else -> "请求失败（$code）"
+                }
+                return null
+            }
+
+            val choices = json.optJSONArray("choices")
+            val msg = choices?.optJSONObject(0)?.optJSONObject("message")
+
+            // ---- 模型要动手？执行完回传，再请求下一轮 ----
+            val calls = msg?.optJSONArray("tool_calls")
+            if (toolsOn && calls != null && calls.length() > 0) {
+                if (rounds >= MAX_TOOL_ROUNDS) {
+                    lastChatError = "AI 连续操作次数太多，先停一下"
+                    return null
+                }
+                rounds++
+                // assistant 那条（带 tool_calls）必须原样放回上下文，
+                // 否则下一轮服务端会觉得「tool 消息没有对应的调用」而 400。
+                arr.put(msg)
+                for (i in 0 until calls.length()) {
+                    val c = calls.optJSONObject(i) ?: continue
+                    val id = c.optString("id")
+                    val fn = c.optJSONObject("function")
+                    val name = fn?.optString("name").orEmpty()
+                    val rawArgs = fn?.optString("arguments").orEmpty()
+                    val args = runCatching { JSONObject(rawArgs) }.getOrElse { JSONObject() }
+                    // 前台可见提示（硬性要求：不能静默操控）
+                    runCatching {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            android.widget.Toast.makeText(
+                                appCtx, "Aevis 正在替你操作：${toolLabel(name)}",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                    val out = com.aevis.android.core.PhoneTools.exec(name, args)
+                    arr.put(com.aevis.android.core.PhoneTools.toolMessage(id, out))
+                }
+                continue
+            }
+
+            val text = msg?.optString("content").orEmpty()
+            // 这次扣了多少 / 还剩多少（有就记下来，界面可以顺手显示；没有就保持 0 / -1）
+            val usage = json.optJSONObject("usage")
+            if (usage != null) {
+                lastChatPoints = usage.optDouble("points", 0.0)
+                lastChatBalance = usage.optInt("balance", -1)
+                // 2026-11-16：从哪个池扣的 / 本周会员额度还剩多少（服务端新加，拿不到就空着）
+                lastChargeFrom = usage.optString("charge_from")
+                lastQuotaLeft = usage.optInt("quota_left", -1)
+            }
+            if (text.isBlank()) {
+                lastChatError = "模型没返回内容"
+                return null
+            }
+            return text
         }
-        val choices = json.optJSONArray("choices")
-        val msg = choices?.optJSONObject(0)?.optJSONObject("message")
-        val text = msg?.optString("content").orEmpty()
-        // 这次扣了多少 / 还剩多少（有就记下来，界面可以顺手显示；没有就保持 0 / -1）
-        val usage = json.optJSONObject("usage")
-        if (usage != null) {
-            lastChatPoints = usage.optDouble("points", 0.0)
-            lastChatBalance = usage.optInt("balance", -1)
-            // 2026-11-16：从哪个池扣的 / 本周会员额度还剩多少（服务端新加，拿不到就空着）
-            lastChargeFrom = usage.optString("charge_from")
-            lastQuotaLeft = usage.optInt("quota_left", -1)
-        }
-        if (text.isBlank()) {
-            lastChatError = "模型没返回内容"
-            return null
-        }
-        return text
+    }
+
+    /** 工具名 → 给用户看的中文名（Toast 用，别让用户看到 `read_screen` 这种）。*/
+    private fun toolLabel(name: String): String = when (name) {
+        "tap" -> "点击"
+        "swipe" -> "滑动"
+        "back" -> "返回"
+        "home" -> "回桌面"
+        "recents" -> "最近任务"
+        "type" -> "输入文字"
+        "lock" -> "锁屏"
+        "read_screen" -> "读取屏幕"
+        else -> name
     }
 
     /**

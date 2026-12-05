@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
@@ -484,16 +485,17 @@ fun MallScreen(
                 }
             } else {
                 when (seg) {
-                    // ---------- 商城 · 会员（2026-11-24 服务端驱动）----------
+                    // ---------- 商城 · 会员（2026-12-05：四档 2×2 网格，对齐 iOS 2.37）----------
                     0 -> {
                         // 档位数量 / 价格 / 权益全读 /v1/shop/products，客户端不写死。
-                        // 2026-11-25 线上只有一档会员 p_x（服务端 1990 分 = ¥19.9/月），
-                        // 此前写死的 14.9 / 21.9 两档已删除；语音分钟权益已下线。
                         val memberProducts = products.filter {
                             it.kind == "member" && it.priceCents > 0
                         }
+                        // 选中态（2026-12-05）：网格里选一张卡，底部按钮买它。
+                        var memberSel by remember(memberProducts) {
+                            mutableStateOf(memberProducts.firstOrNull()?.id ?: "")
+                        }
                         // ① 会员状态卡（未开通 → 「未开通」+ 开通 CTA）
-                        // ② 折扣横幅（只有后端 enabled=true 才出现，端上不造折扣字样）
                         MemberStatusCard(
                             member = memberState,
                             priceLabel = memberProducts.firstOrNull()?.let {
@@ -503,23 +505,10 @@ fun MallScreen(
                                 memberProducts.firstOrNull()?.let { buyShopProduct(it) }
                             }
                         )
-                        val md = discount
-                        if (md != null && md.enabled && md.label.isNotBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Box(
-                                Modifier.fillMaxWidth()
-                                    .padding(horizontal = V2.gutter)
-                                    .clip(squircle(11.dp))
-                                    .background(V2.alert.copy(alpha = 0.10f))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    md.label, fontSize = V2.micro, color = V2.alert,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
+                        // ② 档位网格
+                        // 🔴 刻意**不显示**划线原价 / 「九折」「限时」：用户明确要求过，
+                        //    价格只显示服务端给的现价，折扣文案一律不渲染（哪怕后端下发了）。
+                        Spacer(Modifier.height(12.dp))
                         if (memberProducts.isEmpty()) {
                             Text(
                                 tr("套餐加载中或暂不可用"),
@@ -527,29 +516,27 @@ fun MallScreen(
                                 modifier = Modifier.padding(horizontal = V2.gutter, vertical = 30.dp)
                             )
                         } else {
-                            memberProducts.forEachIndexed { pi, p ->
-                                if (pi > 0) Spacer(Modifier.height(14.dp))
-                                val cents = p.priceCents / 100.0
-                                // 2026-12-04：折扣只认后端。enabled=false / 接口失败 = 不划线、不提折扣。
-                                // 删掉「没有原价就按 0.9 反推」那套端上算法（写死的假折扣）。
-                                val hasDiscount = discount?.enabled == true
-                                val orig = if (hasDiscount && p.listPriceCents > 0) {
-                                    p.listPriceCents / 100.0
-                                } else 0.0
-                                MemberCard(
-                                    tier = p.label.ifBlank { tr("月卡") },
-                                    origPrice = if (orig > 0.0) "¥%.1f".format(java.util.Locale.US, orig) else "",
-                                    discountLabel = if (hasDiscount) discount?.label.orEmpty() else "",
-                                    price = "¥%.1f".format(java.util.Locale.US, cents),
-                                    days = tr("/ %d 天", p.days),
-                                    weeklyPoints = p.weekTotal,
-                                    // 服务端 benefits[] 优先；缺字段时用产品口径占位（语音分钟已下线，不再列）
-                                    benefits = p.benefits.ifEmpty {
-                                        listOf(tr("开通立得 300 墨点"), tr("本周用量一次回满"),
-                                            tr("每天签到翻倍"))
-                                    },
-                                    bestValue = pi == memberProducts.lastIndex && memberProducts.size > 1,
-                                    onBuy = { buyShopProduct(p) }
+                            MemberTierGrid(
+                                items = memberProducts,
+                                selectedId = memberSel,
+                                onSelect = { memberSel = it }
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            val sel = memberProducts.firstOrNull { it.id == memberSel }
+                                ?: memberProducts.first()
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = V2.gutter)
+                                    .clip(squircle(14.dp))
+                                    .background(V2.accent)
+                                    .tapable { buyShopProduct(sel) }
+                                    .padding(vertical = 13.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    tr("立即开通 · ¥%.1f", sel.priceCents / 100.0),
+                                    fontSize = V2.body, fontWeight = FontWeight.Medium,
+                                    color = Color.White
                                 )
                             }
                         }
@@ -652,115 +639,122 @@ fun MallScreen(
 }
 
 /**
- * 会员卡（2026-11-16 重做）。
+ * 会员档位网格（2026-12-05，对齐 iOS 2.37）。
  *
- * 用户：「会员这个你可以重新改一下」—— 上一版就一行「15 元 · 30 天会员 + 1200 点额度」，
- * 信息太薄，看不出买的是什么。现在按商品卡排：
- *   角标（月卡 / 更划算）→ 大字价格 + 周期 → 三条权益（带对勾）→ 通栏按钮 → 灰字说明。
+ * 版式：**两列 2×2**，每张卡只放用户关心的四样东西 ——
+ *   档位名 → 价格 → 天数 → 三条权益（立得墨点 / 本周额度 / 免费分钟）。
  *
- * 两张卡只差价格/额度/角标，所以参数化，不写两遍。
- * 「立即开通」走 `payOrder`（服务端一次性收银台链接），SKU 由调用方传，别在这里写死。
+ * 三条刻意不做的：
+ *   1. **不画划线原价**（用户明确说不要）；
+ *   2. **不出现「九折」「限时」**（哪怕后端 `discount` 下发了也不渲染）；
+ *   3. 不在卡里放「立即开通」大按钮 —— 按钮统一放网格下方，选中哪张买哪张。
  */
 @Composable
-private fun MemberCard(
-    tier: String,           // 档位短名（服务端 label，兜"月卡"）
-    origPrice: String,      // 划线原价；空串 = 后端没给折扣，不画
-    discountLabel: String = "", // 后端给的折扣文案（"限时九折"），空 = 不显示
-    price: String,          // 现价（服务端 price_cents，如 ¥19.9）
-    days: String,           // "/ 30 天"
-    weeklyPoints: Int,      // 每周刷新的额度
-    benefits: List<String>, // 服务端下发权益文案；空用占位
-    bestValue: Boolean,     // 右上「更划算」
-    onBuy: () -> Unit
+private fun MemberTierGrid(
+    items: List<com.aevis.android.data.Api.ShopProduct>,
+    selectedId: String,
+    onSelect: (String) -> Unit
+) {
+    Column(
+        Modifier.padding(horizontal = V2.gutter),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { p ->
+                    Box(Modifier.weight(1f)) {
+                        MemberTierCard(
+                            p = p,
+                            on = p.id == selectedId,
+                            onClick = { onSelect(p.id) }
+                        )
+                    }
+                }
+                // 奇数个时补一个等宽空位，卡片不会被拉成半屏宽
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** 一张会员档位卡：档位名 + 价格 + 天数 + 三条权益；选中 → 主色描边 + 右上角对勾。*/
+@Composable
+private fun MemberTierCard(
+    p: com.aevis.android.data.Api.ShopProduct,
+    on: Boolean,
+    onClick: () -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    V2Card(Modifier.padding(horizontal = V2.gutter)) {
-        // 角标行：档位名（X 用量 / XL 用量）+ 更划算
+    val shape = squircle(14.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (on) 6.dp else 3.dp, shape = shape,
+                ambientColor = Color.Black.copy(alpha = 0.05f),
+                spotColor = Color.Black.copy(alpha = 0.05f)
+            )
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .then(if (on) Modifier.border(1.5.dp, V2.accent, shape) else Modifier)
+            .tapable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 14.dp)
+    ) {
+        // 档位名 + 选中勾
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                tier, fontSize = 10.sp, color = V2.accent,
-                modifier = Modifier.clip(squircle(6.dp))
-                    .background(V2.accent.copy(alpha = 0.13f))
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                p.label.ifBlank { p.title.ifBlank { tr("月卡") } },
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink,
+                maxLines = 1, modifier = Modifier.weight(1f)
             )
-            Spacer(Modifier.weight(1f))
-            if (bestValue) {
-                Text(
-                    tr("更划算"), fontSize = 10.sp, color = V2.accent,
-                    modifier = Modifier.clip(squircle(6.dp))
-                        .background(V2.accent.copy(alpha = 0.13f))
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
+            if (on) {
+                Icon(
+                    painterResource(R.drawable.ic_login_check), null,
+                    tint = V2.accent, modifier = Modifier.size(15.dp)
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
-        // 价格：划线原价 + 现价（2026-12-04：原价只在后端给折扣时才显示）
-        if (discountLabel.isNotBlank()) {
-            Text(
-                discountLabel, fontSize = 10.sp, color = V2.alert,
-                modifier = Modifier.clip(squircle(6.dp))
-                    .background(V2.alert.copy(alpha = 0.12f))
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
-            )
-            Spacer(Modifier.height(8.dp))
-        }
+        // 价格（只有现价，没有划线原价）
         Row(verticalAlignment = Alignment.Bottom) {
-            if (origPrice.isNotBlank()) {
-                Text(
-                    origPrice, fontSize = 12.sp, color = ink.copy(alpha = 0.38f),
-                    textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
-                Spacer(Modifier.width(7.dp))
-            }
             Text(
-                price, fontSize = 30.sp, fontWeight = FontWeight.Bold,
-                color = V2.accent, letterSpacing = (-1).sp
+                "¥%.1f".format(java.util.Locale.US, p.priceCents / 100.0),
+                fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                color = V2.accent, letterSpacing = (-0.5).sp
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
-                days, fontSize = 12.sp, color = ink.copy(alpha = 0.45f),
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        // 用量数字翻动（对标 iOS AnimatedNumber：切档位数字滚一下）
-        AnimatedNumber(
-            value = weeklyPoints,
-            style = TextStyle(fontSize = V2.body, fontWeight = FontWeight.SemiBold),
-            color = ink,
-            suffix = tr(" 点 / 周")
-        )
-        Spacer(Modifier.height(8.dp))
-
-        // 会员权益（服务端 benefits[] 下发；缺字段时显示占位文案）
-        if (weeklyPoints > 0) {
-            BenefitLine(tr("每周 %d 点额度，每周一 0 点刷新", weeklyPoints))
-        }
-        benefits.forEach { BenefitLine(it) }
-        BenefitLine(tr("到期不自动续费"))
-
-        Spacer(Modifier.height(14.dp))
-        // 通栏按钮
-        Box(
-            Modifier.fillMaxWidth()
-                .clip(squircle(14.dp))
-                .background(V2.accent)
-                .tapable { onBuy() }
-                .padding(vertical = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                tr("立即开通"), fontSize = V2.body, fontWeight = FontWeight.Medium,
-                color = Color.White
+                tr("%d 天", p.days), fontSize = 11.sp,
+                color = ink.copy(alpha = 0.45f),
+                modifier = Modifier.padding(bottom = 4.dp)
             )
         }
         Spacer(Modifier.height(8.dp))
+
+        // 三条权益：立得墨点 / 本周额度 / 免费分钟
+        // 数值为 0 的项照样显示（写「—」），保证四张卡的行数一致，网格看起来才齐。
+        TierLine(tr("立得墨点"), if (p.grantPoints > 0) "${p.grantPoints}" else "—")
+        TierLine(tr("本周额度"), if (p.weekTotal > 0) "${p.weekTotal} 点" else "—")
+        TierLine(tr("免费分钟"), if (p.freeMinutes > 0) "${p.freeMinutes} 分钟" else "—")
+    }
+}
+
+/** 权益一行：左边标签，右边数值（10.5sp，两列都放得下）。*/
+@Composable
+private fun TierLine(label: String, value: String) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(
-            // 旧文案「等额折成墨点」从按周发放这一刻起是错的，换成不累计的说明
-            tr("额度按周发放，没用完不累计。"),
-            fontSize = V2.micro, color = ink.copy(alpha = 0.4f)
+            label, fontSize = 10.5.sp, color = ink.copy(alpha = 0.5f),
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            value, fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
+            color = ink.copy(alpha = 0.8f)
         )
     }
 }

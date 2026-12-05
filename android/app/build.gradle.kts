@@ -24,7 +24,7 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 217
+        versionCode = 218
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -48,7 +48,12 @@ android {
         // 2026-12-04：1.1.116。①维护遮罩 /v1/app/maintenance（可暂时关闭 + 悬浮入口）；
         //             ②更新日志离线可看（签名缓存）；③persona/parse 双模式接口层就绪；
         // 2026-12-04：1.1.117。维修遮罩改全屏（吞触摸+长文可滚），配 iOS 2.36。
-        versionName = "1.1.117"
+        // 2026-12-05：1.1.118。①回复风格（chat / narrative）透传 `output_style`；
+        //             ②维护模式整页拦截（maintenance 优先于 allow，只能重试）；
+        //             ③会员页四档 2×2 网格（不划线原价、不提折扣）；
+        //             ④悬浮锁屏（SYSTEM_ALERT_WINDOW + 前台服务）；
+        //             ⑤无障碍服务 + 聊天 tool_calls 多轮操控手机。versionCode 217 → 218。
+        versionName = "1.1.118"
     }
 
     signingConfigs {

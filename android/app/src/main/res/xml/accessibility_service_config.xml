@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Aevis 无障碍服务配置（2026-12-05，1.1.118）。
+
+  只声明「真的会用到」的能力：
+    · canRetrieveWindowContent —— 读当前窗口的文字（read_screen）
+    · canPerformGestures       —— 点击 / 滑动（tap / swipe）
+    · 全局动作（返回 / 桌面 / 最近任务 / 锁屏）由系统无条件支持
+
+  ⚠️ 不申请 FLAG_REQUEST_FILTER_KEY_EVENTS 之类的敏感能力，
+  也不做常驻监听（`accessibilityEventTypes` 只留窗口状态变化，且代码里不处理）。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/a11y_desc"
+    android:summary="@string/a11y_summary"
+    android:notificationTimeout="100" />

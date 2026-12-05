@@ -40,8 +40,13 @@ object Gate {
     /** 骨架有效期：1 小时。过了就只剩「需要联网」，不拿隔夜配置充数。*/
     private const val SNAPSHOT_TTL = 3600L
 
-    /** 门禁三态。`ALLOW` 是唯一能进主界面的状态。*/
-    enum class State { CHECKING, ALLOW, NEED_NETWORK, BLOCKED }
+    /**
+     * 门禁状态。`ALLOW` 是唯一能进主界面的状态。
+     *
+     * `MAINTENANCE`（2026-12-05，1.1.118）：服务端 `maintenance=true` 时的**整页拦截** ——
+     * 不管 `allow` 给的是真是假都停在这一页，只有「重试」能出去。对齐 iOS 2.37。
+     */
+    enum class State { CHECKING, ALLOW, NEED_NETWORK, BLOCKED, MAINTENANCE }
 
     /** 一条可用线路（界面只显示 [label] / [note]，地址只在网络层用）。*/
     data class LineSpec(
@@ -80,8 +85,50 @@ object Gate {
         val message: String = "",
         val snapshot: Snapshot? = null,
         /** true = 老服务端没有门禁接口，走的是降级路径。*/
-        val legacy: Boolean = false
+        val legacy: Boolean = false,
+        /** 维护页标题（`maintenance` 是对象时服务端给的原话，空 = 客户端兜底文案）。*/
+        val title: String = "",
+        /** 维护预计恢复时间（`ends_at` / `endsAt`，空 = 不显示）。*/
+        val endsAt: String = ""
     )
+
+    /**
+     * 读维护标记（2026-12-05）。兼容三种下发形状：
+     *   · `"maintenance": true`
+     *   · `"maintenance": {"enabled": true, "title": …, "message": …, "ends_at": …}`
+     *   · 顶层 `"maint_enabled" / "maintenance_enabled"`（老后台）
+     */
+    private class Maint(
+        val on: Boolean,
+        val title: String,
+        val message: String,
+        val endsAt: String
+    )
+
+    private fun maintOf(data: JSONObject): Maint {
+        val o = data.opt("maintenance")
+        if (o is JSONObject) {
+            return Maint(
+                on = o.optBoolean("enabled", false) || o.optBoolean("on", false),
+                title = o.optString("title"),
+                message = o.optString("message").ifBlank { o.optString("msg") },
+                endsAt = o.optString("ends_at").ifBlank { o.optString("endsAt") }
+            )
+        }
+        val on = (o is Boolean && o) ||
+                data.optBoolean("maint_enabled", false) ||
+                data.optBoolean("maintenance_enabled", false)
+        return Maint(
+            on = on,
+            title = data.optString("maintenance_title"),
+            message = data.optString("maintenance_message").ifBlank {
+                data.optString("maintenance_msg")
+            },
+            endsAt = data.optString("maintenance_ends_at").ifBlank {
+                data.optString("maintenance_endsAt")
+            }
+        )
+    }
 
     /**
      * 过一次门禁。**必须在 IO 线程调**（会阻塞网络）。
@@ -106,15 +153,32 @@ object Gate {
 
         val data = raw.data ?: return Result(State.NEED_NETWORK, "服务器没给配置")
 
-        // 端点存在但**还没实现 allow 字段**（灰度上线中间态）→ 按「未部署」走降级，
-        // 不然半个接口会把所有用户挡在门外。
-        if (!data.has("allow")) return legacyCheck(ctx)
-
         // ---- 签名：有 sig 就必须过；不过 = 当作没联上 ----
         val hasSig = data.optString("sig").isNotBlank()
         if (hasSig && (!CacheSig.verify(data) || !CacheSig.fresh(data))) {
             return Result(State.NEED_NETWORK, "服务器校验未通过，请重试")
         }
+
+        // ---- 维护模式（2026-12-05）：**先于 allow 判断** ----
+        // 用户口径：「maintenance=true 时无论 allow 与否都进维修页」。
+        // 所以这里必须放在 `allow` 之前 —— 维护期间后台可能仍然 allow=true，
+        // 只看 allow 的话维护公告就永远挡不住人。
+        // 也放在 `has("allow")` 判断之前：维护中的后端可能整段配置都不下发。
+        val m = maintOf(data)
+        if (m.on) {
+            return Result(
+                State.MAINTENANCE,
+                m.message.ifBlank { "我们正在升级服务，请稍后再来。" },
+                snapshotOf(data, trusted = hasSig),
+                legacy = false,
+                title = m.title,
+                endsAt = m.endsAt
+            )
+        }
+
+        // 端点存在但**还没实现 allow 字段**（灰度上线中间态）→ 按「未部署」走降级，
+        // 不然半个接口会把所有用户挡在门外。
+        if (!data.has("allow")) return legacyCheck(ctx)
 
         // ---- allow ----
         if (!data.optBoolean("allow", false)) {
@@ -142,6 +206,18 @@ object Gate {
         val hasSig = data.optString("sig").isNotBlank()
         if (hasSig && (!CacheSig.verify(data) || !CacheSig.fresh(data))) {
             return Result(State.NEED_NETWORK, "服务器校验未通过，请重试")
+        }
+        // 老后端也可能带维护标记（同一套字段），一样拦。
+        val m = maintOf(data)
+        if (m.on) {
+            return Result(
+                State.MAINTENANCE,
+                m.message.ifBlank { "我们正在升级服务，请稍后再来。" },
+                snapshotOf(data, trusted = hasSig),
+                legacy = true,
+                title = m.title,
+                endsAt = m.endsAt
+            )
         }
         val snap = snapshotOf(data, trusted = hasSig)
         Api.applySnapshot(snap)
