@@ -111,13 +111,6 @@ struct MainTabView: View {
             withAnimation(AEMotion.pageAnimation) { showPlaza = true }
         }
     }
-}
-
-/// Dock 背景（2026-11-24 修「底部框怪怪的」）：iOS 16–18 原来把 tab bar 背景强行
-/// `.hidden`，自定义背景从底下透上来但系统分隔线/边框还在，看起来像一条突兀的框。
-/// 改成原生 `Material.regular` 磨砂底：明暗自动适配、边框自然消失，与全局
-/// `AppBackground()` 同一质感；iOS 26+ 保留系统 Liquid Glass Dock 不动。
-
     // MARK: - 自绘胶囊 Dock（2026-12-06）
 
     private struct DockItem: Identifiable {
@@ -140,55 +133,59 @@ struct MainTabView: View {
     private var capsuleDock: some View {
         HStack(spacing: 4) {
             ForEach(dockItems) { item in
-                let on = selected == item.id
-                Button {
-                    guard !on else { return }
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                        selected = item.id
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 16, weight: .semibold))
-                        if on {
-                            Text(item.title)
-                                .font(.system(size: 13, weight: .semibold))
-                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                        }
-                    }
-                    .foregroundStyle(on ? Color.white : AE.textSecondary)
-                    .padding(.horizontal, on ? 16 : 18)
-                    .frame(height: 44)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(on ? AE.accentDeep : Color.clear)
-                    )
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
+                dockButton(item)
             }
         }
         .padding(6)
-        .background(
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(Color.white.opacity(0.30), lineWidth: 0.8)
-        )
+        .background(Capsule(style: .continuous).fill(.ultraThinMaterial))
+        .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.30), lineWidth: 0.8))
         .shadow(color: Color.black.opacity(0.14), radius: 14, y: 6)
         .padding(.horizontal, 52)
         .padding(.top, 4)
         .padding(.bottom, 6)
     }
 
+    /// 单个 Dock 按钮。拆出来是因为整块写在 `capsuleDock` 里会让 Swift 类型检查超时
+    /// （2.48 第一次编译就栽在 "unable to type-check in reasonable time"）。
+    @ViewBuilder
+    private func dockButton(_ item: DockItem) -> some View {
+        let on = (selected == item.id)
+        Button {
+            if !on {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    selected = item.id
+                }
+            }
+        } label: {
+            dockLabel(item, on: on)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func dockLabel(_ item: DockItem, on: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: item.icon)
+                .font(.system(size: 16, weight: .semibold))
+            if on {
+                Text(item.title)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+        }
+        .foregroundStyle(on ? Color.white : AE.textSecondary)
+        .padding(.horizontal, on ? 16 : 18)
+        .frame(height: 44)
+        .background(Capsule(style: .continuous).fill(on ? AE.accentDeep : Color.clear))
+        .contentShape(Capsule())
+    }
+
+}
+
+/// Dock 背景（2026-11-24）：系统 tab bar 已在本版隐藏（改自绘胶囊），
+/// 这里保留给仍挂着 `.modifier(ClearTabBarBackground())` 的页面做兜底，
+/// 万一系统 bar 又出现，也不会是一条透明白带。
 private struct ClearTabBarBackground: ViewModifier {
     func body(content: Content) -> some View {
-        // 2026-12-05 用户报「滑到底 Dock 变透明 / 变浅」：
-        // 之前只给 iOS<26 设材质，iOS 26 的 Liquid Glass 在滚动到底时会自动变清透。
-        // 现在**所有版本**都强制 visible + 一层接近不透明的纸色底，
-        // 背景图再花也不会透上来，滚动到底颜色也不再跳。
         content
             .toolbarBackground(.visible, for: .tabBar)
             .toolbarBackground(Color.paper.opacity(0.97), for: .tabBar)
