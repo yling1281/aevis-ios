@@ -224,11 +224,13 @@ enum AevisHosts {
         // 内置 ∪ 云端一起探：排序要 RTT，自动换线要 busy，共用一份实测结果。
         await probeAndRecord(merge(builtIn: APIClient.bootstrapLines, cloud: parsed))
         let ranked = rankByLatency(parsed)
-        // ping 全超时的瞬间（比如 WiFi 正在切蜂窝）`rankByLatency` 会返回空数组，
-        // 但服务端**确实**下发了两条线。此时不能把空表存进去：
-        // `APIClient.lines` 会因此掉回 bootstrap，状态页显示 3 条内置线，
-        // 用户看到的就是「云端配的 2 条根本没生效」。宁可保留未排序的原始两条。
-        let finalLines = ranked.isEmpty ? parsed : ranked
+        // 2026-12-05 修：`rankByLatency` 只返回**探测成功**的线路。原来直接把它的结果存下来，
+        // 于是某次刷新时福建/北京只要有一条探测超时，它就会从本地线路表里被永久删掉，
+        // 用户之后只剩一条线（线上现象：App 里只能用西安）。
+        // 正确做法：**排序可以按延迟，但绝不能丢线路** —— 没探测到的排在后面，下次刷新还会再试。
+        let reachable = Set(ranked.map { $0.id })
+        let unreachable = parsed.filter { !reachable.contains($0.id) }
+        let finalLines = ranked + unreachable
         store(finalLines, features: features, synced: parsedFeatures != nil,
               announcement: parseAnnouncement(json))
     }
