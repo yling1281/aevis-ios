@@ -316,11 +316,21 @@ private fun MemberGrid(
                             Spacer(Modifier.height(3.dp))
                             Text("%d 天".format(p.days), fontSize = 11.5.sp,
                                 color = ink.copy(alpha = 0.5f))
-                            if (p.benefits.isNotEmpty()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(p.benefits.joinToString(" · "), fontSize = 10.sp,
-                                    color = ink.copy(alpha = 0.5f), maxLines = 2, lineHeight = 14.sp)
-                            }
+                            // 2026-12-05：三条权益拆成三行（立得墨点 / 本周额度 / 免费分钟），
+                            // 和会员页的 2×2 卡一个口径；0 值写「—」保证每张卡高度一致。
+                            Spacer(Modifier.height(6.dp))
+                            TierLineSmall(
+                                tr("立得墨点"),
+                                if (p.grantPoints > 0) "${p.grantPoints}" else "—"
+                            )
+                            TierLineSmall(
+                                tr("本周额度"),
+                                if (p.weekTotal > 0) "${p.weekTotal} 点" else "—"
+                            )
+                            TierLineSmall(
+                                tr("免费分钟"),
+                                if (p.freeMinutes > 0) "${p.freeMinutes} 分钟" else "—"
+                            )
                         }
                     }
                 }
@@ -330,7 +340,12 @@ private fun MemberGrid(
     }
 }
 
-/** 商品卡：圆角 14 玻璃底、选中 1.5dp V2.accent 描边（对齐 iOS packageCell）。*/
+/**
+ * 商品卡：圆角 14 玻璃底、选中 1.5dp V2.accent 描边（对齐 iOS packageCell）。
+ *
+ * 2026-12-05（1.1.118）：选中时右上角补一个对勾 —— iOS 2.37 会员卡就是这个反馈，
+ * 只靠描边在浅色底上不够明显。
+ */
 @Composable
 internal fun ShopPackCard(
     on: Boolean,
@@ -338,7 +353,7 @@ internal fun ShopPackCard(
     content: @Composable () -> Unit
 ) {
     val shape = squircle(14.dp)
-    Column(
+    Box(
         Modifier
             .shadow(elevation = 3.dp, shape = shape,
                 ambientColor = Color.Black.copy(alpha = 0.05f),
@@ -347,9 +362,31 @@ internal fun ShopPackCard(
             .background(MaterialTheme.colorScheme.surface)
             .then(if (on) Modifier.border(1.5.dp, V2.accent, shape) else Modifier)
             .tapable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) { content() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) { content() }
+        if (on) {
+            Icon(
+                painterResource(R.drawable.ic_login_check), null,
+                tint = V2.accent,
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(14.dp)
+            )
+        }
+    }
+}
+
+/** 会员卡里的一行小权益（标签左、值右，10sp）。*/
+@Composable
+private fun TierLineSmall(label: String, value: String) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 10.sp, color = ink.copy(alpha = 0.5f),
+            modifier = Modifier.weight(1f))
+        Text(value, fontSize = 10.sp, fontWeight = FontWeight.Medium,
+            color = ink.copy(alpha = 0.8f))
+    }
 }
 
 /**
