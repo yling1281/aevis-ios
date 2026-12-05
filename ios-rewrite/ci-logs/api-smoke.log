@@ -1,0 +1,10 @@
+=== ApiSmoke @ https://aevis.cn ===
+app config: FAIL http=502 missing=[] body=<html> <head><title>502 Bad Gateway</title></head> <body> <center><h1>502 Bad Gateway</h1></center> <hr><center>nginx</center> </body> </html> 
+llm models: FAIL http=502 missing=[] body=<html> <head><title>502 Bad Gateway</title></head> <body> <center><h1>502 Bad Gateway</h1></center> <hr><center>nginx</center> </body> </html> 
+recover stat: FAIL http=502 missing=[] body=<html> <head><title>502 Bad Gateway</title></head> <body> <center><h1>502 Bad Gateway</h1></center> <hr><center>nginx</center> </body> </html> 
+=== 0/3 passed ===
+=== ApiSmoke @ https://api.lingyan.cyou ===
+app config: 请求失败 The request timed out.
+llm models: 请求失败 The request timed out.
+recover stat: 请求失败 The request timed out.
+=== 0/3 passed ===
