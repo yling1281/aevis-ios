@@ -939,6 +939,8 @@ struct APIClient {
     /// 两条路由都不会因为多出来的东西报错：`/v1/ai/chat` 忽略我们这条 system（它只认
     /// `system` 字段做覆盖，我们没传），`/v1/llm/chat` 忽略 body 里的 `persona`。
     struct ChatPersona {
+        /// 角色 id（用于按人设存偏好，如回复风格）。空 = 未知，走全局默认。
+        var id: String = ""
         var name: String = ""
         /// lover / friend / mentor / family / rival / colleague（与 `_persona_prompt` 同词表）
         var relation: String = "lover"
@@ -1081,6 +1083,7 @@ struct APIClient {
                 let (full, gotAny) = try await attemptChatStream(
                     line: line, token: token, model: model, messages: outgoing,
                     temperature: temperature, personaJSON: personaJSON,
+                    outputStyle: outputStyle(for: persona),
                     onDelta: { d in emitted = true; onDelta(d) })
                 clearLineFailed(line.id)
                 if preferredLineID != line.id {
@@ -1116,6 +1119,7 @@ struct APIClient {
         line: Line, token: String, model: String,
         messages: [[String: String]], temperature: Double?,
         personaJSON: [String: Any]?,
+        outputStyle style: String,
         onDelta: @escaping (String) -> Void
     ) async throws -> (String, Bool) {
         let host = line.base
@@ -1131,7 +1135,7 @@ struct APIClient {
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         var body: [String: Any] = ["model": model, "messages": messages, "stream": true,
-                                   "output_style": outputStyle(for: persona)]
+                                   "output_style": style]
         if let temperature { body["temperature"] = temperature }
         // 人设对象：`/v1/ai/chat` 认它，`/v1/llm/chat` 忽略它（那条靠上面的 system 消息）。
         if let personaJSON { body["persona"] = personaJSON }

@@ -332,7 +332,8 @@ struct CharacterSettingsView: View {
         NotificationCenter.default.post(
             name: Self.personaUpdated,
             object: nil,
-            userInfo: ["id": persona.id, "name": name, "avatar": avatar]
+            userInfo: ["id": persona.id, "name": name,
+                   "avatar": d.string(forKey: Self.avatarOverrideKey(persona.id)) ?? ""]
         )
         profileTip = "已保存到本机，聊天标题与列表已更新"
         withAnimation { toast = "人设资料已更新" }

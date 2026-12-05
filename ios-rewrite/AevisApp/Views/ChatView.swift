@@ -119,6 +119,7 @@ struct ChatView: View {
     ///   按后端默认走（`relation` 缺省即「恋人」，两个空串后端会填「未设定 / 当下这座城市」）。
     private var chatPersona: APIClient.ChatPersona {
         APIClient.ChatPersona(
+            id: persona.id,
             name: titleName.isEmpty ? persona.name : titleName,
             relation: "lover",
             personality: persona.tagline,
