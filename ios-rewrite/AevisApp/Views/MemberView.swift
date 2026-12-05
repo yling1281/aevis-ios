@@ -4,14 +4,13 @@ import UIKit
 /// 会员独立页（2026-11-23 从 `ShopView` 迁出）：只承载「套餐」。
 ///
 /// - 现价来自 `ShopProduct.priceCents`，一律 `specifier:"%.1f"`，
-///   否则 14.9 会被 `%.0f` 吞成 "¥15"；划线原价 `origPriceValue` 用 `¥%.1f`。
+///   否则 14.9 会被 `%.0f` 吞成 "¥15"。**不显示划线原价**（用户明确不要）。
 /// - **档位数量由服务端决定，不写死**。2026-11-25 起线上只保留一档（`p_x` ¥14.9 / 30 天），
 ///   `p_xl` / `p_xxl` / `p_xllll` 已 `active=0` 下架（行还在，随时可恢复）。所以：
-///   列表是**纵向 `ForEach`**，不是横向分页 —— 一档时就是一张卡，不会留空位、也没有「1/4」这类位置指示；
-///   所有用到 `products.first` 的地方（`discountProduct`、`displayedBenefits`）都走可选绑定，
-///   空数组和单元素数组都不会越界。
-/// - 九折弹窗：**每天第一次进会员页弹一次**（`aevisMemberDiscountLastShownDate` 存本地 yyyy-MM-dd，
-///   跨天自动重置、同日不重复、可关闭）；页面常驻「限时九折」入口可再次手动查看。
+///   2026-12-05 重做：**两列 `LazyVGrid`**（2×2），卡里只留档位/价格/天数/三条权益；
+///   所有用到 `products.first` 的地方（`displayedBenefits`）都走可选绑定，空数组不会越界。
+/// - **折扣已彻底移除**：后端 `member-discount` 已关（enabled=false），客户端不再有任何
+///   「九折 / 原价 / 限时」字样，也不再弹窗；价格一律用接口返回的最终价。
 ///   强制更新逻辑（AppUpdate/UpdateSheet）完全不碰。
 /// - `memberDays <= 0` 时顶部「当前方案」整块不渲染（不是显示「未开通」）。
 /// - 支付流程自成一套（复用 `PayQRView` / `PaySuccessView`），与商城墨点支付互不干扰。
@@ -29,9 +28,6 @@ struct MemberView: View {
     /// 周额度状态：主页「用量提升」跳到这里时，页首要说明**为什么**跳过来（2026-12-03）。
     @State private var quota: APIClient.QuotaState? = nil
 
-    /// 九折弹窗日期键：yyyy-MM-dd（本地日历）。空串 = 从未弹过。
-    @AppStorage("aevisMemberDiscountLastShownDate") private var lastShownDate: String = ""
-    @State private var showDiscount = false
     /// 会员权益二级页（2026-11-25）
     @State private var showBenefits = false
 
@@ -116,7 +112,7 @@ struct MemberView: View {
         return "本周剩余额度 \(q.leftPct)%"
     }
 
-    /// 本地日期（yyyy-MM-dd），用于九折键；POSIX locale 只为固定格式，时区仍用本地。
+    /// 本地日期（yyyy-MM-dd）；POSIX locale 只为固定格式，时区仍用本地。
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
@@ -273,76 +269,6 @@ struct MemberView: View {
         .glassSheetBackground()
     }
 
-    // MARK: - 九折弹窗（每日首次进页）
-
-    private func shouldShowDiscount() -> Bool {
-        lastShownDate != todayString
-    }
-
-    private func markDiscountShown() {
-        lastShownDate = todayString
-    }
-
-    /// 只在真的弹出来时才写日期键，保证「同日不重复」且不会因为加载失败白白消耗一次。
-    private func maybeShowDailyDiscount() {
-        // 2026-12-03 用户明确要求：**不再每天首次进入自动弹**。
-        // 现在只保留页面顶部那条可点的「限时 X 折」横幅（用户想点再点）。
-        // 函数保留（还有调用点），直接 return。
-        return
-    }
-
-    /// 九折弹窗展示的档位：优先用户选中的，否则第一个会员档。
-    /// `products` 已按 kind 过滤成纯会员档，`products.first` 可为 nil（加载中/失败）——
-    /// 弹窗里对 `discountProduct` 全部做了可选绑定，空列表不会越界。
-    private var discountProduct: APIClient.ShopProduct? {
-        selectedProduct ?? products.first
-    }
-
-    private var discountSheet: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle().fill(AE.memberBadge.opacity(0.16)).frame(width: 60, height: 60)
-                Image(systemName: "gift.fill").font(.system(size: 26)).foregroundStyle(AE.memberBadge)
-            }
-            Text("价格说明")
-                .font(.system(size: 21, weight: .bold, design: .rounded))
-                .foregroundStyle(AE.memberAccent)
-            if let p = discountProduct {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    AnimatedNumber(
-                        value: origPriceValue(p.priceCents), specifier: "¥%.1f",
-                        font: .system(size: 14), color: AE.textSecondary
-                    )
-                    .overlay(alignment: .center) { strikeLine }
-                    AnimatedNumber(
-                        value: Double(p.priceCents) / 100, specifier: "¥%.1f",
-                        font: .system(size: 30, weight: .heavy, design: .rounded), color: AE.memberAccent
-                    )
-                    Text("/月").font(.system(size: 11)).foregroundStyle(AE.textSecondary)
-                }
-                Text("AEVIS 会员 · 固定 \(p.days) 天")
-                    .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
-            }
-            Text("以服务端返回的最终价格为准。")
-                .font(.system(size: 11.5))
-                .foregroundStyle(AE.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
-                showDiscount = false
-            } label: {
-                Text("知道了")
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity).frame(height: 46)
-                    .background(AE.accentDeep, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(24)
-        .presentationDetents([.medium])
-        .glassSheetBackground()
-    }
-
     // MARK: - 加载
 
     private func load() async {
@@ -387,7 +313,6 @@ struct MemberView: View {
             if !memberProds.contains(where: { $0.id == selectedProduct?.id }) {
                 selectedProduct = memberProds.first
             }
-            maybeShowDailyDiscount()
         }
     }
 
@@ -455,8 +380,13 @@ struct MemberView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 1)
 
-                ForEach(Array(products.enumerated()), id: \.element.id) { pair in
-                    memberCell(pair.element).staggerIn(min(pair.offset, 3))
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                    spacing: 12
+                ) {
+                    ForEach(Array(products.enumerated()), id: \.element.id) { pair in
+                        memberCard(pair.element).staggerIn(min(pair.offset, 3))
+                    }
                 }
                 if products.isEmpty {
                     Text("套餐加载中或暂不可用")
@@ -490,92 +420,103 @@ struct MemberView: View {
         }
     }
 
-    /// 划线原价：现价 ÷ 0.9 向上取整再减 0.1，得到 16.9 / 24.9 / 49.9 / 97.9。
-    private func origPriceValue(_ cents: Int) -> Double {
-        let y = Double(cents) / 100.0
-        return (y / 0.9).rounded(.up) - 0.1
-    }
-
-    private func usageLine(_ prod: APIClient.ShopProduct, ratio: Double) -> some View {
-        // 会员卡只讲权益，不讲「基础用量倍数」—— 那是「用量」页的内容（2026-11-26 拆分）
-        var parts: [String] = []
-        if prod.grantPoints > 0 { parts.append("开通赠 \(prod.grantPoints) 墨点") }
-        // 「每周 N 条」是额度口径，会员页不这么讲；这里只说每日赠送（按周一到账）。
-        if prod.weekTotal > 0 { parts.append("每周赠送 \(prod.weekTotal) 墨点") }
-        if prod.signinBonus > 1 { parts.append("签到 ×\(prod.signinBonus)") }
-        let text = parts.isEmpty ? "30 天全功能" : parts.joined(separator: " · ")
-        return Text(text)
-            .font(.system(size: 12.5))
-            .foregroundStyle(AE.textSecondary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-    }
-
-    private var strikeLine: some View {
-        Rectangle()
-            .fill(AE.textSecondary.opacity(0.7))
-            .frame(height: 0.8)
-            .offset(y: -0.7)
-    }
-
-    /// 档位卡：大字档位名（字母数变化 spring 过渡）+ 推荐徽章 + 倍数说明
-    /// + 右侧划线原价 / 大号现价（%.1f）/ 月；选中态用 AE 会员语义色深色适配。
-    private func memberCell(_ prod: APIClient.ShopProduct) -> some View {
+    /// 档位卡（2026-12-05 重做）：2×2 网格，卡里只留「档位 / 价格 / 天数 / 三条权益」。
+    /// 不再显示划线原价（用户明确不要"原价"），价格一律用接口返回的最终价。
+    private func memberCard(_ prod: APIClient.ShopProduct) -> some View {
         let on = selectedProduct?.id == prod.id
-        let label = prod.label.isEmpty ? (prod.title.isEmpty ? "\(prod.days) 天" : prod.title) : prod.label
-        let name = "AEVIS 会员"
-        let ratio = Double(prod.percent) / 100.0
+        let tier = prod.label.isEmpty ? (prod.title.isEmpty ? "\(prod.days)天" : prod.title) : prod.label
         let recommended = prod.id == "p_xl"
-        let orig = origPriceValue(prod.priceCents)
 
         return Button {
             withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { selectedProduct = prod }
         } label: {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 7) {
-                        Text(name)
-                            .font(.system(size: 25, weight: .heavy, design: .rounded))
+            VStack(alignment: .leading, spacing: 0) {
+                // 档位 + 倍数
+                HStack(alignment: .top, spacing: 6) {
+                    Text(tier)
+                        .font(.system(size: 26, weight: .heavy, design: .rounded))
+                        .foregroundStyle(on ? AE.memberAccent : AE.textPrimary)
+                        .scaleEffect(on ? 1.04 : 1.0)
+                        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: on)
+                    Spacer(minLength: 0)
+                    if recommended && !on {
+                        Text("推荐")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(AE.memberBadge, in: Capsule())
+                    } else if on {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 17))
                             .foregroundStyle(AE.memberAccent)
-                            .scaleEffect(on ? 1.0 : 0.98)
-                            // X → XL → XXL 字母增减：按选中档位 id 变化触发 spring
-                            .animation(.spring(response: 0.32, dampingFraction: 0.82),
-                                       value: selectedProduct?.id)
-                        if recommended {
-                            Text("推荐")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7).padding(.vertical, 2.5)
-                                .background(AE.memberBadge, in: Capsule())
-                        }
+                    } else if prod.percent > 0 {
+                        Text("\(prod.percent)%")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(AE.textSecondary)
                     }
-                    usageLine(prod, ratio: ratio)
                 }
-                Spacer(minLength: 6)
+
+                // 价格 + 天数
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     AnimatedNumber(
-                        value: orig, specifier: "¥%.1f",
-                        font: .system(size: 11.5), color: AE.textSecondary
-                    )
-                    .overlay(alignment: .center) { strikeLine }
-                    AnimatedNumber(
                         value: Double(prod.priceCents) / 100, specifier: "¥%.1f",
-                        font: .system(size: 25, weight: .heavy, design: .rounded), color: AE.memberAccent
+                        font: .system(size: 24, weight: .heavy, design: .rounded),
+                        color: on ? AE.memberAccent : AE.textPrimary
                     )
-                    Text("/月").font(.system(size: 10.5)).foregroundStyle(AE.textSecondary)
+                    Text("\(prod.days) 天")
+                        .font(.system(size: 11))
+                        .foregroundStyle(AE.textSecondary)
                 }
+                .padding(.top, 6)
+
+                // 三条权益
+                VStack(alignment: .leading, spacing: 5) {
+                    if prod.grantPoints > 0 {
+                        benefitRow("bolt.fill", "立得 \(prod.grantPoints) 墨点")
+                    }
+                    if prod.weekTotal > 0 {
+                        benefitRow("calendar", "本周额度 \(prod.weekTotal)")
+                    }
+                    if prod.freeMinutes > 0 {
+                        let bonus = prod.signinBonus > 1 ? " · 签到 ×\(prod.signinBonus)" : ""
+                        benefitRow("clock", "免费 \(prod.freeMinutes) 分钟\(bonus)")
+                    }
+                }
+                .padding(.top, 10)
+
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 17).padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(cornerRadius: 22, material: .regular,
-                       tint: on ? AE.memberCardTint : AE.card,
-                       tintOpacity: on ? 0.72 : 0.10,
-                       strokeColor: on ? AE.memberCardStroke : AE.cardStroke,
-                       strokeOpacity: on ? 0.45 : 0.16)
-            .shadow(color: AE.shadowColor, radius: 9, y: 3)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, minHeight: 168, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(on ? AE.memberCardTint.opacity(0.55) : AE.card.opacity(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(on ? AE.memberAccent : AE.cardStroke.opacity(0.5),
+                            lineWidth: on ? 2 : 1)
+            )
+            .scaleEffect(on ? 1.02 : 1.0)
         }
         .buttonStyle(AevisPressStyle(scale: 0.97))
         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: on)
+    }
+
+    private func benefitRow(_ icon: String, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 10))
+                .foregroundStyle(AE.memberAccent.opacity(0.85))
+                .frame(width: 12)
+            Text(text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 0)
+        }
     }
 
     // MARK: - 通用按钮
