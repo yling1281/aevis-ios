@@ -24,19 +24,21 @@ import android.widget.Toast
 import kotlin.math.hypot
 
 /**
- * 悬浮锁屏（2026-12-05，1.1.118）。
+ * 悬浮球 / 悬浮聊天窗（2026-12-05，1.1.118）。
  *
  * ## 是什么
- * 一个**可拖动的小悬浮球**，点一下锁屏。开着的时候通知栏也常驻一条 ——
- * 用户随时知道「Aevis 现在挂在屏幕上」，不是偷偷摸摸的后台服务。
+ * 一个**可拖动的小悬浮球**（球上写「聊」）：
+ *   · **点一下** → 展开 [FloatingChatPanel]（屏宽 80% × 屏高 40% 的小聊天窗）
+ *   · **长按**   → 锁屏
+ * 开着的时候通知栏也常驻一条 —— 用户随时知道「Aevis 现在挂在屏幕上」，不是偷偷摸摸的后台服务。
  *
  * ## 权限
  * - `SYSTEM_ALERT_WINDOW`（悬浮窗）：必须用户在系统里手动允许，`Settings.ACTION_MANAGE_OVERLAY_PERMISSION`。
- * - 锁屏本身走 [PhoneLocker]：设备管理器 `lockNow()` 优先，无障碍全局动作兜底。
+ * - 锁屏走 [PhoneLocker]：设备管理器 `lockNow()` 优先，无障碍全局动作兜底。
+ * - 聊天窗只是普通 View，**不需要无障碍**；接口走现有登录态。
  *
  * ## 关闭
- * 长按悬浮球 → 关掉（Toast 提示），或从通知栏点「关闭悬浮球」。
- * 设置页那个开关关掉也会 stop。
+ * 从通知栏点「关闭悬浮球」，或设置页把开关关掉。
  */
 class OverlayLockService : Service() {
 
@@ -45,11 +47,21 @@ class OverlayLockService : Service() {
     private var params: WindowManager.LayoutParams? = null
     private val main = Handler(Looper.getMainLooper())
 
+    /** 悬浮聊天窗（2026-12-05 追加）：点球展开，收起后置 null。*/
+    private var chatPanel: FloatingChatPanel? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // 悬浮窗要在「App 没被打开过」的情况下也能用（开机自启 / 进程被回收后重启），
+        // 这时 Api / ChatPrefs 可能还没 init 过 —— 补一次，否则读会话会 NPE。
+        runCatching { com.aevis.android.data.Api.appCtx }.onFailure {
+            runCatching { com.aevis.android.data.Api.init(this) }
+            runCatching { ChatPrefs.init(this) }
+            runCatching { LocalPersonaStore.init(this) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -74,7 +86,8 @@ class OverlayLockService : Service() {
         val size = (52 * resources.displayMetrics.density).toInt()
 
         val tv = TextView(this).apply {
-            text = "锁"
+            // 点一下是「聊天」，所以球上写「聊」而不是「锁」
+            text = "聊"
             setTextColor(Color.WHITE)
             textSize = 15f
             gravity = Gravity.CENTER
@@ -118,8 +131,10 @@ class OverlayLockService : Service() {
      * 三个手势要能共存，所以不用 `setOnLongClickListener`（它会和拖动抢事件），
      * 全部在 `onTouch` 里按位移和时长自己判：
      *   · 位移 > 8dp → 拖动
-     *   · 抬手时位移很小 → 点击（锁屏）
-     *   · 按住超过 650ms 且没怎么动 → 长按（关掉悬浮球）
+     *   · 抬手时位移很小 → **点一下：开/关聊天窗**（2026-12-05 追加需求）
+     *   · 按住超过 650ms 且没怎么动 → **长按：锁屏**
+     *
+     * 关掉悬浮球不再靠长按（长按让给锁屏了），改从通知栏「关闭悬浮球」。
      */
     private fun attachTouch(v: View, lp: WindowManager.LayoutParams, size: Int) {
         val slop = dp(8)
@@ -133,8 +148,7 @@ class OverlayLockService : Service() {
 
         val longPress = Runnable {
             longFired = true
-            toast("已关闭悬浮锁屏")
-            stopSelf()
+            doLock()
         }
 
         v.setOnTouchListener { _, e ->
@@ -169,7 +183,7 @@ class OverlayLockService : Service() {
                     val moved = hypot(e.rawX - downX, e.rawY - downY)
                     val held = System.currentTimeMillis() - downAt
                     if (!longFired && !dragging && moved < slop && held < 650L) {
-                        doLock()
+                        toggleChat()
                     }
                     // 拖到屏幕外时拉回来（不然用户找不到了）
                     if (dragging) clamp(lp, size)
@@ -179,6 +193,16 @@ class OverlayLockService : Service() {
                 else -> false
             }
         }
+    }
+
+    /** 点悬浮球：展开 / 收起聊天窗。*/
+    private fun toggleChat() {
+        val w = windowManager() ?: return
+        val panel = chatPanel ?: FloatingChatPanel(this, w) {
+            // 面板自己关掉时把引用清掉，下次点球重新建
+            chatPanel = null
+        }.also { chatPanel = it }
+        if (panel.isShowing) panel.hide() else panel.show()
     }
 
     private fun clamp(lp: WindowManager.LayoutParams, size: Int) {
@@ -195,7 +219,7 @@ class OverlayLockService : Service() {
         }
         // 两条通道都不通：告诉用户缺哪一步，别假装锁上了
         if (!PhoneLocker.adminActive(this)) {
-            toast("点一下悬浮球需要锁屏权限，正在为你打开授权页")
+            toast("长按悬浮球锁屏需要锁屏权限，正在为你打开授权页")
             PhoneLocker.requestAdmin(this)
         } else {
             toast("锁屏没成功，试试重新打开无障碍服务")
@@ -212,6 +236,8 @@ class OverlayLockService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { chatPanel?.destroy() }
+        chatPanel = null
         runCatching { ball?.let { windowManager()?.removeView(it) } }
         ball = null
         runCatching { stopForeground(true) }
@@ -245,8 +271,8 @@ class OverlayLockService : Service() {
         )
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, CH) else @Suppress("DEPRECATION") Notification.Builder(this)
-        return b.setContentTitle("悬浮锁屏已开启")
-            .setContentText("点悬浮球锁屏，长按悬浮球可关闭")
+        return b.setContentTitle("悬浮球已开启")
+            .setContentText("点一下和 TA 聊天，长按锁屏")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -223,7 +223,11 @@ fun ChatScreen(
         }.getOrNull()
     }
 
-    LaunchedEffect(pid) {
+    // 悬浮窗（2026-12-05）：记住「最近打开的会话」，浮窗点开就接着这个聊。
+    // `convExternalTick` 是浮窗写盘后自增的，这里订阅它 —— 浮窗聊完回到 App，
+    // 已打开的聊天页会重新读盘，不会出现「浮窗里有、主界面没有」。
+    LaunchedEffect(pid, Api.convExternalTick.intValue) {
+        com.aevis.android.core.OverlayChat.lastPid = pid
         msgs = withContext(Dispatchers.IO) { runCatching { Api.loadConv(pid) }.getOrDefault(emptyList()) }
         loaded = true
     }

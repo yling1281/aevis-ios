@@ -3078,6 +3078,21 @@ object Api {
 
     private fun convAtKey(pid: String) = "conv_at_" + pid
 
+    /**
+     * 悬浮窗写会话时 +1（2026-12-05，1.1.118）。
+     *
+     * 聊天页 `LaunchedEffect(pid, 这个值)` 订阅它 —— 用户在悬浮窗里聊完回到 App，
+     * 已打开的那个会话页会重新读盘，不会出现「浮窗里有、主界面没有」的错觉。
+     * 只由 [saveConvFromOverlay] 自增：聊天页自己 saveConv 不会触发重载（否则会打断逐字动画）。
+     */
+    val convExternalTick = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** 悬浮窗专用写会话（写完通知聊天页刷新）。*/
+    fun saveConvFromOverlay(pid: String, list: List<Msg>) {
+        saveConv(pid, list)
+        runCatching { convExternalTick.intValue++ }
+    }
+
     /** 这个会话最后一次落盘的时间。没聊过返回 0。*/
     fun convAt(pid: String): Long = prefs().getLong(convAtKey(pid), 0L)
 

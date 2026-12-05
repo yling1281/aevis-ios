@@ -325,11 +325,11 @@ fun Settings2Screen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(tr("悬浮锁屏"), fontSize = V2.body, fontWeight = FontWeight.Medium)
+                        Text(tr("悬浮球"), fontSize = V2.body, fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            if (overlayOn && overlayOk) tr("已开启 · 点悬浮球锁屏，长按关闭")
-                            else tr("屏幕上放一个小球，点一下锁屏"),
+                            if (overlayOn && overlayOk) tr("已开启 · 点一下聊天，长按锁屏")
+                            else tr("屏幕上放一个小球：点开就能和 TA 聊，长按锁屏"),
                             fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
                         )
                     }
