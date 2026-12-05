@@ -1003,9 +1003,16 @@ struct APIClient {
     }
 
     /// 发一轮对话（骨架阶段用非流式；流式留给下一版接 SSE）。
-    /// 用户选的输出风格：chat = 微信短句，narrative = 括号叙事（2026-12-05）。
-    static var outputStyle: String {
-        let v = UserDefaults.standard.string(forKey: "chatOutputStyle") ?? "chat"
+    /// 输出风格（2026-12-05）：**按人设存**，键 `aevisStyle_<persona.id>`；
+    /// 没设过就回落到全局默认 `chatOutputStyle`，再回落 `chat`。
+    /// chat = 微信短句，narrative = 括号叙事。
+    static func outputStyle(for persona: ChatPersona?) -> String {
+        let d = UserDefaults.standard
+        if let pid = persona?.id, !pid.isEmpty,
+           let v = d.string(forKey: "aevisStyle_\(pid)"), !v.isEmpty {
+            return v == "narrative" ? "narrative" : "chat"
+        }
+        let v = d.string(forKey: "chatOutputStyle") ?? "chat"
         return (v == "narrative") ? "narrative" : "chat"
     }
 
@@ -1020,7 +1027,7 @@ struct APIClient {
             "model": model,
             "messages": messagesWithPersona(messages, persona: persona),
             "stream": false,
-            "output_style": outputStyle,
+            "output_style": outputStyle(for: persona),
         ]
         if let persona, persona.isUsable { body["persona"] = persona.json }
         if let temperature { body["temperature"] = temperature }
@@ -1124,7 +1131,7 @@ struct APIClient {
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         var body: [String: Any] = ["model": model, "messages": messages, "stream": true,
-                                   "output_style": outputStyle]
+                                   "output_style": outputStyle(for: persona)]
         if let temperature { body["temperature"] = temperature }
         // 人设对象：`/v1/ai/chat` 认它，`/v1/llm/chat` 忽略它（那条靠上面的 system 消息）。
         if let personaJSON { body["persona"] = personaJSON }

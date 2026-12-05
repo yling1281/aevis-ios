@@ -118,6 +118,9 @@ struct CharacterSettingsView: View {
 
     private var modelKey: String { "aevisModel_\(persona.id)" }
     private var tempKey: String { "aevisTemp_\(persona.id)" }
+    /// 这个角色的回复风格（2026-12-05 用户要求：风格属于人设，不属于全局）。
+    private var styleKey: String { "aevisStyle_\(persona.id)" }
+    @State private var outputStyle: String = "chat"
 
     /// 当前生效模型 id（角色选过用选过，否则用服务端默认）。
     /// 2026-12-01：去掉 `"deepseek-flash"` 这个本地兜底 —— 模型清单全部由
@@ -143,6 +146,7 @@ struct CharacterSettingsView: View {
                 if showProfileEdit { profileEditCard }
                 modelCard
                 temperatureCard
+                styleCard
                 dangerCard
             }
             .padding(.horizontal, 18)
@@ -177,6 +181,7 @@ struct CharacterSettingsView: View {
             editAvatar = current.avatar
             showProfileEdit = startInProfileEdit
             selectedModelID = UserDefaults.standard.string(forKey: modelKey) ?? ""
+            outputStyle = UserDefaults.standard.string(forKey: styleKey) ?? "chat"
             if let t = UserDefaults.standard.object(forKey: tempKey) as? Double {
                 temperature = t
             } else {
@@ -402,6 +407,54 @@ struct CharacterSettingsView: View {
         }
         .padding(16)
         .glassCard(cornerRadius: AE.cardRadius, material: .thin)
+    }
+
+    // MARK: - 回复风格（按人设）
+
+    private var styleCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("回复风格")
+            HStack(spacing: 10) {
+                styleOption("微信短句", value: "chat", hint: "一行一句，不写动作括号")
+                styleOption("括号叙事", value: "narrative", hint: "括号写动作心理")
+            }
+            Text(outputStyle == "narrative"
+                 ? "当前：括号里写动作和心理，括号外说话。"
+                 : "当前：像微信一样一行一句，只写说出口的话。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+        }
+        .padding(16)
+        .glassCard(cornerRadius: AE.cardRadius, material: .thin)
+    }
+
+    private func styleOption(_ title: String, value: String, hint: String) -> some View {
+        let on = outputStyle == value
+        return Button {
+            outputStyle = value
+            UserDefaults.standard.set(value, forKey: styleKey)
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: on ? .semibold : .regular))
+                    .foregroundStyle(on ? AE.accent : AE.textPrimary)
+                Text(hint)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(on ? AE.accent.opacity(0.12) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(on ? AE.accent : AE.textSecondary.opacity(0.25), lineWidth: on ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 危险操作卡

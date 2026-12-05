@@ -88,21 +88,7 @@ struct SettingsView: View {
                         SettingsSegment(items: ["小", "标准", "大"], index: $msgSize)
                     }
 
-                    sectionCard(title: "回复风格", icon: "text.bubble") {
-                        SettingsSegment(items: ["微信短句", "括号叙事"], index: Binding(
-                            get: { outputStyle == "narrative" ? 1 : 0 },
-                            set: { outputStyle = ($0 == 1 ? "narrative" : "chat") }
-                        ))
-                        hint(outputStyle == "narrative"
-                             ? "括号里写动作和心理，括号外说话；适合沉浸式剧情。"
-                             : "像微信一样一行一句，不写动作括号；适合日常聊天。")
-                    }
-
                     sectionCard(title: "福利与记录", icon: "gift") {
-                        navRow(icon: "calendar.badge.checkmark", title: "每日签到", value: "") {
-                            CheckInView()
-                        }
-                        innerDivider
                         // 2026-11-28：QQ 接入（扫码 + 会话内发六位码确认绑定）
                         navRow(icon: "bubble.left.and.bubble.right", title: "QQ 接入", value: "") {
                             QQBindView()
