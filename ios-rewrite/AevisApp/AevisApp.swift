@@ -230,8 +230,9 @@ struct AevisApp: App {
             // 用 `Color.clear` 子视图承载，避免和上面两个 `.sheet` 抢同一个 presenter；
             // 全屏页（商城/会员）会各自再挂一份，因为 cover 会盖住根视图这一层。
             .background(PayWaitingSheetHost(who: "root"))
-            // 维护遮罩：盖在最上层（但允许关闭，旁边留一个悬浮按钮再打开）
-            .overlay { maintenanceLayer }
+            // 2026-12-06 用户：维护页出现了两个（gate 硬拦截 + 这层可关闭遮罩）。
+            // 统一由 AppGate 的 GateBlockerView 负责，这层旧遮罩不再挂载。
+            // .overlay { maintenanceLayer }
             .task { if !isDemo { await maint.loadIfNeeded() } }
             .task {
                 guard !isDemo else { return }        // CI 截图模式不发网络请求
