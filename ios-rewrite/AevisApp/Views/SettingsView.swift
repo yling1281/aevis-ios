@@ -94,6 +94,11 @@ struct SettingsView: View {
                             QQBindView()
                         }
                         innerDivider
+                        // 2026-12-06：公众号绑定状态（发「支付」直接给订单二维码）
+                        navRow(icon: "qrcode", title: "公众号绑定", value: "") {
+                            MPBindView()
+                        }
+                        innerDivider
                         if AevisHosts.featureEnabled("growth") {
                             navRow(icon: "person.2", title: "创作者与活动", value: "") {
                                 GrowthView()
@@ -643,5 +648,95 @@ private struct SettingsSegment: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(AE.accentSoft.opacity(0.85))
         )
+    }
+}
+
+
+/// 公众号绑定状态（2026-12-06）。
+/// 数据来自网关 `GET /v1/mp/bind/status`（带 App 登录态），只读展示 + 去绑定指引。
+struct MPBindView: View {
+    @EnvironmentObject private var session: Session
+    @State private var bound = false
+    @State private var loading = true
+    @State private var failed = false
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 10) {
+                    Image(systemName: bound ? "checkmark.seal.fill" : "qrcode")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(bound ? AE.accent : AE.textSecondary)
+                    Text(bound ? "已绑定公众号" : "未绑定公众号")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                    Spacer()
+                    if loading { ProgressView().controlSize(.small) }
+                }
+                .padding(16)
+                .glassCard(cornerRadius: AE.cardRadius, material: .thin)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(bound
+                         ? "在公众号「aevis恋」里发「支付」，会直接把订单二维码发给你。"
+                         : "绑定后，在公众号里发「支付」就能收到订单二维码，不用来回切 App。")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineSpacing(2)
+
+                    if failed {
+                        Text("状态读取失败，请检查网络后下拉重试。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AE.warm)
+                    }
+
+                    if !bound {
+                        Text("怎么绑定")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(AE.textPrimary)
+                            .padding(.top, 4)
+                        ForEach(["1. 微信搜索并关注公众号「aevis恋」",
+                                 "2. 给它发「登录」",
+                                 "3. 点回来的链接，用本账号邮箱登录，即完成绑定"], id: \.self) { line in
+                            Text(line)
+                                .font(.system(size: 13))
+                                .foregroundStyle(AE.textSecondary)
+                        }
+                        Text("要换绑：在公众号里发「解绑」，再重新发「登录」。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AE.textSecondary)
+                            .padding(.top, 4)
+                    }
+                }
+                .padding(16)
+                .glassCard(cornerRadius: AE.cardRadius, material: .thin)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 30)
+        }
+        .background(Color.paper)
+        .navigationTitle("公众号绑定")
+        .navigationBarTitleDisplayMode(.inline)
+        .hidesCapsuleDock()
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        defer { Task { @MainActor in loading = false } }
+        guard let tok = session.token, !tok.isEmpty else { failed = true; return }
+        var req = URLRequest(url: URL(string: "https://api.lingyan.cyou/v1/mp/bind/status")!)
+        req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 12
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let b = (obj?["bound"] as? Bool) ?? false
+            await MainActor.run { bound = b; failed = false }
+        } catch {
+            await MainActor.run { failed = true }
+        }
     }
 }
