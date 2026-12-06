@@ -267,3 +267,18 @@ private struct GlassDockBackground: ViewModifier {
             .shadow(color: Color.black.opacity(0.18), radius: 16, y: 6)
     }
 }
+
+/// 二级页声明「收起 Dock」的通道（2026-12-06）。
+/// 被 push 的页面挂 `.hidesCapsuleDock()`，MainTabView 收到后把胶囊收起来。
+struct CapsuleDockHiddenKey: PreferenceKey {
+    static var defaultValue: Bool = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+extension View {
+    func hidesCapsuleDock() -> some View {
+        preference(key: CapsuleDockHiddenKey.self, value: true)
+    }
+}
