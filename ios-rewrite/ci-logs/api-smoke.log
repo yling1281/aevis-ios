@@ -1,0 +1,5 @@
+=== ApiSmoke @ https://aevis.cn ===
+app config: PASS http=200 body={"code":200,"data":{"account_base":"","announcement":"","chat_enabled":true,"lines":[{"base":"https://api.lingyan.cyou","name":"福建"},{"base":"https://api2.lingy
+llm models: PASS http=200 body={"code":0,"data":{"default":"deepseek-flash","models":[{"billing":"per_token","billing_mode":"per_token","cacheHitPointsPerM":3.0,"default":true,"estPointsPerMs
+recover stat: PASS http=404 body={"code":404,"data":null,"msg":"恢复码不存在"} 
+=== 3/3 passed ===
