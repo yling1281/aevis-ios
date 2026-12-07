@@ -20,6 +20,9 @@ final class PushCenter: NSObject, ObservableObject, UNUserNotificationCenterDele
     /// 点通知后待打开的角色；MainTabView/ChatListView 消费后清空。
     @Published private(set) var pendingPersonaID: String?
     @Published private(set) var pendingPersonaName: String?
+    /// 当前正在看的聊天页角色（ChatView onAppear/onDisappear 维护）。
+    /// 用于 AI 回复通知规则：前台且正停在这个角色聊天页时不弹横幅。
+    @Published private(set) var currentOpenPersonaID: String?
 
     private var installed = false
     private let askedKey = "aevisPushAsked"
@@ -85,6 +88,14 @@ final class PushCenter: NSObject, ObservableObject, UNUserNotificationCenterDele
     func clearPending() {
         pendingPersonaID = nil
         pendingPersonaName = nil
+    }
+
+    func setChatVisible(_ personaID: String) {
+        currentOpenPersonaID = personaID
+    }
+
+    func clearChatVisible(_ personaID: String) {
+        if currentOpenPersonaID == personaID { currentOpenPersonaID = nil }
     }
 
     // MARK: - UNUserNotificationCenterDelegate

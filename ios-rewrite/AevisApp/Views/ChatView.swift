@@ -9,6 +9,7 @@ import Speech
 struct ChatView: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     let persona: Persona
     #if DEBUG
     /// 137：CI 截图用的样例模式（不读写本地、不发请求）。Release 编不进去。
@@ -409,10 +410,14 @@ struct ChatView: View {
             if !text.isEmpty { input = text }
         }
         .onAppear {
-            // 记录「当前角色」：设置页保存 Bark key 时按角色存；打开聊天清未读角标。
+            // 记录「当前角色」：打开聊天清未读角标；并标记「正停在这个角色聊天页」。
             UserDefaults.standard.set(persona.id, forKey: "aevisLastPersonaID")
             LocalStore.setUnread(persona.id, 0)
+            PushCenter.shared.setChatVisible(persona.id)
             reloadPersonaConfig()
+        }
+        .onDisappear {
+            PushCenter.shared.clearChatVisible(persona.id)
         }
         .task {
             titleName = persona.name
@@ -975,6 +980,8 @@ struct ChatView: View {
                 }
                 LocalStore.save(pid: persona.id, msgs: msgs)
                 CloudBackup.shared.pushIfNeeded(token: token)
+                // 最终完整回复落库后发一次本地通知（流式中不弹）。
+                notifyAssistantReply(full)
             }
         } catch {
             // 线路回落已由 APIClient.sendChatStream 内部完成（直连→北京）。
@@ -983,6 +990,37 @@ struct ChatView: View {
             await reportFailure(error, assistantID: assistantID)
         }
         sending = false
+    }
+
+    /// AI 最终回复落库后发本地通知。
+    /// A. App 不在前台 → 一定发；B. 前台但不在这个角色聊天页 → 发；
+    /// C. 前台且正停在这个角色聊天页 → 不发（消息就在眼前）。
+    @MainActor
+    private func notifyAssistantReply(_ full: String) {
+        #if DEBUG
+        if demo { return }
+        #endif
+        let isForeground = scenePhase == .active
+        if isForeground && PushCenter.shared.currentOpenPersonaID == persona.id { return }
+        let body = Self.notificationPreview(full)
+        guard !body.isEmpty else { return }
+        let n = LocalStore.unread(persona.id) + 1
+        LocalStore.setUnread(persona.id, n)
+        let name = titleName.isEmpty ? persona.name : titleName
+        PushCenter.shared.notify(title: name, body: body, personaID: persona.id,
+                                 personaName: name, badge: n)
+    }
+
+    /// 通知正文：去掉 markdown / 括号动作，压成一行，最多 60 字。
+    private static func notificationPreview(_ raw: String) -> String {
+        var s = raw
+        for pattern in [#"（[^）]*）"#, #"\([^)]*\)"#, #"[*_`#>~]"#] {
+            s = s.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { s = raw.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return String(s.prefix(60))
     }
 
     /// 发一轮 SSE 流式请求（抽出来供「首次 + 线路重试」两处复用）。

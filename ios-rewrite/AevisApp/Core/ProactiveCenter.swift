@@ -76,7 +76,10 @@ final class ProactiveCenter: ObservableObject {
             }
 
             for item in fresh {
-                let name = personas.first(where: { $0.id == item.personaID })?.name ?? "TA"
+                // 优先用服务端下发的角色名，本地缓存只做兜底，最后才「TA」。
+                let name = item.personaName.isEmpty
+                    ? (personas.first(where: { $0.id == item.personaID })?.name ?? "TA")
+                    : item.personaName
                 PushCenter.shared.notify(title: name, body: item.text,
                                          personaID: item.personaID,
                                          personaName: name, badge: total)

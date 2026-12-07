@@ -2181,6 +2181,8 @@ struct APIClient {
     struct ProactiveItem: Identifiable {
         let id: Int
         let personaID: String
+        /// 服务端下发的角色名（可能为空；空时本地缓存兜底）
+        let personaName: String
         let text: String
         let at: String
     }
@@ -2194,7 +2196,9 @@ struct APIClient {
                   let pid = row["persona_id"] as? String,
                   let text = row["text"] as? String, !text.isEmpty
             else { return nil }
-            return ProactiveItem(id: id, personaID: pid, text: text,
+            return ProactiveItem(id: id, personaID: pid,
+                                 personaName: (row["persona_name"] as? String) ?? "",
+                                 text: text,
                                  at: (row["at"] as? String) ?? "")
         }
     }
@@ -2206,13 +2210,35 @@ struct APIClient {
                               body: ["ids": ids], token: token)
     }
 
-    /// `POST /v1/proactive/pref`：保存某角色的主动消息设置（Bark key 走 bark_key）。
-    static func saveProactivePref(personaID: String, barkKey: String,
-                                  enabled: Bool, token: String) async throws {
-        var body: [String: Any] = ["persona_id": personaID, "enabled": enabled]
-        let key = barkKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !key.isEmpty { body["bark_key"] = key }
-        _ = try await request("/v1/proactive/pref", method: "POST", body: body, token: token)
+    // MARK: - Bark（账号级，2026-12-07 后端已上线）
+
+    struct BarkConfig {
+        let key: String
+        let server: String
+        let updated: Bool
+    }
+
+    /// `GET /v1/proactive/bark`：读当前账号的 Bark 配置。
+    static func proactiveBark(token: String) async throws -> BarkConfig {
+        let json = try await request("/v1/proactive/bark", token: token)
+        return BarkConfig(key: (json["bark_key"] as? String) ?? "",
+                          server: (json["bark_server"] as? String) ?? "https://api.day.app",
+                          updated: (json["updated"] as? Bool) ?? false)
+    }
+
+    /// `POST /v1/proactive/bark`：原文交给服务端规范化（完整链接/纯 key 都行）。
+    static func saveProactiveBark(_ raw: String, token: String) async throws -> BarkConfig {
+        let json = try await request("/v1/proactive/bark", method: "POST",
+                                     body: ["bark_key": raw], token: token)
+        return BarkConfig(key: (json["bark_key"] as? String) ?? "",
+                          server: (json["bark_server"] as? String) ?? "https://api.day.app",
+                          updated: (json["updated"] as? Bool) ?? false)
+    }
+
+    /// `POST /v1/proactive/bark/test`：让服务端立刻推一条，验证 Bark 链路。
+    static func testProactiveBark(token: String) async throws -> String {
+        let json = try await request("/v1/proactive/bark/test", method: "POST", body: [:], token: token)
+        return (json["msg"] as? String) ?? "已发送，请查看手机通知"
     }
 
     // MARK: - Web 扫码登录 / 支付（与网页版 unified_site/assets/qrlogin.js 同接口）
