@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct AevisApp: App {
+    @UIApplicationDelegateAdaptor(AevisAppDelegate.self) private var appDelegate
     @StateObject private var session = Session.shared
     /// 更新门禁：挂在 root 外层，force 时盖住登录页 / 主界面。
     /// shared 单例用 ObservedObject 即可（生命周期由单例自己管）。
@@ -257,6 +258,8 @@ struct AevisApp: App {
                 // 门禁本身只依赖 bootstrap 线路，不吃 `/v1/app/config`，所以不会成环。
                 await gate.bootstrap()
                 guard gate.allowed else { return }
+                // 主动消息：前台每 60 秒拉一次 pending；进后台由 scenePhase 停掉。
+                ProactiveCenter.shared.start()
                 // 过了门禁才有必要做下面这些：bootstrap 里已经拉过 `/v1/app/config`
                 // （线路 + features），这里只补更新检查与协议热更。
                 await update.checkIfNeeded(force: true)
@@ -277,6 +280,7 @@ struct AevisApp: App {
             .onChange(of: scenePhase) { phase in
                 guard !isDemo else { return }
                 if phase == .active {
+                    ProactiveCenter.shared.start()
                     Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
                     Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }
@@ -284,6 +288,9 @@ struct AevisApp: App {
                     // 微信里付完款多半是被拦回 App / 直接杀进程，深链根本走不通，
                     // 这条才是真能兜住的路（2026-12-02）。
                     PayReturnCenter.shared.checkPendingIfNeeded()
+                } else if phase == .background {
+                    // 进后台停轮询，省电；回前台再 start() 幂等启动。
+                    ProactiveCenter.shared.stop()
                 }
             }
             .sheet(isPresented: updateBinding) {

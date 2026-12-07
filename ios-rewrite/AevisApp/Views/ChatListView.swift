@@ -15,6 +15,8 @@ struct ChatListView: View {
     @EnvironmentObject private var session: Session
     /// 云端备份：恢复确认弹框、手动恢复入口都靠它。
     @ObservedObject private var backup = CloudBackup.shared
+    /// 点通知进来的目标角色（由 PushCenter 暂存）。
+    @ObservedObject private var push = PushCenter.shared
 
     /// 140：CI 截图用（`-demo list`），Release 编不进去
     #if DEBUG
@@ -87,6 +89,12 @@ struct ChatListView: View {
             .refreshable { await reload() }
             .onReceive(NotificationCenter.default.publisher(for: CharacterSettingsView.personaUpdated)) { _ in
                 Task { await reload() }
+            }
+            // 点通知：打开对应角色；冷启动时 onAppear/onChange 都能兜到。
+            .onAppear { consumePendingPush() }
+            .onChange(of: push.pendingPersonaID) { _ in consumePendingPush() }
+            .onReceive(NotificationCenter.default.publisher(for: .aevisOpenPersonaChat)) { _ in
+                consumePendingPush()
             }
             // 「先问再恢复」确认框（检测到云端有数据时由 CloudBackup 置 pendingRestore）
             .alert(
@@ -463,6 +471,14 @@ struct ChatListView: View {
         if path.hasPrefix("http") { return path }
         if path.hasPrefix("/") { return APIClient.base + path }
         return path
+    }
+
+    /// 消费「点通知打开角色」的路由。用现有 openPersona → ChatView 链路，不另造页面。
+    private func consumePendingPush() {
+        guard let pid = push.pendingPersonaID, !pid.isEmpty else { return }
+        let name = (push.pendingPersonaName ?? "").isEmpty ? "角色" : push.pendingPersonaName!
+        push.clearPending()
+        openPersona = Persona(id: pid, name: name, tagline: "", avatar: "")
     }
 
     private func reload() async {

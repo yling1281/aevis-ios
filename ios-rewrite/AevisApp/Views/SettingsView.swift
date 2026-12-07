@@ -18,6 +18,14 @@ struct SettingsView: View {
 
     /// 云端备份状态（`CloudBackup.shared` 的 lastSyncText / restoreNow 都是真实实现）
     @ObservedObject private var backup = CloudBackup.shared
+    @ObservedObject private var push = PushCenter.shared
+
+    /// Bark key：本地先存（@AppStorage），保存时同步到服务端 proactive_pref。
+    @AppStorage("aevisBarkKey") private var barkKey = ""
+    @State private var barkSaving = false
+    @State private var barkTip = ""
+    @State private var barkPersonaID = ""
+    @State private var barkPersonaName = ""
 
     @AppStorage("themeMode") private var themeMode = 0   // 0 跟随系统 / 1 浅色 / 2 深色
     @AppStorage("msgSize") private var msgSize = 1
@@ -82,6 +90,63 @@ struct SettingsView: View {
                             ThemeSettingsView()
                         }
                         hint("服务器状态会实测各条线路延迟，并展示 DeepSeek / 双子星 / Claude 的模型可用率；主题配置可换相册背景图、调位置和模糊。")
+                    }
+
+                    sectionCard(title: "通知", icon: "bell") {
+                        HStack(spacing: 8) {
+                            Image(systemName: push.authorized ? "checkmark.circle.fill" : "bell.slash")
+                                .font(.system(size: 14))
+                                .foregroundStyle(push.authorized ? LK.ok : AE.textSecondary)
+                            Text(push.authorized ? "系统通知已开启" : "系统通知未开启（首次进入本页会请求权限）")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(AE.textSecondary)
+                        }
+                        innerDivider
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Bark 推送")
+                                .font(.system(size: 14.5))
+                                .foregroundStyle(AE.textPrimary)
+                            TextField("粘贴 Bark key", text: $barkKey)
+                                .font(.system(size: 14))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(.horizontal, 12)
+                                .frame(height: 42)
+                                .background(AE.brandWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(LK.hairline, lineWidth: 1)
+                                )
+                            HStack(spacing: 8) {
+                                Text(barkPersonaName.isEmpty ? "先打开一个角色聊天，再回来保存" : "保存到：\(barkPersonaName)")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(AE.textSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Button {
+                                    Task { await saveBark() }
+                                } label: {
+                                    Text(barkSaving ? "保存中…" : "保存")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 16)
+                                        .frame(height: 34)
+                                        .background(AE.accentDeep, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(barkSaving || barkPersonaID.isEmpty)
+                                .opacity(barkPersonaID.isEmpty ? 0.5 : 1)
+                            }
+                            if !barkTip.isEmpty {
+                                Text(barkTip)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(LK.bad)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            hint("App 关闭时也能收到 TA 的消息。在 App Store 装 Bark，把里面的 key 粘到这里。Bark 按角色保存，这里用最近打开的角色。")
+                        }
+                        .padding(.vertical, 4)
                     }
 
                     sectionCard(title: "消息大小", icon: "textformat.size") {
@@ -158,6 +223,11 @@ struct SettingsView: View {
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .task { await loadProfile() }
+            .onAppear {
+                // 不冷启动弹：只有第一次进设置页才请求通知权限。
+                PushCenter.shared.requestAuthorizationIfNeeded()
+                resolveBarkPersona()
+            }
             .sheet(isPresented: $showAccount) {
                 AccountCenterView()
                     .environmentObject(session)
@@ -342,6 +412,52 @@ struct SettingsView: View {
     }
 
     /// 拉一次 `/v1/me`：昵称 + 会员剩余天数。失败不写任何状态（下次进设置页再试），不阻塞 UI。
+    /// Bark 是 per-persona 的：优先用「最近打开的角色」，没有就取本地缓存第一个。
+    private func resolveBarkPersona() {
+        let defaults = UserDefaults.standard
+        let last = defaults.string(forKey: "aevisLastPersonaID") ?? ""
+        let list = LocalStore.loadPersonas()
+        if !last.isEmpty, let p = list.first(where: { $0.id == last }) {
+            barkPersonaID = p.id
+            barkPersonaName = p.name
+            return
+        }
+        if !last.isEmpty {
+            barkPersonaID = last
+            barkPersonaName = last
+            return
+        }
+        if let p = list.first {
+            barkPersonaID = p.id
+            barkPersonaName = p.name
+        }
+    }
+
+    private func saveBark() async {
+        guard !barkPersonaID.isEmpty else {
+            barkTip = "先打开一个角色聊天，再回来保存"
+            return
+        }
+        guard let token = session.token, !token.isEmpty else {
+            barkTip = "请先登录后再保存 Bark key"
+            return
+        }
+        barkSaving = true
+        barkTip = ""
+        defer { barkSaving = false }
+        do {
+            try await APIClient.saveProactivePref(
+                personaID: barkPersonaID,
+                barkKey: barkKey,
+                enabled: true,
+                token: token
+            )
+            barkTip = "已保存到 \(barkPersonaName)（App 关闭后 Bark 才会收到）"
+        } catch {
+            barkTip = error.localizedDescription
+        }
+    }
+
     private func loadProfile() async {
         // 2.8：先用硬缓存把昵称 / 会员状态填上没有网络等待，再拉新的覆盖。
         if !profileLoaded, let cached = APIClient.cachedJSON(.memberState, scope: APIClient.cacheScope) {

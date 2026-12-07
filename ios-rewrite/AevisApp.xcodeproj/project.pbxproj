@@ -33,6 +33,8 @@
 		A10000000000000000000020 /* AccountCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000020 /* AccountCenterView.swift */; };
 		A10000000000000000000035 /* QQBindView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000035 /* QQBindView.swift */; };
 		A1000000000000000000003A /* QQAccountBindView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003A /* QQAccountBindView.swift */; };
+		A1000000000000000000003B /* PushCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003B /* PushCenter.swift */; };
+		A1000000000000000000003C /* ProactiveCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003C /* ProactiveCenter.swift */; };
 		A10000000000000000000021 /* ServerStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* ServerStatusView.swift */; };
 		A10000000000000000000022 /* ThemeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* ThemeSettingsView.swift */; };
 		A10000000000000000000023 /* CharacterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* CharacterSettingsView.swift */; };
@@ -94,6 +96,8 @@
 		B10000000000000000000020 /* AccountCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountCenterView.swift; sourceTree = "<group>"; };
 		B10000000000000000000035 /* QQBindView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQBindView.swift; sourceTree = "<group>"; };
 		B1000000000000000000003A /* QQAccountBindView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQAccountBindView.swift; sourceTree = "<group>"; };
+		B1000000000000000000003B /* PushCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushCenter.swift; sourceTree = "<group>"; };
+		B1000000000000000000003C /* ProactiveCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProactiveCenter.swift; sourceTree = "<group>"; };
 		B10000000000000000000021 /* ServerStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerStatusView.swift; sourceTree = "<group>"; };
 		B10000000000000000000022 /* ThemeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeSettingsView.swift; sourceTree = "<group>"; };
 		B10000000000000000000023 /* CharacterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterSettingsView.swift; sourceTree = "<group>"; };
@@ -171,6 +175,8 @@
 				B10000000000000000000031 /* GrowthAPI.swift */,
 				B10000000000000000000036 /* AppGate.swift */,
 				B10000000000000000000039 /* NetPathMonitor.swift */,
+				B1000000000000000000003B /* PushCenter.swift */,
+				B1000000000000000000003C /* ProactiveCenter.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -357,6 +363,8 @@
 				A10000000000000000000020 /* AccountCenterView.swift in Sources */,
 				A10000000000000000000035 /* QQBindView.swift in Sources */,
 				A1000000000000000000003A /* QQAccountBindView.swift in Sources */,
+				A1000000000000000000003B /* PushCenter.swift in Sources */,
+				A1000000000000000000003C /* ProactiveCenter.swift in Sources */,
 				A10000000000000000000021 /* ServerStatusView.swift in Sources */,
 				A10000000000000000000022 /* ThemeSettingsView.swift in Sources */,
 				A10000000000000000000023 /* CharacterSettingsView.swift in Sources */,
@@ -436,7 +444,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 67;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -445,7 +453,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.60;
+				MARKETING_VERSION = 2.61;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -459,7 +467,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 66;
+				CURRENT_PROJECT_VERSION = 67;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -468,7 +476,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.60;
+				MARKETING_VERSION = 2.61;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

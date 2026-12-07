@@ -21,6 +21,8 @@ struct MainTabView: View {
     /// 功能开关（2026-12-01）：服务端一改，这一层要**立刻**重绘。
     /// `AevisHosts` 是纯 static 没有 `objectWillChange`，靠 `featuresTick` 这个信号驱动。
     @ObservedObject private var gate = AppGate.shared
+    /// 点通知后要打开的角色（PushCenter 持有；ChatListView 消费）。
+    @ObservedObject private var push = PushCenter.shared
 
     @State private var selected: Int = 0
     @State private var showShop = false
@@ -107,7 +109,18 @@ struct MainTabView: View {
         .animation(AEMotion.pageAnimation, value: showPlaza)
         // 2026-12-06：上一版出现「两个 Dock」——TabView 上的 toolbar(.hidden) 不生效。
         // 用 UIKit 外观直接把系统 tab bar 藏掉，双 Dock 立刻消失。
-        .onAppear { UITabBar.appearance().isHidden = true }
+        .onAppear {
+            UITabBar.appearance().isHidden = true
+            // 冷启动点通知：进主界面时直接切到聊天 tab（角色由 ChatListView 消费）。
+            if push.pendingPersonaID != nil && AevisHosts.featureEnabled("chat") {
+                selected = 1
+            }
+        }
+        // 点通知（App 已在主界面）→ 切到聊天 tab；ChatListView 负责打开角色。
+        .onReceive(NotificationCenter.default.publisher(for: .aevisOpenPersonaChat)) { _ in
+            guard AevisHosts.featureEnabled("chat") else { return }
+            selected = 1
+        }
         // 功能开关变化 → 把已经打开、但现在被关掉的东西**立刻**收起来。
         // 只隐藏入口是不够的：用户可能正停在商城里，服务端把 shop 关了之后
         // 他还能继续下单（页面已经在内存里）。这一条才是「页面级拦截」。

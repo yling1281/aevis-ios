@@ -2176,6 +2176,45 @@ struct APIClient {
     /// 回调前缀（服务端 redirect_uri），WKWebView 拦到它就从 query 取 code
     static let qqCallbackPrefix = "https://aevis.lingyan.cyou/prod-api/aevis/v1/auth/qq/callback"
 
+    // MARK: - 主动消息（服务端 aevis_proactive.py）
+
+    struct ProactiveItem: Identifiable {
+        let id: Int
+        let personaID: String
+        let text: String
+        let at: String
+    }
+
+    /// `GET /v1/proactive/pending`：未送达的主动消息（Bearer）。
+    static func proactivePending(token: String) async throws -> [ProactiveItem] {
+        let json = try await request("/v1/proactive/pending", token: token)
+        let rows = (json["items"] as? [[String: Any]]) ?? []
+        return rows.compactMap { row in
+            guard let id = (row["id"] as? NSNumber)?.intValue,
+                  let pid = row["persona_id"] as? String,
+                  let text = row["text"] as? String, !text.isEmpty
+            else { return nil }
+            return ProactiveItem(id: id, personaID: pid, text: text,
+                                 at: (row["at"] as? String) ?? "")
+        }
+    }
+
+    /// `POST /v1/proactive/ack`：标记已送达，避免重复通知。
+    static func proactiveAck(ids: [Int], token: String) async throws {
+        guard !ids.isEmpty else { return }
+        _ = try await request("/v1/proactive/ack", method: "POST",
+                              body: ["ids": ids], token: token)
+    }
+
+    /// `POST /v1/proactive/pref`：保存某角色的主动消息设置（Bark key 走 bark_key）。
+    static func saveProactivePref(personaID: String, barkKey: String,
+                                  enabled: Bool, token: String) async throws {
+        var body: [String: Any] = ["persona_id": personaID, "enabled": enabled]
+        let key = barkKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty { body["bark_key"] = key }
+        _ = try await request("/v1/proactive/pref", method: "POST", body: body, token: token)
+    }
+
     // MARK: - Web 扫码登录 / 支付（与网页版 unified_site/assets/qrlogin.js 同接口）
 
     /// 网页版扫码登录/支付的二维码信息。

@@ -408,7 +408,12 @@ struct ChatView: View {
         .onChange(of: speech.transcript) { text in
             if !text.isEmpty { input = text }
         }
-        .onAppear { reloadPersonaConfig() }
+        .onAppear {
+            // 记录「当前角色」：设置页保存 Bark key 时按角色存；打开聊天清未读角标。
+            UserDefaults.standard.set(persona.id, forKey: "aevisLastPersonaID")
+            LocalStore.setUnread(persona.id, 0)
+            reloadPersonaConfig()
+        }
         .task {
             titleName = persona.name
             #if DEBUG
