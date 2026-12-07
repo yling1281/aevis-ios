@@ -589,6 +589,7 @@ final class LoginReturnCenter: ObservableObject {
     /// 解析 login 回跳；成功走统一登录入口，失败回调给根视图的 toastBar。
     /// `email` 由登录页传入（保住硬缓存 scope）；根视图拿不到时留空，Session 从 /me 补。
     func handle(_ url: URL, email: String = "",
+                onNeedBind: @escaping @MainActor (APIClient.QQNeedBind) -> Void = { _ in },
                 showError: @escaping @MainActor (String) -> Void) {
         let isAppDeepLink = url.scheme?.lowercased() == "aevis"
             && ((url.host ?? "").lowercased() == "login" || url.absoluteString.contains("login?"))
@@ -634,8 +635,12 @@ final class LoginReturnCenter: ObservableObject {
             NSLog("[LoginReturn] 收到 QQ code，走 /v1/auth/qq/exchange")
             Task {
                 do {
-                    let t = try await APIClient.qqLogin(code: code, state: state)
-                    apply(token: t, email: email)
+                    switch try await APIClient.qqLogin(code: code, state: state) {
+                    case let .loggedIn(t):
+                        apply(token: t, email: email)
+                    case let .needBind(info):
+                        onNeedBind(info)
+                    }
                 } catch {
                     showError("QQ 登录失败：\(error.localizedDescription)")
                 }

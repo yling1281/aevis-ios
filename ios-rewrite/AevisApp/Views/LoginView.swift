@@ -162,12 +162,12 @@ struct LoginView: View {
         .sheet(isPresented: $showTerms) { AgreementWebView(name: .terms) }
         .sheet(isPresented: $showPrivacy) { AgreementWebView(name: .privacy) }
         .sheet(isPresented: $qqSheet) {
-            QQSheet(email: email) { token in
+            QQSheet(email: email) { token, boundEmail in
                 qqSheet = false
                 // 根视图的 `.onOpenURL` 也会收到同一个 token。谁先到谁登记，
                 // 只有登记成功的一方 applyLogin，避免重复登录 / 覆盖邮箱。
                 guard LoginReturnCenter.shared.claim(token: token) else { return }
-                Task { await session.applyLogin(token: token, email: email) }
+                Task { await session.applyLogin(token: token, email: boundEmail) }
             }
         }
         .sheet(item: Binding(
@@ -994,9 +994,11 @@ struct QQSheet: View {
     @ObservedObject private var loginReturn = LoginReturnCenter.shared
     /// 登录页的邮箱：传给 Session 保住硬缓存 scope（root 深链兜底只能传空）
     var email: String = ""
-    var onToken: (String) -> Void
+    /// (Aevis token, 真实邮箱)：绑定邮箱成功后邮箱可能和登录页输入的不同。
+    var onToken: (String, String) -> Void
 
     @State private var tip = "正在获取授权地址…"
+    @State private var needBind: APIClient.QQNeedBind?
     /// 强引用持有 session，否则发起后立刻被释放
     @State private var authSession: ASWebAuthenticationSession?
     @State private var presenter = QQAuthPresenter()
@@ -1049,6 +1051,14 @@ struct QQSheet: View {
         }
         // 若根视图的 .onOpenURL 先拿到 token 完成登录，这里也自动收起。
         .onChange(of: loginReturn.loginTick) { _ in dismiss() }
+        // QQ 授权成功但没绑过 Aevis 账号：弹绑定邮箱页，不把用户丢在空白页。
+        .sheet(item: $needBind) { info in
+            QQAccountBindView(info: info) { token, boundEmail in
+                needBind = nil
+                dismiss()
+                onToken(token, boundEmail)
+            }
+        }
     }
 
     private func start() async {
@@ -1084,7 +1094,7 @@ struct QQSheet: View {
                             dismiss()
                             // 与根视图 .onOpenURL 去重：谁先登记谁登录。
                             guard LoginReturnCenter.shared.claim(token: token) else { return }
-                            onToken(token)
+                            onToken(token, email)
                             return
                         }
                         // code / access_token 必须交给服务端换成 Aevis token，不能当登录态用。
@@ -1092,7 +1102,10 @@ struct QQSheet: View {
                             tip = "QQ 授权成功，正在登录…"
                             dismiss()
                         }
-                        LoginReturnCenter.shared.handle(cb, email: email) { msg in tip = msg }
+                        LoginReturnCenter.shared.handle(cb, email: email, onNeedBind: { info in
+                            tip = "这个 QQ 还没有绑定 Aevis 账号"
+                            needBind = info
+                        }) { msg in tip = msg }
                     }
                 }
                 // false = 复用系统 Safari 的 cookie（真正的「官方浏览器」），不是无痕会话

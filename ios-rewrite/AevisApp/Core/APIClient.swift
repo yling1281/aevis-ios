@@ -2101,23 +2101,63 @@ struct APIClient {
         return QQAuth(url: url, state: (d["state"] as? String) ?? "")
     }
 
-    /// 用 QQ 授权 code 换 **Aevis** 登录 token。
+    /// QQ 授权回来后，服务端发现该 QQ 没绑过 Aevis 账号时下发的绑定凭证。
+    /// 字段对齐 `/v1/auth/qq/exchange` 的 `data.qq` + `data.bind_ticket`。
+    struct QQNeedBind: Identifiable {
+        let openid: String
+        let unionid: String?
+        let nickname: String?
+        let avatar: String?
+        let bind_ticket: String
+        var id: String { bind_ticket }
+    }
+
+    enum QQLoginResult {
+        case loggedIn(token: String)
+        case needBind(QQNeedBind)
+    }
+
+    /// 用 QQ 授权 code 换 **Aevis** 登录 token；未绑定账号时返回绑定凭证而不是抛错。
     ///
     /// 2026-12-07：原来这里 POST 到 `/v1/auth/qqlogin`，但 101 上那条路由
     /// （`aevis_qqlogin.py`）是老 SDK 接口，只认 `access_token + openid`；
     /// code 的正确入口是 `/v1/auth/qq/exchange`（`AuthStore.qq_exchange`）。
-    /// `state` 保留在签名里给调用方做 CSRF 校验，请求体按服务端契约发 code + redirect_uri。
-    static func qqLogin(code: String, state: String) async throws -> String {
+    static func qqLogin(code: String, state: String) async throws -> QQLoginResult {
         _ = state
         let json = try await request(
             "/v1/auth/qq/exchange", method: "POST",
             body: ["code": code, "redirect_uri": qqCallbackPrefix]
         )
         if (json["status"] as? String) == "need_bind" {
-            throw APIError.decode("该 QQ 已授权，但尚未绑定 Aevis 账号，请走服务端回调完成首次绑定")
+            let qq = (json["qq"] as? [String: Any]) ?? [:]
+            let ticket = (json["bind_ticket"] as? String) ?? ""
+            let openid = (qq["openid"] as? String) ?? ""
+            guard !openid.isEmpty, !ticket.isEmpty else {
+                throw APIError.decode("QQ 绑定信息不完整，请重试")
+            }
+            return .needBind(QQNeedBind(
+                openid: openid,
+                unionid: (qq["unionid"] as? String) ?? "",
+                nickname: (qq["nickname"] as? String) ?? "",
+                avatar: (qq["avatar"] as? String) ?? "",
+                bind_ticket: ticket
+            ))
         }
-        if let t = json["token"] as? String, !t.isEmpty { return t }
+        if let t = json["token"] as? String, !t.isEmpty { return .loggedIn(token: t) }
         throw APIError.decode((json["msg"] as? String) ?? "QQ 登录失败")
+    }
+
+    /// 未绑定的 QQ + 已有邮箱密码 → 绑定并返回 Aevis token。
+    /// 101 的 `POST /v1/auth/qq/bind` 要 `openid / bind_ticket / password / email`。
+    static func qqBindAccount(openid: String, bindTicket: String,
+                              email: String, password: String) async throws -> String {
+        let json = try await request(
+            "/v1/auth/qq/bind", method: "POST",
+            body: ["openid": openid, "bind_ticket": bindTicket,
+                   "email": email, "password": password]
+        )
+        if let t = json["token"] as? String, !t.isEmpty { return t }
+        throw APIError.decode((json["msg"] as? String) ?? "绑定失败，请重试")
     }
 
     /// QQ SDK / 手Q 免登直接拿到的 `access_token + openid` → Aevis token。
