@@ -17,10 +17,20 @@ enum AC {
 }
 
 /// 卡片容器
+///
+/// ⚠️ 2026-12-07：`@ViewBuilder` 存储属性**不会**自动带到 memberwise init 的参数上，
+/// 所以 `ACCard { ... }` 尾随闭包会编译失败（"does not accept a closure"）。
+/// 必须手写 init 并把 `@ViewBuilder` 标在参数上。这是 15 分钟那次失败的第二个原因。
 struct ACCard<Content: View>: View {
     var title: String?
     var icon: String?
-    @ViewBuilder var content: () -> Content
+    let content: Content
+
+    init(title: String? = nil, icon: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.icon = icon
+        self.content = content()
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -36,7 +46,7 @@ struct ACCard<Content: View>: View {
                         .foregroundStyle(AC.textPri)
                 }
             }
-            content()
+            content
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
