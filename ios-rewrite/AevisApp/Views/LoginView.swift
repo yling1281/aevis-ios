@@ -164,6 +164,9 @@ struct LoginView: View {
         .sheet(isPresented: $qqSheet) {
             QQSheet { token in
                 qqSheet = false
+                // 根视图的 `.onOpenURL` 也会收到同一个 token。谁先到谁登记，
+                // 只有登记成功的一方 applyLogin，避免重复登录 / 覆盖邮箱。
+                guard LoginReturnCenter.shared.claim(token) else { return }
                 Task { await session.applyLogin(token: token, email: email) }
             }
         }

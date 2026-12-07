@@ -209,6 +209,13 @@ struct AevisApp: App {
             // 回跳后仍然要能弹成功动效，所以由根视图统一接。
             .onOpenURL { url in
                 PayReturnCenter.shared.handle(url)
+                // QQ 授权回跳：`aevis://login?src=qq&token=…`（或失败时的
+                // `qq_error` / `msg`）。ASWebAuthenticationSession 拿到 token 后
+                // App 可能还没做完交接，系统仍会把 deep link 投递到这里；
+                // 所以这里必须兜底登录，并由 LoginReturnCenter 去重。
+                LoginReturnCenter.shared.handle(url) { msg in
+                    AppGate.shared.toast = msg
+                }
             }
             // 成功卡：**只有 owner == "root" 时根视图才弹**。
             // 商城 / 会员是 fullScreenCover，根视图在 present cover 期间再弹 sheet 会被
@@ -538,6 +545,62 @@ final class PayReturnCenter: ObservableObject {
     /// 主动查一次（免鉴权，订单号即凭证）。保留旧入口，其它调用点不用改。
     func confirm(_ oid: String) async {
         _ = await confirmOnce(oid)
+    }
+}
+
+// MARK: - QQ 授权回跳落地（aevis://login）
+
+/// 服务端 `/v1/auth/qq/callback` 授权成功后 302 到
+/// `aevis://login?src=qq&token=<token>&uid=<uid>`，失败时 302 到
+/// `aevis://login?src=qq&qq_error=&msg=…`。
+///
+/// 之前只有 `PayReturnCenter` 接管 `aevis://pay`，login 深链完全没人接 ——
+/// 用户从系统 Safari 授权完跳回 App 就停在原地，没有登录态。
+/// 这里统一接管：`ASWebAuthenticationSession.completion` 与本类谁先拿到 token
+/// 谁负责登录，另一个被 `handledTokens` 挡掉（不能 applyLogin 两次）。
+@MainActor
+final class LoginReturnCenter: ObservableObject {
+    static let shared = LoginReturnCenter()
+
+    /// 已处理过的 token：completion / onOpenURL 双入口去重。
+    private var handledTokens: Set<String> = []
+    /// 同一条失败也只提示一次，避免双入口弹两条 toast。
+    private var handledErrors: Set<String> = []
+
+    /// 登记 token。返回 true 表示**本次调用方**负责执行 applyLogin。
+    @discardableResult
+    func claim(_ token: String) -> Bool {
+        guard !token.isEmpty else { return false }
+        return handledTokens.insert(token).inserted
+    }
+
+    /// 解析 login 回跳；成功走统一登录入口，失败回调给根视图的 toastBar。
+    func handle(_ url: URL, showError: (String) -> Void) {
+        guard url.scheme?.lowercased() == "aevis" else { return }
+        let host = (url.host ?? "").lowercased()
+        guard host == "login" || url.absoluteString.contains("login?") else { return }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String {
+            items.first(where: { $0.name == name })?.value ?? ""
+        }
+
+        let token = value("token")
+        let code = value("qq_error")
+        let message = value("msg")
+
+        if !code.isEmpty || !message.isEmpty {
+            let key = "\(code)|\(message)"
+            if handledErrors.insert(key).inserted {
+                let detail = message.isEmpty ? code : message
+                showError("QQ 登录失败：\(detail.isEmpty ? "未知错误，请重试" : detail)")
+            }
+        }
+
+        // 失败回跳不带 token；万一两边同时有，仍然以 token 为准尝试登录。
+        guard !token.isEmpty, claim(token) else { return }
+        NSLog("[LoginReturn] 收到 QQ 登录回跳，token 长度 \(token.count)")
+        // 根视图拿不到登录页邮箱，传空；Session 从 /me 补齐。
+        Task { await Session.shared.applyLogin(token: token, email: "") }
     }
 }
 
