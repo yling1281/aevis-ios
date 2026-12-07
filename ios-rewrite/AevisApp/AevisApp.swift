@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct AevisApp: App {
@@ -25,6 +26,12 @@ struct AevisApp: App {
     /// 前后台状态（2026-11-24）：回到 `.active` 时再查一次更新，
     /// 这样用户从后台切回来也能看到「强制更新」，不必杀掉进程重开。
     @Environment(\.scenePhase) private var scenePhase
+
+    /// iPad 上跑「Aevis 后台」而不是客户端（2026-12-07）。
+    /// 这是同一个 App 包：iPad 打开就是后台，iPhone 打开还是原来的客户端。
+    private var isPadAdmin: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
 
     /// CI 截图模式（-demo）下不检查更新、不弹窗，避免网络和弹窗干扰截图。
     private var isDemo: Bool {
@@ -187,22 +194,31 @@ struct AevisApp: App {
                 Color.clear.frame(width: 0, height: 0)
                     .onAppear { warmPlazaIfNeeded() }
                 Group {
-                    #if DEBUG
-                    // CI 截图专用：带 `-demo` 启动时直接渲染聊天页（样例数据、不发请求）。
-                    // Release 编译后这段物理上不存在；NSLog 供 CI 断言。
-                    // 不要把 if/else 链拆到 #if/#else 两侧，Swift 会报
-                    // "expected '}' at end of brace statement"（2026-11-17 实际踩过）。
-                    // `-demo` 后面可选跟一个屏幕名：chat（默认）/ list / login。
-                    // CI 就是靠它连拍三张图；Release 里整段不存在。
-                    if ProcessInfo.processInfo.arguments.contains("-demo") {
-                        demoRoot(mode: demoMode)
-                            .onAppear { NSLog("AEVIS_DEMO_ON \(demoMode)") }
+                    // 2026-12-07：iPad 上打开就是后台（Aevis 后台），iPhone 仍走客户端。
+                    // 为什么合进主工程：独立 ios-admin 工程的 pbxproj 是手写的，
+                    // CI 连续三次 exit 65/66（找不到工程 / 编译失败），这条路走不通；
+                    // 主工程 pbxproj 在 CI 里成功过很多次，复用最稳。
+                    if isPadAdmin {
+                        AdminRootView()
+                            .environmentObject(AdminState.shared)
                     } else {
+                        #if DEBUG
+                        // CI 截图专用：带 `-demo` 启动时直接渲染聊天页（样例数据、不发请求）。
+                        // Release 编译后这段物理上不存在；NSLog 供 CI 断言。
+                        // 不要把 if/else 链拆到 #if/#else 两侧，Swift 会报
+                        // "expected '}' at end of brace statement"（2026-11-17 实际踩过）。
+                        // `-demo` 后面可选跟一个屏幕名：chat（默认）/ list / login。
+                        // CI 就是靠它连拍三张图；Release 里整段不存在。
+                        if ProcessInfo.processInfo.arguments.contains("-demo") {
+                            demoRoot(mode: demoMode)
+                                .onAppear { NSLog("AEVIS_DEMO_ON \(demoMode)") }
+                        } else {
+                            root
+                        }
+                        #else
                         root
+                        #endif
                     }
-                    #else
-                    root
-                    #endif
                 }
             }
             // 回跳落地：`aevis://pay?order=<单号>`（网页「回到 Aevis App」按钮发的）。

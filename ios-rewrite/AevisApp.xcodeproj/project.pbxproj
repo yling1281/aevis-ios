@@ -66,6 +66,15 @@
 		A20000000000000000000012 /* brand-wechat.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000012 /* brand-wechat.png */; };
 		A20000000000000000000013 /* brand-wechatpay.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000013 /* brand-wechatpay.png */; };
 		A20000000000000000000014 /* brand-alipay.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000014 /* brand-alipay.png */; };
+		A100000000000000000000E1 /* AdminRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E1 /* AdminRoot.swift */; };
+		A100000000000000000000E2 /* AdminAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E2 /* AdminAPI.swift */; };
+		A100000000000000000000E3 /* AdminTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E3 /* AdminTheme.swift */; };
+		A100000000000000000000E4 /* AdminLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E4 /* AdminLoginView.swift */; };
+		A100000000000000000000E5 /* AdminDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E5 /* AdminDashboardView.swift */; };
+		A100000000000000000000E6 /* AdminPricingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E6 /* AdminPricingView.swift */; };
+		A100000000000000000000E7 /* AdminQuotaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E7 /* AdminQuotaView.swift */; };
+		A100000000000000000000E8 /* AdminNoticeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E8 /* AdminNoticeView.swift */; };
+		A100000000000000000000E9 /* AdminWebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E9 /* AdminWebPage.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -127,6 +136,15 @@
 		B20000000000000000000012 /* brand-wechat.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-wechat.png"; sourceTree = "<group>"; };
 		B20000000000000000000013 /* brand-wechatpay.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-wechatpay.png"; sourceTree = "<group>"; };
 		B20000000000000000000014 /* brand-alipay.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-alipay.png"; sourceTree = "<group>"; };
+		B100000000000000000000E1 /* AdminRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminRoot.swift; sourceTree = "<group>"; };
+		B100000000000000000000E2 /* AdminAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminAPI.swift; sourceTree = "<group>"; };
+		B100000000000000000000E3 /* AdminTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminTheme.swift; sourceTree = "<group>"; };
+		B100000000000000000000E4 /* AdminLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminLoginView.swift; sourceTree = "<group>"; };
+		B100000000000000000000E5 /* AdminDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminDashboardView.swift; sourceTree = "<group>"; };
+		B100000000000000000000E6 /* AdminPricingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminPricingView.swift; sourceTree = "<group>"; };
+		B100000000000000000000E7 /* AdminQuotaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminQuotaView.swift; sourceTree = "<group>"; };
+		B100000000000000000000E8 /* AdminNoticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminNoticeView.swift; sourceTree = "<group>"; };
+		B100000000000000000000E9 /* AdminWebPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminWebPage.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -155,6 +173,7 @@
 				D10000000000000000000003 /* Core */,
 				D10000000000000000000004 /* Models */,
 				D10000000000000000000005 /* Views */,
+				D10000000000000000000008 /* Admin */,
 				D10000000000000000000007 /* DesignSystem */,
 				D20000000000000000000001 /* Resources */,
 				B10000000000000000000009 /* Info.plist */,
@@ -264,6 +283,22 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		D10000000000000000000008 /* Admin */ = {
+			isa = PBXGroup;
+			children = (
+				B100000000000000000000E1 /* AdminRoot.swift */,
+				B100000000000000000000E2 /* AdminAPI.swift */,
+				B100000000000000000000E3 /* AdminTheme.swift */,
+				B100000000000000000000E4 /* AdminLoginView.swift */,
+				B100000000000000000000E5 /* AdminDashboardView.swift */,
+				B100000000000000000000E6 /* AdminPricingView.swift */,
+				B100000000000000000000E7 /* AdminQuotaView.swift */,
+				B100000000000000000000E8 /* AdminNoticeView.swift */,
+				B100000000000000000000E9 /* AdminWebPage.swift */,
+			);
+			path = Admin;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -340,6 +375,15 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A100000000000000000000E1 /* AdminRoot.swift in Sources */,
+				A100000000000000000000E2 /* AdminAPI.swift in Sources */,
+				A100000000000000000000E3 /* AdminTheme.swift in Sources */,
+				A100000000000000000000E4 /* AdminLoginView.swift in Sources */,
+				A100000000000000000000E5 /* AdminDashboardView.swift in Sources */,
+				A100000000000000000000E6 /* AdminPricingView.swift in Sources */,
+				A100000000000000000000E7 /* AdminQuotaView.swift in Sources */,
+				A100000000000000000000E8 /* AdminNoticeView.swift in Sources */,
+				A100000000000000000000E9 /* AdminWebPage.swift in Sources */,
 				A10000000000000000000001 /* AevisApp.swift in Sources */,
 				A10000000000000000000002 /* APIClient.swift in Sources */,
 				A10000000000000000000003 /* Session.swift in Sources */,
@@ -448,7 +492,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 70;
+				CURRENT_PROJECT_VERSION = 71;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -457,12 +501,12 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.64;
+				MARKETING_VERSION = 2.65;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -471,7 +515,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 70;
+				CURRENT_PROJECT_VERSION = 71;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -480,12 +524,12 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.64;
+				MARKETING_VERSION = 2.65;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
