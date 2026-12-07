@@ -24,8 +24,8 @@ struct QQAccountBindView: View {
     }
 
     private var avatarURL: URL? {
-        guard !info.avatar.isEmpty else { return nil }
-        let s = info.avatar.hasPrefix("//") ? "https:" + info.avatar : info.avatar
+        guard let avatar = info.avatar, !avatar.isEmpty else { return nil }
+        let s = avatar.hasPrefix("//") ? "https:" + avatar : avatar
         return URL(string: s)
     }
 
