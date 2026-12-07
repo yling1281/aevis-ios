@@ -74,195 +74,10 @@ struct SettingsView: View {
                     groupTitle("账号")
                     userCard
 
-                    // MARK: 功能
-                    groupTitle("功能")
-                    sectionCard(title: "外观", icon: "paintbrush") {
-                        SettingsSegment(items: ["跟随系统", "浅色", "深色"], index: $themeMode)
-                        hint("跟随系统会适配设备的深浅模式。")
-                    }
-
-                    sectionCard(title: "配置", icon: "slider.horizontal.3") {
-                        // 线路状态基础展示：永远可见、不跳转。开关配错也不能把用户锁死。
-                        lineStatusBaseRow
-                        innerDivider
-                        if AevisHosts.featureEnabled("serverStatus") {
-                            navRow(icon: "server.rack", title: "服务器状态", value: currentLineText) {
-                                ServerStatusView()
-                            }
-                            innerDivider
-                        }
-                        navRow(icon: "paintbrush", title: "主题配置", value: themeText) {
-                            ThemeSettingsView()
-                        }
-                        hint("服务器状态会实测各条线路延迟，并展示 DeepSeek / 双子星 / Claude 的模型可用率；主题配置可换相册背景图、调位置和模糊。")
-                    }
-
-                    sectionCard(title: "通知", icon: "bell") {
-                        HStack(spacing: 8) {
-                            Image(systemName: push.authorized ? "checkmark.circle.fill" : "bell.slash")
-                                .font(.system(size: 14))
-                                .foregroundStyle(push.authorized ? LK.ok : AE.textSecondary)
-                            Text(push.authorized ? "系统通知已开启" : "系统通知未开启（首次进入本页会请求权限）")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(AE.textSecondary)
-                        }
-                        innerDivider
-
-                        HStack(spacing: 12) {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 18))
-                                .foregroundStyle(AE.accent)
-                                .frame(width: 24)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("后台保持在线")
-                                    .font(.system(size: 14.5))
-                                    .foregroundStyle(AE.textPrimary)
-                                Text("App 退到后台也能收到 TA 的消息。会略增耗电。")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(AE.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 8)
-                            Toggle("", isOn: $keepAlive)
-                                .labelsHidden()
-                                .tint(AE.accent)
-                        }
-                        .padding(.vertical, 4)
-                        innerDivider
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Bark 推送")
-                                .font(.system(size: 14.5))
-                                .foregroundStyle(AE.textPrimary)
-                            TextField("粘贴 Bark 地址（https://api.day.app/xxxx）或 key", text: $barkKey)
-                                .font(.system(size: 14))
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(.horizontal, 12)
-                                .frame(height: 42)
-                                .background(AE.brandWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(LK.hairline, lineWidth: 1)
-                                )
-                            if !barkMasked.isEmpty {
-                                Text("当前：\(barkMasked)（\(barkServer)）")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(AE.textSecondary)
-                                    .lineLimit(1)
-                            }
-                            HStack(spacing: 8) {
-                                Button {
-                                    Task { await testBark() }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        if barkTesting { ProgressView().scaleEffect(0.65).tint(.white) }
-                                        Text(barkTesting ? "发送中…" : "测试推送")
-                                    }
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 34)
-                                    .background(AE.accentDeep.opacity(barkTesting ? 0.6 : 1),
-                                                in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(barkTesting || barkSaving)
-
-                                Spacer(minLength: 4)
-                                Button {
-                                    Task { await saveBark() }
-                                } label: {
-                                    Text(barkSaving ? "保存中…" : "保存")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(AE.brandInk)
-                                        .padding(.horizontal, 16)
-                                        .frame(height: 34)
-                                        .background(AE.brandCard,
-                                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                .stroke(LK.hairline, lineWidth: 1)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(barkSaving || barkTesting)
-                            }
-                            if !barkTip.isEmpty {
-                                Text(barkTip)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(AE.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            hint("App 关闭时也能收到 TA 的消息。在 App Store 装 Bark，把推送地址或 key 粘到这里。账号级保存，所有角色共用。")
-                        }
-                        .padding(.vertical, 4)
-                        .onChange(of: barkKey) { _ in barkTip = "" }
-                    }
-
-                    sectionCard(title: "消息大小", icon: "textformat.size") {
-                        SettingsSegment(items: ["小", "标准", "大"], index: $msgSize)
-                    }
-
-                    sectionCard(title: "福利与记录", icon: "gift") {
-                        // 2026-11-28：QQ 接入（扫码 + 会话内发六位码确认绑定）
-                        navRow(icon: "bubble.left.and.bubble.right", title: "QQ 接入", value: "") {
-                            QQBindView()
-                        }
-                        innerDivider
-                        // 2026-12-06：公众号绑定状态（发「支付」直接给订单二维码）
-                        navRow(icon: "qrcode", title: "公众号绑定", value: "") {
-                            MPBindView()
-                        }
-                        innerDivider
-                        if AevisHosts.featureEnabled("growth") {
-                            navRow(icon: "person.2", title: "创作者与活动", value: "") {
-                                GrowthView()
-                            }
-                            innerDivider
-                        }
-                        navRow(icon: "doc.text.magnifyingglass", title: "对话日志", value: "") {
-                            ChatLogsView()
-                        }
-                        innerDivider
-                        // 2026-12-01：更新日志改成**接口驱动**（`/v1/app/changelog`），
-                        // 服务端加一条就能看到，不用发版。
-                        navRow(icon: "list.bullet.rectangle", title: "更新日志", value: "") {
-                            ChangelogView()
-                        }
-                        hint("入口链接与数据来自服务端，接口未开放时显示「暂无数据」。")
-                    }
-
-                    // MARK: 聊天记录
-                    groupTitle("聊天记录")
-                    sectionCard(title: "数据", icon: "icloud") {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundStyle(AE.accent)
-                            Text(backup.lastSyncText.isEmpty ? "尚未同步" : backup.lastSyncText)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(AE.textSecondary)
-                                .lineLimit(2)
-                            Spacer(minLength: 0)
-                        }
-                        innerDivider
-                        restoreRow
-                        innerDivider
-                        actionRow(icon: "square.and.arrow.up", title: "导出聊天记录") {
-                            exportChats()
-                        }
-                        innerDivider
-                        actionRow(icon: "square.and.arrow.down", title: "导入聊天记录") {
-                            showImporter = true
-                        }
-                        hint("导出为 JSON 备份；导入只补本机缺少的会话，不覆盖现有记录。")
-                    }
-
-                    // MARK: 其他
-                    groupTitle("其他")
-                    logoutCard
-                    versionFooter
+                    // MARK: 设置（二级菜单，2026-12-07 用户要求收纳）
+                    groupTitle("设置")
+                    settingsNavList
+                    // 「退出登录 / 版本号」已移进「关于」二级页，首页不再重复。
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
@@ -273,6 +88,9 @@ struct SettingsView: View {
             .background(Color.clear)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: SettingsSection.self) { sec in
+                sectionDetail(sec)
+            }
             .task { await loadProfile() }
             .onAppear {
                 // 不冷启动弹：只有第一次进设置页才请求通知权限。
@@ -311,6 +129,306 @@ struct SettingsView: View {
                 Text(importMessage)
             }
         }
+    }
+
+    // MARK: - 二级页（2026-12-07 收纳：主列表只留导航行）
+
+    private enum SettingsSection: String, CaseIterable, Identifiable {
+        case security, appearance, notify, chat, data, benefit, about
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .security:   return "账号与安全"
+            case .appearance: return "外观与显示"
+            case .notify:     return "通知与推送"
+            case .chat:       return "聊天与服务器"
+            case .data:       return "数据与备份"
+            case .benefit:    return "福利与记录"
+            case .about:      return "关于"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .security:   return "person.badge.key"
+            case .appearance: return "paintbrush"
+            case .notify:     return "bell"
+            case .chat:       return "slider.horizontal.3"
+            case .data:       return "icloud"
+            case .benefit:    return "gift"
+            case .about:      return "info.circle"
+            }
+        }
+        var subtitle: String {
+            switch self {
+            case .security:   return "绑定、会员、账号"
+            case .appearance: return "主题、字号、背景"
+            case .notify:     return "系统通知、Bark、后台在线"
+            case .chat:       return "线路、服务器状态、主题配置"
+            case .data:       return "同步、导入导出"
+            case .benefit:    return "QQ 接入、活动、日志"
+            case .about:      return "版本、退出登录"
+            }
+        }
+    }
+
+    private var settingsNavList: some View {
+        sectionCard(title: "设置", icon: "slider.horizontal.3") {
+            ForEach(SettingsSection.allCases) { sec in
+                NavigationLink(value: sec) {
+                    HStack(spacing: 12) {
+                        Image(systemName: sec.icon)
+                            .font(.system(size: 16))
+                            .foregroundStyle(AE.accent)
+                            .frame(width: 24)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(sec.title)
+                                .font(.system(size: 15))
+                                .foregroundStyle(AE.textPrimary)
+                            Text(sec.subtitle)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AE.textSecondary)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AE.textSecondary.opacity(0.55))
+                    }
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if sec != SettingsSection.allCases.last { innerDivider }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionDetail(_ sec: SettingsSection) -> some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: AE.groupGap) {
+                switch sec {
+                case .security:
+                    groupTitle("账号")
+                    userCard
+                    groupTitle("绑定")
+                    sectionCard(title: "接入", icon: "link") {
+                        navRow(icon: "bubble.left.and.bubble.right", title: "QQ 接入", value: "") {
+                            QQBindView()
+                        }
+                        innerDivider
+                        navRow(icon: "qrcode", title: "公众号绑定", value: "") {
+                            MPBindView()
+                        }
+                    }
+
+                case .appearance:
+                    sectionCard(title: "外观", icon: "paintbrush") {
+                    SettingsSegment(items: ["跟随系统", "浅色", "深色"], index: $themeMode)
+                    hint("跟随系统会适配设备的深浅模式。")
+                    }
+
+                    sectionCard(title: "消息大小", icon: "textformat.size") {
+                    SettingsSegment(items: ["小", "标准", "大"], index: $msgSize)
+                    }
+
+
+                case .notify:
+                    sectionCard(title: "通知", icon: "bell") {
+                    HStack(spacing: 8) {
+                    Image(systemName: push.authorized ? "checkmark.circle.fill" : "bell.slash")
+                    .font(.system(size: 14))
+                    .foregroundStyle(push.authorized ? LK.ok : AE.textSecondary)
+                    Text(push.authorized ? "系统通知已开启" : "系统通知未开启（首次进入本页会请求权限）")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AE.textSecondary)
+                    }
+                    innerDivider
+
+                    HStack(spacing: 12) {
+                    Image(systemName: "waveform")
+                    .font(.system(size: 18))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 3) {
+                    Text("后台保持在线")
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(AE.textPrimary)
+                    Text("App 退到后台也能收到 TA 的消息。会略增耗电。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: $keepAlive)
+                    .labelsHidden()
+                    .tint(AE.accent)
+                    }
+                    .padding(.vertical, 4)
+                    innerDivider
+
+                    VStack(alignment: .leading, spacing: 10) {
+                    Text("Bark 推送")
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(AE.textPrimary)
+                    TextField("粘贴 Bark 地址（https://api.day.app/xxxx）或 key", text: $barkKey)
+                    .font(.system(size: 14))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 12)
+                    .frame(height: 42)
+                    .background(AE.brandWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(LK.hairline, lineWidth: 1)
+                    )
+                    if !barkMasked.isEmpty {
+                    Text("当前：\(barkMasked)（\(barkServer)）")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+                    }
+                    HStack(spacing: 8) {
+                    Button {
+                    Task { await testBark() }
+                    } label: {
+                    HStack(spacing: 5) {
+                    if barkTesting { ProgressView().scaleEffect(0.65).tint(.white) }
+                    Text(barkTesting ? "发送中…" : "测试推送")
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 34)
+                    .background(AE.accentDeep.opacity(barkTesting ? 0.6 : 1),
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(barkTesting || barkSaving)
+
+                    Spacer(minLength: 4)
+                    Button {
+                    Task { await saveBark() }
+                    } label: {
+                    Text(barkSaving ? "保存中…" : "保存")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AE.brandInk)
+                    .padding(.horizontal, 16)
+                    .frame(height: 34)
+                    .background(AE.brandCard,
+                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(LK.hairline, lineWidth: 1)
+                    )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(barkSaving || barkTesting)
+                    }
+                    if !barkTip.isEmpty {
+                    Text(barkTip)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    }
+                    hint("App 关闭时也能收到 TA 的消息。在 App Store 装 Bark，把推送地址或 key 粘到这里。账号级保存，所有角色共用。")
+                    }
+                    .padding(.vertical, 4)
+                    .onChange(of: barkKey) { _ in barkTip = "" }
+                    }
+
+
+                case .chat:
+                    sectionCard(title: "配置", icon: "slider.horizontal.3") {
+                    // 线路状态基础展示：永远可见、不跳转。开关配错也不能把用户锁死。
+                    lineStatusBaseRow
+                    innerDivider
+                    if AevisHosts.featureEnabled("serverStatus") {
+                    navRow(icon: "server.rack", title: "服务器状态", value: currentLineText) {
+                    ServerStatusView()
+                    }
+                    innerDivider
+                    }
+                    navRow(icon: "paintbrush", title: "主题配置", value: themeText) {
+                    ThemeSettingsView()
+                    }
+                    hint("服务器状态会实测各条线路延迟，并展示 DeepSeek / 双子星 / Claude 的模型可用率；主题配置可换相册背景图、调位置和模糊。")
+                    }
+
+
+                case .data:
+                    sectionCard(title: "数据", icon: "icloud") {
+                    HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.accent)
+                    Text(backup.lastSyncText.isEmpty ? "尚未同步" : backup.lastSyncText)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(2)
+                    Spacer(minLength: 0)
+                    }
+                    innerDivider
+                    actionRow(icon: "square.and.arrow.up", title: "导出聊天记录") {
+                    exportChats()
+                    }
+                    innerDivider
+                    actionRow(icon: "square.and.arrow.down", title: "导入聊天记录") {
+                    showImporter = true
+                    }
+                    hint("导出为 JSON 备份；导入只补本机缺少的会话，不覆盖现有记录。")
+                    }
+
+
+                case .benefit:
+                    sectionCard(title: "福利与记录", icon: "gift") {
+                    // 2026-11-28：QQ 接入（扫码 + 会话内发六位码确认绑定）
+                    navRow(icon: "bubble.left.and.bubble.right", title: "QQ 接入", value: "") {
+                    QQBindView()
+                    }
+                    innerDivider
+                    // 2026-12-06：公众号绑定状态（发「支付」直接给订单二维码）
+                    navRow(icon: "qrcode", title: "公众号绑定", value: "") {
+                    MPBindView()
+                    }
+                    innerDivider
+                    if AevisHosts.featureEnabled("growth") {
+                    navRow(icon: "person.2", title: "创作者与活动", value: "") {
+                    GrowthView()
+                    }
+                    innerDivider
+                    }
+                    navRow(icon: "doc.text.magnifyingglass", title: "对话日志", value: "") {
+                    ChatLogsView()
+                    }
+                    innerDivider
+                    // 2026-12-01：更新日志改成**接口驱动**（`/v1/app/changelog`），
+                    // 服务端加一条就能看到，不用发版。
+                    navRow(icon: "list.bullet.rectangle", title: "更新日志", value: "") {
+                    ChangelogView()
+                    }
+                    hint("入口链接与数据来自服务端，接口未开放时显示「暂无数据」。")
+                    }
+
+
+                case .about:
+                    groupTitle("版本")
+                    sectionCard(title: "更新", icon: "arrow.down.circle") {
+                        navRow(icon: "list.bullet.rectangle", title: "更新日志", value: "") {
+                            ChangelogView()
+                        }
+                    }
+                    groupTitle("其他")
+                    logoutCard
+                    versionFooter
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 40)
+        }
+        .background(Color.clear)
+        .navigationTitle(sec.title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     // MARK: - 顶部用户卡片（点击进账号中心）
