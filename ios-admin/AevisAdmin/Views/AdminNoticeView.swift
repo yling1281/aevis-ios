@@ -95,11 +95,12 @@ struct AdminNoticeView: View {
         .task { await load() }
     }
 
+    @MainActor
     private func load() async {
         loading = true
         defer { loading = false }
         do {
-            let obj = try await AdminAPI.get("/ops/notice")
+            let obj = try await AdminAPI.get("/ops/notice", token: state.token)
             let d = AdminAPI.payload(obj)
             title = (d["title"] as? String) ?? ""
             body_ = (d["body"] as? String) ?? (d["content"] as? String) ?? ""
@@ -110,13 +111,14 @@ struct AdminNoticeView: View {
         }
     }
 
+    @MainActor
     private func save() async {
         saving = true
         defer { saving = false }
         do {
             _ = try await AdminAPI.post("/ops/notice", body: [
                 "title": title, "body": body_, "enabled": enabled,
-            ])
+            ], token: state.token)
             state.flash("公告已保存")
         } catch {
             err = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -232,11 +234,12 @@ struct AdminReleaseView: View {
         }
     }
 
+    @MainActor
     private func load() async {
         loading = true
         defer { loading = false }
         do {
-            let obj = try await AdminAPI.get("/ops/release")
+            let obj = try await AdminAPI.get("/ops/release", token: state.token)
             let d = AdminAPI.payload(obj)
             latest = (d["latest_version"] as? String) ?? (d["latest"] as? String) ?? ""
             downloadURL = (d["download_url"] as? String) ?? (d["ipa_url"] as? String) ?? ""
@@ -245,7 +248,7 @@ struct AdminReleaseView: View {
             err = ""
 
             // 顺带取一次线上客户端看到的版本（最直观的"生效没生效"证据）
-            if let o2 = try? await AdminAPI.get("/v1/app/update", query: ["platform": "ios"]),
+            if let o2 = try? await AdminAPI.get("/v1/app/update", query: ["platform": "ios"], token: state.token),
                let d2 = o2["data"] as? [String: Any] {
                 let v = (d2["latest"] as? String) ?? "-"
                 let f = (d2["force"] as? Bool) ?? false
@@ -256,6 +259,7 @@ struct AdminReleaseView: View {
         }
     }
 
+    @MainActor
     private func save() async {
         saving = true
         defer { saving = false }
@@ -265,7 +269,7 @@ struct AdminReleaseView: View {
                 "download_url": downloadURL,
                 "force_update": forced,
                 "notes": notes,
-            ])
+            ], token: state.token)
             state.flash("版本已保存")
             await load()
         } catch {

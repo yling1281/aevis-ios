@@ -126,11 +126,12 @@ struct AdminQuotaView: View {
         .padding(.vertical, 2)
     }
 
+    @MainActor
     private func load() async {
         loading = true
         defer { loading = false }
         do {
-            let obj = try await AdminAPI.get("/quota")
+            let obj = try await AdminAPI.get("/quota", token: state.token)
             let d = AdminAPI.payload(obj)
             freeWeek = (d["free_week_points"] as? Int) ?? 0
             let raw = (d["products"] as? [[String: Any]]) ?? []
@@ -142,13 +143,14 @@ struct AdminQuotaView: View {
         }
     }
 
+    @MainActor
     private func save() async {
         saving = true
         defer { saving = false }
         var body: [String: Any] = ["free_week_points": freeWeek]
         for (pid, wk) in draft { body[pid] = wk }
         do {
-            _ = try await AdminAPI.post("/quota/cfg", body: body)
+            _ = try await AdminAPI.post("/quota/cfg", body: body, token: state.token)
             state.flash("已保存")
             await load()
         } catch {

@@ -17,7 +17,6 @@ struct AdminDashboardView: View {
     @State private var lastAt = Date()
 
     private let windows = [5, 15, 60, 360]
-    private var timer: Timer? { nil }
 
     var body: some View {
         ScrollView {
@@ -216,12 +215,13 @@ struct AdminDashboardView: View {
 
     // MARK: 数据
 
+    @MainActor
     private func load() async {
         loading = true
         defer { loading = false }
         do {
             let obj = try await AdminAPI.get("/v1/admin/nodes/overview",
-                                             query: ["minutes": "\(minutes)"])
+                                             query: ["minutes": "\(minutes)"], token: state.token)
             let d = AdminAPI.payload(obj)
 
             if let raw = d["groups"] as? [[String: Any]] {
@@ -250,6 +250,7 @@ struct AdminDashboardView: View {
     }
 
     /// 每 15 秒自动刷一次（软刷新，服务端变了马上能看到）
+    @MainActor
     private func autoRefresh() async {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 15_000_000_000)

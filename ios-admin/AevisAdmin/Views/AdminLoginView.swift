@@ -75,6 +75,7 @@ struct AdminLoginView: View {
         .adminPageBackground()
     }
 
+    @MainActor
     private func login() async {
         busy = true
         err = ""
@@ -82,7 +83,7 @@ struct AdminLoginView: View {
         state.save(t)
         do {
             // 用 getRouters 探一次：200 说明令牌有效
-            _ = try await AdminAPI.get("/getRouters")
+            _ = try await AdminAPI.get("/getRouters", token: state.token)
             state.flash("欢迎回来")
         } catch {
             state.logout()

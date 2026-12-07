@@ -12,7 +12,7 @@ enum AdminAPI {
         var errorDescription: String? { message }
     }
 
-    static func get(_ path: String, query: [String: String] = [:]) async throws -> [String: Any] {
+    static func get(_ path: String, query: [String: String] = [:], token: String = "") async throws -> [String: Any] {
         var comps = URLComponents(string: base + path)
         if !query.isEmpty {
             comps?.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -21,7 +21,7 @@ enum AdminAPI {
         var req = URLRequest(url: url)
         req.timeoutInterval = 15
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let tok = AdminState.shared.token
+        let tok = token
         if !tok.isEmpty {
             req.setValue(tok, forHTTPHeaderField: "X-Admin-Token")
             req.setValue("Bearer " + tok, forHTTPHeaderField: "Authorization")
@@ -30,13 +30,13 @@ enum AdminAPI {
         return try decode(data, resp)
     }
 
-    static func post(_ path: String, body: [String: Any]) async throws -> [String: Any] {
+    static func post(_ path: String, body: [String: Any], token: String = "") async throws -> [String: Any] {
         guard let url = URL(string: base + path) else { throw Fail(message: "地址无效") }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 20
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let tok = AdminState.shared.token
+        let tok = token
         if !tok.isEmpty {
             req.setValue(tok, forHTTPHeaderField: "X-Admin-Token")
             req.setValue("Bearer " + tok, forHTTPHeaderField: "Authorization")

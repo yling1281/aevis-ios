@@ -172,11 +172,12 @@ struct AdminPricingView: View {
         }
     }
 
+    @MainActor
     private func load() async {
         loading = true
         defer { loading = false }
         do {
-            let obj = try await AdminAPI.get("/v1/admin/prices")
+            let obj = try await AdminAPI.get("/v1/admin/prices", token: state.token)
             let d = AdminAPI.payload(obj)
             models = (d["models"] as? [[String: Any]]) ?? []
             err = ""
