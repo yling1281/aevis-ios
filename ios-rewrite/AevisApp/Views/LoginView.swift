@@ -974,116 +974,21 @@ struct WxQRView: View {
     }
 }
 
-// MARK: - QQ 登录：WKWebView 自动点「一键登录」
+// MARK: - QQ 登录：系统浏览器（ASWebAuthenticationSession）
 
-/// QQ 登录页（xui.ptlogin2.qq.com，style=35）的 DOM 实测：
-/// `<div href="javascript:void(0);" id="onekey" class="qui-button-main ...">一键登录</div>`，
-/// 文案 `onekeying:"正在拉起QQ手机版..."`，灰度开关 `shouldUseOnekeyOnOpenLogin`。
-/// 这里注入 JS 强制显示并 click() 这个节点，省掉用户那一下手动点击。
-private enum QQAutoWeb {
-    static let handler = "qqAutoClick"
-
-    static let autoClickJS = """
-    (function(){
-      var tries = 0;
-      var timer = setInterval(function(){
-        var b = document.querySelector('#onekey');
-        if (b) {
-          try {
-            // QQ 页面默认 `#onekey{display:none}`，灰度命中时才显示；这里强制放开。
-            b.style.display = 'block';
-            b.style.visibility = 'visible';
-            if (!b.dataset.aevisAutoClicked) {
-              b.dataset.aevisAutoClicked = '1';
-              window.webkit.messageHandlers.qqAutoClick.postMessage('clicked');
-              b.click();
-            }
-            clearInterval(timer);
-          } catch (e) {
-            window.webkit.messageHandlers.qqAutoClick.postMessage('error:' + e.message);
-            clearInterval(timer);
-          }
-        }
-        if (++tries > 120) {
-          clearInterval(timer);
-          window.webkit.messageHandlers.qqAutoClick.postMessage('timeout');
-        }
-      }, 150);
-    })();
-    """
-}
-
-private final class QQAutoWebCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-    var onCallback: (URL) -> Void = { _ in }
-    var onExternal: (URL) -> Void = { _ in }
-    var onAutoClick: (String) -> Void = { _ in }
-
-    func userContentController(_ userContentController: WKUserContentController,
-                               didReceive message: WKScriptMessage) {
-        onAutoClick(message.body as? String ?? "")
-    }
-
-    func webView(_ webView: WKWebView,
-                 decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = navigationAction.request.url else {
-            decisionHandler(.allow)
-            return
-        }
-        let abs = url.absoluteString
-        // 服务端回调（带 code）或 App 深链（服务端已经换好的 token）：拦下来交给原生处理。
-        if abs.hasPrefix(APIClient.qqCallbackPrefix) || url.scheme?.lowercased() == "aevis" {
-            onCallback(url)
-            decisionHandler(.cancel)
-            return
-        }
-        // 「一键登录」会拉起手Q；WKWebView 不能自己开外部 App，转给系统。
-        if let scheme = url.scheme?.lowercased(),
-           ["mqqapi", "mqq", "mqqopensdkapiv2", "mqqopensdkapiv3",
-            "tencentapi.qq.reqcontent", "tim"].contains(scheme) {
-            onExternal(url)
-            decisionHandler(.cancel)
-            return
-        }
-        decisionHandler(.allow)
+/// 提供系统浏览器弹出所需的 window anchor。
+private final class QQAuthPresenter: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow } ?? ASPresentationAnchor()
     }
 }
 
-private struct QQAutoLoginWebView: UIViewRepresentable {
-    let url: URL
-    let onCallback: (URL) -> Void
-    let onExternal: (URL) -> Void
-    let onAutoClick: (String) -> Void
-
-    func makeCoordinator() -> QQAutoWebCoordinator {
-        let c = QQAutoWebCoordinator()
-        c.onCallback = onCallback
-        c.onExternal = onExternal
-        c.onAutoClick = onAutoClick
-        return c
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        let script = WKUserScript(source: QQAutoWeb.autoClickJS,
-                                  injectionTime: .atDocumentEnd,
-                                  forMainFrameOnly: true)
-        config.userContentController.addUserScript(script)
-        config.userContentController.add(context.coordinator, name: QQAutoWeb.handler)
-        // 移动端 UA：让 graph.qq.com 下发 style=35 的 H5 登录页（带 #onekey）。
-        config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
-        let wv = WKWebView(frame: .zero, configuration: config)
-        wv.navigationDelegate = context.coordinator
-        wv.allowsBackForwardNavigationGestures = false
-        wv.load(URLRequest(url: url))
-        return wv
-    }
-
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-}
-
-/// 手动点 QQ 的那一版已换成 WKWebView 自动点 `#onekey`：
-/// 页面加载完注入 JS 点按钮 → 服务端 callback?code=… 被拦截 → App 内换 Aevis token。
+/// 用户实测 WKWebView 自动点「一键登录」不可行，回退到系统 Safari：
+/// 系统浏览器完成授权 → 服务端 302 `aevis://login?token=…`（或 code / 错误）→ App。
+/// completion 与根视图 `.onOpenURL` 可能都收到回调，由 LoginReturnCenter 统一去重。
 struct QQSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var loginReturn = LoginReturnCenter.shared
@@ -1092,7 +997,9 @@ struct QQSheet: View {
     var onToken: (String) -> Void
 
     @State private var tip = "正在获取授权地址…"
-    @State private var authURL: URL?
+    /// 强引用持有 session，否则发起后立刻被释放
+    @State private var authSession: ASWebAuthenticationSession?
+    @State private var presenter = QQAuthPresenter()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1100,7 +1007,7 @@ struct QQSheet: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(AE.brandInk)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text("正在自动完成 QQ 授权，请稍候…")
+            Text("将打开系统浏览器完成 QQ 授权，完成后自动回到 Aevis。")
                 .font(.system(size: 13))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1114,32 +1021,6 @@ struct QQSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 14)
-            }
-            if let authURL {
-                QQAutoLoginWebView(
-                    url: authURL,
-                    onCallback: { url in
-                        Task { @MainActor in
-                            tip = "QQ 授权成功，正在登录…"
-                            LoginReturnCenter.shared.handle(url, email: email) { msg in tip = msg }
-                        }
-                    },
-                    onExternal: { url in
-                        UIApplication.shared.open(url, options: [:]) { ok in
-                            if !ok { NSLog("[QQAuto] 拉起手Q失败 \(url.scheme ?? "-")") }
-                        }
-                    },
-                    onAutoClick: { event in
-                        Task { @MainActor in
-                            if event == "clicked" { tip = "已自动点击「一键登录」，正在跳转 QQ…" }
-                            else if event == "timeout" { tip = "QQ 页面没有出现「一键登录」，请稍后重试" }
-                            else if event.hasPrefix("error:") { tip = "自动点击失败：\(event)" }
-                        }
-                    }
-                )
-                .frame(minHeight: 260)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.top, 12)
             }
             Spacer(minLength: 4)
             Button("取消") { dismiss() }
@@ -1159,9 +1040,14 @@ struct QQSheet: View {
         .padding(.top, 22)
         .padding(.bottom, 16)
         .background(Color.paper.ignoresSafeArea())
-        .presentationDetents([.large])
+        .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
         .task { await start() }
+        .onDisappear {
+            authSession?.cancel()
+            authSession = nil
+        }
+        // 若根视图的 .onOpenURL 先拿到 token 完成登录，这里也自动收起。
         .onChange(of: loginReturn.loginTick) { _ in dismiss() }
     }
 
@@ -1172,9 +1058,51 @@ struct QQSheet: View {
                 tip = "QQ 授权地址无效，请稍后重试"
                 return
             }
-            tip = "正在打开 QQ 授权页…"
-            authURL = url
-            _ = auth.state
+            await MainActor.run {
+                tip = "正在打开系统浏览器…"
+                let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "aevis") { callbackURL, error in
+                    if let error = error {
+                        let msg = error.localizedDescription
+                        Task { @MainActor in
+                            tip = "QQ 授权未完成：\(msg)。若提示无法打开，请确认 App 已注册 aevis 回调地址。"
+                        }
+                        return
+                    }
+                    guard let cb = callbackURL else {
+                        Task { @MainActor in tip = "QQ 登录回调为空，请重试" }
+                        return
+                    }
+                    Task { @MainActor in
+                        let items = URLComponents(url: cb, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                        func value(_ name: String) -> String {
+                            items.first(where: { $0.name == name })?.value ?? ""
+                        }
+                        // token / qq_token 已经是服务端换好的 Aevis token，直接登录。
+                        let token = value("token").isEmpty ? value("qq_token") : value("token")
+                        if !token.isEmpty {
+                            tip = "QQ 登录成功"
+                            dismiss()
+                            // 与根视图 .onOpenURL 去重：谁先登记谁登录。
+                            guard LoginReturnCenter.shared.claim(token: token) else { return }
+                            onToken(token)
+                            return
+                        }
+                        // code / access_token 必须交给服务端换成 Aevis token，不能当登录态用。
+                        if !value("code").isEmpty || !value("access_token").isEmpty {
+                            tip = "QQ 授权成功，正在登录…"
+                            dismiss()
+                        }
+                        LoginReturnCenter.shared.handle(cb, email: email) { msg in tip = msg }
+                    }
+                }
+                // false = 复用系统 Safari 的 cookie（真正的「官方浏览器」），不是无痕会话
+                s.prefersEphemeralWebBrowserSession = false
+                s.presentationContextProvider = presenter
+                authSession = s
+                if !s.start() {
+                    tip = "无法打开系统浏览器，请检查 aevis:// 回调地址是否已注册。"
+                }
+            }
         } catch {
             tip = "QQ 授权失败：\(error.localizedDescription)"
         }
