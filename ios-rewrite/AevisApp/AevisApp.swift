@@ -625,7 +625,7 @@ final class LoginReturnCenter: ObservableObject {
             return
         }
         if !relayToken.isEmpty {
-            if claim("token", relayToken) { apply(token: relayToken) }
+            if claim("token", relayToken) { apply(token: relayToken, email: email) }
             return
         }
         if !code.isEmpty {
@@ -635,7 +635,7 @@ final class LoginReturnCenter: ObservableObject {
             Task {
                 do {
                     let t = try await APIClient.qqLogin(code: code, state: state)
-                    apply(token: t)
+                    apply(token: t, email: email)
                 } catch {
                     showError("QQ 登录失败：\(error.localizedDescription)")
                 }
@@ -648,7 +648,7 @@ final class LoginReturnCenter: ObservableObject {
             Task {
                 do {
                     let t = try await APIClient.qqSDKLogin(accessToken: accessToken, openid: openid)
-                    apply(token: t)
+                    apply(token: t, email: email)
                 } catch {
                     showError("QQ 登录失败：\(error.localizedDescription)")
                 }
