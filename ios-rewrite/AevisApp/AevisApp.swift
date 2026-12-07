@@ -562,7 +562,10 @@ final class PayReturnCenter: ObservableObject {
 final class LoginReturnCenter: ObservableObject {
     static let shared = LoginReturnCenter()
 
-    /// 已处理过的凭证：completion / onOpenURL 双入口去重。
+    /// 成功登录后 +1：WKWebView 授权页据此自动关闭自己。
+    @Published private(set) var loginTick = 0
+
+    /// 已处理过的凭证：completion / onOpenURL / WKWebView 拦截三入口去重。
     /// key 带类型前缀，token 与 code 即使字符串相同也不会互相挡掉。
     private var handledCredentials: Set<String> = []
 
@@ -576,18 +579,23 @@ final class LoginReturnCenter: ObservableObject {
     @discardableResult
     func claim(token: String) -> Bool { claim("token", token) }
 
-    private func apply(token: String) {
+    private func apply(token: String, email: String) {
         guard !token.isEmpty else { return }
         NSLog("[LoginReturn] QQ 登录成功，token 长度 \(token.count)")
-        // 根视图拿不到登录页邮箱，传空；Session 从 /me 补齐。
-        Task { await Session.shared.applyLogin(token: token, email: "") }
+        loginTick &+= 1
+        Task { await Session.shared.applyLogin(token: token, email: email) }
     }
 
     /// 解析 login 回跳；成功走统一登录入口，失败回调给根视图的 toastBar。
-    func handle(_ url: URL, showError: @escaping @MainActor (String) -> Void) {
-        guard url.scheme?.lowercased() == "aevis" else { return }
-        let host = (url.host ?? "").lowercased()
-        guard host == "login" || url.absoluteString.contains("login?") else { return }
+    /// `email` 由登录页传入（保住硬缓存 scope）；根视图拿不到时留空，Session 从 /me 补。
+    func handle(_ url: URL, email: String = "",
+                showError: @escaping @MainActor (String) -> Void) {
+        let isAppDeepLink = url.scheme?.lowercased() == "aevis"
+            && ((url.host ?? "").lowercased() == "login" || url.absoluteString.contains("login?"))
+        // WKWebView 在服务端回调落地前拦下 https 的 callback?code=…，
+        // 交给这里的 code 分支换成 Aevis token（WebView 自己不能加载 aevis:// 302）。
+        let isServerCallback = url.absoluteString.hasPrefix(APIClient.qqCallbackPrefix)
+        guard isAppDeepLink || isServerCallback else { return }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String {
             items.first(where: { $0.name == name })?.value ?? ""
@@ -613,7 +621,7 @@ final class LoginReturnCenter: ObservableObject {
         }
 
         if !token.isEmpty {
-            if claim("token", token) { apply(token: token) }
+            if claim("token", token) { apply(token: token, email: email) }
             return
         }
         if !relayToken.isEmpty {
