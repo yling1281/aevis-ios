@@ -32,3 +32,7 @@ android/app/build/
 android/keystore.properties
 *.jks
 *.keystore
+!ios-admin/AevisAdmin.xcodeproj
+!ios-admin/AevisAdmin.xcodeproj/project.pbxproj
+!ios-admin/AevisAdmin.xcodeproj/xcshareddata
+!ios-admin/AevisAdmin.xcodeproj/xcshareddata/**
