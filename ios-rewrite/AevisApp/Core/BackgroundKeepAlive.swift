@@ -13,6 +13,13 @@ final class BackgroundKeepAlive: ObservableObject {
     static let shared = BackgroundKeepAlive()
     static let keepAliveKey = "aevisKeepAlive"
 
+    /// 默认开启（用户明确「我知道代价」）。key 不存在时 `bool(forKey:)` 会误判成 false，
+    /// 所以这里用 object 判空，缺失才返回 true；用户手动关过则尊重已存的 false。
+    static var isEnabled: Bool {
+        if let v = UserDefaults.standard.object(forKey: keepAliveKey) as? Bool { return v }
+        return true
+    }
+
     private var player: AVAudioPlayer?
     private var playing = false
     private var silentURL: URL?

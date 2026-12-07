@@ -24,7 +24,9 @@ struct SettingsView: View {
     /// 本地只存服务端返回的纯 key（打码展示）+ server，输入框保存后清空。
     @AppStorage("aevisBarkKey") private var barkKey = ""
     @AppStorage("aevisBarkServer") private var barkServer = "https://api.day.app"
-    @AppStorage("aevisKeepAlive") private var keepAlive = false
+    // 2026-12-07 用户确认「我知道代价」→ 默认开启后台保活。
+    // 注意：@AppStorage 的默认值只在 key 不存在时生效，老用户已经存过 false 的不会被覆盖。
+    @AppStorage("aevisKeepAlive") private var keepAlive = true
     @State private var barkSaving = false
     @State private var barkTesting = false
     @State private var barkTip = ""

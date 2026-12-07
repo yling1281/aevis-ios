@@ -292,7 +292,7 @@ struct AevisApp: App {
                 } else if phase == .background {
                     // BGTask 兜底：即使静音音频被系统杀掉，也能隔一段时间被唤醒一次。
                     BackgroundRefresh.schedule()
-                    if UserDefaults.standard.bool(forKey: BackgroundKeepAlive.keepAliveKey) {
+                    if BackgroundKeepAlive.isEnabled {
                         // 用户开了「后台保持在线」：播静音 + 后台降频到 5 分钟。
                         BackgroundKeepAlive.shared.start()
                         ProactiveCenter.shared.start(background: true)
