@@ -14,7 +14,12 @@ struct AevisAdminApp: App {
 }
 
 /// 全局状态：管理员令牌 + 当前页面。
-@MainActor
+///
+/// ⚠️ 2026-12-07：这里**不能**标 `@MainActor`。
+/// `@StateObject private var state = AdminState.shared` 在 App 的属性初始化器里求值，
+/// 那是 nonisolated 上下文 —— 给类标 @MainActor 会直接编译不过
+/// （"Call to main actor-isolated static property in a synchronous nonisolated context"）。
+/// 改成不标注，所有写入口都保证在主线程（App/View 的 body、Task { @MainActor in }）。
 final class AdminState: ObservableObject {
     static let shared = AdminState()
 
@@ -38,11 +43,13 @@ final class AdminState: ObservableObject {
         loggedIn = false
     }
 
+    /// 轻提示：2.2 秒后自动消失。主线程保证（调用方都在 @MainActor 的 async 方法里）。
     func flash(_ msg: String) {
-        toast = msg
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
-            if toast == msg { toast = nil }
+        DispatchQueue.main.async {
+            self.toast = msg
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if self.toast == msg { self.toast = nil }
         }
     }
 }
