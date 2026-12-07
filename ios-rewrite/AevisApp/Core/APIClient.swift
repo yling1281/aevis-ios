@@ -746,12 +746,14 @@ struct APIClient {
             (.appConfig, "/v1/app/config", "", 1800, nil, nil),
             (.squarePersonas, "/v1/psquare/list", "", 1800, nil, nil),
             (.emojiPacks, "/v1/emoji/list", "", 1800, token, nil),
-            (.pointPackages, "/v1/points/recharge/packages", "", 1800, nil, nil),
+            // 余额 / 次数 / 会员状态 = 钱相关，TTL 0 → isFresh 恒 false，每次都打网；
+            // cacheAndFetch 里 saveJSON 存储期仍有 max(0*6, 3600) 做断网兜底。
+            (.pointPackages, "/v1/points/recharge/packages", "", 0, nil, nil),
             (.shopProducts, "/v1/shop/products", "", 1800, nil, nil),
-            (.quotaState, "/v1/quota/state", scope, 300, token, nil),
-            (.pointsHome, "/v1/points", scope, 300, token, nil),
-            (.usesBalance, "/v1/shop/ds-uses", scope, 300, token, nil),
-            (.memberState, "/v1/me", scope, 300, token, nil),
+            (.quotaState, "/v1/quota/state", scope, 0, token, nil),
+            (.pointsHome, "/v1/points", scope, 0, token, nil),
+            (.usesBalance, "/v1/shop/ds-uses", scope, 0, token, nil),
+            (.memberState, "/v1/me", scope, 0, token, nil),
             (.payMethods, "/v1/pay/methods", scope, 1800, token, nil),
         ]
         await withTaskGroup(of: Void.self) { group in
@@ -1304,7 +1306,7 @@ struct APIClient {
     /// 充值档位列表（公开接口，不需登录即可展示价格）。顶层 `items`。
     static func pointPackages() async throws -> [PointPackage] {
         let json = try await cacheAndFetch(
-            .pointPackages, path: "/v1/points/recharge/packages", ttl: 1800)
+            .pointPackages, path: "/v1/points/recharge/packages", ttl: 0)
         return parsePointPackages(json)
     }
 
@@ -1332,7 +1334,7 @@ struct APIClient {
     /// 墨点余额（需登录）。取不到时调用方显示「—」，不要显示 0。
     static func pointsBalance(token: String?) async throws -> Int {
         let json = try await cacheAndFetch(
-            .pointsHome, path: "/v1/points", scope: cacheScope, ttl: 300, token: token)
+            .pointsHome, path: "/v1/points", scope: cacheScope, ttl: 0, token: token)
         let d = (json["data"] as? [String: Any]) ?? json
         return (d["points"] as? NSNumber)?.intValue ?? (json["points"] as? NSNumber)?.intValue ?? 0
     }
@@ -1371,7 +1373,7 @@ struct APIClient {
 
     static func quotaState(token: String?) async throws -> QuotaState {
         let json = try await cacheAndFetch(
-            .quotaState, path: "/v1/quota/state", scope: cacheScope, ttl: 300, token: token)
+            .quotaState, path: "/v1/quota/state", scope: cacheScope, ttl: 0, token: token)
         return parseQuotaState(json)
     }
 
@@ -1409,7 +1411,7 @@ struct APIClient {
 
     static func pointsHome(token: String?) async throws -> PointsHome {
         let json = try await cacheAndFetch(
-            .pointsHome, path: "/v1/points", scope: cacheScope, ttl: 300, token: token)
+            .pointsHome, path: "/v1/points", scope: cacheScope, ttl: 0, token: token)
         return parsePointsHome(json)
     }
 
@@ -1714,7 +1716,7 @@ struct APIClient {
     }
     static func dsUses(token: String) async throws -> UsesBalance {
         let json = try await cacheAndFetch(
-            .usesBalance, path: "/v1/shop/ds-uses", scope: cacheScope, ttl: 300, token: token)
+            .usesBalance, path: "/v1/shop/ds-uses", scope: cacheScope, ttl: 0, token: token)
         let d = (json["data"] as? [String: Any]) ?? json
         let b = (d["balance"] as? [String: Any]) ?? [:]
         return UsesBalance(
@@ -1791,7 +1793,7 @@ struct APIClient {
     /// 会员剩余天数（从 /v1/me 容错解析 membership.days_left；读不到返回 nil，界面显示占位）。
     static func membershipDays(token: String) async throws -> Int? {
         let json = try await cacheAndFetch(
-            .memberState, path: "/v1/me", scope: cacheScope, ttl: 300, token: token)
+            .memberState, path: "/v1/me", scope: cacheScope, ttl: 0, token: token)
         let d = (json["data"] as? [String: Any]) ?? json
         guard let m = d["membership"] as? [String: Any] else { return nil }
         return (m["days_left"] as? NSNumber)?.intValue
