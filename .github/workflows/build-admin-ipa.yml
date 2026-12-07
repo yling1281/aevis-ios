@@ -1,10 +1,13 @@
-name: iOS admin (iPad 原生后台，unsigned ipa)
+name: iOS admin (iPad 后台独立包，unsigned ipa)
 
-# 2026-12-07：零砚要一个 iPad 上管后台的原生 App（功能对齐网页版）。
-# 独立工程 `ios-admin/`，不碰 `ios-rewrite/`（客户端）。
+# 2026-12-07：独立 iPad 后台 App（com.aevis.admin），和客户端 com.aevis.app 完全分开。
+# 用户明确要求「分开」：别人装了客户端也不会有任何后台入口。
+#
+# 为什么用 xcodegen：手写的 project.pbxproj 在 CI 里连续三次失败
+#   （exit 66 找不到工程 / exit 65 编译失败），排错成本太高。
+# xcodegen 由 project.yml + 目录结构生成工程，结构天然正确。
 #
 # 触发：推 `ipa-admin-*` tag，或手动 dispatch。
-# 产物：未签名 ipa，配合「全能签」自签名安装到 iPad。
 
 on:
   push:
@@ -30,6 +33,16 @@ jobs:
       - name: Xcode version
         run: xcodebuild -version
 
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          xcodegen generate
+          echo "--- generated ---"
+          ls -la
+          xcodebuild -list -project AevisAdmin.xcodeproj
+
       - name: Build (unsigned, device)
         run: |
           set -o pipefail
@@ -45,7 +58,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="" \
-            clean build 2>&1 | tee build.log | tail -80
+            clean build 2>&1 | tee build.log | tail -100
 
       - name: Package ipa
         run: |
@@ -76,5 +89,5 @@ jobs:
           files: ios-admin/AevisAdmin-unsigned.ipa
           name: ${{ github.ref_name }}
           body: |
-            iPad 原生后台（未签名 ipa，用全能签自签名安装）
-            版本 ${{ github.ref_name }}
+            iPad 后台（独立 App，未签名 ipa，用全能签自签名安装）
+            bundle id: com.aevis.admin —— 与客户端 com.aevis.app 完全分开

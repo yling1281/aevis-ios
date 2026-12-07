@@ -1,0 +1,41 @@
+# XcodeGen 配置：由它生成 AevisAdmin.xcodeproj，不再手写 pbxproj。
+#
+# 为什么换 xcodegen：手写的 project.pbxproj 在 CI 里连续三次失败
+#   （exit 66 找不到工程 / exit 65 编译失败），排错成本太高。
+# xcodegen 由「目录 + 这份 yml」生成工程，结构天然正确。
+#
+# 产物：独立的 iPad 后台 App（bundle id com.aevis.admin），
+# 和客户端 App（com.aevis.app）是两个完全分开的包 —— 别人装了客户端也进不了后台。
+
+name: AevisAdmin
+options:
+  bundleIdPrefix: com.aevis
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+targets:
+  AevisAdmin:
+    type: application
+    platform: iOS
+    sources:
+      - path: AevisAdmin
+        includes:
+          - "**/*.swift"
+    # Info.plist 由文件提供（里面配了横竖屏、暗色、ATS）
+    info:
+      path: AevisAdmin/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.aevis.admin
+        PRODUCT_NAME: AevisAdmin
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""

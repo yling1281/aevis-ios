@@ -194,31 +194,26 @@ struct AevisApp: App {
                 Color.clear.frame(width: 0, height: 0)
                     .onAppear { warmPlazaIfNeeded() }
                 Group {
-                    // 2026-12-07：iPad 上打开就是后台（Aevis 后台），iPhone 仍走客户端。
-                    // 为什么合进主工程：独立 ios-admin 工程的 pbxproj 是手写的，
-                    // CI 连续三次 exit 65/66（找不到工程 / 编译失败），这条路走不通；
-                    // 主工程 pbxproj 在 CI 里成功过很多次，复用最稳。
-                    if isPadAdmin {
-                        AdminRootView()
-                            .environmentObject(AdminState.shared)
+                    // 2026-12-07：iPad **不再**自动进后台。
+                    // 用户明确指出这是安全问题：别人拿同一个 App 装到 iPad 上，
+                    // 打开就是后台登录页 —— 不能因为设备是 iPad 就暴露后台入口。
+                    // 后台入口改成「设置 → 关于 → 连点版本号 7 次」才出现，见 SettingsView。
+                    #if DEBUG
+                    // CI 截图专用：带 `-demo` 启动时直接渲染聊天页（样例数据、不发请求）。
+                    // Release 编译后这段物理上不存在；NSLog 供 CI 断言。
+                    // 不要把 if/else 链拆到 #if/#else 两侧，Swift 会报
+                    // "expected '}' at end of brace statement"（2026-11-17 实际踩过）。
+                    // `-demo` 后面可选跟一个屏幕名：chat（默认）/ list / login。
+                    // CI 就是靠它连拍三张图；Release 里整段不存在。
+                    if ProcessInfo.processInfo.arguments.contains("-demo") {
+                        demoRoot(mode: demoMode)
+                            .onAppear { NSLog("AEVIS_DEMO_ON \(demoMode)") }
                     } else {
-                        #if DEBUG
-                        // CI 截图专用：带 `-demo` 启动时直接渲染聊天页（样例数据、不发请求）。
-                        // Release 编译后这段物理上不存在；NSLog 供 CI 断言。
-                        // 不要把 if/else 链拆到 #if/#else 两侧，Swift 会报
-                        // "expected '}' at end of brace statement"（2026-11-17 实际踩过）。
-                        // `-demo` 后面可选跟一个屏幕名：chat（默认）/ list / login。
-                        // CI 就是靠它连拍三张图；Release 里整段不存在。
-                        if ProcessInfo.processInfo.arguments.contains("-demo") {
-                            demoRoot(mode: demoMode)
-                                .onAppear { NSLog("AEVIS_DEMO_ON \(demoMode)") }
-                        } else {
-                            root
-                        }
-                        #else
                         root
-                        #endif
                     }
+                    #else
+                    root
+                    #endif
                 }
             }
             // 回跳落地：`aevis://pay?order=<单号>`（网页「回到 Aevis App」按钮发的）。
