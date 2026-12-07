@@ -1,0 +1,80 @@
+name: iOS admin (iPad 原生后台，unsigned ipa)
+
+# 2026-12-07：零砚要一个 iPad 上管后台的原生 App（功能对齐网页版）。
+# 独立工程 `ios-admin/`，不碰 `ios-rewrite/`（客户端）。
+#
+# 触发：推 `ipa-admin-*` tag，或手动 dispatch。
+# 产物：未签名 ipa，配合「全能签」自签名安装到 iPad。
+
+on:
+  push:
+    tags: [ 'ipa-admin-*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build AevisAdmin ipa
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios-admin
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Build (unsigned, device)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project AevisAdmin.xcodeproj \
+            -scheme AevisAdmin \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            clean build 2>&1 | tee build.log | tail -80
+
+      - name: Package ipa
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/AevisAdmin.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::app not found: $APP"
+            ls -R build/Build/Products || true
+            exit 1
+          fi
+          rm -rf Payload AevisAdmin.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          /usr/bin/zip -qry AevisAdmin-unsigned.ipa Payload
+          ls -lh AevisAdmin-unsigned.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AevisAdmin-unsigned
+          path: ios-admin/AevisAdmin-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ios-admin/AevisAdmin-unsigned.ipa
+          name: ${{ github.ref_name }}
+          body: |
+            iPad 原生后台（未签名 ipa，用全能签自签名安装）
+            版本 ${{ github.ref_name }}
