@@ -562,20 +562,29 @@ final class PayReturnCenter: ObservableObject {
 final class LoginReturnCenter: ObservableObject {
     static let shared = LoginReturnCenter()
 
-    /// 已处理过的 token：completion / onOpenURL 双入口去重。
-    private var handledTokens: Set<String> = []
-    /// 同一条失败也只提示一次，避免双入口弹两条 toast。
-    private var handledErrors: Set<String> = []
+    /// 已处理过的凭证：completion / onOpenURL 双入口去重。
+    /// key 带类型前缀，token 与 code 即使字符串相同也不会互相挡掉。
+    private var handledCredentials: Set<String> = []
 
-    /// 登记 token。返回 true 表示**本次调用方**负责执行 applyLogin。
     @discardableResult
-    func claim(_ token: String) -> Bool {
-        guard !token.isEmpty else { return false }
-        return handledTokens.insert(token).inserted
+    private func claim(_ kind: String, _ value: String) -> Bool {
+        guard !value.isEmpty else { return false }
+        return handledCredentials.insert("\(kind):\(value)").inserted
+    }
+
+    /// 登记 Aevis token。返回 true 表示**本次调用方**负责执行 applyLogin。
+    @discardableResult
+    func claim(token: String) -> Bool { claim("token", token) }
+
+    private func apply(token: String) {
+        guard !token.isEmpty else { return }
+        NSLog("[LoginReturn] QQ 登录成功，token 长度 \(token.count)")
+        // 根视图拿不到登录页邮箱，传空；Session 从 /me 补齐。
+        Task { await Session.shared.applyLogin(token: token, email: "") }
     }
 
     /// 解析 login 回跳；成功走统一登录入口，失败回调给根视图的 toastBar。
-    func handle(_ url: URL, showError: (String) -> Void) {
+    func handle(_ url: URL, showError: @escaping @MainActor (String) -> Void) {
         guard url.scheme?.lowercased() == "aevis" else { return }
         let host = (url.host ?? "").lowercased()
         guard host == "login" || url.absoluteString.contains("login?") else { return }
@@ -585,22 +594,62 @@ final class LoginReturnCenter: ObservableObject {
         }
 
         let token = value("token")
-        let code = value("qq_error")
+        // relay 模式服务端把 token 改名为 qq_token（aevis_auth.py 的 next 分支）
+        let relayToken = value("qq_token")
+        let code = value("code")
+        let accessToken = value("access_token")
+        let openid = value("openid")
+        let state = value("state")
+        let qqError = value("qq_error")
         let message = value("msg")
 
-        if !code.isEmpty || !message.isEmpty {
-            let key = "\(code)|\(message)"
-            if handledErrors.insert(key).inserted {
-                let detail = message.isEmpty ? code : message
+        if !qqError.isEmpty || !message.isEmpty {
+            // 同一条失败只提示一次，避免 completion / onOpenURL 弹两条。
+            let key = "\(qqError)|\(message)"
+            if claim("error", key) {
+                let detail = message.isEmpty ? qqError : message
                 showError("QQ 登录失败：\(detail.isEmpty ? "未知错误，请重试" : detail)")
             }
         }
 
-        // 失败回跳不带 token；万一两边同时有，仍然以 token 为准尝试登录。
-        guard !token.isEmpty, claim(token) else { return }
-        NSLog("[LoginReturn] 收到 QQ 登录回跳，token 长度 \(token.count)")
-        // 根视图拿不到登录页邮箱，传空；Session 从 /me 补齐。
-        Task { await Session.shared.applyLogin(token: token, email: "") }
+        if !token.isEmpty {
+            if claim("token", token) { apply(token: token) }
+            return
+        }
+        if !relayToken.isEmpty {
+            if claim("token", relayToken) { apply(token: relayToken) }
+            return
+        }
+        if !code.isEmpty {
+            // 用户说的「拿到东西不转换」：code 必须让服务端换成 Aevis token。
+            guard claim("code", code) else { return }
+            NSLog("[LoginReturn] 收到 QQ code，走 /v1/auth/qq/exchange")
+            Task {
+                do {
+                    let t = try await APIClient.qqLogin(code: code, state: state)
+                    apply(token: t)
+                } catch {
+                    showError("QQ 登录失败：\(error.localizedDescription)")
+                }
+            }
+            return
+        }
+        if !accessToken.isEmpty && !openid.isEmpty {
+            // SDK / 手Q 免登场景：QQ access_token + openid → Aevis token。
+            guard claim("access", accessToken) else { return }
+            Task {
+                do {
+                    let t = try await APIClient.qqSDKLogin(accessToken: accessToken, openid: openid)
+                    apply(token: t)
+                } catch {
+                    showError("QQ 登录失败：\(error.localizedDescription)")
+                }
+            }
+            return
+        }
+        if qqError.isEmpty && message.isEmpty {
+            showError("QQ 登录回调缺少 token / code，请重试")
+        }
     }
 }
 

@@ -166,7 +166,7 @@ struct LoginView: View {
                 qqSheet = false
                 // 根视图的 `.onOpenURL` 也会收到同一个 token。谁先到谁登记，
                 // 只有登记成功的一方 applyLogin，避免重复登录 / 覆盖邮箱。
-                guard LoginReturnCenter.shared.claim(token) else { return }
+                guard LoginReturnCenter.shared.claim(token: token) else { return }
                 Task { await session.applyLogin(token: token, email: email) }
             }
         }
@@ -1063,17 +1063,31 @@ struct QQSheet: View {
                         }
                         return
                     }
-                    guard let cb = callbackURL,
-                          let token = URLComponents(url: cb, resolvingAgainstBaseURL: false)?
-                              .queryItems?.first(where: { $0.name == "token" })?.value,
-                          !token.isEmpty else {
-                        Task { @MainActor in tip = "QQ 登录回调缺少 token，请重试" }
+                    guard let cb = callbackURL else {
+                        Task { @MainActor in tip = "QQ 登录回调为空，请重试" }
                         return
                     }
                     Task { @MainActor in
-                        tip = "QQ 登录成功"
-                        dismiss()
-                        onToken(token)
+                        let items = URLComponents(url: cb, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                        func value(_ name: String) -> String {
+                            items.first(where: { $0.name == name })?.value ?? ""
+                        }
+                        // token / qq_token 已经是服务端换好的 Aevis token，直接登录。
+                        let token = value("token").isEmpty ? value("qq_token") : value("token")
+                        if !token.isEmpty {
+                            tip = "QQ 登录成功"
+                            dismiss()
+                            // 根视图的 .onOpenURL 也会收到同一个 token：谁先登记谁登录。
+                            guard LoginReturnCenter.shared.claim(token: token) else { return }
+                            onToken(token)
+                            return
+                        }
+                        // code / access_token 必须交给服务端换成 Aevis token，不能当登录态用。
+                        if !value("code").isEmpty || !value("access_token").isEmpty {
+                            tip = "QQ 授权成功，正在登录…"
+                            dismiss()
+                        }
+                        LoginReturnCenter.shared.handle(cb) { msg in tip = msg }
                     }
                 }
                 // false = 复用系统 Safari 的 cookie（真正的「官方浏览器」），不是无痕会话

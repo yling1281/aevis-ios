@@ -2101,12 +2101,34 @@ struct APIClient {
         return QQAuth(url: url, state: (d["state"] as? String) ?? "")
     }
 
+    /// 用 QQ 授权 code 换 **Aevis** 登录 token。
+    ///
+    /// 2026-12-07：原来这里 POST 到 `/v1/auth/qqlogin`，但 101 上那条路由
+    /// （`aevis_qqlogin.py`）是老 SDK 接口，只认 `access_token + openid`；
+    /// code 的正确入口是 `/v1/auth/qq/exchange`（`AuthStore.qq_exchange`）。
+    /// `state` 保留在签名里给调用方做 CSRF 校验，请求体按服务端契约发 code + redirect_uri。
     static func qqLogin(code: String, state: String) async throws -> String {
+        _ = state
         let json = try await request(
-            "/v1/auth/qqlogin", method: "POST", body: ["code": code, "state": state]
+            "/v1/auth/qq/exchange", method: "POST",
+            body: ["code": code, "redirect_uri": qqCallbackPrefix]
         )
-        let d = (json["data"] as? [String: Any]) ?? json
-        if let t = d["token"] as? String, !t.isEmpty { return t }
+        if (json["status"] as? String) == "need_bind" {
+            throw APIError.decode("该 QQ 已授权，但尚未绑定 Aevis 账号，请走服务端回调完成首次绑定")
+        }
+        if let t = json["token"] as? String, !t.isEmpty { return t }
+        throw APIError.decode((json["msg"] as? String) ?? "QQ 登录失败")
+    }
+
+    /// QQ SDK / 手Q 免登直接拿到的 `access_token + openid` → Aevis token。
+    /// 101 的 `/v1/auth/qqlogin`（aevis_qqlogin.py）只认这两个字段并校验 appid。
+    static func qqSDKLogin(accessToken: String, openid: String,
+                           nickname: String = "", avatar: String = "") async throws -> String {
+        let json = try await request(
+            "/v1/auth/qqlogin", method: "POST",
+            body: ["access_token": accessToken, "openid": openid,
+                   "nickname": nickname, "avatar": avatar]
+        )
         if let t = json["token"] as? String, !t.isEmpty { return t }
         throw APIError.decode((json["msg"] as? String) ?? "QQ 登录失败")
     }
