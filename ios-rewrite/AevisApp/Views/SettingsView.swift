@@ -429,6 +429,8 @@ struct SettingsView: View {
         .background(Color.clear)
         .navigationTitle(sec.title)
         .navigationBarTitleDisplayMode(.inline)
+        // 2026-12-07：进设置二级页要收起底部 Dock，不能让它浮在列表上
+        .hidesCapsuleDock()
     }
 
     // MARK: - 顶部用户卡片（点击进账号中心）
