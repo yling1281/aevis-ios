@@ -63,7 +63,10 @@ struct AdminWebContainer: UIViewRepresentable {
         cfg.mediaTypesRequiringUserActionForPlayback = []
 
         let v = WKWebView(frame: .zero, configuration: cfg)
-        v.isInspectable = true
+        // isInspectable 是 iOS 16.4+，本工程 deployment target 16.0 —— 必须包版本判断
+        if #available(iOS 16.4, *) {
+            v.isInspectable = true
+        }
         v.allowsBackForwardNavigationGestures = true
         v.scrollView.contentInsetAdjustmentBehavior = .never
         v.backgroundColor = UIColor(AC.bg)
