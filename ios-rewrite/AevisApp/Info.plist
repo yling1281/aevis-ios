@@ -63,6 +63,16 @@
 	<string>用于发送语音消息</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于把你的语音转成文字</string>
+	<!-- 无声音频后台保活：侧载 unsigned IPA，不进 App Store；播的是全 0 PCM，听不到声音 -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<!-- BGAppRefreshTask 兜底：音频被系统杀掉后仍能隔一段时间拉一次主动消息 -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>cn.lingyu.aevis.refresh</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

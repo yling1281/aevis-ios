@@ -280,7 +280,8 @@ struct AevisApp: App {
             .onChange(of: scenePhase) { phase in
                 guard !isDemo else { return }
                 if phase == .active {
-                    ProactiveCenter.shared.start()
+                    BackgroundKeepAlive.shared.stop()
+                    ProactiveCenter.shared.start(background: false)
                     Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
                     Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }
@@ -289,8 +290,15 @@ struct AevisApp: App {
                     // 这条才是真能兜住的路（2026-12-02）。
                     PayReturnCenter.shared.checkPendingIfNeeded()
                 } else if phase == .background {
-                    // 进后台停轮询，省电；回前台再 start() 幂等启动。
-                    ProactiveCenter.shared.stop()
+                    // BGTask 兜底：即使静音音频被系统杀掉，也能隔一段时间被唤醒一次。
+                    BackgroundRefresh.schedule()
+                    if UserDefaults.standard.bool(forKey: BackgroundKeepAlive.keepAliveKey) {
+                        // 用户开了「后台保持在线」：播静音 + 后台降频到 5 分钟。
+                        BackgroundKeepAlive.shared.start()
+                        ProactiveCenter.shared.start(background: true)
+                    } else {
+                        ProactiveCenter.shared.stop()
+                    }
                 }
             }
             .sheet(isPresented: updateBinding) {

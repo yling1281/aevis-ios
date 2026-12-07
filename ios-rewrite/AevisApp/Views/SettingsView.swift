@@ -22,6 +22,7 @@ struct SettingsView: View {
 
     /// Bark key：本地先存（@AppStorage），保存时同步到服务端 proactive_pref。
     @AppStorage("aevisBarkKey") private var barkKey = ""
+    @AppStorage("aevisKeepAlive") private var keepAlive = false
     @State private var barkSaving = false
     @State private var barkTip = ""
     @State private var barkPersonaID = ""
@@ -101,6 +102,28 @@ struct SettingsView: View {
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(AE.textSecondary)
                         }
+                        innerDivider
+
+                        HStack(spacing: 12) {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 18))
+                                .foregroundStyle(AE.accent)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("后台保持在线")
+                                    .font(.system(size: 14.5))
+                                    .foregroundStyle(AE.textPrimary)
+                                Text("App 退到后台也能收到 TA 的消息。会略增耗电。")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(AE.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            Toggle("", isOn: $keepAlive)
+                                .labelsHidden()
+                                .tint(AE.accent)
+                        }
+                        .padding(.vertical, 4)
                         innerDivider
 
                         VStack(alignment: .leading, spacing: 10) {
@@ -227,6 +250,10 @@ struct SettingsView: View {
                 // 不冷启动弹：只有第一次进设置页才请求通知权限。
                 PushCenter.shared.requestAuthorizationIfNeeded()
                 resolveBarkPersona()
+            }
+            .onChange(of: keepAlive) { on in
+                // 关掉开关立刻停静音音频；下次进后台就不会再保活。
+                if !on { BackgroundKeepAlive.shared.stop() }
             }
             .sheet(isPresented: $showAccount) {
                 AccountCenterView()

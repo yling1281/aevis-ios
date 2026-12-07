@@ -118,6 +118,9 @@ final class AevisAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         PushCenter.shared.install()
+        // BGAppRefreshTask 必须在 didFinishLaunching 返回前注册。
+        BackgroundRefresh.register()
+        BackgroundRefresh.schedule()
         return true
     }
 }

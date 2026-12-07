@@ -7,37 +7,45 @@ import UIKit
 ///   GET  /v1/proactive/pending  Bearer → `{ok:1, items:[{id, persona_id, text, at}]}`
 ///   POST /v1/proactive/ack      Bearer `{ids:[...]}` → `{ok:1}`
 ///
-/// 只在前台跑：进前台立即拉一次 + 每 60 秒一次；进后台停掉，省电。
-/// 拉到新消息 → 本地通知（App 活着时立刻能看到）+ 未读 +1 → 立刻 ack。
+/// 前台立即拉一次 + 每 60 秒一次；开了「后台保持在线」时后台降到每 300 秒一次，
+/// 关掉则进后台 stop()。拉到新消息 → 本地通知 + 未读 +1 → 立刻 ack。
 @MainActor
 final class ProactiveCenter: ObservableObject {
     static let shared = ProactiveCenter()
 
     private var timer: Timer?
     private var polling = false
+    private var backgroundMode = false
     /// 已处理过的最大消息 id（服务端自增 id），避免同一个 id 重复通知。
     private let lastSeenKey = "aevisLastSeenProactiveID"
-    static let interval: TimeInterval = 60
+    static let foregroundInterval: TimeInterval = 60
+    static let backgroundInterval: TimeInterval = 300
 
-    /// 进前台调用；重复调用幂等。
-    func start() {
-        installTimerIfNeeded()
+    /// 进前台 / 后台调用；`background` 决定轮询间隔，重复调用幂等。
+    func start(background: Bool = false) {
+        if timer == nil || backgroundMode != background {
+            backgroundMode = background
+            installTimer()
+        }
         Task { await poll() }
     }
 
-    /// 进后台调用。
+    /// 关掉后台保活或进后台但未开启保活时调用。
     func stop() {
         timer?.invalidate()
         timer = nil
+        backgroundMode = false
     }
 
-    private func installTimerIfNeeded() {
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { _ in
+    private func installTimer() {
+        timer?.invalidate()
+        let interval = backgroundMode ? Self.backgroundInterval : Self.foregroundInterval
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
             Task { @MainActor in
                 await ProactiveCenter.shared.poll()
             }
         }
+        NSLog("[Proactive] 轮询间隔 \(Int(interval))s（\(backgroundMode ? "后台" : "前台")）")
     }
 
     func poll() async {
