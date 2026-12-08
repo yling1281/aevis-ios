@@ -1,6 +1,9 @@
 import SwiftUI
 import AVFoundation
 import Speech
+// 2026-12-08「+」全屏面板：相册（PhotosPicker）+ 图片压缩（UIImage / UIGraphicsImageRenderer）
+import PhotosUI
+import UIKit
 
 /// 聊天（2026-11-17 骨架；2026-11-22 升级为流式 SSE）。
 ///
@@ -50,8 +53,19 @@ struct ChatView: View {
     /// 该角色的温度（0.0–2.0，默认 1.0），按角色存。
     @State private var temperature: Double = 1.0
 
-    /// 表情包面板：数据来自广场 `/v1/emoji/list`（先读硬缓存），不再静态占位。
-    @State private var showStickerSheet = false
+    /// 「+」全屏面板（2026-12-08 按用户要求照微信改：全屏深色 + 顶部「×」+ 功能网格）。
+    /// 表情包数据来自广场 `/v1/emoji/list`（先读硬缓存），不再静态占位。
+    @State private var showPlusPanel = false
+    /// 面板当前页：0 = 功能网格 / 1 = 表情包（从网格里点进去，顶部有返回）
+    @State private var plusTab = 0
+    /// 相册选图：选中后上传 `/v1/media`，落一条本地图片消息（与安卓「相册」同一行为）
+    @State private var photoItem: PhotosPickerItem?
+    /// 相册上传中（防止连点、给一行进度）
+    @State private var photoBusy = false
+    /// 面板底部提示（上传失败 / 没有表情包等），不弹 alert
+    @State private var plusTip = ""
+    /// 面板里「聊天背景」→ 主题配置（push，不另开半屏 sheet）
+    @State private var showThemeSettings = false
     @State private var stickerPacks: [APIClient.EmojiPack] = []
     @State private var stickerLoading = false
     @State private var stickerTip = ""
@@ -139,8 +153,14 @@ struct ChatView: View {
                         LazyVStack(spacing: 10) {
                             // 2026-12-03「Q 弹」：列表插入/删除走同一条弹簧。
                             // 只跟 `msgs.count` 走 —— 流式增量时 count 不变，不会整列表重排。
-                            ForEach(msgs) { m in
-                                row(m).id(m.id)
+                            ForEach(Array(msgs.enumerated()), id: \.element.id) { pair in
+                                // 2026-12-08「AI 整条弹出」：流式过程中先不渲染空壳气泡，
+                                // 等这一轮收完（content 落定）再整条进场，不做逐字挤出来的效果。
+                                // `popSlot` = 离末尾第几条（0 = 最新），用来做 40–60ms 的轻微 stagger。
+                                if !Self.isPendingAssistant(pair.element) {
+                                    row(pair.element, popSlot: msgs.count - 1 - pair.offset)
+                                        .id(pair.element.id)
+                                }
                             }
                             .animation(.spring(response: 0.34, dampingFraction: 0.7),
                                        value: msgs.count)
@@ -251,13 +271,17 @@ struct ChatView: View {
                     if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         // 空输入：右麦 + 加号（参考图形态）
                         micGlyph
-                        Button { showStickerSheet = true } label: {
+                        Button {
+                            plusTab = 0
+                            plusTip = ""
+                            showPlusPanel = true
+                        } label: {
                             Image(systemName: "plus.circle.fill")
                                 .font(.system(size: 24))
                                 .foregroundStyle(AE.accent)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("表情包与更多")
+                        .accessibilityLabel("打开更多面板")
                     } else {
                         // 有内容：右侧换成发送键（微信式，不多占一个位置）
                         Button { Task { await send() } } label: {
@@ -399,7 +423,12 @@ struct ChatView: View {
                     }
             }
         }
-        .sheet(isPresented: $showStickerSheet) { stickerSheet }
+        // 「+」面板：2026-12-08 按用户要求照微信 —— 全屏覆盖（原来是半屏 .sheet）
+        .fullScreenCover(isPresented: $showPlusPanel) { plusPanel }
+        // 面板「聊天背景」→ 主题配置（push 进导航栈，不改全局设置页）
+        .navigationDestination(isPresented: $showThemeSettings) {
+            ThemeSettingsView()
+        }
         .onReceive(NotificationCenter.default.publisher(for: CharacterSettingsView.personaUpdated)) { note in
             guard let id = note.userInfo?["id"] as? String, id == persona.id,
                   let name = note.userInfo?["name"] as? String else { return }
@@ -462,109 +491,288 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - 表情包面板（2.9：读广场数据，点表情直接插到聊天）
+    // MARK: - 「+」全屏面板（2026-12-08：照微信改成全屏，不再是半屏 sheet）
+    //
+    // 版式：深色铺满 → 顶部「更多 + ×」→ 功能网格（自适应 4 列）→ 底部安全区留白。
+    // 第 2 页是表情包（从网格里点进去，顶部出现返回键），数据仍走广场 `/v1/emoji/list`。
+    // 网格里只摆客户端**已经具备**的能力：相册（`/v1/media` 上传）、表情包、语音、聊天背景。
 
     @ViewBuilder
-    private var stickerSheet: some View {
+    private var plusPanel: some View {
         ZStack {
-            GlassBackdrop()
-            VStack(spacing: 10) {
-                HStack {
-                    Text("表情包")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundStyle(AE.textPrimary)
-                    Spacer()
-                    Button("完成") { showStickerSheet = false }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AE.accent)
-                }
-                .padding(.horizontal, 20).padding(.top, 14)
-
-                if stickerLoading && stickerPacks.isEmpty {
-                    Spacer()
-                    ProgressView().controlSize(.small)
-                    Text("正在读取表情包…").font(.system(size: 12)).foregroundStyle(AE.textSecondary)
-                    Spacer()
-                } else if stickerPacks.isEmpty {
-                    Spacer()
-                    VStack(spacing: 12) {
-                        Image(systemName: "face.smiling")
-                            .font(.system(size: 34))
-                            .foregroundStyle(AE.textSecondary)
-                        Text("还没有下载的表情包")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(AE.textPrimary)
-                        Text("表情包来自人设广场，下载后就能在这里发。")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AE.textSecondary)
-                        Button { openStickerPlaza() } label: {
-                            Text("去人设广场的表情包 tab 下载")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 16).frame(height: 36)
-                                .background(AE.accentDeep, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
+            Color.hex(0x0F1116).ignoresSafeArea()
+            VStack(spacing: 0) {
+                plusHeader
+                ScrollView(showsIndicators: false) {
+                    if plusTab == 0 {
+                        plusGrid
+                    } else {
+                        stickerGallery
                     }
-                    Spacer()
-                } else {
-                    ScrollView(showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            ForEach(stickerPacks) { pack in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack(spacing: 6) {
-                                        CachedRemoteImage(
-                                            url: APIClient.mediaURL(pack.cover),
-                                            scope: "pack:\(pack.id)"
-                                        ) {
-                                            RoundedRectangle(cornerRadius: 6).fill(AE.accentSoft)
-                                        }
-                                        .frame(width: 24, height: 24)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        Text(pack.name)
-                                            .font(.system(size: 13, weight: .semibold))
-                                            .foregroundStyle(AE.textPrimary)
-                                        Spacer(minLength: 0)
-                                    }
-                                    LazyVGrid(
-                                        columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
-                                        spacing: 8
-                                    ) {
-                                        ForEach(Array(pack.items.enumerated()), id: \.offset) { pair in
-                                            Button { sendSticker(pair.element) } label: {
-                                                CachedRemoteImage(
-                                                    url: APIClient.mediaURL(pair.element),
-                                                    scope: "pack:\(pack.id):\(pair.offset)"
-                                                ) {
-                                                    RoundedRectangle(cornerRadius: 10).fill(AE.accentSoft)
-                                                }
-                                                .frame(height: 54)
-                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                            }
-                                            .buttonStyle(AevisPressStyle(scale: 0.94))
-                                            .accessibilityLabel("发送表情")
-                                        }
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 12)
-                    }
-                }
-
-                if !stickerTip.isEmpty {
-                    Text(stickerTip)
-                        .font(.system(size: 11))
-                        .foregroundStyle(AE.textSecondary)
-                        .padding(.horizontal, 20)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .glassSheetBackground()
+        .preferredColorScheme(.dark)
         .task { await loadStickerPacks() }
+        // 相册选完图：立刻上传，成功就落一条图片消息；失败只在面板里写一行提示，不打断
+        .onChange(of: photoItem) { item in
+            guard let item else { return }
+            Task { await sendPhoto(item) }
+        }
+    }
+
+    /// 顶部一行：左标题（表情包页多一个返回），右侧「×」关闭 —— 微信那种明确的关闭键。
+    private var plusHeader: some View {
+        HStack(spacing: 8) {
+            if plusTab == 1 {
+                Button { plusTab = 0 } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回功能面板")
+            }
+            Text(plusTab == 0 ? "更多" : "表情包")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+            Spacer(minLength: 0)
+            Button { showPlusPanel = false } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.white.opacity(0.12)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+    }
+
+    /// 功能网格：图标（圆角方块）+ 小字，`adaptive` 让 4 列在不同机型上自动落成 4 / 5 列。
+    private var plusGrid: some View {
+        VStack(spacing: 14) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 72, maximum: 108), spacing: 14)],
+                spacing: 18
+            ) {
+                // 相册：走系统选图（PhotosPicker），选中后上传 /v1/media，与安卓「相册」同一行为
+                PhotosPicker(selection: $photoItem, matching: .images, photoLibrary: .shared()) {
+                    plusTile(icon: "photo.on.rectangle", label: "相册")
+                }
+                .buttonStyle(.plain)
+
+                Button { plusTab = 1 } label: {
+                    plusTile(icon: "face.smiling", label: "表情包")
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showPlusPanel = false
+                    voiceMode = true
+                } label: {
+                    plusTile(icon: "mic", label: "语音")
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    // 先收面板再 push，避免「正要关闭又被导航顶出来」；
+                    // 0.35s ≈ 全屏 cover 的收起时长，用户视觉上就是「点进去」。
+                    showPlusPanel = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        showThemeSettings = true
+                    }
+                } label: {
+                    plusTile(icon: "paintbrush", label: "聊天背景")
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+
+            if photoBusy {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("正在上传图片…").font(.system(size: 12))
+                }
+                .foregroundStyle(.white.opacity(0.7))
+            }
+            if !plusTip.isEmpty {
+                Text(plusTip)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+            }
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 28)
+    }
+
+    /// 单个功能块：60×60 圆角方块底 + SF Symbol + 下方小字（微信加号面板的形态）。
+    private func plusTile(icon: String, label: String) -> some View {
+        VStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.10))
+                .overlay(
+                    Image(systemName: icon)
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(.white)
+                )
+                .frame(width: 60, height: 60)
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.78))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+    }
+
+    /// 表情包页：仍是广场数据（先硬缓存后服务端），点一下直接发到聊天里。
+    @ViewBuilder
+    private var stickerGallery: some View {
+        VStack(spacing: 12) {
+            if stickerLoading && stickerPacks.isEmpty {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("正在读取表情包…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 60)
+            } else if stickerPacks.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 34))
+                        .foregroundStyle(.white.opacity(0.5))
+                    Text("还没有下载的表情包")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                    Text("表情包来自人设广场，下载后就能在这里发。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.6))
+                    Button { openStickerPlaza() } label: {
+                        Text("去人设广场的表情包 tab 下载")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16).frame(height: 36)
+                            .background(AE.accentDeep, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 60)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(stickerPacks) { pack in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                CachedRemoteImage(
+                                    url: APIClient.mediaURL(pack.cover),
+                                    scope: "pack:\(pack.id)"
+                                ) {
+                                    RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08))
+                                }
+                                .frame(width: 24, height: 24)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                Text(pack.name)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                Spacer(minLength: 0)
+                            }
+                            LazyVGrid(
+                                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
+                                spacing: 8
+                            ) {
+                                ForEach(Array(pack.items.enumerated()), id: \.offset) { pair in
+                                    Button { sendSticker(pair.element) } label: {
+                                        CachedRemoteImage(
+                                            url: APIClient.mediaURL(pair.element),
+                                            scope: "pack:\(pack.id):\(pair.offset)"
+                                        ) {
+                                            RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08))
+                                        }
+                                        .frame(height: 54)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    }
+                                    .buttonStyle(AevisPressStyle(scale: 0.94))
+                                    .accessibilityLabel("发送表情")
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+
+            if !stickerTip.isEmpty {
+                Text(stickerTip)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+            }
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 28)
+    }
+
+    /// 相册选图 → 压到长边 1080 → 上传 `/v1/media` → 落一条本地图片消息。
+    /// 后端 SSE 只收文本，所以和表情包一样：本地插入并明说，不假装已发给模型。
+    @MainActor
+    private func sendPhoto(_ item: PhotosPickerItem) async {
+        defer { photoItem = nil }
+        guard let token = session.token, !token.isEmpty else {
+            plusTip = "登录已过期，请重新登录后再发图片"
+            return
+        }
+        photoBusy = true
+        defer { photoBusy = false }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  let raw = UIImage(data: data) else {
+                plusTip = "这张图片读不出来，换一张试试"
+                return
+            }
+            let small = Self.shrunk(raw, maxSide: 1080)
+            guard let jpg = small.jpegData(compressionQuality: 0.82) else {
+                plusTip = "图片压缩失败，换一张试试"
+                return
+            }
+            let path = try await APIClient.uploadImage(
+                token: token, data: jpg, filename: "chat.jpg")
+            var m = Msg(role: "user", content: "[图片]")
+            m.img = abs(path)
+            msgs.append(m)
+            LocalStore.save(pid: persona.id, msgs: msgs)
+            atBottom = true
+            plusTip = ""
+            showPlusPanel = false
+        } catch {
+            plusTip = "图片上传失败，请重试"
+        }
+    }
+
+    /// 长边缩到 `maxSide`（相册原图动辄十几 MB，聊天里最大只显示 120pt）。
+    private static func shrunk(_ img: UIImage, maxSide: CGFloat) -> UIImage {
+        let w = img.size.width, h = img.size.height
+        let longest = max(w, h)
+        guard longest > maxSide, longest > 0 else { return img }
+        let k = maxSide / longest
+        let size = CGSize(width: w * k, height: h * k)
+        let fmt = UIGraphicsImageRendererFormat.default()
+        fmt.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+            img.draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 
     /// 广场表情包：先读硬缓存（预加载已落盘），再拿服务端最新结果覆盖；失败留旧值。
@@ -581,7 +789,7 @@ struct ChatView: View {
 
     /// 没有下载包时给一个明确入口，而不是空壳。用通知让主页切到广场表情包 tab。
     private func openStickerPlaza() {
-        showStickerSheet = false
+        showPlusPanel = false
         NotificationCenter.default.post(
             name: CharacterSettingsView.openStickerPlaza,
             object: nil
@@ -600,12 +808,19 @@ struct ChatView: View {
         m.img = url.absoluteString
         msgs.append(m)
         LocalStore.save(pid: persona.id, msgs: msgs)
-        showStickerSheet = false
+        showPlusPanel = false
         atBottom = true
     }
 
+    /// 这一轮 AI 回复还没吐完（占位气泡 content 为空）→ 列表里先不渲染。
+    /// 2026-12-08：用户要「对方弹出来整条弹」，所以不能边收边显示空壳再往里塞字。
+    static func isPendingAssistant(_ m: Msg) -> Bool {
+        m.role == "assistant"
+            && m.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     @ViewBuilder
-    private func row(_ m: Msg) -> some View {
+    private func row(_ m: Msg, popSlot: Int = 0) -> some View {
         let mine = m.role == "user"
         HStack(alignment: .top, spacing: 10) {
             if !mine && avatarMode != 2 {
@@ -626,7 +841,7 @@ struct ChatView: View {
                 .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
                 .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
                     .fill(bubbleFill(mine: mine)))
-                .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs))
+                .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
             } else {
                 Text(annotated(m.content))
                     .font(.system(size: fontSize))
@@ -638,7 +853,7 @@ struct ChatView: View {
                     .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
                         .fill(bubbleFill(mine: mine)))
                     .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
-                    .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs))
+                    .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
             }
 
             if !mine { Spacer(minLength: 40) }
@@ -958,11 +1173,15 @@ struct ChatView: View {
         }
         #endif
 
-        // 先插一条空 assistant，后续每个 delta 按 id 增量拼到它上面（不是替换）
+        // 先插一条空 assistant 占位（滚动 / 落盘都靠这个 id），但**不渲染**它
+        // （见列表里的 `isPendingAssistant` 过滤）—— 2026-12-08：AI 消息不做逐字，
+        // 等这一轮收完整条气泡弹出。
         let assistantID = UUID()
         var placeholder = Msg(role: "assistant", content: "")
         placeholder.id = assistantID
         msgs.append(placeholder)
+        // 增量先攒在缓冲里：一个字都不往气泡上写，否则就会出现"一条一条字符挤出来"。
+        let buffer = StreamBuffer()
 
         sending = true
         error = ""
@@ -971,7 +1190,7 @@ struct ChatView: View {
         let payload = msgs.dropLast().suffix(20).map { ["role": $0.role, "content": $0.content] }
 
         do {
-            let full = try await streamReply(token: token, assistantID: assistantID, payload: payload)
+            let full = try await streamReply(token: token, payload: payload, buffer: buffer)
             // 收尾：用完整文本校准（防止增量回调排队丢帧），落盘 + 触发云备份
             await MainActor.run {
                 if let i = msgs.firstIndex(where: { $0.id == assistantID }) {
@@ -987,7 +1206,7 @@ struct ChatView: View {
             // 线路回落已由 APIClient.sendChatStream 内部完成（直连→北京）。
             // 这里不再二次换线重试 —— 否则已吐字的情况下会重复拼内容。
             // 只需：把最终失败归类成可见错误 + 处理空气泡（可点「重发」）。
-            await reportFailure(error, assistantID: assistantID)
+            await reportFailure(error, assistantID: assistantID, partial: buffer.text)
         }
         sending = false
     }
@@ -1026,7 +1245,7 @@ struct ChatView: View {
     /// 发一轮 SSE 流式请求（抽出来供「首次 + 线路重试」两处复用）。
     /// model 用**该角色**选中的模型（modelForPersona）；temperature 用该角色温度设置。
     private func streamReply(
-        token: String, assistantID: UUID, payload: [[String: String]]
+        token: String, payload: [[String: String]], buffer: StreamBuffer
     ) async throws -> String {
         // 模型 id 现在完全来自服务端（`/v1/llm/models` 的 default 或用户选择）。
         // 还没拉到列表时**不能**瞎猜一个模型发出去 —— 那等于客户端替服务端做计费决策，
@@ -1043,29 +1262,28 @@ struct ChatView: View {
             // 「聊天不带人设」。这里传的是"当前选中的这个人"，不是首条才传。
             persona: chatPersona,
             onDelta: { delta in
-                // onDelta 在 URLSession 后台线程回调，切回主线程改 @State 并触发滚动
-                DispatchQueue.main.async {
-                    guard let i = msgs.firstIndex(where: { $0.id == assistantID }) else { return }
-                    msgs[i].content += delta
-                    scrollTick += 1
-                }
+                // 2026-12-08：onDelta 在 URLSession 后台线程串行回调，只往缓冲里堆文本；
+                // 不碰 @State、不逐字刷新气泡（气泡要整条弹出）。
+                buffer.text += delta
             }
         )
     }
 
-    /// 归类错误并撤/标记空气泡。SSE 是流式，错误里可能已经出了部分字符，保留并提示重发。
+    /// 归类错误并撤/标记空气泡。SSE 出错时可能已经吐了半段，`partial` 就是已经收下的部分。
     @MainActor
-    private func reportFailure(_ error: Error, assistantID: UUID) {
+    private func reportFailure(_ error: Error, assistantID: UUID, partial: String) {
         let (msg, kind) = Self.classify(error)
         withAnimation {
             self.error = msg
             self.errorKind = kind
         }
         if let i = msgs.firstIndex(where: { $0.id == assistantID }) {
-            if msgs[i].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let kept = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+            if kept.isEmpty {
                 msgs.remove(at: i)          // 一个字都没出：撤掉空气泡，可点「重发」
             } else {
-                msgs[i].content += "\n（回复中断，可点「重发」）"
+                // 已经吐出来的半段照样整条弹出，尾巴补一句可重发
+                msgs[i].content = partial + "\n（回复中断，可点「重发」）"
                 LocalStore.save(pid: persona.id, msgs: msgs)
             }
         }
@@ -1311,44 +1529,80 @@ final class SpeechInput: ObservableObject {
     }
 }
 
-// MARK: - 气泡弹跳进场（2026-12-03）
+// MARK: - 气泡进场动效（2026-12-03 起；2026-12-08 改成「整条弹出」）
 
-/// 新气泡进场：`0.86 → 1` 的 spring 缩放 + 淡入（用户原话「聊天的弹跳动效也没有」）。
+/// SSE 增量缓冲。
 ///
-/// 三条约束（都是踩过的坑）：
+/// 为什么需要：`onDelta` 在 URLSession 后台线程串行回调，以前直接把 delta 追加到气泡的
+/// `content` 上 —— 用户看到的就是「一个字一个字挤出来」。现在先攒在缓冲里，这一轮收完
+/// 一次性写进消息模型，气泡再整条弹出（用户原话：「不是逐字，对方也要弹出来个动效」）。
+/// 只有单一写者、收完才读，不需要加锁（标记 `@unchecked Sendable` 是为了跨到
+/// URLSession 的回调线程时不出并发告警）。
+private final class StreamBuffer: @unchecked Sendable {
+    var text = ""
+}
+
+/// 新气泡进场：**整条**从下方轻微上浮 + 淡入 + 轻微缩放。
+///
+/// 参数（2026-12-08 定稿）：
+/// - 对方（AI）：`scale 0.92 → 1.0`、`offset y 14 → 0`、`opacity 0 → 1`，
+///   `.spring(response: 0.3, dampingFraction: 0.8)`（≈0.25s 落定，微信那种「弹出来」）；
+/// - 自己：保持原样，只从右侧 14pt 滑入 + 淡入，不做缩放（用户只要求对方要弹）；
+/// - `popSlot`：离末尾第几条，每条多等 50ms（40–60ms 区间取中），连续多条不会同时炸开；
+/// - 减弱动效（`accessibilityReduceMotion`）开启时直接到位，不播任何位移/缩放/淡入。
+///
+/// 三条老约束（都是踩过的坑）：
 /// 1. **只对新的那条做**。滚动复用时 `LazyVStack` 会重建行、重新触发 `onAppear`，
 ///    所以用 `popped` 集合挡住 —— 里面已经有这个 id 就直接把 `shown` 置 true，不播动画。
-/// 2. **锚点跟着对齐方向**：我的消息贴右，锚在 `.bottomTrailing`；对方的贴左，锚在
-///    `.bottomLeading`。锚错边的话气泡会从"离自己最远的那只角"展开，看着像甩出来。
-/// 3. 动画放到下一个 runloop 起：和首帧布局在同一个事务里改状态，SwiftUI 会直接跳过动画、
+/// 2. **锚点跟着对齐方向**：对方贴左，锚在 `.bottomLeading`；锚错边会像从远处甩出来。
+/// 3. 动画放到下一个 runloop 起：和首帧布局在同一个事务里改状态，SwiftUI 会跳过动画，
 ///    变成"啪"地出现 —— 这是这类 `onAppear` 动效最常见的失效原因。
-/// 只动 `scaleEffect` + `opacity`，不加光晕/脉冲，深浅色下都只是气泡本身在动。
 private struct BubblePopIn: ViewModifier {
     let id: UUID
     let isMine: Bool
     @Binding var popped: Set<UUID>
+    /// 离末尾第几条（0 = 最新到的那条，0 延迟立即弹）
+    var popSlot: Int = 0
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
+
+    /// 40–60ms 取 50ms，最多叠 3 条（>150ms 就"卡"了，不像动效像卡顿）
+    private var staggerDelay: Double {
+        Double(min(max(popSlot, 0), 3)) * 0.05
+    }
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(shown ? 1 : 0.86,
+            .opacity(shown || reduceMotion ? 1 : 0)
+            .scaleEffect(shown || reduceMotion ? 1 : (isMine ? 1 : 0.92),
                          anchor: isMine ? .bottomTrailing : .bottomLeading)
-            .opacity(shown ? 1 : 0)
+            .offset(x: shown || reduceMotion ? 0 : (isMine ? 14 : 0),
+                    y: shown || reduceMotion ? 0 : (isMine ? 0 : 14))
             .onAppear {
-                if popped.contains(id) {
+                // 减弱动效：直接到位，连"先藏后显示"都不做
+                if reduceMotion || popped.contains(id) {
                     shown = true
                     return
                 }
                 popped.insert(id)
-                DispatchQueue.main.async {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.68)) {
-                        shown = true
+                if staggerDelay <= 0 {
+                    DispatchQueue.main.async {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            shown = true
+                        }
+                    }
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + staggerDelay) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            shown = true
+                        }
                     }
                 }
             }
     }
 }
+
 
 /// 按下缩小、松手回弹的按钮样式（2026-12-03「Q 弹」）。
 ///
