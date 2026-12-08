@@ -11,6 +11,11 @@
     "webContentsDebuggingEnabled": true
   },
   "server": {
-    "androidScheme": "https"
+    "url": "https://call.aevis.cn",
+    "cleartext": false,
+    "allowNavigation": [
+      "call.aevis.cn",
+      "*.aevis.cn"
+    ]
   }
 }

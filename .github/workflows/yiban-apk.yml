@@ -75,6 +75,22 @@ jobs:
         working-directory: mobile
         run: npx cap sync android
 
+      # 上一版致命错误：server.url 没写进 assets，App 跑到 https://localhost 下，
+      # 页面里 /api/... 全 404。这里把「配置真的进包」变成硬断言。
+      - name: 确认 server.url / api-base 已进包
+        working-directory: mobile
+        run: |
+          set -e
+          echo "--- assets/capacitor.config.json ---"
+          cat android/app/src/main/assets/capacitor.config.json
+          grep -q 'call.aevis.cn' android/app/src/main/assets/capacitor.config.json \
+            || { echo "::error::assets/capacitor.config.json 缺 call.aevis.cn（server.url 没进包）"; exit 1; }
+          grep -q '"url": "https://call.aevis.cn"' android/app/src/main/assets/capacitor.config.json \
+            || { echo "::error::server.url 不是 https://call.aevis.cn"; exit 1; }
+          grep -q 'name="api-base" content="https://call.aevis.cn"' android/app/src/main/assets/public/index.html \
+            || { echo "::error::assets/public/index.html 的 api-base 没指向 call.aevis.cn"; exit 1; }
+          echo "server.url / api-base OK"
+
       - name: 确认插件已挂进 app
         working-directory: mobile
         run: |
@@ -129,6 +145,13 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging yiban-call-debug.apk \
             | grep -E "^(package|uses-permission|application-label|sdkVersion|targetSdkVersion)" \
             | tee badging.txt
+          echo "--- APK 内 assets/capacitor.config.json ---" | tee -a badging.txt
+          unzip -p yiban-call-debug.apk assets/capacitor.config.json | tee -a badging.txt
+          echo "--- APK 内 assets/public/index.html 的 api-base ---" | tee -a badging.txt
+          unzip -p yiban-call-debug.apk assets/public/index.html \
+            | grep -o 'name="api-base" content="[^"]*"' | tee -a badging.txt
+          unzip -p yiban-call-debug.apk assets/capacitor.config.json | grep -q 'call.aevis.cn' \
+            || { echo "::error::APK 里没有 call.aevis.cn"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
