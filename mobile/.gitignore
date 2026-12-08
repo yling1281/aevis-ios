@@ -1,0 +1,25 @@
+node_modules/
+package-lock.json
+
+# 由 build-apk.yml / README 里的 `cp -r ../web ./www` 生成，不入库
+www/
+
+# Capacitor 原生产物
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+ios/App/Pods/
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/capacitor.plugins.json
+ios/App/build/
+ios/App/output/
+*.xcuserdatad
+
+# 编译崩溃日志
+hs_err_pid*.log

@@ -1,0 +1,17 @@
+{
+  "appId": "com.lingyan.callbridge",
+  "appName": "视频通话",
+  "webDir": "www",
+  "includePlugins": [
+    "yb-speech"
+  ],
+  "server": {
+    "url": "https://call.aevis.cn",
+    "cleartext": false,
+    "allowNavigation": ["call.aevis.cn"]
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

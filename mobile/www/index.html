@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="api-base" content="">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="通话">
+<meta name="format-detection" content="telephone=no">
+<title>和ta打个视频电话</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css?v=2">
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">
+    <div class="brand-dot"></div>
+    <div class="brand-name">YI LIAN · 忆联</div>
+  </div>
+
+  <h1>让ta在视频里<br>看见你，也听见你。</h1>
+  <p class="lede">
+    忆伴插件负责ta的记忆和人设，这个网页负责摄像头和声音。两边用一组 6 位码配对，通话记录会写回你们的聊天。
+  </p>
+
+  <div class="card">
+    <div class="label">配对码</div>
+    <div class="code-row">
+      <input id="code" inputmode="numeric" maxlength="6" placeholder="······" autocomplete="one-time-code">
+    </div>
+    <button class="btn" id="start">开始通话</button>
+    <p class="hint" id="hint">在忆伴「我的插件」里打开插件，选好角色，会显示 6 位码。</p>
+  </div>
+
+  <div class="card">
+    <div class="label">设备状态</div>
+    <div class="row" style="margin-bottom:12px">
+      <span class="tag" id="licTag">未激活 · 可试用 2 通</span>
+      <span class="grow"></span>
+      <a href="#" id="buy" style="font-size:13px">9.9 买断</a>
+    </div>
+    <div class="row" style="margin-bottom:8px">
+      <input id="licEmail" type="email" placeholder="你的 QQ 邮箱（绑定用）" autocomplete="email">
+      <button class="btn ghost" id="sendCode" style="width:112px;height:42px;font-size:13px">发验证码</button>
+    </div>
+    <div class="row" style="margin-bottom:8px">
+      <input id="licCode" type="text" inputmode="numeric" maxlength="6" placeholder="邮箱收到的 6 位验证码">
+    </div>
+    <div class="row">
+      <input id="lic" type="text" placeholder="YB-XXXX-XXXX-XXXX-XXXX">
+      <button class="btn ghost" id="activate" style="width:96px;height:42px;font-size:13px">激活</button>
+    </div>
+    <p class="hint" style="font-size:11.5px;color:#888;margin:8px 0 0">激活码按 QQ 邮箱绑定，同一个邮箱同一时间只能在一台设备上通话。</p>
+  </div>
+
+  <div class="card" id="apkCard" hidden>
+    <div class="label">Android 安装包</div>
+    <div class="row">
+      <span class="grow" style="font-size:12.5px;color:var(--muted);line-height:1.5">装上就是全屏 App，网页一改自动生效，不用重装。</span>
+      <a class="btn ghost" id="apkBtn" href="/app.apk"
+         style="width:auto;height:42px;padding:0 18px;line-height:42px;font-size:13px;text-decoration:none;text-align:center;flex:none">下载 APK<span id="apkVer"></span></a>
+    </div>
+  </div>
+
+  <div class="divider"></div>
+
+  <ul class="steps">
+    <li>手机打开忆伴，进「我的插件」→ 忆联，选角色生成配对码。</li>
+    <li>双设备最稳：手机留在忆伴，电脑或平板用这个网页，摄像头对着你。</li>
+    <li>单设备也能用：网页在前台、忆伴退后台。<b>Android</b> 一般能撑住，<b>iOS</b> 会被系统挂起，建议走双设备。</li>
+    <li>装到桌面就像原生 App：iPhone 用 Safari「分享 → 添加到主屏幕」，Android 用 Chrome「安装应用」，之后打开没有地址栏。</li>
+  </ul>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const API_BASE = ((document.querySelector('meta[name="api-base"]') || {}).content || '').replace(/\/$/, '');
+const toast = (t) => {
+  const el = $('#toast');
+  el.textContent = t;
+  el.classList.add('on');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('on'), 2200);
+};
+
+const deviceId = (() => {
+  let id = localStorage.getItem('yb_device');
+  if (!id) {
+    id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+    localStorage.setItem('yb_device', id);
+  }
+  return id;
+})();
+
+const saved = localStorage.getItem('yb_code');
+if (saved) $('#code').value = saved;
+
+async function refreshLicense() {
+  try {
+    const r = await fetch(API_BASE + '/api/license/status?deviceId=' + encodeURIComponent(deviceId) + '&email=' + encodeURIComponent(localStorage.getItem('yb_email') || ''));
+    const s = await r.json();
+    const tag = $('#licTag');
+    if (s.licensed) {
+      tag.textContent = s.plan === 'lifetime' ? '已激活 · 永久' : '已激活';
+      tag.className = 'tag ok';
+      $('#lic').value = localStorage.getItem('yb_lic') || '';
+    } else {
+      tag.textContent = '未激活 · 可试用 ' + (s.trialLeft ?? 3) + ' 通';
+      tag.className = 'tag';
+    }
+  } catch {}
+}
+
+$('#start').addEventListener('click', () => {
+  const code = ($('#code').value || '').replace(/\D/g, '');
+  if (code.length !== 6) return toast('配对码是 6 位数字');
+  localStorage.setItem('yb_code', code);
+  location.href = '/call.html?c=' + code;
+});
+
+$('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#start').click(); });
+
+$('#sendCode').addEventListener('click', async () => {
+  const email = ($('#licEmail').value || '').trim();
+  if (!email) return toast('先填你的 QQ 邮箱');
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return toast('邮箱格式不对');
+  const btn = $('#sendCode');
+  btn.disabled = true;
+  const oldText = btn.textContent;
+  toast('正在发送…');
+  try {
+    const r = await fetch(API_BASE + '/api/license/sendcode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      toast('验证码已发到 ' + email + '，10 分钟内有效');
+      // 60 秒冷却倒计时
+      let left = 60;
+      btn.textContent = left + 's';
+      const t = setInterval(() => {
+        left--;
+        if (left <= 0) { clearInterval(t); btn.disabled = false; btn.textContent = oldText; }
+        else btn.textContent = left + 's';
+      }, 1000);
+    } else if (d.error === 'too_fast') {
+      btn.disabled = false; btn.textContent = oldText;
+      toast('太频繁了，' + (d.wait || 60) + ' 秒后再试');
+    } else if (d.error === 'mail_failed') {
+      btn.disabled = false; btn.textContent = oldText;
+      toast('发信失败：' + (d.detail || '服务端拒了'));
+    } else {
+      btn.disabled = false; btn.textContent = oldText;
+      toast('发送失败：' + (d.error || '未知错误'));
+    }
+  } catch (e) {
+    btn.disabled = false; btn.textContent = oldText;
+    toast('发不出去：' + e.message);
+  }
+});
+
+$('#activate').addEventListener('click', async () => {
+  const code = ($('#lic').value || '').trim().toUpperCase();
+  if (!code) return toast('填激活码');
+  const email = ($('#licEmail').value || '').trim();
+  if (!email) return toast('先填你的 QQ 邮箱');
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) return toast('邮箱格式不对');
+  const emailCode = ($('#licCode').value || '').trim();
+  if (!emailCode) return toast('先填邮箱收到的 6 位验证码');
+  const r = await fetch(API_BASE + '/api/license/activate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, deviceId, email, emailCode }),
+  });
+  const d = await r.json();
+  if (d.ok) {
+    localStorage.setItem('yb_lic', code);
+    localStorage.setItem('yb_email', email);
+    toast('已激活，绑定邮箱 ' + email);
+    refreshLicense();
+  } else if (d.error === 'missing_email') {
+    toast('要先填 QQ 邮箱');
+  } else if (d.error === 'bad_email') {
+    toast('邮箱格式不对');
+  } else if (d.error === 'code_used') {
+    toast('这个码已经绑了别的邮箱');
+  } else {
+    toast('激活码不对');
+  }
+});
+
+$('#buy').addEventListener('click', (e) => {
+  e.preventDefault();
+  openPayMenu();
+});
+
+/* ---------- 支付（统一走 AEVIS 易支付）---------- */
+function openPayMenu() {
+  if (document.getElementById('payMask')) return;
+  const mask = document.createElement('div');
+  mask.id = 'payMask';
+  mask.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;'
+    + 'align-items:flex-end;justify-content:center;z-index:99';
+  const box = document.createElement('div');
+  box.style.cssText = 'width:100%;max-width:520px;background:#131316;border-radius:22px 22px 0 0;'
+    + 'padding:24px 20px 30px;box-sizing:border-box;border-top:1px solid rgba(255,255,255,.09)';
+  box.innerHTML = '<div style="font-size:17px;font-weight:650;margin-bottom:6px;color:#f5f5f7">忆联 · 买断</div>'
+    + '<div style="font-size:12.5px;color:#8a8a93;margin-bottom:20px;line-height:1.6">9.90 元，一次买断，激活后不限通话时长</div>'
+    + '<button id="payWx" style="width:100%;height:48px;border:0;border-radius:12px;background:#07C160;'
+    + 'color:#fff;font-size:16px;font-weight:600;margin-bottom:10px">微信支付</button>'
+    + '<button id="payAli" style="width:100%;height:48px;border:0;border-radius:12px;background:#1677FF;'
+    + 'color:#fff;font-size:16px;font-weight:600;margin-bottom:12px">支付宝</button>'
+    + '<button id="payClose" style="width:100%;height:40px;border:0;background:transparent;'
+    + 'color:#888;font-size:14px">取消</button>';
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+  const close = () => mask.remove();
+  mask.addEventListener('click', (ev) => { if (ev.target === mask) close(); });
+  box.querySelector('#payClose').onclick = close;
+  box.querySelector('#payWx').onclick = () => doBuy('wechat', close);
+  box.querySelector('#payAli').onclick = () => doBuy('alipay', close);
+}
+
+async function doBuy(channel, close) {
+  close && close();
+  toast('正在下单…');
+  try {
+    const r = await fetch(API_BASE + '/api/buy?channel=' + channel, { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok || d.error) { toast(d.error || '下单失败'); return; }
+    if (d.mode === 'redirect' && d.url) {
+      localStorage.setItem('yb_pending_order', d.order);
+      location.href = d.url;
+      return;
+    }
+    toast('下单成功');
+  } catch (e) {
+    toast('下单失败：' + (e && e.message ? e.message : e));
+  }
+}
+
+/** 支付回来：?order=xxx -> 查状态 -> 显示激活码并填入输入框 */
+async function settleReturnOrder() {
+  const q = new URLSearchParams(location.search);
+  const order = q.get('order') || localStorage.getItem('yb_pending_order');
+  if (!order) return;
+  let tries = 0;
+  const tick = async () => {
+    tries++;
+    try {
+      const r = await fetch(API_BASE + '/api/buy/status?order=' + encodeURIComponent(order));
+      const d = await r.json();
+      if (d.state === 'paid' && d.code) {
+        localStorage.removeItem('yb_pending_order');
+        const inp = document.getElementById('lic');
+        if (inp) inp.value = d.code;
+        toast('付款成功，激活码已填好：' + d.code);
+        history.replaceState(null, '', location.pathname);
+        return;
+      }
+    } catch (e) {}
+    if (tries < 40) setTimeout(tick, 3000);
+  };
+  tick();
+}
+settleReturnOrder();
+
+refreshLicense();
+
+fetch(API_BASE + '/api/app/version')
+  .then((r) => (r.ok ? r.json() : null))
+  .then((v) => {
+    if (!v) return;
+    $('#apkCard').hidden = false;
+    $('#apkVer').textContent = v.version ? ' ' + v.version : '';
+    if (v.url) $('#apkBtn').href = v.url;
+  })
+  .catch(() => {});
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || /^(127\.0\.0\.1|localhost)$/.test(location.hostname))) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>

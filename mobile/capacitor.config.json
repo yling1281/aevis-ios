@@ -1,0 +1,16 @@
+{
+  "appId": "com.lingyan.callbridge",
+  "appName": "视频通话",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "includePlugins": [
+    "yb-speech"
+  ],
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

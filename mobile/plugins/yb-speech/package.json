@@ -1,0 +1,31 @@
+{
+  "name": "yb-speech",
+  "version": "1.0.0",
+  "description": "忆伴通话：系统本地（离线）语音识别插件，Android 用 SpeechRecognizer 离线包，iOS 用 SFSpeechRecognizer on-device",
+  "main": "index.js",
+  "files": [
+    "android",
+    "ios",
+    "YbSpeech.podspec",
+    "Package.swift",
+    "index.js",
+    "README.md"
+  ],
+  "keywords": [
+    "capacitor",
+    "plugin",
+    "speech",
+    "offline",
+    "asr"
+  ],
+  "author": "yiban",
+  "license": "MIT",
+  "capacitor": {
+    "android": {
+      "src": "android"
+    },
+    "ios": {
+      "src": "ios"
+    }
+  }
+}

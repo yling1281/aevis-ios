@@ -1,0 +1,191 @@
+/* 2026-12-08 修：hidden 属性被 .login/.admin-wrap 的 display 覆盖，
+   导致登录后隐藏的登录页仍占 100dvh，内容被顶到下面，必须下滑。 */
+[hidden] { display: none !important; }
+
+:root { color-scheme: dark; }
+
+.admin-wrap { max-width: 760px; margin: 0 auto; padding: 36px 20px 60px; }
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.head h1 { font-size: 22px; margin: 0; font-weight: 600; letter-spacing: -.03em; }
+.head .sub { margin: 0; font-size: 12px; }
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  background: var(--line-2);
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  overflow: hidden;
+  margin-bottom: 26px;
+}
+
+.stat { background: var(--card); padding: 16px 14px; }
+.stat .n { font-size: 22px; font-weight: 500; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.stat .k { font-size: 11px; color: var(--muted); margin-top: 4px; letter-spacing: .04em; }
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: rgba(255, 255, 255, .05);
+  border-radius: 12px;
+  margin-bottom: 20px;
+  overflow-x: auto;
+}
+
+.tabs button {
+  flex: 1;
+  min-width: 74px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tabs button.on { background: rgba(255, 255, 255, .95); color: #08080a; font-weight: 500; }
+
+.panel { display: none; }
+.panel.on { display: block; }
+
+.toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+.toolbar input[type="number"] { width: 76px; height: 40px; text-align: center; }
+.toolbar input { height: 40px; }
+.toolbar .btn { width: auto; height: 40px; padding: 0 18px; font-size: 13px; flex: none; }
+
+.rows { border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden; }
+
+.row-item {
+  display: grid;
+  gap: 4px;
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--line-2);
+  font-size: 13px;
+}
+
+.row-item:last-child { border-bottom: 0; }
+.row-item .top { display: flex; align-items: center; gap: 10px; }
+.row-item .code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .04em; font-size: 12.5px; }
+.row-item .meta { font-size: 11.5px; color: var(--muted); }
+.row-item .grow { flex: 1; min-width: 0; }
+.row-item .act { flex: none; }
+
+.mini2 {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.mini2:hover { color: var(--text); border-color: rgba(255, 255, 255, .3); }
+
+.pill {
+  font-size: 10.5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .08);
+  color: var(--muted);
+}
+
+.pill.ok { background: rgba(48, 209, 88, .14); color: #30d158; }
+
+.empty2 { padding: 30px 15px; text-align: center; font-size: 12.5px; color: var(--muted); }
+
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.login .box { width: min(360px, 100%); }
+.login h2 { font-size: 20px; font-weight: 600; margin: 0 0 8px; letter-spacing: -.02em; }
+.login p { font-size: 12.5px; color: var(--muted); margin: 0 0 18px; line-height: 1.6; }
+
+.q { color: var(--muted); }
+.a { color: var(--text); }
+
+.err {
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.55;
+  margin: 12px 0 0;
+  min-height: 18px;
+  word-break: break-all;
+}
+
+/* ===== 2026-12-08 visual pass ===== */
+/* 后台：统计块更像仪表，表格行更清楚 */
+
+.admin-wrap {
+  background: radial-gradient(110% 50% at 50% -8%, rgba(255,245,230,.045), transparent 62%);
+  min-height: 100dvh;
+}
+
+.stats {
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 18px 46px -26px rgba(0,0,0,.9);
+}
+.stat {
+  background: linear-gradient(180deg, rgba(255,255,255,.03), transparent);
+  padding: 16px 14px;
+}
+.stat .n { font-size: 24px; font-weight: 650; letter-spacing: -.03em; }
+.stat .k { font-size: 11.5px; color: rgba(255,255,255,.42); margin-top: 4px; letter-spacing: .04em; }
+
+/* tab 条 */
+.tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.tabs button {
+  height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13px;
+  background: rgba(255,255,255,.05);
+  border: 1px solid rgba(255,255,255,.07);
+  color: rgba(255,255,255,.62);
+  white-space: nowrap;
+  transition: background .18s ease, color .18s ease, border-color .18s ease;
+}
+.tabs button.on {
+  background: #fff; color: #08080a; border-color: #fff; font-weight: 600;
+}
+
+/* 列表行 */
+.row-item, .rows > div {
+  border-radius: 12px;
+  border: 1px solid rgba(255,255,255,.06);
+  background: rgba(255,255,255,.02);
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  transition: background .18s ease, border-color .18s ease;
+}
+.row-item:hover, .rows > div:hover {
+  background: rgba(255,255,255,.045);
+  border-color: rgba(255,255,255,.1);
+}
+.q { color: rgba(255,255,255,.85); font-size: 13px; }
+.a { color: #fff; font-size: 13px; font-weight: 500; }
+
+/* 登录框 */
+.login .box {
+  border-radius: 20px;
+  border: 1px solid rgba(255,255,255,.09);
+  background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.012)), var(--card);
+  padding: 28px 24px;
+  box-shadow: 0 30px 80px -40px rgba(0,0,0,.95);
+}

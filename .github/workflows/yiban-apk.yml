@@ -1,0 +1,156 @@
+name: yiban-apk
+
+# 忆联通话壳（Capacitor 7 + yb-speech 插件）→ 可侧载的 debug APK
+#
+# 为什么放在这个仓库：本机打包在 :app:dexBuilderDebug 阶段被系统 OOM 杀掉
+# （malloc failed，提交内存 23.4G/24.2G），跟代码无关。改到云端跑。
+#
+# 触发：push 到 yiban-shell 分支，或手动 workflow_dispatch。
+# 产物：Release 资产（public 仓库，不用登录就能下）+ Actions artifact。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ yiban-shell ]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # ⚠️ android-actions/setup-android@v3 在本仓库历史上直接失败过
+      #    （SDK 目录/许可那一步），所以沿用 android.yml 里手装 cmdline-tools 的做法。
+      - name: Set up Android SDK
+        run: |
+          set -e
+          SDK="${ANDROID_HOME:-$HOME/android-sdk}"
+          if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$SDK/cmdline-tools"
+            curl -sSLo /tmp/cmdline.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline.zip -d "$SDK/cmdline-tools"
+            rm -rf "$SDK/cmdline-tools/latest"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          # compileSdk 35 / targetSdk 35 见 mobile/android/variables.gradle
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Show toolchain
+        run: |
+          java -version
+          node -v
+          npm -v
+          free -m
+
+      - name: npm install（会装 @capacitor/*、@capacitor/cli、并 link yb-speech）
+        working-directory: mobile
+        run: npm install --no-audit --no-fund
+
+      - name: cap sync android（生成 capacitor.settings/build.gradle，把插件挂进 app）
+        working-directory: mobile
+        run: npx cap sync android
+
+      - name: 确认插件已挂进 app
+        working-directory: mobile
+        run: |
+          set -e
+          echo "--- capacitor.settings.gradle ---"
+          cat android/capacitor.settings.gradle
+          echo "--- app/capacitor.build.gradle ---"
+          cat android/app/capacitor.build.gradle
+          grep -q "project(':yb-speech')" android/app/capacitor.build.gradle \
+            || { echo "::error::yb-speech 没挂进 app"; exit 1; }
+
+      - name: 确认权限声明
+        working-directory: mobile
+        run: |
+          set -e
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.RECORD_AUDIO' $M || { echo "::error::缺 RECORD_AUDIO"; exit 1; }
+          grep -q 'android.permission.CAMERA' $M || { echo "::error::缺 CAMERA"; exit 1; }
+          echo "权限声明 OK"
+
+      - name: 编译 debug APK
+        working-directory: mobile/android
+        run: |
+          set -o pipefail
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      # 失败也要把日志留在 Release 里 —— Actions 的原始日志要登录才看得到
+      - name: 失败时发布日志
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: yiban-apk-log-${{ github.run_number }}
+          name: yiban APK 构建失败日志 ${{ github.run_number }}
+          prerelease: true
+          body: "构建失败，日志见附件。"
+          files: mobile/android/build.log
+
+      - name: 收集 APK 并自检
+        run: |
+          set -e
+          APK=$(find mobile/android/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          test -n "$APK" || { echo "::error::没有 APK"; exit 1; }
+          echo "产物：$APK"
+          SIZE=$(wc -c < "$APK")
+          echo "字节数：$SIZE"
+          test "$SIZE" -gt 1000000 || { echo "::error::APK 太小，可疑"; exit 1; }
+          cp "$APK" yiban-call-debug.apk
+          sha256sum yiban-call-debug.apk | tee sha256.txt
+          echo "--- aapt badging ---"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging yiban-call-debug.apk \
+            | grep -E "^(package|uses-permission|application-label|sdkVersion|targetSdkVersion)" \
+            | tee badging.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yiban-call-debug-apk
+          path: |
+            yiban-call-debug.apk
+            sha256.txt
+            badging.txt
+
+      - name: 发布 Release（public 仓库，资源可直接 curl 下载）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: yiban-apk-${{ github.run_number }}
+          name: 忆联通话壳 debug APK ${{ github.run_number }}
+          prerelease: true
+          body: |
+            Capacitor 7 壳 + yb-speech 离线语音插件，debug 签名，可直接侧载。
+
+            - 包名：`com.lingyan.callbridge`
+            - 提交：`${{ github.sha }}`
+            - 安装：手机允许「安装未知来源应用」后点开 apk
+          files: |
+            yiban-call-debug.apk
+            sha256.txt
+            badging.txt

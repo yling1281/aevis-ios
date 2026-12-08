@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="robots" content="noindex, nofollow">
+<title>后台 · 忆伴通话桥</title>
+<link rel="stylesheet" href="/app.css?v=2">
+<link rel="stylesheet" href="/admin.css?v=4">
+</head>
+<body>
+
+<div class="login" id="login" hidden>
+  <form class="box" id="loginForm" autocomplete="off">
+    <h2>后台</h2>
+    <p>输入管理口令。生产环境请在 systemd 里改 <code>ADMIN_TOKEN</code>。</p>
+    <input id="token" type="password" placeholder="管理口令" autocomplete="current-password">
+    <button class="btn" id="loginBtn" type="submit" style="margin-top:12px">进入</button>
+    <p class="err" id="loginErr"></p>
+    <p class="hint" id="health"></p>
+  </form>
+</div>
+
+<div class="admin-wrap" id="app" hidden>
+  <div class="head">
+    <div class="grow">
+      <h1>后台</h1>
+      <p class="sub">忆伴 · 视频通话桥</p>
+    </div>
+    <button class="mini2" id="refresh">刷新</button>
+    <button class="mini2" id="logout">退出</button>
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="tabs" id="tabs">
+    <button data-tab="codes" class="on">激活码</button>
+    <button data-tab="trials">试用</button>
+    <button data-tab="calls">通话</button>
+    <button data-tab="sessions">会话</button>
+    <button data-tab="app">安装包</button>
+    <button data-tab="orders">订单</button>
+    <button data-tab="devices">设备</button>
+    <button data-tab="config">配置</button>
+  </div>
+
+  <div class="panel on" id="p-codes">
+    <div class="toolbar">
+      <input id="genCount" type="number" value="10" min="1" max="200">
+      <input id="genNote" type="text" placeholder="备注，比如 9.9 批次 12/08" style="flex:1;min-width:120px">
+      <button class="btn" id="genBtn">生成</button>
+    </div>
+    <div class="rows" id="codeRows"></div>
+  </div>
+
+  <div class="panel" id="p-trials">
+    <div class="toolbar">
+      <span class="meta" style="font-size:12px;color:var(--muted)">按设备统计试用次数</span>
+      <div class="grow"></div>
+      <button class="mini2" id="resetAll">全部清零</button>
+    </div>
+    <div class="rows" id="trialRows"></div>
+  </div>
+
+  <div class="panel" id="p-calls">
+    <div class="rows" id="callRows"></div>
+  </div>
+
+  <div class="panel" id="p-sessions">
+    <div class="rows" id="sessionRows"></div>
+  </div>
+
+    <div class="panel" id="p-orders">
+    <div class="toolbar">
+      <span class="meta" id="orderSum" style="font-size:12.5px;color:var(--muted)">加载中…</span>
+      <div class="grow"></div>
+      <button class="mini2" id="refreshOrders">刷新</button>
+    </div>
+    <div class="rows" id="orderRows"></div>
+  </div>
+
+    <div class="panel" id="p-devices">
+    <div class="toolbar">
+      <span class="meta" style="font-size:12.5px;color:var(--muted)">按激活邮箱聚合（不含任何聊天内容）</span>
+    </div>
+    <div class="rows" id="deviceRows"></div>
+  </div>
+
+<div class="panel" id="p-config">
+    <div class="toolbar" style="display:block">
+      <div style="display:grid;gap:10px;max-width:460px">
+        <label class="hint">买断价格（元）
+          <input id="cfgPrice" type="number" step="0.01" min="1" max="1000" style="margin-top:6px">
+        </label>
+        <label class="hint">试用次数（次）
+          <input id="cfgTrial" type="number" min="0" max="100" style="margin-top:6px">
+        </label>
+        <label class="hint">每通限时（秒）
+          <input id="cfgCallSec" type="number" min="10" max="3600" style="margin-top:6px">
+        </label>
+        <button class="btn" id="saveCfg" style="height:42px">保存配置</button>
+      </div>
+      <p class="hint">保存后立即生效，不用重启服务、不用改代码。</p>
+    </div>
+  </div>
+
+<div class="panel" id="p-app">
+    <div class="toolbar" style="display:block">
+      <div style="display:grid;gap:10px;max-width:420px">
+        <input id="appVer" type="text" placeholder="版本号，例如 0.1.0">
+        <input id="appNotes" type="text" placeholder="更新说明，一句话">
+        <button class="btn" id="saveApp" style="height:42px">保存版本信息</button>
+      </div>
+      <p class="hint" id="apkHint"></p>
+      <p class="hint">APK 用 scp 传到服务器 <code>data/app.apk</code>，首页会自动出现下载入口。</p>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/admin.js?v=2"></script>
+</body>
+</html>
