@@ -25,13 +25,67 @@ enum APIError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case let .http(code, msg):
-            // 2026-12-04 用户报：界面弹「请求失败(502)」——技术话术不该给用户看。
-            // 5xx 统一说人话；401 提示重新登录；4xx 有服务端 msg 就用 msg。
-            if code >= 500 { return "网络不太稳定，点重试" }
-            if code == 401 { return "登录已过期，请重新登录" }
-            return msg.isEmpty ? "网络不太稳定，点重试" : msg
+            // 全部文案收口到 `userFacingMessage(code:serverMessage:)`，这里不再写死。
+            return Self.userFacingMessage(code: code, serverMessage: msg)
         case let .decode(m): return "数据解析失败：\(m)"
         case .offline: return "当前处于离线状态，该操作需要联网后才能完成。"
+        }
+    }
+
+    // MARK: - 业务码 → 用户文案（全工程唯一真源）
+
+    /// 业务码分层（2026-12-09）。
+    ///
+    /// 用户报「账号被封了却只提示登录已过期」：以前 `401` 一刀切成「登录已过期」，
+    /// 封禁/冻结/注销（4113/4114/4115）落进通用错误，用户看不到真实原因。
+    /// 现在按码分开，**所有界面一律调这个函数**，不许再在 View 里写死中文：
+    ///
+    ///     4114           → 该账号已被封禁
+    ///     4115           → 该账号已被冻结，请联系客服解冻
+    ///     4113           → 账号已注销
+    ///     4401 / 401     → 登录已过期，请重新登录（token 无效 / 过期 / 被 revoke）
+    ///     5xx            → 网络不太稳定，点重试
+    ///     其它 4xx        → 用服务端 msg，没有就说网络不太稳
+    ///
+    /// - Parameters:
+    ///   - code: HTTP 状态码或业务码（服务端 `err()` 的 code，HTTP 可能是 200）。
+    ///   - serverMessage: 服务端 msg，仅在没有专用文案时兜底。
+    static func userFacingMessage(code: Int, serverMessage msg: String = "") -> String {
+        switch code {
+        case 4114:
+            return "该账号已被封禁"
+        case 4115:
+            return "该账号已被冻结，请联系客服解冻"
+        case 4113:
+            return "账号已注销"
+        case 4401, 401:
+            return "登录已过期，请重新登录"
+        default:
+            // 2026-12-04 用户报：界面弹「请求失败(502)」——技术话术不该给用户看。
+            if code >= 500 { return "网络不太稳定，点重试" }
+            return msg.isEmpty ? "网络不太稳定，点重试" : msg
+        }
+    }
+
+    /// 账号**状态**类（不是 token 过期）：封禁 / 冻结 / 注销。
+    /// 收到这三个码必须清本地登录态、回登录页，且文案要按真实原因显示。
+    static func isAccountStatusCode(_ code: Int) -> Bool {
+        code == 4113 || code == 4114 || code == 4115
+    }
+
+    /// 「要重新登录」类：401/403 掉签、4401 token 失效、4113/4114/4115 账号状态。
+    /// 统一进同一条 relogin 流程，只是文案由 `userFacingMessage` 分开。
+    static func isReloginCode(_ code: Int) -> Bool {
+        code == 401 || code == 403 || code == 4401 || isAccountStatusCode(code)
+    }
+
+    /// 账号状态类文案的第二行说明（登录页横幅用）。非账号状态码返回 nil。
+    static func accountStatusHint(code: Int) -> String? {
+        switch code {
+        case 4114: return "如需申诉，请联系 Aevis 客服。"
+        case 4115: return "解冻需要人工处理，请联系 Aevis 客服。"
+        case 4113: return "该账号已注销，如需继续使用请重新注册。"
+        default: return nil
         }
     }
 
@@ -40,6 +94,13 @@ enum APIError: LocalizedError {
         if case .offline = self { return true }
         return false
     }
+}
+
+extension Notification.Name {
+    /// 账号状态异常（封禁 4114 / 冻结 4115 / 注销 4113）。由 `APIClient` 在抛错前广播，
+    /// `Session` 订阅后统一清登录态并把用户送回登录页（附真实原因）。
+    /// 走通知而不是直接调 `Session`：网络层不依赖会话层，谁先初始化都不会踩空。
+    static let aevisAccountStatusBlocked = Notification.Name("aevis.accountStatusBlocked")
 }
 
 struct APIClient {
@@ -639,6 +700,7 @@ struct APIClient {
         let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (200..<300).contains(code) else {
             let msg = (raw["msg"] as? String) ?? ""
+            Self.notifyIfAccountStatusBlocked(code)
             throw APIError.http(code, msg)
         }
 
@@ -651,6 +713,8 @@ struct APIClient {
         if let biz = (raw["code"] as? NSNumber)?.intValue {
             if biz != 200 && biz != 0 {
                 let msg = (raw["msg"] as? String) ?? "请求失败（\(biz)）"
+                // 封禁/冻结/注销常以 HTTP 200 + 业务码信封返回，这里也要广播。
+                Self.notifyIfAccountStatusBlocked(biz)
                 throw APIError.http(biz, msg)
             }
         }
@@ -1147,7 +1211,10 @@ struct APIClient {
         let sess = makeSession(for: line)
         let (bytes, resp) = try await sess.bytes(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
-        guard (200..<300).contains(code) else { throw APIError.http(code, "") }
+        guard (200..<300).contains(code) else {
+            Self.notifyIfAccountStatusBlocked(code)
+            throw APIError.http(code, "")
+        }
 
         var full = ""
         var gotAny = false
@@ -2044,6 +2111,7 @@ struct APIClient {
         let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
         let json = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any] ?? [:]
         guard (200..<300).contains(code) else {
+            Self.notifyIfAccountStatusBlocked(code)
             throw APIError.http(code, (json["msg"] as? String) ?? "")
         }
         let d = (json["data"] as? [String: Any]) ?? json
@@ -2509,6 +2577,21 @@ struct APIClient {
     /// 回落试用态：非 nil 时 `currentLine` 优先用它（`request` 回落循环里不直接依赖它，
     /// 保留给未来单次试探场景；`request` 走的是 attemptRequest(line:) 不会污染全局）。
     private static var trialLineID: String?
+
+    /// 封禁 / 冻结 / 注销：**无论从哪个接口回来**都要立刻清登录态回登录页。
+    ///
+    /// 收口在三个抛错点（`request` 的 HTTP 状态、`request` 的业务信封、`uploadMedia`、
+    /// 聊天 SSE 状态码）统一广播，`Session` 订阅后 `signOut(reasonCode:)`。
+    /// 不在每个页面各写一遍 —— 漏一个页面就等于「被封了还能继续用」或「文案又变回登录已过期」。
+    static func notifyIfAccountStatusBlocked(_ code: Int) {
+        guard APIError.isAccountStatusCode(code) else { return }
+        NSLog("[APIClient] account status blocked: \(code)")
+        NotificationCenter.default.post(
+            name: .aevisAccountStatusBlocked,
+            object: nil,
+            userInfo: ["code": code]
+        )
+    }
 
     /// 判断是否「线路级错误」（值得换线）：SSL / 连不上 / 超时 / 线路不可用 / 5xx。
     /// 业务错误（401/402/403/4xx）不换线，直接抛给上层处理。

@@ -439,7 +439,7 @@ struct AccountCenterView: View {
     @MainActor
     private func saveNickname() async {
         guard let token = session.token, !token.isEmpty else {
-            nicknameTip = "登录已过期，请重新登录"
+            nicknameTip = APIError.userFacingMessage(code: 4401)
             return
         }
         let name = editNickname.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -463,7 +463,7 @@ struct AccountCenterView: View {
             await MainActor.run { loadFailed = false }
             return
         }
-        guard let json = try? await APIClient.me(token: token) else {
+        guard let json = await meOrHandleAccountBlocked(token: token) else {
             await MainActor.run { loadFailed = true }
             return
         }
@@ -481,6 +481,18 @@ struct AccountCenterView: View {
         await MainActor.run {
             info = m
             loadFailed = false
+        }
+    }
+
+    /// `/v1/me`：失败就返回 nil（页面照旧显示占位 + 提示），但**账号状态类**（4113/4114/4115）
+    /// 必须走统一登出流程，让用户回登录页看到真实原因，而不是一句「信息暂时取不到」。
+    private func meOrHandleAccountBlocked(token: String) async -> [String: Any]? {
+        do {
+            return try await APIClient.me(token: token)
+        } catch {
+            // Session 是主线程持有的 ObservableObject：登出跳回主线程做。
+            await MainActor.run { _ = session.signOutIfAccountStatusBlocked(error) }
+            return nil
         }
     }
 }

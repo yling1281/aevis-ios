@@ -731,7 +731,7 @@ struct ChatView: View {
     private func sendPhoto(_ item: PhotosPickerItem) async {
         defer { photoItem = nil }
         guard let token = session.token, !token.isEmpty else {
-            plusTip = "登录已过期，请重新登录后再发图片"
+            plusTip = APIError.userFacingMessage(code: 4401) + "后再发图片"
             return
         }
         photoBusy = true
@@ -1105,7 +1105,7 @@ struct ChatView: View {
         guard !text.isEmpty else { return }
         guard session.token != nil else {
             errorKind = .relogin
-            withAnimation { error = "登录已过期，请重新登录后再发送。" }
+            withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
             return
         }
         // 离线只读骨架（2026-12-01）：网络层已经会拦住写操作，这里提前拦一次是为了
@@ -1134,7 +1134,7 @@ struct ChatView: View {
     private func resend() async {
         guard session.token != nil else {
             errorKind = .relogin
-            withAnimation { error = "登录已过期，请重新登录后再发送。" }
+            withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
             return
         }
         guard let lastUser = msgs.last(where: { $0.role == "user" }) else { return }
@@ -1153,7 +1153,7 @@ struct ChatView: View {
     private func performSend(text: String, allowLineRetry: Bool = true) async {
         guard let token = session.token else {
             errorKind = .relogin
-            withAnimation { error = "登录已过期，请重新登录后再发送。" }
+            withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
             return
         }
         var mine = Msg(role: "user", content: text)
@@ -1287,15 +1287,20 @@ struct ChatView: View {
                 LocalStore.save(pid: persona.id, msgs: msgs)
             }
         }
+        // 封禁 / 冻结 / 注销（4113/4114/4115）：不留在聊天页让用户点「重试」，
+        // 直接清登录态回登录页，由登录页顶部说明真实原因（见 LoginView.signOutBanner）。
+        // 放在空气泡清理之后：根视图切走时 msgs 已经落盘干净，下次进来不会留一条空回复。
+        session.signOutIfAccountStatusBlocked(error)
     }
 
-    /// 错误 → (人话提示, 动作类型)。覆盖：401/403 掉签、402/额度不足、SSL/网络、其它。
+    /// 错误 → (人话提示, 动作类型)。覆盖：401/4401/403 掉签、4113/4114/4115 账号状态、
+    /// 402/额度不足、SSL/网络、其它。文案一律走 `APIError.userFacingMessage`，本文件不写死。
     static func classify(_ error: Error) -> (String, ErrorKind) {
         if let api = error as? APIError {
             switch api {
             case let .http(code, msg):
-                if code == 401 || code == 403 {
-                    return ("登录已过期，请重新登录。", .relogin)
+                if APIError.isReloginCode(code) {
+                    return (APIError.userFacingMessage(code: code, serverMessage: msg) + "。", .relogin)
                 }
                 if code == 402 || code == 4020 || code == 4021 || code == 4022 {
                     return ("本周额度已用完，请充值墨点或开通会员。", .recharge)

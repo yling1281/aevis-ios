@@ -133,6 +133,10 @@ struct LoginView: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     topBar
+                    // 被封禁 / 冻结 / 注销被踢回来时，先告诉用户真实原因（不是「登录已过期」）
+                    if let code = session.signOutCode {
+                        signOutBanner(code: code)
+                    }
                     header(compact: compact)
                         .padding(.top, compact ? 16 : 26)
                     formCard
@@ -237,6 +241,67 @@ struct LoginView: View {
                 .foregroundStyle(AE.textSecondary)
                 .buttonStyle(.plain)
         }
+    }
+
+    // MARK: - 账号状态横幅（封禁 4114 / 冻结 4115 / 注销 4113）
+
+    /// 被服务端踢回来时，登录页顶部说清**真实原因**（以前一律「登录已过期」）。
+    /// 文案来自 `APIError.userFacingMessage(code:)`，说明来自 `APIError.accountStatusHint(code:)`，
+    /// 本文件不写死中文；「联系客服」只是把入口给出来，不再让用户猜。
+    private func signOutBanner(code: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "person.crop.circle.badge.exclamationmark")
+                    .font(.system(size: 14, weight: .medium))
+                Text(APIError.userFacingMessage(code: code))
+                    .font(.system(size: 13, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { session.clearSignOutReason() }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(AE.textSecondary)
+                .accessibilityLabel("关闭提示")
+            }
+            if let hint = APIError.accountStatusHint(code: code) {
+                HStack(spacing: 6) {
+                    Text(hint)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if APIError.isAccountStatusCode(code) {
+                        Button {
+                            tip = "请联系 Aevis 客服（客服 QQ 3951214172），提供注册邮箱即可申请复核。"
+                        } label: {
+                            Text("联系客服")
+                                .font(.system(size: 12, weight: .medium))
+                                .underline()
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(AE.brandInk)
+                    }
+                }
+            }
+        }
+        .foregroundStyle(LK.bad)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(LK.bad.opacity(0.07))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(LK.bad.opacity(0.35), lineWidth: 1)
+        )
+        .padding(.top, 14)
     }
 
     // MARK: - 标题区（22 semibold 标题 + 13 说明，logo 不再带光晕）

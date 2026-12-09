@@ -17,11 +17,33 @@ final class Session: ObservableObject {
     /// 来源：`/v1/me` 的 avatar（登录/冷启动校验时顺手取）。
     @Published private(set) var avatar: String = ""
 
+    /// 被服务端踢回登录页的**原因码**（4113 注销 / 4114 封禁 / 4115 冻结）。
+    /// nil = 正常退出或普通掉签（401/4401），登录页不显示任何横幅。
+    /// 2026-12-09：用户报「账号被封却只看到登录已过期」，原因就是这里没有保存真实原因。
+    @Published private(set) var signOutCode: Int?
+
+    /// 登录页顶部要显示的一句话（来自 `APIError.userFacingMessage`，全工程唯一真源）。
+    /// nil = 不显示。注意它**只在登录页**出现，主界面不会再有「登录已过期」的糊弄文案。
+    var signOutReason: String? {
+        signOutCode.map { APIError.userFacingMessage(code: $0) }
+    }
+
     private let service = "com.aevis.app"
     private let account = "token"
+    /// 账号状态通知的订阅句柄（单例常驻，不需要移除；留字段只为可读性 / 将来可取消）。
+    private var accountStatusObserver: NSObjectProtocol?
 
     private init() {
         token = Keychain.read(service: service, account: account)
+        // 封禁 / 冻结 / 注销：任何接口命中这三个码都会由 `APIClient` 广播到这里，
+        // 统一清登录态并记下原因 —— 用户被送回登录页，看到的是真实原因。
+        // 主队列投递：`signOut` 会改 @Published，必须回主线程。
+        accountStatusObserver = NotificationCenter.default.addObserver(
+            forName: .aevisAccountStatusBlocked, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let code = (note.userInfo?["code"] as? Int) else { return }
+            self?.signOut(reasonCode: code)
+        }
         // 冷启动自动校验一次；不用改 AevisApp.swift（仅为读 token 决定根视图）。
         Task { await validateOnLaunch() }
     }
@@ -35,10 +57,29 @@ final class Session: ObservableObject {
         self.email = email
     }
 
-    func signOut() {
+    /// 退出登录。`reasonCode` 非空（4113/4114/4115）时，登录页顶部会显示对应原因；
+    /// 普通退出 / 401 掉签传 nil，横幅不出现。
+    func signOut(reasonCode: Int? = nil) {
         Keychain.delete(service: service, account: account)
         self.token = nil
         self.avatar = ""
+        self.signOutCode = reasonCode
+    }
+
+    /// 登录页横幅的关闭按钮：清掉原因，不让它一直挂在那儿。
+    func clearSignOutReason() {
+        if signOutCode != nil { signOutCode = nil }
+    }
+
+    /// 视图层拿到错误时调一次：只有账号状态码（4113/4114/4115）才登出并带回原因。
+    /// 返回 true 表示已登出（调用方通常会随根视图切到登录页而消失）。
+    @MainActor
+    @discardableResult
+    func signOutIfAccountStatusBlocked(_ error: Error) -> Bool {
+        guard let api = error as? APIError, case let .http(code, _) = api,
+              APIError.isAccountStatusCode(code) else { return false }
+        signOut(reasonCode: code)
+        return true
     }
 
     // MARK: - 新增
@@ -86,13 +127,13 @@ final class Session: ObservableObject {
                 }
             }
         } catch {
-            var shouldSignOut = false
-            if let apiErr = error as? APIError, case let .http(code, _) = apiErr {
-                shouldSignOut = (code == 401 || code == 403)
-            }
-            if shouldSignOut {
-                NSLog("[Session] token invalid (401/403), signOut")
-                await MainActor.run { self.signOut() }
+            // 401/403 掉签、4401 过期、4113/4114/4115 账号状态 → 清登录态；
+            // 只有账号状态类带回原因（封禁 / 冻结 / 注销），登录页据此显示真实文案。
+            if let apiErr = error as? APIError, case let .http(code, _) = apiErr,
+               APIError.isReloginCode(code) {
+                NSLog("[Session] auth failed (\(code)), signOut")
+                let reasonCode = APIError.isAccountStatusCode(code) ? code : nil
+                await MainActor.run { self.signOut(reasonCode: reasonCode) }
             } else {
                 // 网络失败 / 5xx / 解码失败：不当作掉签，保留本地登录态
                 NSLog("[Session] me failed, keep login: \(error.localizedDescription)")
@@ -105,6 +146,8 @@ final class Session: ObservableObject {
     /// 所有登录方式（验证码 / 密码 / 注册 / 微信 / QQ / 扫码）都应改调它。
     func applyLogin(token: String, email: String) async {
         save(token: token, email: email)
+        // 重新登录成功：清掉上次被踢出来的原因（封禁/冻结/注销横幅不再显示）。
+        if signOutCode != nil { signOutCode = nil }
         // 取头像（登录态刚拿到，顺便拉一次 me；失败不影响登录）
         if let json = try? await APIClient.me(token: token) { syncAvatar(from: json) }
         // 只探测、不落盘：检测到云端有数据就标记「待确认」，由 ChatListView 弹框
