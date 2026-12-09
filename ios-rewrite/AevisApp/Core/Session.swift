@@ -141,21 +141,62 @@ final class Session: ObservableObject {
         }
     }
 
-    /// 登录成功统一入口：先落本地登录态，取头像，再**探测**云端备份是否需要恢复。
-    /// 不再静默直接恢复 —— 由 CloudBackup 置 `pendingRestore`，UI 弹确认框由用户决定。
+    /// `/v1/me` 里 uid 的兼容解析（NSNumber / String / data 信封都能吃）。
+    /// 新登录必须先拿到非空 uid 才算账号有效；只有 token 字符串不算。
+    private static func meUID(_ json: [String: Any]) -> String {
+        let data = (json["data"] as? [String: Any]) ?? json
+        if let n = data["uid"] as? NSNumber { return n.stringValue }
+        if let s = data["uid"] as? String { return s }
+        if let n = json["uid"] as? NSNumber { return n.stringValue }
+        if let s = json["uid"] as? String { return s }
+        return ""
+    }
+
+    /// 只验 token 有效性、不写登录态。供「拿到 token 但还没绑邮箱」的中间态使用：
+    /// 第三方回跳带 token + need_email=1 时，先验一次，无效就别给用户一个注定失败的绑定页。
+    func validateToken(_ token: String) async -> Bool {
+        guard !token.isEmpty else { return false }
+        do {
+            let json = try await APIClient.me(token: token)
+            let uid = Self.meUID(json)
+            guard !uid.isEmpty, uid != "0" else { return false }
+            return true
+        } catch {
+            NSLog("[Session] validateToken 失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// 登录成功统一入口：**先验 token 再落登录态**。
+    ///
+    /// 2026-12-10 用户反馈「QQ 授权进不到真正账户」根因就是旧实现先 `save()` 再 `me()`，
+    /// 且注释写明「失败不影响登录」—— 无效 token 也会被写进 Keychain 并放行主界面。
+    /// 现在顺序反过来：`/v1/me` 成功且 uid 非空 → 才 save → 同步头像 → 探测备份 → 预热缓存；
+    /// 失败则清掉本次残留登录态（不踢已登录的其它账号），返回 false 让调用方给用户明确提示。
     /// 所有登录方式（验证码 / 密码 / 注册 / 微信 / QQ / 扫码）都应改调它。
-    func applyLogin(token: String, email: String) async {
+    @MainActor
+    @discardableResult
+    func applyLogin(token: String, email: String) async -> Bool {
         NSLog("[QQLogin] Session.applyLogin 入口 tokenLen=\(token.count) email=\(email.isEmpty ? "<空>" : email)")
-        save(token: token, email: email)
-        NSLog("[QQLogin] Session.applyLogin 本地登录态已落盘 tokenLen=\(token.count)")
-        // 重新登录成功：清掉上次被踢出来的原因（封禁/冻结/注销横幅不再显示）。
-        if signOutCode != nil { signOutCode = nil }
-        // 取头像（登录态刚拿到，顺便拉一次 me；失败不影响登录）
-        if let json = try? await APIClient.me(token: token) {
+        guard !token.isEmpty else { return false }
+        do {
+            let json = try await APIClient.me(token: token)
+            let uid = Self.meUID(json)
+            guard !uid.isEmpty, uid != "0" else {
+                throw APIError.decode("账号信息无效")
+            }
+            // 验证通过才落盘：这一步之前本地登录态绝不能被新 token 污染。
+            save(token: token, email: email)
+            if signOutCode != nil { signOutCode = nil }
             syncAvatar(from: json)
-            NSLog("[QQLogin] Session.applyLogin me 成功，头像已同步")
-        } else {
-            NSLog("[QQLogin] Session.applyLogin me 失败（不阻断登录）")
+            NSLog("[QQLogin] Session.applyLogin token 验证通过，登录态已落盘")
+        } catch {
+            NSLog("[QQLogin] Session.applyLogin token 无效，拒绝登录：\(error.localizedDescription)")
+            // 只清本次这条 token 对应的残留态；已登录的其它账号不受影响。
+            if self.token == nil || self.token == token {
+                signOut(reasonCode: signOutCode)
+            }
+            return false
         }
         // 只探测、不落盘：检测到云端有数据就标记「待确认」，由 ChatListView 弹框
         await CloudBackup.shared.probeForRestoreConfirm(token: token, email: email)
@@ -165,6 +206,7 @@ final class Session: ObservableObject {
             await APIClient.preloadHardCache(token: token, email: email)
         }
         NSLog("[QQLogin] Session.applyLogin 结束")
+        return true
     }
 
     /// 手动刷新头像（头像设置页/登录后补拉）。供 ChatView 在没有头像时兜底调用。

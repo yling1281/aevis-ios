@@ -350,7 +350,12 @@ struct RegisterView: View {
         busy = true
         do {
             let r = try await APIClient.register(email: email, password: password, code: code)
-            await session.applyLogin(token: r.token, email: email)
+            let ok = await session.applyLogin(token: r.token, email: email)
+            guard ok else {
+                tip = "注册成功但登录校验失败，请重试"
+                busy = false
+                return
+            }
             dismiss() // 注册成功返回登录页（已登录态会自动跳主页）
         } catch {
             tip = friendly(error)

@@ -48,7 +48,7 @@ enum LK {
 ///   · 微信 / QQ 需要真实授权，点了只给明确提示，**绝不假装登录成功**；
 ///   · QQ 走 `ASWebAuthenticationSession` 跳系统浏览器，服务端 302 回 `aevis://login?token=…`；
 ///   · 扫码走 `/v1/auth/wx/qr/create` + `/poll`，二维码用 CoreImage 现画（不引第三方库）。
-///   · 所有登录方式统一走 `session.applyLogin(token:email:)`：先落本地登录态，再静默恢复云端聊天记录。
+///   · 所有登录方式统一走 `session.applyLogin(token:email:)`：先 `/v1/me` 验 token，通过才落登录态。
 struct LoginView: View {
     @EnvironmentObject private var session: Session
 
@@ -78,9 +78,11 @@ struct LoginView: View {
     @State private var qqSheet = false
     @State private var wxQR: APIClient.WXQR? = nil
     /// 聚合登录入口（`/v1/auth/social/providers` 下发，进页面拉一次；失败静默不显示）。
-    /// **已过滤掉 wx**：登录页上面那排微信入口是真实实现（wxQRCreate/wxQRPoll），
-    /// 再放一个「微信」按钮只会让用户以为是两个不同的东西。
+    /// **已过滤 wx / qq / douyin**：wx、qq 上面那排有真实自建入口；douyin 的 https 回跳
+    /// iOS 接不到（见 `loadSocialProviders`）。实际剩下的就是微博及以后新增的可用 key。
     @State private var socialProviders: [APIClient.SocialProvider] = []
+    /// 第三方账号没邮箱时，回跳中心扣住 token 并置这个 intent；本页据此 push 绑定页。
+    @ObservedObject private var loginReturn = LoginReturnCenter.shared
     /// `ASWebAuthenticationSession` 必须强引用持有，否则 `start()` 回来就被释放、
     /// 授权页刚弹出就消失。和 QQ 的 `authSession` 同一个理由。
     @State private var socialAuth: SocialWebAuth?
@@ -198,7 +200,10 @@ struct LoginView: View {
                 // 用户可见的「凭据已收下」信号：真机上没 Xcode 也能靠这条 toast 判断
                 // 「服务端 token 到了、接下来是 applyLogin 的事」。
                 AppGate.shared.toast = "QQ 登录成功，正在同步账号…"
-                Task { await session.applyLogin(token: token, email: boundEmail) }
+                Task {
+                    let ok = await session.applyLogin(token: token, email: boundEmail)
+                    if !ok { AppGate.shared.toast = "QQ 登录失败：账号无效或已失效，请重试" }
+                }
             }
         }
         .sheet(item: Binding(
@@ -207,7 +212,10 @@ struct LoginView: View {
         )) { item in
             WxQRView(info: item.info) { token in
                 wxQR = nil
-                Task { await session.applyLogin(token: token, email: email) }
+                Task {
+                    let ok = await session.applyLogin(token: token, email: email)
+                    if !ok { AppGate.shared.toast = "微信登录失败：账号无效或已失效，请重试" }
+                }
             }
         }
         // 线路可能被两处改掉：本页的半窗、以及「设置 → 服务器状态」。
@@ -219,6 +227,22 @@ struct LoginView: View {
         // 聚合登录入口：进页面拉一次。失败一概静默（见 loadSocialProviders）。
         .task { await loadSocialProviders() }
         .onDisappear { socialAuth?.cancel() }
+        // need_email=1：push 完整二级页，绑定成功前 LoginReturnCenter 不会放行主界面。
+        .navigationDestination(isPresented: Binding(
+            get: { loginReturn.pendingEmailBind != nil },
+            set: { if !$0 { loginReturn.pendingEmailBind = nil } }
+        )) {
+            if let intent = loginReturn.pendingEmailBind {
+                BindEmailView(
+                    token: intent.token,
+                    initialEmail: "",
+                    requireOldCode: false,
+                    onBound: { bound in
+                        LoginReturnCenter.shared.finishEmailBind(email: bound)
+                    }
+                )
+            }
+        }
     }
 
     // MARK: - 顶部：线路入口 + 帮助（不再有发光装饰层）
@@ -700,8 +724,10 @@ struct LoginView: View {
             let deadline = Date().addingTimeInterval(180)
             while Date() < deadline {
                 if let token = (try? await APIClient.wxQRPoll(ticket: info.ticket)) ?? nil {
-                    await session.applyLogin(token: token, email: email)
+                    let ok = await session.applyLogin(token: token, email: email)
                     wxQR = nil
+                    if ok { return }
+                    tip = "微信登录失败：账号无效或已失效，请重试"
                     return
                 }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -768,8 +794,16 @@ struct LoginView: View {
         guard socialProviders.isEmpty else { return }
         do {
             let list = try await APIClient.socialProviders(os: "ios", manufacturer: "")
-            // wx 跳过：上面那排已有真实微信入口（wxQRCreate → weixin 小程序 → wxQRPoll）
-            socialProviders = list.filter { $0.key.lowercased() != "wx" }
+            // 去重与不可入口过滤：
+            // · wx / qq 属于「自建入口」——上面那排已有真实微信/QQ 实现，再放一个就是两个 QQ；
+            // · douyin 的后端 redirect_uri 指向 login.uz6.cn 的 https 回跳，
+            //   ASWebAuthenticationSession 只接 aevis://，点了接不到回调 = 没反应的按钮；
+            //   本轮先不展示，等后端回调改名再放开。
+            // 微博保留：它的回跳走 aevis://login?need_email=1，能 push 绑定邮箱页。
+            socialProviders = list.filter { p in
+                let k = p.key.lowercased()
+                return k != "wx" && k != "qq" && k != "douyin" && k != "tiktok"
+            }
             NSLog("[SocialLogin] providers=\(list.map { $0.key }.joined(separator: ",")) 显示=\(socialProviders.map { $0.key }.joined(separator: ","))")
         } catch {
             NSLog("[SocialLogin] providers 拉取失败（静默不显示）：\(error.localizedDescription)")
@@ -827,10 +861,8 @@ struct LoginView: View {
             LoginReturnCenter.shared.handle(cb, email: email) { msg in
                 AppGate.shared.toast = "\(label)登录失败：\(msg)"
             }
-            // need_email=1：账号还没有邮箱，按现有流程提示去账号中心绑定（不阻断本次登录）
-            if value("need_email") == "1" {
-                AppGate.shared.toast = "\(label)登录成功，请到「账号中心」绑定邮箱"
-            }
+            // need_email=1 已由 LoginReturnCenter 扣住 token 并置 pendingEmailBind，
+            // 本页的 .navigationDestination 会 push BindEmailView；绑定完成才进主界面。
         }
         if !started {
             NSLog("[SocialLogin] session.start() = false")
@@ -870,7 +902,8 @@ struct LoginView: View {
             } else {
                 r = try await APIClient.login(email: email, password: password)
             }
-            await session.applyLogin(token: r.token, email: email)
+            let ok = await session.applyLogin(token: r.token, email: email)
+            if !ok { tip = "登录失败：账号无效或已失效，请重试" }
         } catch {
             tip = friendly(error)
         }
@@ -1369,7 +1402,8 @@ struct ResetPasswordView: View {
             // sheet 挂在上层不关会盖住 App。
             dismiss()
             busy = false
-            await session.applyLogin(token: r.token, email: r.email)
+            let ok = await session.applyLogin(token: r.token, email: r.email)
+            if !ok { tip = "登录失败：账号无效或已失效，请重试" }
         } catch {
             tip = APIError.passwordMessage(error)
             busy = false

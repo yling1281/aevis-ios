@@ -1938,12 +1938,37 @@ struct APIClient {
         return fresh
     }
 
-    /// 发邮箱验证码（登录 / 找回共用）。带上 device_id 供服务端按设备+邮箱限流。
-    static func sendEmailCode(email: String) async throws {
+    /// 发邮箱验证码（登录 / 找回 / 绑定共用）。带上 device_id 供服务端按设备+邮箱限流。
+    /// 服务端发码只是把 6 位码写到 target=邮箱 的记录上，`email/bind` 验的也是同一条记录；
+    /// purpose 保留参数以兼容旧调用，绑定页用默认值即可。
+    static func sendEmailCode(email: String, purpose: String = "login") async throws {
         _ = try await request(
             "/v1/auth/email/code", method: "POST",
-            body: ["email": email, "device_id": deviceID]
+            body: ["email": email, "purpose": purpose, "device_id": deviceID]
         )
+    }
+
+    /// 给「当前登录账号自己的邮箱」发验证码（换绑时验原邮箱用）。
+    /// 客户端只有打码后的 `a***@x.com`，拼不回真实地址；服务端按 uid 取真实邮箱发信。
+    static func sendEmailCodeToSelf(token: String) async throws {
+        _ = try await request(
+            "/v1/auth/email/code", method: "POST",
+            body: ["self": true], token: token
+        )
+    }
+
+    /// 绑定 / 换绑邮箱：`POST /v1/auth/email/bind`。
+    /// 首次绑定只需新邮箱验证码；换绑还要原邮箱验证码 `oldCode`（服务端按当前账号判断）。
+    /// 成功返回服务端回显的真实邮箱（可能为空，空不影响调用方用提交的邮箱继续登录）。
+    @discardableResult
+    static func emailBind(token: String, email: String, code: String,
+                          oldCode: String = "") async throws -> String {
+        var body: [String: Any] = ["email": email, "code": code]
+        if !oldCode.isEmpty { body["old_code"] = oldCode }
+        let json = try await request(
+            "/v1/auth/email/bind", method: "POST", body: body, token: token)
+        let data = (json["data"] as? [String: Any]) ?? [:]
+        return (json["email"] as? String) ?? (data["email"] as? String) ?? email
     }
 
     /// 验证码登录。

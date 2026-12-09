@@ -74,7 +74,9 @@ struct AevisApp: App {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if session.token == nil {
-            LoginView()
+            // 2.71：第三方登录 need_email 要 push 一个完整二级页，登录页需要有 NavigationStack。
+            // 只包登录页，不动已登录的 MainTabView（它自己管栈）。
+            NavigationStack { LoginView() }
         } else {
             MainTabView()
                 // 冷启动上飘：只在这里（已登录根视图）挂，进程启动飘一次
@@ -160,7 +162,7 @@ struct AevisApp: App {
         case "list":
             ChatListView(demo: true)
         case "login":
-            LoginView()
+            NavigationStack { LoginView() }
         case "settings":
             // 2026-12-04：CI 截图用（`-demo settings`），让团队看到真实设置页
             NavigationStack { SettingsView() }
@@ -609,15 +611,48 @@ final class LoginReturnCenter: ObservableObject {
     @discardableResult
     func claim(token: String) -> Bool { claim("token", token) }
 
-    private func apply(token: String, email: String) {
+    /// 第三方账号还没有邮箱时的中间态：token 先扣住，push 绑定页，
+    /// 绑定成功后再 `finishEmailBind` 放行主界面。
+    struct EmailBindIntent: Identifiable {
+        let token: String
+        let email: String
+        let label: String
+        var id: String { token }
+    }
+    @Published var pendingEmailBind: EmailBindIntent?
+
+    /// `showError` 由入口提供：QQ 走登录页 tip / 根视图 toast，绑定完成后的失败走全局 toast。
+    private func apply(token: String, email: String, label: String,
+                       showError: @escaping @MainActor (String) -> Void) {
         guard !token.isEmpty else { return }
         NSLog("[QQLogin] 准备 applyLogin tokenLen=\(token.count) email=\(email.isEmpty ? "<空>" : email)")
         loginTick &+= 1
         Task {
-            NSLog("[QQLogin] 调用 Session.applyLogin")
-            await Session.shared.applyLogin(token: token, email: email)
-            NSLog("[QQLogin] Session.applyLogin 返回")
+            let ok = await Session.shared.applyLogin(token: token, email: email)
+            NSLog("[QQLogin] Session.applyLogin 返回 ok=\(ok)")
+            if !ok {
+                showError("\(label)登录失败：账号无效或已失效，请重试")
+            }
         }
+    }
+
+    /// 绑定邮箱页提交成功：用刚绑定的真实邮箱继续登录。绑定前 token 不落盘、不进主界面。
+    func finishEmailBind(email: String) {
+        guard let intent = pendingEmailBind else { return }
+        pendingEmailBind = nil
+        apply(token: intent.token, email: email, label: intent.label) { msg in
+            AppGate.shared.toast = msg
+        }
+    }
+
+    /// need_email=1 的 token 先验证再展示绑定页；无效 token 直接失败，不写登录态。
+    private func stageEmailBind(token: String, email: String, label: String,
+                                showError: @escaping @MainActor (String) -> Void) async {
+        guard await Session.shared.validateToken(token) else {
+            showError("\(label)登录失败：账号无效或已失效，请重试")
+            return
+        }
+        pendingEmailBind = EmailBindIntent(token: token, email: email, label: label)
     }
 
     /// 解析 login 回跳；成功走统一登录入口，失败回调给根视图的 toastBar。
@@ -658,6 +693,18 @@ final class LoginReturnCenter: ObservableObject {
         }
 
         let token = value("token")
+        // 来源：QQ 的 need_bind 走原来的邮箱+密码绑定页；其它平台（微博/抖音…）的
+        // need_email=1 才走新的「绑定邮箱」二级页。
+        let src = value("src").lowercased()
+        let platformLabel: String = {
+            switch src {
+            case "sina", "weibo": return "微博"
+            case "douyin", "tiktok": return "抖音"
+            case "qq": return "QQ"
+            default: return "第三方"
+            }
+        }()
+        let needsEmailBind = src != "qq" && value("need_email") == "1"
         // relay 模式服务端把 token 改名为 qq_token（aevis_auth.py 的 next 分支）
         let relayToken = value("qq_token")
         let code = value("code")
@@ -679,13 +726,29 @@ final class LoginReturnCenter: ObservableObject {
         }
 
         if !token.isEmpty {
-            if claim("token", token) { apply(token: token, email: email) }
-            else { NSLog("[QQLogin] token 已处理过（completion 先到），跳过重复登录") }
+            guard claim("token", token) else {
+                NSLog("[QQLogin] token 已处理过（completion 先到），跳过重复登录")
+                return
+            }
+            if needsEmailBind {
+                Task { await stageEmailBind(token: token, email: email,
+                                            label: platformLabel, showError: showError) }
+            } else {
+                apply(token: token, email: email, label: platformLabel, showError: showError)
+            }
             return
         }
         if !relayToken.isEmpty {
-            if claim("token", relayToken) { apply(token: relayToken, email: email) }
-            else { NSLog("[QQLogin] qq_token 已处理过，跳过") }
+            guard claim("token", relayToken) else {
+                NSLog("[QQLogin] qq_token 已处理过，跳过")
+                return
+            }
+            if needsEmailBind {
+                Task { await stageEmailBind(token: relayToken, email: email,
+                                            label: platformLabel, showError: showError) }
+            } else {
+                apply(token: relayToken, email: email, label: platformLabel, showError: showError)
+            }
             return
         }
         if !code.isEmpty {
@@ -697,7 +760,12 @@ final class LoginReturnCenter: ObservableObject {
                     switch try await APIClient.qqLogin(code: code, state: state) {
                     case let .loggedIn(t):
                         NSLog("[QQLogin] exchange 成功 tokenLen=\(t.count)")
-                        apply(token: t, email: email)
+                        if needsEmailBind {
+                            await stageEmailBind(token: t, email: email,
+                                                 label: platformLabel, showError: showError)
+                        } else {
+                            apply(token: t, email: email, label: platformLabel, showError: showError)
+                        }
                     case let .needBind(info):
                         NSLog("[QQLogin] exchange 返回 need_bind openidLen=\(info.openid.count)")
                         onNeedBind(info)
@@ -717,7 +785,7 @@ final class LoginReturnCenter: ObservableObject {
                 do {
                     let t = try await APIClient.qqSDKLogin(accessToken: accessToken, openid: openid)
                     NSLog("[QQLogin] sdk 登录成功 tokenLen=\(t.count)")
-                    apply(token: t, email: email)
+                    apply(token: t, email: email, label: "QQ", showError: showError)
                 } catch {
                     NSLog("[QQLogin] sdk 登录失败：\(error.localizedDescription)")
                     showError("QQ 登录失败：\(error.localizedDescription)")
