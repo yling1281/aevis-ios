@@ -2192,10 +2192,12 @@ struct APIClient {
     /// code 的正确入口是 `/v1/auth/qq/exchange`（`AuthStore.qq_exchange`）。
     static func qqLogin(code: String, state: String) async throws -> QQLoginResult {
         _ = state
+        NSLog("[QQLogin] POST /v1/auth/qq/exchange codeLen=\(code.count)")
         let json = try await request(
             "/v1/auth/qq/exchange", method: "POST",
             body: ["code": code, "redirect_uri": qqCallbackPrefix]
         )
+        NSLog("[QQLogin] exchange 响应 status=\((json["status"] as? String) ?? "<无>") keys=\(json.keys.sorted().joined(separator: ","))")
         if (json["status"] as? String) == "need_bind" {
             let qq = (json["qq"] as? [String: Any]) ?? [:]
             let ticket = (json["bind_ticket"] as? String) ?? ""

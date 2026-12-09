@@ -607,9 +607,13 @@ final class LoginReturnCenter: ObservableObject {
 
     private func apply(token: String, email: String) {
         guard !token.isEmpty else { return }
-        NSLog("[LoginReturn] QQ 登录成功，token 长度 \(token.count)")
+        NSLog("[QQLogin] 准备 applyLogin tokenLen=\(token.count) email=\(email.isEmpty ? "<空>" : email)")
         loginTick &+= 1
-        Task { await Session.shared.applyLogin(token: token, email: email) }
+        Task {
+            NSLog("[QQLogin] 调用 Session.applyLogin")
+            await Session.shared.applyLogin(token: token, email: email)
+            NSLog("[QQLogin] Session.applyLogin 返回")
+        }
     }
 
     /// 解析 login 回跳；成功走统一登录入口，失败回调给根视图的 toastBar。
@@ -617,15 +621,36 @@ final class LoginReturnCenter: ObservableObject {
     func handle(_ url: URL, email: String = "",
                 onNeedBind: @escaping @MainActor (APIClient.QQNeedBind) -> Void = { _ in },
                 showError: @escaping @MainActor (String) -> Void) {
-        let isAppDeepLink = url.scheme?.lowercased() == "aevis"
-            && ((url.host ?? "").lowercased() == "login" || url.absoluteString.contains("login?"))
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let items = comps?.queryItems ?? []
+        func value(_ name: String) -> String {
+            items.first(where: { $0.name == name })?.value ?? ""
+        }
+
+        // 服务端 302 出去的是 `aevis://login?…`，但 werkzeug 的 redirect() 会规范成
+        // **`aevis://login/?…`（login 后多一个斜杠）**。两种形态都得认：
+        //   host == login          ← `aevis://login?…` 和 `aevis://login/?…` 都成立
+        //   path == / 或 /login…   ← 万一把 login 当成 path 解析（`aevis:///login?…`）
+        //   absoluteString 含 login? ← 兜底
+        let scheme = (url.scheme ?? "").lowercased()
+        let host = (url.host ?? "").lowercased()
+        let path = url.path.lowercased()
+        let lowered = url.absoluteString.lowercased()
+        let isAppDeepLink = scheme == "aevis"
+            && (host == "login"
+                || path == "/login" || path.hasPrefix("/login")
+                || lowered.contains("login?"))
         // WKWebView 在服务端回调落地前拦下 https 的 callback?code=…，
         // 交给这里的 code 分支换成 Aevis token（WebView 自己不能加载 aevis:// 302）。
         let isServerCallback = url.absoluteString.hasPrefix(APIClient.qqCallbackPrefix)
-        guard isAppDeepLink || isServerCallback else { return }
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        func value(_ name: String) -> String {
-            items.first(where: { $0.name == name })?.value ?? ""
+
+        NSLog("[QQLogin] handle 入口 url=\(url.absoluteString)")
+        let queryKeys = items.map { $0.name }.joined(separator: ",")
+        NSLog("[QQLogin] 解析 scheme=\(scheme) host=\(host) path=\(url.path) queryKeys=\(queryKeys) isAppDeepLink=\(isAppDeepLink) isServerCallback=\(isServerCallback)")
+
+        guard isAppDeepLink || isServerCallback else {
+            NSLog("[QQLogin] 非登录回跳，忽略")
+            return
         }
 
         let token = value("token")
@@ -638,6 +663,8 @@ final class LoginReturnCenter: ObservableObject {
         let qqError = value("qq_error")
         let message = value("msg")
 
+        NSLog("[QQLogin] 参数 tokenLen=\(token.count) relayLen=\(relayToken.count) codeLen=\(code.count) accessLen=\(accessToken.count) stateLen=\(state.count) qqError=\(qqError) msg=\(message.isEmpty ? "<空>" : message)")
+
         if !qqError.isEmpty || !message.isEmpty {
             // 同一条失败只提示一次，避免 completion / onOpenURL 弹两条。
             let key = "\(qqError)|\(message)"
@@ -649,25 +676,30 @@ final class LoginReturnCenter: ObservableObject {
 
         if !token.isEmpty {
             if claim("token", token) { apply(token: token, email: email) }
+            else { NSLog("[QQLogin] token 已处理过（completion 先到），跳过重复登录") }
             return
         }
         if !relayToken.isEmpty {
             if claim("token", relayToken) { apply(token: relayToken, email: email) }
+            else { NSLog("[QQLogin] qq_token 已处理过，跳过") }
             return
         }
         if !code.isEmpty {
             // 用户说的「拿到东西不转换」：code 必须让服务端换成 Aevis token。
             guard claim("code", code) else { return }
-            NSLog("[LoginReturn] 收到 QQ code，走 /v1/auth/qq/exchange")
+            NSLog("[QQLogin] 收到 QQ code，走 /v1/auth/qq/exchange codeLen=\(code.count)")
             Task {
                 do {
                     switch try await APIClient.qqLogin(code: code, state: state) {
                     case let .loggedIn(t):
+                        NSLog("[QQLogin] exchange 成功 tokenLen=\(t.count)")
                         apply(token: t, email: email)
                     case let .needBind(info):
+                        NSLog("[QQLogin] exchange 返回 need_bind openidLen=\(info.openid.count)")
                         onNeedBind(info)
                     }
                 } catch {
+                    NSLog("[QQLogin] exchange 失败：\(error.localizedDescription)")
                     showError("QQ 登录失败：\(error.localizedDescription)")
                 }
             }
@@ -676,17 +708,21 @@ final class LoginReturnCenter: ObservableObject {
         if !accessToken.isEmpty && !openid.isEmpty {
             // SDK / 手Q 免登场景：QQ access_token + openid → Aevis token。
             guard claim("access", accessToken) else { return }
+            NSLog("[QQLogin] 收到 access_token+openid，走 /v1/auth/qqlogin")
             Task {
                 do {
                     let t = try await APIClient.qqSDKLogin(accessToken: accessToken, openid: openid)
+                    NSLog("[QQLogin] sdk 登录成功 tokenLen=\(t.count)")
                     apply(token: t, email: email)
                 } catch {
+                    NSLog("[QQLogin] sdk 登录失败：\(error.localizedDescription)")
                     showError("QQ 登录失败：\(error.localizedDescription)")
                 }
             }
             return
         }
         if qqError.isEmpty && message.isEmpty {
+            NSLog("[QQLogin] 回跳里既无 token/code 也无错误文案 → 提示重试")
             showError("QQ 登录回调缺少 token / code，请重试")
         }
     }

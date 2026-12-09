@@ -145,17 +145,26 @@ final class Session: ObservableObject {
     /// 不再静默直接恢复 —— 由 CloudBackup 置 `pendingRestore`，UI 弹确认框由用户决定。
     /// 所有登录方式（验证码 / 密码 / 注册 / 微信 / QQ / 扫码）都应改调它。
     func applyLogin(token: String, email: String) async {
+        NSLog("[QQLogin] Session.applyLogin 入口 tokenLen=\(token.count) email=\(email.isEmpty ? "<空>" : email)")
         save(token: token, email: email)
+        NSLog("[QQLogin] Session.applyLogin 本地登录态已落盘 tokenLen=\(token.count)")
         // 重新登录成功：清掉上次被踢出来的原因（封禁/冻结/注销横幅不再显示）。
         if signOutCode != nil { signOutCode = nil }
         // 取头像（登录态刚拿到，顺便拉一次 me；失败不影响登录）
-        if let json = try? await APIClient.me(token: token) { syncAvatar(from: json) }
+        if let json = try? await APIClient.me(token: token) {
+            syncAvatar(from: json)
+            NSLog("[QQLogin] Session.applyLogin me 成功，头像已同步")
+        } else {
+            NSLog("[QQLogin] Session.applyLogin me 失败（不阻断登录）")
+        }
         // 只探测、不落盘：检测到云端有数据就标记「待确认」，由 ChatListView 弹框
         await CloudBackup.shared.probeForRestoreConfirm(token: token, email: email)
+        NSLog("[QQLogin] Session.applyLogin 备份探测完成")
         // 2.8：登录成功后空闲预热所有硬缓存；失败各自吞掉，不影响登录结果。
         Task.detached(priority: .utility) {
             await APIClient.preloadHardCache(token: token, email: email)
         }
+        NSLog("[QQLogin] Session.applyLogin 结束")
     }
 
     /// 手动刷新头像（头像设置页/登录后补拉）。供 ChatView 在没有头像时兜底调用。

@@ -170,7 +170,17 @@ struct LoginView: View {
                 qqSheet = false
                 // 根视图的 `.onOpenURL` 也会收到同一个 token。谁先到谁登记，
                 // 只有登记成功的一方 applyLogin，避免重复登录 / 覆盖邮箱。
-                guard LoginReturnCenter.shared.claim(token: token) else { return }
+                //
+                // 2026-12-09：**这里是全 App 唯一的 token claim 点**。
+                // QQSheet.completion 里原来也 claim 了一次，导致走到这里时
+                // 第二次 claim 必然 false → 直接 return → session.applyLogin 永不执行
+                // （现象：服务端 token 已换出、App 却停在登录页，且没有任何报错）。
+                let claimed = LoginReturnCenter.shared.claim(token: token)
+                NSLog("[QQLogin] LoginView.onToken tokenLen=\(token.count) claimed=\(claimed)")
+                guard claimed else { return }
+                // 用户可见的「凭据已收下」信号：真机上没 Xcode 也能靠这条 toast 判断
+                // 「服务端 token 到了、接下来是 applyLogin 的事」。
+                AppGate.shared.toast = "QQ 登录成功，正在同步账号…"
                 Task { await session.applyLogin(token: token, email: boundEmail) }
             }
         }
@@ -1116,6 +1126,7 @@ struct QQSheet: View {
         .presentationDragIndicator(.visible)
         .task { await start() }
         .onDisappear {
+            NSLog("[QQLogin] QQSheet onDisappear → cancel session")
             authSession?.cancel()
             authSession = nil
         }
@@ -1134,13 +1145,25 @@ struct QQSheet: View {
     private func start() async {
         do {
             let auth = try await APIClient.qqAuthURL()
+            NSLog("[QQLogin] qqAuthURL 返回 urlLen=\(auth.url.count) url=\(auth.url)")
             guard !auth.url.isEmpty, let url = URL(string: auth.url) else {
+                NSLog("[QQLogin] 授权地址无效 raw=\(auth.url)")
                 tip = "QQ 授权地址无效，请稍后重试"
                 return
             }
             await MainActor.run {
                 tip = "正在打开系统浏览器…"
                 let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "aevis") { callbackURL, error in
+                    // 链路第一现场：completion 到底有没有被调用。没有这行日志就说明
+                    // 回跳没被系统交给 session（Safari 停在 302 页面 / scheme 不匹配）。
+                    let errDesc: String
+                    if let e = error {
+                        let ns = e as NSError
+                        errDesc = "\(e.localizedDescription) (domain \(ns.domain) code \(ns.code))"
+                    } else {
+                        errDesc = "<nil>"
+                    }
+                    NSLog("[QQLogin] ASWebAuthenticationSession.completion cb=\(callbackURL?.absoluteString ?? "<nil>") error=\(errDesc)")
                     if let error = error {
                         let msg = error.localizedDescription
                         Task { @MainActor in
@@ -1149,26 +1172,35 @@ struct QQSheet: View {
                         return
                     }
                     guard let cb = callbackURL else {
+                        NSLog("[QQLogin] completion 既无 callbackURL 也无 error")
                         Task { @MainActor in tip = "QQ 登录回调为空，请重试" }
                         return
                     }
                     Task { @MainActor in
-                        let items = URLComponents(url: cb, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                        let comps = URLComponents(url: cb, resolvingAgainstBaseURL: false)
+                        let items = comps?.queryItems ?? []
+                        let keys = items.map { $0.name }.joined(separator: ",")
+                        NSLog("[QQLogin] completion 解析 scheme=\(cb.scheme ?? "") host=\(cb.host ?? "") path=\(cb.path) queryKeys=\(keys)")
                         func value(_ name: String) -> String {
                             items.first(where: { $0.name == name })?.value ?? ""
                         }
                         // token / qq_token 已经是服务端换好的 Aevis token，直接登录。
                         let token = value("token").isEmpty ? value("qq_token") : value("token")
+                        let codeVal = value("code")
+                        NSLog("[QQLogin] completion 参数 tokenLen=\(token.count) codeLen=\(codeVal.count) qqError=\(value("qq_error")) msgLen=\(value("msg").count)")
                         if !token.isEmpty {
                             tip = "QQ 登录成功"
                             dismiss()
-                            // 与根视图 .onOpenURL 去重：谁先登记谁登录。
-                            guard LoginReturnCenter.shared.claim(token: token) else { return }
+                            // 2026-12-09：这里**不再**自己 claim。
+                            // 原来本类先 claim(token) 成功、再回调 onToken，而 LoginView 的
+                            // onToken 闭包对同一个 token 又 claim 一次 → 第二次必然 false → return，
+                            // 于是 session.applyLogin 从来没被执行：服务端把 token 交出来了，App 却没登录。
+                            // 去重统一由 LoginReturnCenter 的同一个集合负责（onToken / 根视图 onOpenURL 共用）。
                             onToken(token, email)
                             return
                         }
                         // code / access_token 必须交给服务端换成 Aevis token，不能当登录态用。
-                        if !value("code").isEmpty || !value("access_token").isEmpty {
+                        if !codeVal.isEmpty || !value("access_token").isEmpty {
                             tip = "QQ 授权成功，正在登录…"
                             dismiss()
                         }
@@ -1182,11 +1214,14 @@ struct QQSheet: View {
                 s.prefersEphemeralWebBrowserSession = false
                 s.presentationContextProvider = presenter
                 authSession = s
-                if !s.start() {
+                let started = s.start()
+                NSLog("[QQLogin] session.start() = \(started)（callbackURLScheme=aevis, ephemeral=false）")
+                if !started {
                     tip = "无法打开系统浏览器，请检查 aevis:// 回调地址是否已注册。"
                 }
             }
         } catch {
+            NSLog("[QQLogin] qqAuthURL 失败：\(error.localizedDescription)")
             tip = "QQ 授权失败：\(error.localizedDescription)"
         }
     }

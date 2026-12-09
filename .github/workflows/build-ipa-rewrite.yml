@@ -81,6 +81,15 @@ jobs:
           }
           exit 0
 
+      # 2026-12-09：QQ 回跳 URL 的 Foundation 解析实测。
+      # 服务端 werkzeug redirect() 会把 `aevis://login?…` 规范成 `aevis://login/?…`（多一个斜杠），
+      # 到底被解析成 host=login / path=/ 还是别的，只能在真 Foundation 上验（Windows 装不了 Swift）。
+      # 输出是 `::notice::` 注解 → 不阻断出包，且匿名可从 check-run annotations 读到结论。
+      - name: QQ deep-link parse probe (Foundation 实测)
+        continue-on-error: true
+        run: |
+          swift Tests/QQDeepLinkParse.swift 2>&1 | tee qq-deeplink-parse.log
+
       - name: Generate app icons (sips, 不依赖 actool)
         run: |
           set -eux
