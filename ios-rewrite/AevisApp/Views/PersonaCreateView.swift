@@ -1,17 +1,17 @@
 import SwiftUI
 import UIKit
 
-/// 自己搓一个人设（2026-11-24）：人设广场的「创建」入口。
+/// 自己搓一个人设（2026-11-24；2.70 改为纯本地创建）。
 ///
-/// 后端已有 `POST /v1/psquare/publish`（需 X-Account），所以这是**真创建**而不是本地占位：
-/// 提交后 AI 审核通过即 status="listing"（广场可见、非推荐位），未过返回 rejected + 原因。
-/// 最少只要求名字；标签/设定/头像 URL 都可选。头像用远程 URL，走广场列表同一套解析。
+/// 2.70：云端人设广场彻底下线，这里**不再调用任何云端人设接口**，
+/// 也不投稿、不审核 —— 保存后只存在这台设备（`PersonaStore` → `Documents/aevis-personas.json`）。
+/// 最少只要求名字；标签/设定/头像 URL 都可选。头像可先填远程 URL，之后在角色设置里换本机图片。
 struct PersonaCreateView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: Session
 
-    /// 创建成功后回调（广场页据此刷新列表）
-    var onCreated: ((APIClient.PersonaCreateResult) -> Void)? = nil
+    /// 创建成功后回调（调用方据此刷新本地列表）。
+    var onCreated: ((Persona) -> Void)? = nil
 
     @State private var name = ""
     @State private var tagline = ""
@@ -85,7 +85,7 @@ struct PersonaCreateView: View {
                             field("头像链接（可选）", text: $avatarURL, placeholder: "https://…")
                         }
 
-                        Text("提交后由服务端审核；通过后会出现在人设广场，未通过会返回原因。")
+                        Text("只保存到这台设备，不会上传服务器，也不会出现在任何广场。")
                             .font(.system(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -121,7 +121,7 @@ struct PersonaCreateView: View {
                         }
 
                         Button { Task { await submit() } } label: {
-                            Text(sending ? "提交中…" : "提交到人设广场")
+                            Text(sending ? "保存中…" : "保存到本机")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity).frame(height: 46)
@@ -171,31 +171,23 @@ struct PersonaCreateView: View {
         guard !sending else { return }
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty else { tip = "请填写名字"; return }
-        guard !session.email.isEmpty else {
-            tip = "请先登录后再创建人设"
-            return
-        }
         sending = true
         tip = ""
-        do {
-            let result = try await APIClient.createPersona(
-                name: n,
-                tagline: tagline.trimmingCharacters(in: .whitespacesAndNewlines),
-                personality: personality.trimmingCharacters(in: .whitespacesAndNewlines),
-                avatarURL: avatarURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                account: session.email
-            )
-            sending = false
-            onCreated?(result)
-            tip = result.listed ? "已提交，审核通过，广场可见" : "已提交，但未通过审核：\(result.reason)"
-            if result.listed {
-                try? await Task.sleep(nanoseconds: 600_000_000)
-                dismiss()
-            }
-        } catch {
-            sending = false
-            tip = "提交失败：\(error.localizedDescription)"
-        }
+        // 2.70：纯本地创建，不发任何网络请求。
+        let p = Persona(
+            id: PersonaStore.newID(),
+            name: n,
+            tagline: tagline.trimmingCharacters(in: .whitespacesAndNewlines),
+            avatar: avatarURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            persona: personality.trimmingCharacters(in: .whitespacesAndNewlines),
+            relation: "lover"
+        )
+        PersonaStore.add(p)
+        sending = false
+        onCreated?(p)
+        tip = "已保存到本机，回到聊天列表就能看到她"
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        dismiss()
     }
 }
 

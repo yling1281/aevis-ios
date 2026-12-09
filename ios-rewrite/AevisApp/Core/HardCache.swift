@@ -43,7 +43,6 @@ enum HardCache {
         case lineConfig
         case growthConfig
         case growthActivities
-        case squarePersonas
         case emojiPacks
         case pointPackages
         case shopProducts

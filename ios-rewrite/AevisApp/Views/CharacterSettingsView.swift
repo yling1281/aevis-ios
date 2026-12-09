@@ -25,25 +25,8 @@ struct CharacterSettingsView: View {
     /// 从聊天右上角「编辑当前人设」进来时直接展开名字 / 头像编辑卡。
     var startInProfileEdit: Bool = false
 
-    /// 人设改名 / 换头像通知（聊天页标题、列表、头像都靠它刷新）。
-    static let personaUpdated = Notification.Name("aevisPersonaUpdated")
     /// 表情包面板里「去广场下载」的通知，由 MainTabView 接住并打开表情包 tab。
     static let openStickerPlaza = Notification.Name("aevisOpenStickerPlaza")
-
-    /// 目前服务端没有「按 persona.id 改角色卡」的接口（PUT /v1/persona 是用户自画像），
-    /// 所以本地覆盖用 UserDefaults 落盘，ChatListView 每次刷新都会叠加回去。
-    static func nameOverrideKey(_ id: String) -> String { "aevisPersonaName_\(id)" }
-    static func avatarOverrideKey(_ id: String) -> String { "aevisPersonaAvatar_\(id)" }
-
-    static func applyOverrides(_ p: Persona) -> Persona {
-        var out = p
-        let d = UserDefaults.standard
-        let n = d.string(forKey: nameOverrideKey(p.id)) ?? ""
-        let a = d.string(forKey: avatarOverrideKey(p.id)) ?? ""
-        if !n.isEmpty { out = Persona(id: out.id, name: n, tagline: out.tagline, avatar: out.avatar) }
-        if !a.isEmpty { out = Persona(id: out.id, name: out.name, tagline: out.tagline, avatar: a) }
-        return out
-    }
 
     // 模型
     @State private var modelList: [APIClient.LLMModel] = []
@@ -63,6 +46,8 @@ struct CharacterSettingsView: View {
     // 人设资料（名字 / 头像）：本地覆盖，服务端接口上线后改这里一处即可
     @State private var showProfileEdit = false
     @State private var editName = ""
+    @State private var editTagline = ""
+    @State private var editPersona = ""
     @State private var editAvatar = ""
     /// 本地头像选择（2026-12-05：只存本地文件，不传云、不拉云）
     @State private var pickedAvatar: PhotosPickerItem?
@@ -190,8 +175,10 @@ struct CharacterSettingsView: View {
             }
         }
         .task {
-            let current = Self.applyOverrides(persona)
+            let current = displayedPersona
             editName = current.name
+            editTagline = current.tagline
+            editPersona = current.persona
             editAvatar = current.avatar
             showProfileEdit = startInProfileEdit
             localAvatarImage = LocalAvatarStore.image(personaID: persona.id)
@@ -207,8 +194,8 @@ struct CharacterSettingsView: View {
         }
     }
 
-    /// 当前展示用的角色（叠加本地名字 / 头像覆盖）。
-    private var displayedPersona: Persona { Self.applyOverrides(persona) }
+    /// 当前展示用的角色（2.70：直接读 PersonaStore，本地唯一真源）。
+    private var displayedPersona: Persona { PersonaStore.get(id: persona.id) ?? persona }
 
     // MARK: - 顶部角色卡
 
@@ -221,8 +208,8 @@ struct CharacterSettingsView: View {
                 Text(displayedPersona.name)
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(AE.textPrimary)
-                if !persona.tagline.isEmpty {
-                    Text(persona.tagline)
+                if !displayedPersona.tagline.isEmpty {
+                    Text(displayedPersona.tagline)
                         .font(.system(size: 12.5))
                         .foregroundStyle(AE.textSecondary)
                         .multilineTextAlignment(.center)
@@ -277,6 +264,25 @@ struct CharacterSettingsView: View {
                 .padding(.horizontal, 12).frame(height: 40)
                 .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
+            TextField("一句话标签", text: $editTagline)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .foregroundStyle(AE.textPrimary)
+                .padding(.horizontal, 12).frame(height: 40)
+                .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("人设设定（聊天时作为她的性格与说话方式）")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(AE.textSecondary)
+                TextEditor(text: $editPersona)
+                    .font(.system(size: 13.5))
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 90)
+                    .padding(6)
+                    .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
             HStack(spacing: 10) {
                 PhotosPicker(selection: $pickedAvatar, matching: .images) {
                     Text("从相册选头像")
@@ -285,7 +291,7 @@ struct CharacterSettingsView: View {
                         .padding(.horizontal, 14).frame(height: 36)
                         .background(AE.accentDeep, in: Capsule())
                 }
-                if let img = localAvatarImage ?? LocalAvatarStore.image(personaID: persona.id) {
+                if let img = localAvatarImage {
                     Image(uiImage: img)
                         .resizable().scaledToFill()
                         .frame(width: 44, height: 44)
@@ -319,63 +325,29 @@ struct CharacterSettingsView: View {
     private func saveProfile() {
         let name = editName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        let d = UserDefaults.standard
-        d.set(name, forKey: Self.nameOverrideKey(persona.id))
-        // 2026-12-05：头像只写本地文件，UserDefaults 里只存 local:// 标记。
+        // 2.70：直接改 Persona 本体并落盘（PersonaStore 负责发唯一一条变更通知）。
+        var avatar = editAvatar.trimmingCharacters(in: .whitespacesAndNewlines)
         if let img = localAvatarImage, let marker = LocalAvatarStore.save(img, personaID: persona.id) {
-            d.set(marker, forKey: Self.avatarOverrideKey(persona.id))
+            avatar = marker
         } else if LocalAvatarStore.isLocal(editAvatar) {
-            d.set(editAvatar, forKey: Self.avatarOverrideKey(persona.id))
+            avatar = editAvatar
         } else if editAvatar.isEmpty {
             LocalAvatarStore.remove(personaID: persona.id)
-            d.removeObject(forKey: Self.avatarOverrideKey(persona.id))
+            avatar = ""
         }
-        NotificationCenter.default.post(
-            name: Self.personaUpdated,
-            object: nil,
-            userInfo: ["id": persona.id, "name": name,
-                   "avatar": d.string(forKey: Self.avatarOverrideKey(persona.id)) ?? ""]
-        )
+        var p = PersonaStore.get(id: persona.id) ?? persona
+        p.name = name
+        p.tagline = editTagline.trimmingCharacters(in: .whitespacesAndNewlines)
+        p.persona = editPersona.trimmingCharacters(in: .whitespacesAndNewlines)
+        p.avatar = avatar
+        PersonaStore.upsert(p)
         profileTip = "已保存到本机，聊天标题与列表已更新"
         withAnimation { toast = "人设资料已更新" }
     }
 
-    @ViewBuilder
-    /// 头像：硬缓存（磁盘 + 条件请求 304），AsyncImage 会每次重新下载且断网就没了。
+    /// 顶部角色头像：统一走 `PersonaAvatar`（local:// → 远程 → 哈希色占位）。
     private var brandAvatar: some View {
-        Group {
-            if let img = LocalAvatarStore.image(personaID: persona.id) {
-                Image(uiImage: img)
-                    .resizable().scaledToFill()
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
-            } else if let url = avatarURL(displayedPersona.avatar) {
-                CachedRemoteImage(url: url, scope: "persona:\(persona.id)") { avatarPlaceholder }
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
-            } else {
-                avatarPlaceholder
-            }
-        }
-    }
-
-    private var avatarPlaceholder: some View {
-        ZStack {
-            Circle().fill(
-                LinearGradient(colors: [AE.accentLift, AE.accentDeep],
-                               startPoint: .topLeading, endPoint: .bottomTrailing))
-            Text(String(displayedPersona.name.prefix(1)))
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(.white)
-        }
-        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
-    }
-
-    private func avatarURL(_ s: String) -> URL? {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return nil }
-        if t.hasPrefix("http") { return URL(string: t) }
-        return URL(string: t.hasPrefix("/") ? APIClient.base + t : APIClient.base + "/" + t)
+        PersonaAvatar(persona: displayedPersona, size: 72, scope: "persona:\(persona.id)")
     }
 
     // MARK: - 模型卡

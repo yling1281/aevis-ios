@@ -44,6 +44,8 @@ struct ChatListView: View {
     /// 导出：生成文件后弹系统分享。
     @State private var shareURL: URL?
     @State private var showImporter = false
+    /// 新建人设（2.70：纯本地创建入口 —— 广场下线后必须有一个明显入口）。
+    @State private var showCreatePersona = false
     @State private var actionToast = ""
 
     var body: some View {
@@ -66,6 +68,16 @@ struct ChatListView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showCreatePersona = true } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(AE.accent)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("新建人设")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button {
                             Task { await reload() }
@@ -87,7 +99,16 @@ struct ChatListView: View {
             }
             .task { await reload() }
             .refreshable { await reload() }
-            .onReceive(NotificationCenter.default.publisher(for: CharacterSettingsView.personaUpdated)) { _ in
+            // 新建人设：纯本地创建（2.70），保存后由 PersonaStore 通知刷新列表。
+            .sheet(isPresented: $showCreatePersona) {
+                NavigationStack {
+                    PersonaCreateView { _ in
+                        Task { await reload() }
+                    }
+                    .environmentObject(session)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: PersonaStore.changed)) { _ in
                 Task { await reload() }
             }
             // 点通知：打开对应角色；冷启动时 onAppear/onChange 都能兜到。
@@ -239,8 +260,7 @@ struct ChatListView: View {
         // 三点二级菜单：自绘面板（不用系统 Menu）
         .sheet(item: $menuPersona) { p in
             ConvMenuSheet(
-                name: LocalStore.displayName(p.id, fallback: p.name),
-                avatar: avatarURL(p),
+                persona: p,
                 pinned: LocalStore.isPinned(p.id),
                 hasMessages: !LocalStore.load(pid: p.id).isEmpty,
                 onSettings: { settingsPersona = p },
@@ -330,7 +350,8 @@ struct ChatListView: View {
 
     private func row(_ p: Persona) -> some View {
         HStack(spacing: 14) {
-            avatar(p)
+            PersonaAvatar(persona: p, size: 52, scope: "persona:\(p.id)")
+                .shadow(color: AE.shadowColor, radius: 4, y: 2)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
@@ -385,40 +406,6 @@ struct ChatListView: View {
         .clipShape(Capsule())
     }
 
-    /// 角色头像：磁盘硬缓存优先（`CachedRemoteImage`），没有缓存才显示渐变底 + 首字；
-    /// 后台带 ETag 条件请求，服务器说变了才换图，断网一直用旧图。
-    private func avatar(_ p: Persona) -> some View {
-        CachedRemoteImage(url: avatarURL(p), scope: "persona:\(p.id)") {
-            avatarPlaceholder(p)
-        }
-        .frame(width: 52, height: 52)
-        .clipShape(Circle())
-        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
-        .shadow(color: AE.shadowColor, radius: 4, y: 2)
-    }
-
-    private func avatarPlaceholder(_ p: Persona) -> some View {
-        ZStack {
-            Circle().fill(
-                LinearGradient(
-                    colors: [AE.accentLift, AE.accentDeep],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                )
-            )
-            Text(String(p.name.prefix(1)))
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(.white)
-        }
-        .frame(width: 52, height: 52)
-    }
-
-    /// 头像地址：空 → nil（走占位）。`abs()` 已把相对路径拼成绝对地址。
-    private func avatarURL(_ p: Persona) -> URL? {
-        let s = abs(p.avatar).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        return URL(string: s)
-    }
-
     // MARK: - 空态
 
     private var emptyState: some View {
@@ -440,11 +427,24 @@ struct ChatListView: View {
                 .foregroundStyle(AE.textPrimary)
                 .multilineTextAlignment(.center)
 
-            Text("去「我的 → 人设库」添加一个属于你的人吧，\nTa 就会在这里等你。")
+            Text("点右上角「+」新建一个属于你的人吧，\nTa 就会在这里等你。")
                 .font(.system(size: 13.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(5)
+
+            Button { showCreatePersona = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus.circle.fill")
+                    Text("新建人设")
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18).frame(height: 40)
+                .background(AE.accentDeep, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, minHeight: 360)
         .padding(.horizontal, 24)
@@ -464,13 +464,6 @@ struct ChatListView: View {
         let f = DateFormatter()
         f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "MM-dd"
         return f.string(from: d)
-    }
-
-    private func abs(_ path: String) -> String {
-        if path.isEmpty { return "" }
-        if path.hasPrefix("http") { return path }
-        if path.hasPrefix("/") { return APIClient.base + path }
-        return path
     }
 
     /// 消费「点通知打开角色」的路由。用现有 openPersona → ChatView 链路，不另造页面。
@@ -501,34 +494,13 @@ struct ChatListView: View {
         }
         #endif
 
-        // ① 先把本地缓存「立刻」顶上 —— 断网/服务端挂了也不能整屏空白（用户硬要求）
-        let cached = LocalStore.loadPersonas().map(CharacterSettingsView.applyOverrides)
-        let local = cached.isEmpty ? LocalStore.fallbackPersonas() : cached
-        if !local.isEmpty { personas = local }
+        // 2.70：人设纯本地 —— 直接把 PersonaStore 里的列表种进 state，不再打云端接口。
+        // 列表为空但本地 convs.json 里已有会话时，用 fallbackPersonas 兜底，保证还能点进去看历史。
+        let stored = PersonaStore.all()
+        let local = stored.isEmpty ? LocalStore.fallbackPersonas() : stored
+        personas = local
         offlineHint = ""
-
-        guard let token = session.token else {
-            // 未登录：有本地就显示本地记录，没有就走空态（提示去登录/添加）
-            return
-        }
-        loading = true; error = ""
-        do {
-            let fresh = try await APIClient.myPersonas(token: token, email: session.email)
-            if !fresh.isEmpty {
-                // 2.9：服务端角色卡没有名字/头像编辑接口，本地覆盖要在每次刷新时叠回去。
-                let merged = fresh.map(CharacterSettingsView.applyOverrides)
-                personas = merged
-                LocalStore.savePersonas(fresh)      // 本地缓存仍存原始服务端数据
-            }
-            error = ""
-        } catch {
-            // 失败：**保留本地缓存**，只在头部加一行轻提示，不清空列表、不进错误页
-            if !personas.isEmpty {
-                offlineHint = "离线，显示本地记录"
-            } else {
-                self.error = "拉取角色失败：\(error.localizedDescription)"
-            }
-        }
+        error = ""
         loading = false
     }
 }
@@ -539,8 +511,7 @@ struct ChatListView: View {
 // 统一一张自绘卡片：角色操作 + 数据操作 + 危险操作三段，视觉与 App 其它面板一致。
 
 struct ConvMenuSheet: View {
-    let name: String
-    let avatar: URL?
+    let persona: Persona
     let pinned: Bool
     let hasMessages: Bool
     /// 会话页里不需要「导入整包」（那是列表页的事），传 false 隐藏这一行。
@@ -556,6 +527,10 @@ struct ConvMenuSheet: View {
     var onDelete: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
+
+    private var displayName: String {
+        LocalStore.displayName(persona.id, fallback: persona.name)
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -607,19 +582,10 @@ struct ConvMenuSheet: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            CachedRemoteImage(url: avatar, scope: "menu:\(name)") {
-                Circle().fill(AE.accentSoft)
-                    .overlay(
-                        Text(String(name.prefix(1)))
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(AE.accent)
-                    )
-            }
-            .frame(width: 42, height: 42)
-            .clipShape(Circle())
+            PersonaAvatar(persona: persona, size: 42, scope: "persona-menu:\(persona.id)")
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(name)
+                Text(displayName)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)

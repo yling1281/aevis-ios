@@ -124,20 +124,25 @@ struct ChatView: View {
     /// 三档字号（与安卓 msgSize 一致；行高 = ×1.45）
     private var fontSize: CGFloat { AE.chatFont(msgSize) }
 
+    /// 2.70：实时从 PersonaStore 取当前角色 —— 角色设置在别的页面改了名字/头像/人设，
+    /// 回到聊天页要立刻反映（而不是拿着导航时捕获的旧 Persona）。
+    private var livePersona: Persona {
+        PersonaStore.get(id: persona.id) ?? persona
+    }
+
     /// 本轮要带给服务端的人设（2026-12-03）。
     ///
-    /// 字段来源：
-    /// - `name` 用 `titleName`（角色卡改过名就以本地覆盖为准，跟标题一致）；
-    /// - `personality` 用 `persona.tagline` —— `Persona.init(json:)` 已经把服务端的
-    ///   `personality` / `persona` 兜进了 `tagline`，客户端没有再单独存一份；
-    /// - `relation` / `appearance` / `worldview` 客户端目前没有编辑入口，
-    ///   按后端默认走（`relation` 缺省即「恋人」，两个空串后端会填「未设定 / 当下这座城市」）。
+    /// 2.70 起 Persona 本身带正文 `persona` 与关系 `relation`：
+    /// - `name` 用 `titleName`（角色卡改过名就以本地为准，跟标题一致）；
+    /// - `personality` 用正文，正文为空才回落到一句话标签；
+    /// - `relation` 用角色自己的关系词，缺省即「恋人」。
     private var chatPersona: APIClient.ChatPersona {
-        APIClient.ChatPersona(
-            id: persona.id,
-            name: titleName.isEmpty ? persona.name : titleName,
-            relation: "lover",
-            personality: persona.tagline,
+        let p = livePersona
+        return APIClient.ChatPersona(
+            id: p.id,
+            name: titleName.isEmpty ? p.name : titleName,
+            relation: p.relation.isEmpty ? "lover" : p.relation,
+            personality: p.persona.isEmpty ? p.tagline : p.persona,
             appearance: "",
             worldview: ""
         )
@@ -319,7 +324,7 @@ struct ChatView: View {
         .background(ChatBackground())
         // 聊天页白膜压得轻（参考图 ≈0.60）：背景图看得清，文字靠气泡承载
         .appBackgroundIntensity(AEGlass.veilChat)
-        .navigationTitle(titleName.isEmpty ? persona.name : titleName)
+        .navigationTitle(titleName.isEmpty ? livePersona.name : titleName)
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()
         // 进聊天详情时收起底部 Dock：系统原生 tab bar 在 push 时不会自动隐藏，
@@ -355,8 +360,7 @@ struct ChatView: View {
         // 三点 → 自绘二级菜单（不用系统 Menu）
         .sheet(isPresented: $showMoreMenu) {
             ConvMenuSheet(
-                name: titleName.isEmpty ? persona.name : titleName,
-                avatar: URL(string: persona.avatar),
+                persona: livePersona,
                 pinned: LocalStore.isPinned(persona.id),
                 hasMessages: !msgs.isEmpty,
                 showsImport: false,
@@ -434,10 +438,10 @@ struct ChatView: View {
         .navigationDestination(isPresented: $showThemeSettings) {
             ThemeSettingsView()
         }
-        .onReceive(NotificationCenter.default.publisher(for: CharacterSettingsView.personaUpdated)) { note in
-            guard let id = note.userInfo?["id"] as? String, id == persona.id,
-                  let name = note.userInfo?["name"] as? String else { return }
-            titleName = name
+        .onReceive(NotificationCenter.default.publisher(for: PersonaStore.changed)) { _ in
+            // 角色设置在别处改了名字/头像/人设：把标题拉回最新，头像走 livePersona 自动刷新。
+            let p = livePersona
+            titleName = p.name
         }
         // 语音识别结果实时写进输入框（不自动发送，让用户确认/编辑）
         .onChange(of: speech.transcript) { text in
@@ -454,7 +458,7 @@ struct ChatView: View {
             PushCenter.shared.clearChatVisible(persona.id)
         }
         .task {
-            titleName = persona.name
+            titleName = livePersona.name
             #if DEBUG
             if demo {
                 msgs = [
@@ -660,11 +664,11 @@ struct ChatView: View {
                     Text("还没有下载的表情包")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.white)
-                    Text("表情包来自人设广场，下载后就能在这里发。")
+                    Text("表情包来自表情包广场，下载后就能在这里发。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.white.opacity(0.6))
                     Button { openStickerPlaza() } label: {
-                        Text("去人设广场的表情包 tab 下载")
+                        Text("去表情包广场下载")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 16).frame(height: 36)
@@ -830,10 +834,9 @@ struct ChatView: View {
         // 头像与气泡之间 8pt（2026-12-10 按用户要求收窄，原来 10pt 显得两团各说各话）
         HStack(alignment: .top, spacing: 8) {
             if !mine && avatarMode != 2 {
-                // 对方头像：空串/相对路径统一走 personaAvatarURL（空 → 按 persona.id 哈希的占位）
-                avatar(personaAvatarURL, name: persona.name,
-                       seed: persona.id.isEmpty ? persona.name : persona.id,
-                       scope: "persona:\(persona.id)")
+                // 对方头像：统一走 PersonaAvatar（local:// 本地文件 → 远程 → 哈希色占位）。
+                PersonaAvatar(persona: livePersona, size: Self.avatarSize,
+                              scope: "persona:\(persona.id)")
             }
             if mine { Spacer(minLength: 40) }
 
@@ -1134,16 +1137,6 @@ struct ChatView: View {
         return String(mail[mail.startIndex..<at])
     }
 
-    /// 对方头像 URL：空 → nil（走占位）；相对路径拼当前线路 base；拼完非法也回落 nil。
-    private var personaAvatarURL: URL? {
-        let s = persona.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        if s.hasPrefix("http") { return URL(string: s) }
-        // 相对路径（/xxx 或 xxx）：拼当前线路 base
-        let joined = s.hasPrefix("/") ? APIClient.base + s : APIClient.base + "/" + s
-        return URL(string: joined)
-    }
-
     /// 「我」的头像 URL：Session.avatar（登录/冷启动时从 /v1/me 取），空 → nil 占位。
     private var myAvatarURL: URL? {
         let s = session.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1308,6 +1301,7 @@ struct ChatView: View {
 
     /// 发一轮 SSE 流式请求（抽出来供「首次 + 线路重试」两处复用）。
     /// model 用**该角色**选中的模型（modelForPersona）；temperature 用该角色温度设置。
+    @MainActor
     private func streamReply(
         token: String, payload: [[String: String]], buffer: StreamBuffer
     ) async throws -> String {
@@ -1318,6 +1312,9 @@ struct ChatView: View {
         guard !model.isEmpty else {
             throw APIError.decode("模型列表还没加载完成，请稍后重发")
         }
+        // 2.70：发送前取一次环境（城市 / 天气 / 时间）。最多等 1.5 秒：
+        // 有缓存立即返回，超时就退回旧缓存 / nil —— **绝不能因为天气把消息卡住**。
+        let env = await EnvContext.shared.snapshot(maxWait: 1.5)
         return try await APIClient.sendChatStream(
             token: token, model: model, messages: payload,
             temperature: temperature,
@@ -1325,6 +1322,8 @@ struct ChatView: View {
             // 没有 system 的裸对话，模型只能按自己的默认人格回答 —— 就是用户说的
             // 「聊天不带人设」。这里传的是"当前选中的这个人"，不是首条才传。
             persona: chatPersona,
+            // 2.70：环境说明跟在人设后空一行，让模型能读到城市 / 天气 / 时间。
+            env: env,
             onDelta: { delta in
                 // 2026-12-08：onDelta 在 URLSession 后台线程串行回调，只往缓冲里堆文本；
                 // 不碰 @State、不逐字刷新气泡（气泡要整条弹出）。

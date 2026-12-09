@@ -20,10 +20,10 @@ extension LocalStore {
         return dir.appendingPathComponent("aevis-personas.json")
     }
 
-    /// 把服务端拉到的角色列表存到本地（下次断网时用来顶上）。
+    /// 把角色列表写到本地。**允许空数组**（2.70 起人设是本地唯一真源，
+    /// 删光最后一个角色也必须落盘，否则删了又冒出来）。
     /// 永不抛异常：存不下也不能影响聊天。
     static func savePersonas(_ list: [Persona]) {
-        guard !list.isEmpty else { return }
         do {
             let data = try JSONEncoder().encode(list)
             try data.write(to: personasURL, options: .atomic)

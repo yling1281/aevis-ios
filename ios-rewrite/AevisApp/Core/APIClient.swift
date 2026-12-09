@@ -833,7 +833,6 @@ struct APIClient {
         let scope = email
         let jobs: [(HardCache.Key, String, String, TimeInterval, String?, String?)] = [
             (.appConfig, "/v1/app/config", "", 1800, nil, nil),
-            (.squarePersonas, "/v1/psquare/list", "", 1800, nil, nil),
             (.emojiPacks, "/v1/emoji/list", "", 1800, token, nil),
             // 余额 / 次数 / 会员状态 = 钱相关，TTL 0 → isFresh 恒 false，每次都打网；
             // cacheAndFetch 里 saveJSON 存储期仍有 max(0*6, 3600) 做断网兜底。
@@ -896,93 +895,24 @@ struct APIClient {
         return try await request("/v1/me/profile", method: "POST", body: body, token: token)
     }
 
-    // MARK: - 角色
+    // MARK: - 人设（本地化：2.70 起不再有任何云端人设接口）
 
-    static func myPersonas(token: String, email: String) async throws -> [Persona] {
-        let json = try await request("/v1/psquare/mine", token: token, account: email)
-        let data = (json["data"] as? [String: Any]) ?? json
-        let rows = (data["rows"] as? [[String: Any]]) ?? (data["items"] as? [[String: Any]]) ?? []
-        return rows.compactMap { Persona(json: $0) }
-    }
-
-    /// 人设广场条目（对齐 `GET /v1/psquare/list` 的 data.rows[]）。
-    /// 该接口公开，返回 published/listing 的人设，最多 200 条；不上报 X-Account 也能看。
-    struct SquarePersona: Identifiable, Codable {
-        let id: String
-        let name: String
-        let tagline: String
-        let avatar: String
-        let cover: String
-        let adoptCount: Int
-        let isOfficial: Bool
-    }
-
-    static func squarePersonas() async throws -> [SquarePersona] {
-        let json = try await cacheAndFetch(.squarePersonas, path: "/v1/psquare/list", ttl: 1800)
-        return parseSquarePersonas(json)
-    }
-
-    /// 解析函数单独暴露：View 首帧可以用 `cachedJSON(.squarePersonas)` 同步种 state。
-    static func parseSquarePersonas(_ json: [String: Any]) -> [SquarePersona] {
-        let d = (json["data"] as? [String: Any]) ?? json
-        let rows = (d["rows"] as? [[String: Any]]) ?? []
-        return rows.compactMap { r in
-            guard let id = r["id"] as? String, !id.isEmpty else { return nil }
-            return SquarePersona(
-                id: id,
-                name: (r["name"] as? String) ?? "未命名人设",
-                tagline: (r["tagline"] as? String) ?? (r["personality"] as? String) ?? "",
-                avatar: (r["avatar_url"] as? String) ?? (r["avatar"] as? String) ?? "",
-                cover: (r["cover_url"] as? String) ?? (r["cover"] as? String) ?? "",
-                adoptCount: (r["adopt_count"] as? NSNumber)?.intValue ?? 0,
-                isOfficial: (r["is_official"] as? NSNumber)?.intValue == 1
-            )
-        }
-    }
-
-    /// 创建人设并投稿广场。后端 `POST /v1/psquare/publish` 已存在（需 X-Account）：
-    /// AI 审核通过 → status="listing"（广场可见、非推荐位）；未过 → "rejected" + reason。
-    struct PersonaCreateResult {
-        let id: String
-        let status: String
-        let reason: String
-        var listed: Bool { status == "listing" || status == "published" }
-    }
-
-    static func createPersona(
-        name: String,
-        tagline: String,
-        personality: String,
-        avatarURL: String,
-        account: String
-    ) async throws -> PersonaCreateResult {
-        let json = try await request(
-            "/v1/psquare/publish", method: "POST",
-            body: [
-                "name": name,
-                "tagline": tagline,
-                "personality": personality,
-                "avatar_url": avatarURL,
-                "relation": "lover"
-            ],
-            account: account
-        )
-        let d = (json["data"] as? [String: Any]) ?? json
-        return PersonaCreateResult(
-            id: (d["id"] as? String) ?? "",
-            status: (d["status"] as? String) ?? "",
-            reason: (d["reason"] as? String) ?? (json["msg"] as? String) ?? ""
-        )
-    }
-
-    /// 采用（喜欢）广场人设：返回最新 adoptCount。
-    /// 必须带 token：后端要据此把「我采用的」写进人设库，否则只加计数、进不了聊天列表。
-    @discardableResult
-    static func adoptPersona(id: String, token: String? = nil) async throws -> Int {
-        let json = try await request(
-            "/v1/psquare/adopt", method: "POST", body: ["id": id], token: token)
-        let d = (json["data"] as? [String: Any]) ?? json
-        return (d["adoptCount"] as? NSNumber)?.intValue ?? 0
+    /// 把环境说明 + 人设拼进 messages 的最前面（已有 system 就不重复插）。
+    ///
+    /// 2.70：`env` 非空时追加一段固定的中文环境说明，**跟在人设后面空一行**，
+    /// 不覆盖人设。两段都没有时原样返回，绝不凭空造 system。
+    static func messagesWithPersona(
+        _ messages: [[String: String]],
+        persona: ChatPersona?,
+        env: EnvSnapshot? = nil
+    ) -> [[String: String]] {
+        var parts: [String] = []
+        if let persona, persona.isUsable { parts.append(persona.systemPrompt) }
+        if let env, !env.desc.isEmpty { parts.append(env.systemNote) }
+        guard !parts.isEmpty else { return messages }
+        // 已经有人自己带了 system，就不硬塞第二条（两段 system 会互相稀释）
+        if messages.first?["role"] == "system" { return messages }
+        return [["role": "system", "content": parts.joined(separator: "\n\n")]] + messages
     }
 
     // MARK: - 聊天
@@ -1085,16 +1015,6 @@ struct APIClient {
         }
     }
 
-    /// 把 person 拼进 messages 的最前面（已有 system 就不重复插）。
-    static func messagesWithPersona(
-        _ messages: [[String: String]], persona: ChatPersona?
-    ) -> [[String: String]] {
-        guard let persona, persona.isUsable else { return messages }
-        // 已经有人自己带了 system，就不硬塞第二条（两段 system 会互相稀释）
-        if messages.first?["role"] == "system" { return messages }
-        return [["role": "system", "content": persona.systemPrompt]] + messages
-    }
-
     /// 发一轮对话（骨架阶段用非流式；流式留给下一版接 SSE）。
     /// 输出风格（2026-12-05）：**按人设存**，键 `aevisStyle_<persona.id>`；
     /// 没设过就回落到全局默认 `chatOutputStyle`，再回落 `chat`。
@@ -1114,11 +1034,12 @@ struct APIClient {
         model: String,
         messages: [[String: String]],
         temperature: Double? = nil,
-        persona: ChatPersona? = nil
+        persona: ChatPersona? = nil,
+        env: EnvSnapshot? = nil
     ) async throws -> String {
         var body: [String: Any] = [
             "model": model,
-            "messages": messagesWithPersona(messages, persona: persona),
+            "messages": messagesWithPersona(messages, persona: persona, env: env),
             "stream": false,
             "output_style": outputStyle(for: persona),
         ]
@@ -1154,11 +1075,12 @@ struct APIClient {
         messages: [[String: String]],
         temperature: Double? = nil,
         persona: ChatPersona? = nil,
+        env: EnvSnapshot? = nil,
         onDelta: @escaping (String) -> Void
     ) async throws -> String {
-        // 人设在这里一次性拼好，回落循环里每条线路都用同一份（不要在循环里重复拼，
+        // 人设 + 环境在这里一次性拼好，回落循环里每条线路都用同一份（不要在循环里重复拼，
         // 否则换线重试时 system 会越插越多）。
-        let outgoing = messagesWithPersona(messages, persona: persona)
+        let outgoing = messagesWithPersona(messages, persona: persona, env: env)
         let personaJSON: [String: Any]? =
             (persona?.isUsable == true) ? persona?.json : nil
         // 线路回落：按 orderedLines（直连→北京）逐条试，线路级错误才换线。
@@ -1185,7 +1107,9 @@ struct APIClient {
                 if idx > 0 { lastSwitchNote = "已切换到 \(line.name)" }
                 // 没吐出任何增量（服务端没流式）：回退非流式补一次，避免空白
                 if !gotAny {
-                    let whole = try await sendChat(token: token, model: model, messages: messages)
+                    let whole = try await sendChat(
+                        token: token, model: model, messages: messages,
+                        temperature: temperature, persona: persona, env: env)
                     if !whole.isEmpty { onDelta(whole) }
                     return whole
                 }

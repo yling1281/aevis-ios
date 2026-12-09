@@ -122,27 +122,63 @@ extension Color {
 /// 数据模型（2026-11-17，134 骨架）——字段名与安卓**完全对齐**：
 /// 网络层用 `role/content/img/w/skip/quote`，本地落盘也一样，方便以后两端互导。
 
-/// 角色。`Codable` 是为了**离线也能看会话列表**：拉不到接口时用本地缓存的
-/// 角色列表顶上（`LocalStore.savePersonas/loadPersonas`），不再整屏空白。
+/// 角色。现在是**纯本地对象**（2026-12-10 2.70 云端人设广场彻底下线）：
+/// - `avatar`：`local://<personaID>`（本机头像）或历史远程 URL；
+/// - `persona`：人设正文（性格 / 身份 / 说话方式），聊天时拼进 system；
+/// - `relation`：lover / friend / mentor / family / rival / colleague。
+///
+/// `Codable` 向后兼容：老版本 JSON 没有 `persona` / `relation`，解码时缺字段落空串，
+/// 绝不让一条老数据把整个角色列表解码失败。
 struct Persona: Identifiable, Equatable, Codable {
-    let id: String
-    let name: String
-    let tagline: String
-    let avatar: String
+    var id: String
+    var name: String
+    var tagline: String
+    var avatar: String
+    var persona: String
+    var relation: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, tagline, avatar, persona, relation
+    }
+
+    init(id: String, name: String, tagline: String, avatar: String,
+         persona: String = "", relation: String = "") {
+        self.id = id
+        self.name = name
+        self.tagline = tagline
+        self.avatar = avatar
+        self.persona = persona
+        self.relation = relation
+    }
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, !id.isEmpty else { return nil }
         self.id = id
         self.name = json["name"] as? String ?? "未命名角色"
-        self.tagline = (json["tagline"] as? String)
-            ?? (json["personality"] as? String)
-            ?? (json["persona"] as? String)
-            ?? ""
+        self.tagline = (json["tagline"] as? String) ?? ""
         self.avatar = (json["avatar_url"] as? String) ?? (json["avatar"] as? String) ?? ""
+        self.persona = (json["persona"] as? String) ?? (json["personality"] as? String) ?? ""
+        self.relation = (json["relation"] as? String) ?? ""
     }
 
-    init(id: String, name: String, tagline: String, avatar: String) {
-        self.id = id; self.name = name; self.tagline = tagline; self.avatar = avatar
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "未命名角色"
+        tagline = try c.decodeIfPresent(String.self, forKey: .tagline) ?? ""
+        avatar = try c.decodeIfPresent(String.self, forKey: .avatar) ?? ""
+        persona = try c.decodeIfPresent(String.self, forKey: .persona) ?? ""
+        relation = try c.decodeIfPresent(String.self, forKey: .relation) ?? ""
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(tagline, forKey: .tagline)
+        try c.encode(avatar, forKey: .avatar)
+        try c.encode(persona, forKey: .persona)
+        try c.encode(relation, forKey: .relation)
     }
 }
 

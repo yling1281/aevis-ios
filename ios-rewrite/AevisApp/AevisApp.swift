@@ -192,7 +192,11 @@ struct AevisApp: App {
             AppBackgroundHost {
                 // 零尺寸占位：只借它挂 onAppear，不参与布局
                 Color.clear.frame(width: 0, height: 0)
-                    .onAppear { warmPlazaIfNeeded() }
+                    .onAppear {
+                        // 2.70：把旧版名字/头像 UserDefaults 覆盖合并进本地 Persona（一次性）。
+                        PersonaStore.migrateLegacyOverridesIfNeeded()
+                        warmPlazaIfNeeded()
+                    }
                 Group {
                     // 2026-12-07：iPad **不再**自动进后台。
                     // 用户明确指出这是安全问题：别人拿同一个 App 装到 iPad 上，

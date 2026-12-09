@@ -3,7 +3,7 @@ import CoreLocation
 import UIKit
 
 /// 主页：用量额度卡 + 服务入口（商城 → ShopView、会员 → MemberView、
-/// 人设广场 / 表情包广场 → PlazaView，均为独立页面，不串返回层级）。
+/// 表情包广场 → StickerGalleryView；人设广场已于 2.70 下线，人设改为纯本地创建）。
 /// 用量卡是真实数据：本周额度百分比来自 `GET /v1/quota/state`，
 /// 墨点余额 / 还能聊多少条来自 `GET /v1/points`；未登录或请求失败一律显示「—」，不写死数字。
 /// 整体可滚动（主页允许滚，登录页才禁止）；底部留 TabBar 高度 padding。
@@ -119,7 +119,7 @@ struct HomeView: View {
             .presentationDetents([.medium])
         }
         .sheet(isPresented: $showPlaza) {
-            PlazaView(initialTab: plazaTab)
+            StickerGalleryView(initialTab: plazaTab)
                 .environmentObject(session)
         }
         .sheet(isPresented: $showCheckIn) {
@@ -646,19 +646,16 @@ struct HomeView: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
         }
 
-        // 主路径：定位 → 按坐标查天气（会带出城市名）
-        var w: APIClient.WeatherNow? = nil
-        if let coord = await OneShotLocation.shared.currentCoordinate(timeout: 5) {
-            w = try? await APIClient.weather(
-                lat: coord.latitude, lon: coord.longitude, force: refreshWeather)
-        }
-        // 定位被拒 / 超时 / 定位失败 / 按坐标查天气失败 → 回落南昌（保持旧行为，不变成不显示）
-        if w == nil {
-            w = try? await APIClient.weatherNanchang(force: refreshWeather)
-        }
-        if let w {
-            // 同时落盘：下次冷启动直接显示这条，不用等定位
-            await MainActor.run { rememberWeather(w) }
+        // 2.70：定位 + 天气统一走 EnvContext（全 App 唯一一份 CLLocationManager），
+        // 失败回落南昌。主页是用户主动进来的，允许弹定位权限；最多等 8 秒。
+        if let snap = await EnvContext.shared.snapshot(
+            maxWait: 8, force: refreshWeather, allowPrompt: true),
+           !snap.desc.isEmpty {
+            let w = APIClient.WeatherNow(
+                tempC: snap.tempC,
+                descCN: snap.desc,
+                place: snap.city.isEmpty ? "南昌" : snap.city)
+            await MainActor.run { rememberWeather(w, at: snap.at) }
         }
     }
 
@@ -680,12 +677,11 @@ struct HomeView: View {
     }
 
     /// 每次成功拿到天气都写盘：`{temp, desc, place, at}`。断网时下次启动仍能显示。
-    private func rememberWeather(_ w: APIClient.WeatherNow) {
-        let now = Date()
+    private func rememberWeather(_ w: APIClient.WeatherNow, at when: Date = Date()) {
         weather = w
-        weatherAt = now
+        weatherAt = when
         UserDefaults.standard.set(
-            ["temp": w.tempC, "desc": w.descCN, "place": w.place, "at": now.timeIntervalSince1970],
+            ["temp": w.tempC, "desc": w.descCN, "place": w.place, "at": when.timeIntervalSince1970],
             forKey: Self.lastWeatherKey
         )
     }
@@ -728,7 +724,7 @@ struct HomeView: View {
     }
 
     /// 只放真正能跳的入口，且逐项受服务端开关约束：
-    /// 商城 → shop / 会员 → member / 人设广场 → plaza / 表情包 → stickers。
+    /// 商城 → shop / 会员 → member / 表情包 → stickers（人设广场已下线）。
     /// 默认全关（服务端不下命令），此时服务宫格为空 —— 这是预期行为。
     private var serviceItems: [HomeEntry] {
         var items: [HomeEntry] = []
@@ -737,9 +733,6 @@ struct HomeView: View {
         }
         if AevisHosts.featureEnabled("member") {
             items.append(HomeEntry(label: "会员", symbol: "crown.fill", color: Color.hex(0xE5484D)))
-        }
-        if AevisHosts.featureEnabled("plaza") {
-            items.append(HomeEntry(label: "人设广场", symbol: "person.2.fill", color: Color.hex(0x6C7BC4)))
         }
         if AevisHosts.featureEnabled("stickers") {
             items.append(HomeEntry(label: "表情包", symbol: "face.smiling.fill", color: Color.hex(0x48A88B)))
@@ -768,9 +761,6 @@ struct HomeView: View {
                 if let onShop { onShop() } else { showShop = true }
             case "会员":
                 if let onMember { onMember() } else { showMember = true }
-            case "人设广场":
-                plazaTab = 0
-                if let onPlaza { onPlaza(0) } else { showPlaza = true }
             case "表情包":
                 plazaTab = 1
                 if let onPlaza { onPlaza(1) } else { showPlaza = true }
@@ -816,117 +806,6 @@ struct HomeView: View {
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             await MainActor.run { withAnimation { tip = "" } }
-        }
-    }
-}
-
-// MARK: - 一次性定位（只为天气）
-
-/// 单次定位封装：`requestLocation()` 只取一次坐标就停，不做持续定位（省电）。
-///
-/// 几个必须这么写的点：
-/// - `CLLocationManager` 必须在主线程创建并**强引用**着，否则回调不触发 —— 所以用单例，
-///   不放在 View 的 `@State`（视图重建会重建 manager）；
-/// - 首次 `authorizationStatus == .notDetermined` 时先 `requestWhenInUseAuthorization()`，
-///   授权结果由 `locationManagerDidChangeAuthorization` 回来后**再** `requestLocation()`；
-/// - 5 秒超时兜底：用户不点弹窗 / 关掉定位服务时不会把 UI 卡住，直接返回 nil 交给调用方降级；
-/// - 坐标只保存在内存里（10 分钟），**不写 UserDefaults、不上传**，仅用于拼 wttr.in URL。
-private final class OneShotLocation: NSObject, CLLocationManagerDelegate {
-    static let shared = OneShotLocation()
-
-    private lazy var manager: CLLocationManager = {
-        let m = CLLocationManager()
-        m.delegate = self
-        m.desiredAccuracy = kCLLocationAccuracyKilometer   // 只看城市天气，公里级足够且省电
-        return m
-    }()
-
-    private var continuation: CheckedContinuation<CLLocationCoordinate2D?, Never>?
-    private var timeoutTask: Task<Void, Never>?
-    /// 本次请求的定位超时（授权解决后按它计时）
-    private var activeTimeout: TimeInterval = 5
-    /// 内存级缓存（10 分钟）：避免切 tab 回来重复定位、重复弹权限
-    private var lastCoordinate: CLLocationCoordinate2D?
-    private var lastAt: Date?
-
-    /// 取一次当前坐标。授权被拒 / 5 秒超时 / 定位失败都返回 nil，不抛错。
-    func currentCoordinate(timeout seconds: TimeInterval = 5) async -> CLLocationCoordinate2D? {
-        if let c = lastCoordinate, let at = lastAt, Date().timeIntervalSince(at) < 600 {
-            return c
-        }
-        return await withCheckedContinuation { cont in
-            DispatchQueue.main.async {
-                // 已有请求在等：本次直接放弃（调用方会回落南昌），避免两次 requestLocation 抢回调
-                guard self.continuation == nil else {
-                    cont.resume(returning: nil)
-                    return
-                }
-                self.continuation = cont
-                self.activeTimeout = seconds
-
-                switch self.manager.authorizationStatus {
-                case .notDetermined:
-                    // 等用户点系统权限弹窗：这里放宽到 20 秒（读弹窗要时间），
-                    // 授权一回来会重置成 5 秒的「定位」超时，见 delegate。
-                    self.startTimeout(max(seconds, 20))
-                    self.manager.requestWhenInUseAuthorization()
-                case .authorizedWhenInUse, .authorizedAlways:
-                    self.startTimeout(seconds)
-                    self.manager.requestLocation()
-                default:
-                    self.startTimeout(seconds)
-                    self.finish(nil)                               // 已拒绝 / 受家长控制等
-                }
-            }
-        }
-    }
-
-    // MARK: CLLocationManagerDelegate
-
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        switch manager.authorizationStatus {
-        case .authorizedWhenInUse, .authorizedAlways:
-            guard continuation != nil else { return }
-            manager.requestLocation()
-            startTimeout(activeTimeout)  // 授权已解决，接下来只等定位本身（默认 5 秒）
-        case .notDetermined:
-            break                       // 首次设置 delegate 就会回调一次，等用户选择
-        default:
-            finish(nil)                 // denied / restricted：立刻降级到南昌
-        }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        finish(locations.last?.coordinate)
-    }
-
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        finish(nil)
-    }
-
-    // MARK: 内部
-
-    /// 统一收口：只 resume 一次 continuation，并清掉超时任务。
-    private func finish(_ coord: CLLocationCoordinate2D?) {
-        DispatchQueue.main.async {
-            self.timeoutTask?.cancel()
-            self.timeoutTask = nil
-            if let c = coord {
-                self.lastCoordinate = c
-                self.lastAt = Date()
-            }
-            guard let cont = self.continuation else { return }
-            self.continuation = nil
-            cont.resume(returning: coord)
-        }
-    }
-
-    private func startTimeout(_ seconds: TimeInterval) {
-        timeoutTask?.cancel()
-        timeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            if Task.isCancelled { return }
-            self?.finish(nil)
         }
     }
 }

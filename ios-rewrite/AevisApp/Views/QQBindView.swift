@@ -334,19 +334,14 @@ struct QQBindView: View {
 
     @ViewBuilder
     private func personaAvatar(_ p: Persona?) -> some View {
-        let url = (p?.avatar).flatMap { APIClient.mediaURL($0) }
-        if let url {
-            CachedRemoteImage(url: url, scope: "qqpersona:\(p?.id ?? "")") {
-                Circle().fill(AE.accent.opacity(0.15))
-            }
-            .frame(width: 38, height: 38)
-            .clipShape(Circle())
+        if let p {
+            PersonaAvatar(persona: p, size: 38, scope: "persona:\(p.id)")
         } else {
             Circle()
                 .fill(AE.accent.opacity(0.15))
                 .frame(width: 38, height: 38)
                 .overlay(
-                    Text(String((p?.name ?? "?").prefix(1)))
+                    Text("?")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(AE.accent)
                 )
@@ -902,12 +897,12 @@ struct QQBindView: View {
             // 服务端如果回了 model 就以它为准（覆盖本地缓存）
             if let m = d["model"] as? String, !m.isEmpty { qqModel = m }
         }
-        if let list = try? await APIClient.myPersonas(token: token, email: session.email) {
-            personas = list
-            // 只有「还没绑定」时才默认选第一个（填密钥那步要带 persona）。
-            // 已绑定时服务端没配人设就是没配，不能拿列表第一条冒名顶替。
-            if persona.isEmpty, stage != Self.stageBound, let f = list.first { persona = f.id }
-        }
+        // 2.70：人设列表来自本地 PersonaStore，不再拉云端。
+        let list = PersonaStore.all()
+        personas = list
+        // 只有「还没绑定」时才默认选第一个（填密钥那步要带 persona）。
+        // 已绑定时服务端没配人设就是没配，不能拿列表第一条冒名顶替。
+        if persona.isEmpty, stage != Self.stageBound, let f = list.first { persona = f.id }
         // 模型列表只有已绑定时才用得上（绑定前那一步没有选模型的入口）
         if stage == Self.stageBound { await loadModels() }
         if stage != Self.stageBound && enabled {
