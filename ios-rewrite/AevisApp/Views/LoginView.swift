@@ -1197,7 +1197,7 @@ struct ResetPasswordView: View {
             tip = "验证码已发送"
             await startResendCountdown()
         } catch {
-            tip = APIClient.passwordMessage(error)
+            tip = APIError.passwordMessage(error)
             // 服务端已在冷却中（刚在登录页发过）：同步本地 60 秒，别让用户以为坏了
             let msg = error.localizedDescription
             if msg.contains("频繁") || msg.contains("60") {
@@ -1230,7 +1230,7 @@ struct ResetPasswordView: View {
             busy = false
             await session.applyLogin(token: r.token, email: r.email)
         } catch {
-            tip = APIClient.passwordMessage(error)
+            tip = APIError.passwordMessage(error)
             busy = false
         }
     }
