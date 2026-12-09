@@ -55,24 +55,15 @@ fun ChatSettingsSheet(
     val uiVer = ChatPrefs.uiVersion
     var sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // 天气（110）：现实感知开且有城市才显示；拿不到整行不渲染
-    val wctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    // 环境行（1.1.120）：统一走 RealityEnv —— 它负责定位/天气（≤2s）/南昌兜底，
+    // 这里只显示它算出来的那一句（跟注入给模型的 system **同一个来源**，
+    // 用户看到的和 AI 知道的不会不一致）。
     var weatherLine by remember { mutableStateOf("") }
     LaunchedEffect(ChatPrefs.realityAware) {
         if (!ChatPrefs.realityAware) { weatherLine = ""; return@LaunchedEffect }
         weatherLine = withContext(Dispatchers.IO) {
-            runCatching {
-                val c = ChatPrefs.city
-                if (c.isBlank()) return@runCatching ""
-                @Suppress("DEPRECATION")
-                val a = android.location.Geocoder(wctx, java.util.Locale.getDefault())
-                    .getFromLocationName(c, 1)?.firstOrNull() ?: return@runCatching ""
-                val w = com.aevis.android.data.Api.weather(a.latitude, a.longitude)
-                    ?: return@runCatching ""
-                val t = if (w.temp == w.temp.toInt().toDouble()) "${w.temp.toInt()}"
-                        else "%.1f".format(w.temp)
-                "$c · ${w.desc} ${t}℃"
-            }.getOrDefault("")
+            com.aevis.android.core.RealityEnv.refreshIfStale()
+            com.aevis.android.core.RealityEnv.envText()
         }
     }
 

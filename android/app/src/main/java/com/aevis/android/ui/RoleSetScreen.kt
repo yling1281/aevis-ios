@@ -48,8 +48,10 @@ fun RoleSetScreen(
 
     LaunchedEffect(pid) {
         withContext(Dispatchers.IO) {
-            persona = runCatching { Api.personas(mine = true) }.getOrNull()
-                ?.firstOrNull { it.id == pid }
+            // 1.1.120：从本地库读（不再有云端「我发布的」那一份）
+            persona = com.aevis.android.core.PersonaLib.localOf(pid)?.let {
+                com.aevis.android.core.PersonaLib.toPersona(it)
+            }
             msgs = runCatching { Api.loadConv(pid) }.getOrDefault(emptyList())
         }
     }
@@ -75,7 +77,7 @@ fun RoleSetScreen(
                     Modifier.padding(horizontal = V2.cardPad, vertical = V2.cardPad),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Avatar(persona?.avatar.orEmpty(), persona?.name.orEmpty(), 48.dp)
+                    PersonaAvatar(pid, persona?.avatar.orEmpty(), persona?.name.orEmpty(), 48.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(

@@ -141,9 +141,19 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
 
-    val persona = remember(pid) { runCatching { LocalPersonaStore.find(pid) }.getOrNull() }
+    // 1.1.120：人设改完（改名 / 换头像 / 改正文）要**立刻**反映到聊天页标题和头像 ——
+    // LocalPersonaStore 是 SharedPreferences，不订阅 version 就一直是进来那一刻的旧值。
+    val personaVer = LocalPersonaStore.version
+    val persona = remember(pid, personaVer) {
+        runCatching { LocalPersonaStore.find(pid) }.getOrNull()
+    }
     val charName = persona?.name.orEmpty()
     val charAvatar = persona?.avatar.orEmpty()
+
+    // 1.1.120：进聊天页就后台预热「城市 / 天气」（≤2s 硬超时，失败不影响任何功能）
+    LaunchedEffect(pid) {
+        withContext(Dispatchers.IO) { com.aevis.android.core.RealityEnv.refreshIfStale() }
+    }
 
     var msgs by remember(pid) { mutableStateOf<List<Api.Msg>>(emptyList()) }
     var input by remember(pid) { mutableStateOf("") }
@@ -216,10 +226,17 @@ fun ChatScreen(
     }
     DisposableEffect(Unit) { onDispose { speech.destroy() } }
 
-    val avatarBmp = remember(charAvatar) {
+    // 1.1.120：头像统一从 PersonaAvatar.personaAvatarUrl 解析（本地文件 → 本地头像库 → 远程），
+    // 不再各写一套「startsWith("/") 就当本地文件」。远程图这里只留空（气泡用首字兜底），
+    // 跟以前的行为一致，但本地/头像库两张一定能显示。
+    val charAvatarUrl = remember(pid, personaVer) {
+        personaAvatarUrl(pid, charAvatar)
+    }
+    val avatarBmp = remember(charAvatarUrl) {
         runCatching {
-            if (charAvatar.isNotBlank() && !charAvatar.startsWith("http"))
-                BitmapFactory.decodeFile(File(charAvatar).absolutePath) else null
+            if (charAvatarUrl.isNotBlank() && isLocalFile(charAvatarUrl))
+                BitmapFactory.decodeFile(File(localImagePath(charAvatarUrl)).absolutePath)
+            else null
         }.getOrNull()
     }
 
@@ -313,6 +330,10 @@ fun ChatScreen(
                 if (charName.isNotBlank()) appendLine("你叫$charName。")
                 val pText = persona?.persona.orEmpty()
                 if (pText.isNotBlank()) appendLine("你的人设：" + pText.take(2000))
+                // 1.1.120：城市/天气/时间注入。人设**在后面接**，别覆盖人设；
+                // RealityEnv 只读缓存（后台线程预热），这一行不会发请求、不会拖慢发送。
+                val env = com.aevis.android.core.RealityEnv.envText()
+                if (env.isNotBlank()) appendLine(env)
                 if (isOs) {
                     appendLine("【内心 OS 模式】这一轮只写一段内心独白，200-600 字；可以用括号写动作神态；不分条、不加小标题。")
                 } else {

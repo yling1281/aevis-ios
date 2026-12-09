@@ -114,7 +114,7 @@ fun QQBindScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         applyStatus()
         persons = withContext(Dispatchers.IO) {
-            runCatching { com.aevis.android.core.PersonaLib.merged() }.getOrElse { emptyList() }
+            runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrElse { emptyList() }
         }
         if (persona.isBlank() && persons.isNotEmpty()) persona = persons.first().id
         // QQ 侧模型清单（与聊天页同一个来源，但选择存的是 QQ 自己那一份）
@@ -352,7 +352,7 @@ fun QQBindScreen(onBack: () -> Unit) {
                                     .tapable { persona = p.id }
                                     .padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
-                                Avatar(p.avatar, p.name, 38.dp)
+                                PersonaAvatar(p.id, p.avatar, p.name, 38.dp)
                                 Spacer(Modifier.height(4.dp))
                                 Text(p.name, fontSize = 10.5.sp, maxLines = 1,
                                     color = if (on) V2.accent else ink.copy(alpha = 0.6f))

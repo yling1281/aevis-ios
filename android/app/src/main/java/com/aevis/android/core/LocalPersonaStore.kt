@@ -1,8 +1,12 @@
 package com.aevis.android.core
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /**
  * 本地角色库（2026-11-15）。
@@ -18,6 +22,16 @@ object LocalPersonaStore {
     private const val F = "aevis_local_personas"
     private const val K = "items"
     private var sp: android.content.SharedPreferences? = null
+
+    /**
+     * **改动版本号**（1.1.120）：本地库是 SharedPreferences，不是 State/Flow，
+     * 写完盘 UI 不会自己重组 —— 以前「改完人名/头像，返回列表还是旧的」就是这个原因。
+     *
+     * 列表 / 聊天页 / 群成员读一次 [version]，写盘时 +1，UI 就会重新读一遍。
+     * 跟 `ChatPrefs.uiVersion`、`GroupStore.version` 是同一套约定。
+     */
+    var version by mutableIntStateOf(0)
+        private set
 
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences(F, Context.MODE_PRIVATE)
@@ -99,6 +113,7 @@ object LocalPersonaStore {
         )
         if (i >= 0) list[i] = now else list.add(now)
         writeAll(list)
+        version++
     }
 
     /** 二改：只改本地这份。*/
@@ -116,12 +131,20 @@ object LocalPersonaStore {
             updatedAt = System.currentTimeMillis()
         )
         writeAll(list)
+        version++
     }
 
     fun remove(id: String) {
         writeAll(readAll().filterNot { it.id == id })
+        version++
     }
 
-    /** 自己建的给个本地 id：`local_<时间戳>`，不会和广场撞。*/
-    fun newId(): String = "local_" + System.currentTimeMillis()
+    /**
+     * 自己建的给个本地 id：`local-<uuid 前 8 位>`（1.1.120）。
+     *
+     * 以前是 `local_<时间戳>`：同一毫秒连点两下会撞 id，头像文件 `personas/<id>.jpg`
+     * 也跟着串图（用户报的「头像错乱」）。UUID 前 8 位撞的概率可以忽略，
+     * 只存在本机、不需要全局唯一。
+     */
+    fun newId(): String = "local-" + UUID.randomUUID().toString().replace("-", "").take(8)
 }

@@ -496,9 +496,8 @@ fun Shell(onSignOut: () -> Unit) {
     var restoreStage by remember { mutableIntStateOf(0) }
     var restoreMeta by remember { mutableStateOf<Api.BackupMeta?>(null) }
     var restoreErr by remember { mutableStateOf("") }
-    // 合并提示的累计（121）：对话 + 角色合成一条 Toast，恢复完一起报
+    // 合并提示的累计（121）：对话恢复完一起报
     var restoredChats by remember { mutableIntStateOf(0) }
-    var restoredRoles by remember { mutableIntStateOf(0) }
     // 本地是否一条消息都没有（决定要不要在恢复半窗里给「用恢复码」的后路）
     var restoreLocalEmpty by remember { mutableStateOf(false) }
     // 「用恢复码恢复」半窗（2026-11-16，119）
@@ -506,18 +505,14 @@ fun Shell(onSignOut: () -> Unit) {
     val restoreScope = rememberCoroutineScope()
     val shellCtx = LocalContext.current
 
-    /** 统一提示：对话 + 角色合成**一条** Toast（2026-11-16，121，不许各弹一次）。*/
+    /** 统一提示：恢复完只弹**一条** Toast（2026-11-16，121）。
+     *  1.1.120：人设不再云端恢复，这里只剩对话条数。*/
     fun flushRestoreToast() {
         val c = restoredChats
-        val r = restoredRoles
-        if (c <= 0 && r <= 0) return
+        if (c <= 0) return
         restoredChats = 0
-        restoredRoles = 0
-        val parts = ArrayList<String>(2)
-        if (c > 0) parts.add(tr("%d 段对话", c))
-        if (r > 0) parts.add(tr("%d 个角色", r))
         Toast.makeText(
-            shellCtx, tr("已恢复 ") + parts.joinToString(" · "), Toast.LENGTH_LONG
+            shellCtx, tr("已恢复 %d 段对话", c), Toast.LENGTH_LONG
         ).show()
     }
 
@@ -542,18 +537,8 @@ fun Shell(onSignOut: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        // 0) 角色档案（121）：本地一个角色都没有就从云端拉回来。
-        //    放在对话恢复**之前**跑完，最后只弹一条合并 Toast。
-        val (roleN, roleErr) = withContext(Dispatchers.IO) {
-            com.aevis.android.core.PersonaLib.restoreFromCloud()
-        }
-        if (roleN > 0) restoredRoles = roleN
-        if (roleN == 0 && roleErr.isNotBlank()) {
-            // 人设恢复失败不让整条启动流程沉默 —— 单独报一句（对话那条走半窗）
-            Toast.makeText(
-                shellCtx, tr("角色恢复失败：%s", roleErr), Toast.LENGTH_LONG
-            ).show()
-        }
+        // 1.1.120：**不再从云端恢复人设** —— 那一路走的是"我发布的"接口，已删除。
+        // 会话 / 表情 / 设置的备份恢复保持原样（那是聊天记录，不是人设）。
 
         val meta = withContext(Dispatchers.IO) {
             runCatching { Api.backupMeta() }.getOrNull()
@@ -1571,9 +1556,12 @@ internal fun isLocalFile(url: String): Boolean =
 /**
  * 头像。有 URL 就真加载，没有/加载失败就用名字首字母 ——
  * 用户 2026-11-14：「这个账号的头像也不行」——之前永远是首字母，因为从来没拉过 avatar。
+ *
+ * 1.1.120：加 `seed` —— 人设头像走 [PersonaAvatar] 传 id，首字兜底按哈希取色
+ * （同一个角色跨页面同色），不再一律浅紫。
  */
 @Composable
-fun Avatar(url: String, name: String, size: Dp) {
+fun Avatar(url: String, name: String, size: Dp, seed: String = "") {
     // 动图优先（2026-11-16，94）：本地文件 / 网络 URL 都支持 GIF、animated WebP。
     // 解码失败或不是动图就落回下面的静态位图路径（原逻辑不变）。
     val animated = rememberAnimatedAvatar(url)
@@ -1623,9 +1611,10 @@ fun Avatar(url: String, name: String, size: Dp) {
         }
     }
     val f = bmp
+    val tint = if (seed.isBlank()) V2.accent else avatarSeedColor(seed)
     Box(
         Modifier.size(size).clip(CircleShape)
-            .background(V2.accent.copy(alpha = 0.14f)),
+            .background(tint.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center
     ) {
         if (f != null) {
@@ -1639,7 +1628,7 @@ fun Avatar(url: String, name: String, size: Dp) {
             val initial = name.take(1)
             if (initial.isNotBlank()) {
                 Text(
-                    initial, fontSize = (size.value * 0.40f).sp, color = V2.accent,
+                    initial, fontSize = (size.value * 0.40f).sp, color = tint,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -2145,7 +2134,7 @@ private fun HomeTab(
                             .padding(horizontal = V2.gutter, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Avatar(p.avatar, p.name, 44.dp)
+                        PersonaAvatar(p.id, p.avatar, p.name, 44.dp)
                         Spacer(Modifier.width(12.dp))
                         Text(
                             p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium,
@@ -2292,7 +2281,9 @@ private fun ChatTab(
     // 2026-11-16：数据源从 `Api.contacts()` 换成 `PersonaLib.localList()` ——
     // 用户要求「广场只浏览，下载才进我的」，所以这里只该有
     // **下载到本地的 + 我自己创建的**，广场上没下载的一个都不该出现。
-    LaunchedEffect(Unit) {
+    // 1.1.120：订阅本地人设版本 —— 编辑页改完名字/头像回到列表，标题和头像立刻重读。
+    val personaStoreVer = LocalPersonaStore.version
+    LaunchedEffect(personaStoreVer) {
         groups = GroupStore.all()
         list = withContext(Dispatchers.IO) {
             runCatching { PersonaLib.localList() }.getOrElse { emptyList() }
@@ -2642,7 +2633,7 @@ private fun PersonRow(p: Api.Persona, onOpen: () -> Unit, onLong: () -> Unit) {
             .padding(horizontal = V2.gutter, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Avatar(p.avatar, p.name, 46.dp)
+        PersonaAvatar(p.id, p.avatar, p.name, 46.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2792,7 +2783,7 @@ private fun GroupStack(members: List<Api.Persona>) {
                 Box(
                     Modifier.offset(x = step * i).size(size).clip(CircleShape)
                         .border(1.2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                ) { Avatar(m.avatar, m.name, size) }
+                ) { PersonaAvatar(m.id, m.avatar, m.name, size) }
             }
         }
         if (members.size > shown.size) {
@@ -2853,7 +2844,7 @@ private fun ContactsTab(onFindMore: () -> Unit) {
                         Text(tr("还没有 AI 伙伴"), fontSize = V2.body,
                             fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(5.dp))
-                        Text(tr("去广场挑一个，领养后就在这儿"),
+                        Text(tr("去广场挑一个，导入后就在这儿"),
                             fontSize = V2.tiny, color = ink.copy(alpha = 0.45f))
                         Spacer(Modifier.height(14.dp))
                         Text(
@@ -2892,7 +2883,7 @@ private fun PersonaRow(p: Api.Persona, onClick: () -> Unit) {
             .padding(horizontal = V2.gutter, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Avatar(p.avatar, p.name, 44.dp)
+        PersonaAvatar(p.id, p.avatar, p.name, 44.dp)
         Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

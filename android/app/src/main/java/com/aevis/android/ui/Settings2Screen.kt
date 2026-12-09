@@ -76,9 +76,6 @@ fun Settings2Screen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
     // 背景 / 卡片不透明度（120）
     var bgOpacity by remember { mutableIntStateOf(ChatPrefs.bgOpacity) }
     var glassAlpha by remember { mutableIntStateOf(ChatPrefs.glassAlpha) }
-    // 手动恢复人设（121）
-    var confirmRoleRestore by remember { mutableStateOf(false) }
-    var roleBusy by remember { mutableStateOf(false) }
 
     // ---- 2026-12-05（1.1.118）：回复风格 / 悬浮锁屏 / AI 操控 ----
     var outputStyle by remember { mutableStateOf(ChatPrefs.outputStyle) }
@@ -117,44 +114,6 @@ fun Settings2Screen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
         }
     }
 
-    if (confirmRoleRestore) {
-        AlertDialog(
-            onDismissRequest = { if (!roleBusy) confirmRoleRestore = false },
-            title = { Text(tr("从云端恢复人设？")) },
-            text = {
-                Text(
-                    tr("会把服务端「我的角色」写回本地；同 id 的按云端那份更新，本地新建的角色保留。"),
-                    fontSize = V2.sub, lineHeight = 20.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    roleBusy = true
-                    scope.launch {
-                        val (n, err) = withContext(Dispatchers.IO) {
-                            com.aevis.android.core.PersonaLib.restoreFromCloud(force = true)
-                        }
-                        roleBusy = false
-                        confirmRoleRestore = false
-                        Toast.makeText(
-                            ctx,
-                            when {
-                                err.isNotBlank() -> "恢复失败：$err"
-                                n > 0 -> "已恢复 $n 个角色"
-                                else -> "云端没有角色可恢复"
-                            },
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }) { Text(tr("恢复"), color = V2.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRoleRestore = false }) { Text(tr("取消")) }
-            },
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    }
-    // 主背景（2026-11-16，112）
     var bgType by remember { mutableStateOf(ChatPrefs.appBgType) }
     var bgValue by remember { mutableStateOf(ChatPrefs.appBgValue) }
     var tintOn by remember { mutableStateOf(ChatPrefs.appTint) }
@@ -274,12 +233,7 @@ fun Settings2Screen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
                     )
                 }
                 ThinDivider2()
-                // 手动恢复人设（2026-11-16，121）：本地已有角色时**不自动覆盖**，
-                // 想从云端再拉一遍就点这里，问一句再动。
-                SettingRow(
-                    tr("从云端恢复人设"),
-                    tr("本地已有的角色不会丢，同 id 的按云端那份更新")
-                ) { confirmRoleRestore = true }
+                // 1.1.120：人设只在本机 —— 「从云端恢复人设」入口已删（云端那份是"我发布的"，不是"我的角色"）。
             }
 
             Spacer(Modifier.height(V2.sectionGap))

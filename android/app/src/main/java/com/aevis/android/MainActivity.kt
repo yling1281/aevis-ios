@@ -72,6 +72,8 @@ class MainActivity : ComponentActivity() {
         // 1.1.107：聊天页「我方」气泡头像走 AvatarStore。之前漏了 init，导致
         // ctxRef 为 null，渲染每条我方消息时 AvatarStore.file("me") 直接空指针闪退。
         com.aevis.android.core.AvatarStore.init(this)
+        // 1.1.120：聊天 system 要注入「城市 / 天气 / 时间」，这里给它 Context 拿定位。
+        com.aevis.android.core.RealityEnv.init(this)
         com.aevis.android.core.ChatPrefs.init(this)
         com.aevis.android.core.DiaryStore.init(this)
         com.aevis.android.core.FontStore.init(this)

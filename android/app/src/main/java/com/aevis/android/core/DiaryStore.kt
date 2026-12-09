@@ -158,10 +158,9 @@ object DiaryStore {
      * 打开 App 时调一次：把所有聊过的会话扫一遍，今天没写的补上。
      * 返回这次新写了几篇。
      *
-     * `persons` 默认**空列表**（2026-11-16）：以前默认值是 `Api.contacts()` ——
-     * 那是一次阻塞网络请求写在默认参数里，谁不小心在非 IO 线程调一下，
-     * 主线程就直接卡住。现在由调用方（`DiaryScreen`）在 IO 线程拉好
-     * `PersonaLib.merged()` 再传进来。
+     * `persons` 默认**空列表**（2026-11-16）：以前默认值是阻塞的网络联系人请求 ——
+     * 写在默认参数里，谁不小心在非 IO 线程调一下，主线程就直接卡住。
+     * 现在由调用方（`DiaryScreen`）在 IO 线程用 `PersonaLib.localList()` 读好再传进来。
      */
     fun catchUp(persons: List<Api.Persona> = emptyList()): Int {
         var n = 0

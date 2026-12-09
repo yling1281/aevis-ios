@@ -189,7 +189,9 @@ fun GroupProfileScreen(gid: String, onBack: () -> Unit) {
     var uploading by remember { mutableStateOf(false) }
     var members by remember(gid) { mutableStateOf<List<Api.Persona>>(emptyList()) }
 
-    LaunchedEffect(gid) {
+    // 1.1.120：人设版本变了（改名/换头像）→ 成员头像和名字跟着重读
+    val personaStoreVer = com.aevis.android.core.LocalPersonaStore.version
+    LaunchedEffect(gid, personaStoreVer) {
         members = withContext(Dispatchers.IO) {
             val all = runCatching { PersonaLib.localList() }.getOrElse { emptyList() }
             old?.memberIds.orEmpty().mapNotNull { id -> all.firstOrNull { it.id == id } }
@@ -353,7 +355,7 @@ fun GroupProfileScreen(gid: String, onBack: () -> Unit) {
                             .padding(horizontal = V2.gutter, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Avatar(p.avatar, p.name, 40.dp)
+                        PersonaAvatar(p.id, p.avatar, p.name, 40.dp)
                         Spacer(Modifier.width(12.dp))
                         Text(
                             p.name, fontSize = V2.body, fontWeight = FontWeight.Medium,

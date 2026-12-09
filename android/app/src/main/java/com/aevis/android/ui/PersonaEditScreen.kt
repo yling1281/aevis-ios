@@ -56,18 +56,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 创建 / 编辑人设（2026-11-16）。
+ * 创建 / 编辑人设（2026-11-16 建，2026-12-10 彻底本地化）。
  *
  * 用户的原话：「我可以自己创建角色，名字、头像、性格、说话风格都能自己写」，
- * 以及「下载下来的角色我要能改」。两件事的字段是**完全一样**的，
- * 所以合成一个页面：`existingId == null` 就是创建，否则就是编辑。
- * 两个页面各写一遍的话，改一个字段得改两处，早晚会不一致。
+ * 以及「下载下来的角色我要能改」「安卓一起改成本地人设」。
+ * 两件事的字段**完全一样**，所以合成一个页面：`existingId == null` 就是创建。
  *
- * 边界（和 `LocalPersonaStore` 的约定保持一致）：
- *   · 创建走 `save(origin = "created")`，id 用 `newId()`（`local_<时间戳>`，撞不到广场的 id）；
- *   · 编辑只 `update` **本地这一份**，广场的原始数据一个字节都不动；
- *   · 头像存的是 `filesDir/personas/<id>.jpg` 的**绝对路径**，
- *     `Avatar()` 里加了本地路径分支，所以列表/聊天页能直接显示。
+ * 1.1.120 的硬约束（跟 iOS 同一批）：
+ *   · 创建 / 保存 **只写 `LocalPersonaStore`，一个网络请求都不发**（以前走云端投稿 + 审核）；
+ *   · id 用 `LocalPersonaStore.newId()`（`local-<uuid8>`），在 `remember` 里**只生成一次** ——
+ *     头像文件名用它做 key，重新生成会把刚存的图变成孤儿；
+ *   · 四个字段（名字 / 头像 / 人设正文 / 说话风格）**都落库**；
+ *     存完 `LocalPersonaStore.version++`，列表 / 聊天页 / 群成员立刻重算。
  */
 @Composable
 fun PersonaEditScreen(
@@ -104,13 +104,19 @@ fun PersonaEditScreen(
         importing = true
         note = ""
         scope.launch {
-            // 解码 + 缩放 + 压 JPEG 都在 IO 上做 —— 原图动辄几千万像素，主线程会卡出 ANR
-            val path = withContext(Dispatchers.IO) { importAvatar(ctx, uri, id) }
+            // 1.1.120：头像统一存进 AvatarStore（files/avatars/<id>.jpg，512 方图）。
+            // 以前这里自己写 `files/personas/<id>.jpg`，跟 AvatarStore 是**两个目录**，
+            // 于是「编辑页换了头像、列表/聊天还是旧的」—— 现在只有一份，key 就是稳定的本地 id。
+            val storePath = withContext(Dispatchers.IO) {
+                if (com.aevis.android.core.AvatarStore.import(ctx, id, uri))
+                    com.aevis.android.core.AvatarStore.file(id).absolutePath
+                else ""
+            }
             importing = false
-            if (path.isEmpty()) {
+            if (storePath.isEmpty()) {
                 note = tr("这张图读不出来，换一张试试")
             } else {
-                avatar = path
+                avatar = storePath
             }
         }
     }
@@ -316,6 +322,13 @@ fun PersonaEditScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            // 1.1.120：把"不联网、不审核、不上传"写清楚 —— 用户之前以为只能用云端投稿
+            Spacer(Modifier.height(6.dp))
+            Text(
+                tr("只存在这台设备：不需要联网，也不会上传或送审"),
+                fontSize = V2.micro, color = ink.copy(alpha = 0.42f),
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -401,57 +414,3 @@ private fun rememberLocalBitmap(path: String): Bitmap? {
     return bmp
 }
 
-/**
- * 相册里选的图 → 复制进 `filesDir/personas/<id>.jpg`，返回**绝对路径**。
- *
- * 为什么要复制而不是直接存 `content://`：系统给的 Uri 只在本次授权内有效，
- * 用户重启 App 或清了最近任务之后就读不到了 —— 头像会变成首字母。
- * 复制进自己的目录才是真的"存在手机里"。
- *
- * 尺寸：最长边 512px、JPEG 88 —— 头像最大也就显示到 88dp，
- * 512 已经够 3 倍屏；再大只是白占空间、每次列表滚动都要多解一遍。
- */
-private fun importAvatar(ctx: Context, uri: Uri, id: String): String {
-    return try {
-        val dir = java.io.File(ctx.filesDir, "personas")
-        if (!dir.exists()) dir.mkdirs()
-        val out = java.io.File(dir, "$id.jpg")
-
-        // 第一遍只读尺寸：原图可能有 8000px，直接整张解码会 OOM（低端机 100% 崩）
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        ctx.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, bounds)
-        }
-        val longest = maxOf(bounds.outWidth, bounds.outHeight)
-        var sample = 1
-        while (longest > 0 && longest / sample > 1024) sample *= 2
-
-        // 第二遍按采样率解码（内存里最大 1024px）
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val src = ctx.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, opts)
-        } ?: return ""
-
-        // 再精确缩到最长边 512（采样率只能按 2 的幂降，剩下的用 createScaledBitmap 补）
-        val maxSide = maxOf(src.width, src.height)
-        val bmp: Bitmap = if (maxSide > 512) {
-            val s = 512f / maxSide.toFloat()
-            Bitmap.createScaledBitmap(
-                src,
-                (src.width * s).toInt().coerceAtLeast(1),
-                (src.height * s).toInt().coerceAtLeast(1),
-                true
-            )
-        } else {
-            src
-        }
-
-        out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-        // 缩放出来的中间图已经没用了，立刻放掉（不依赖 GC，低端机上差别很明显）
-        if (bmp !== src) bmp.recycle()
-        src.recycle()
-        out.absolutePath
-    } catch (e: Exception) {
-        ""
-    }
-}

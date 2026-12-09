@@ -49,7 +49,7 @@ fun DiaryScreen(onBack: () -> Unit, onlyPid: String? = null) {
 
     LaunchedEffect(Unit) {
         persons = withContext(Dispatchers.IO) {
-            runCatching { Api.personas() }.getOrElse { emptyList() }
+            runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrElse { emptyList() }
         }
         reload()
     }

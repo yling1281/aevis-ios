@@ -706,8 +706,24 @@ object Api {
     /** 天气（现实感知用）。拿不到返回 null（整行不显示，不显示 `--`）。*/
     data class Weather(val temp: Double, val desc: String, val humidity: Int, val wind: Double)
 
-    fun weather(lat: Double, lon: Double): Weather? = runCatching {
-        val (c, j) = get("/v1/weather?lat=$lat&lon=$lon", token())
+    /**
+     * 天气（现实感知 / 聊天注入用）。拿不到返回 null（不编假天气）。
+     *
+     * 1.1.120：`quick = true` 走 [Http.exec] 的 2s 硬超时客户端，只打当前活跃线路一次 ——
+     * 天气是"有就用、没有就算"的附加信息，绝不能把发消息拖住。
+     */
+    fun weather(lat: Double, lon: Double, quick: Boolean = true): Weather? = runCatching {
+        val path = "/v1/weather?lat=$lat&lon=$lon"
+        val (c, j) = if (quick) {
+            val host = activeHost ?: endpoints().firstOrNull()?.host ?: return null
+            val headers = HashMap<String, String>()
+            token()?.takeIf { it.isNotEmpty() }?.let { headers["Authorization"] = "Bearer $it" }
+            val r = Http.exec("GET", host + path, null, headers, quick = true)
+            r.code to runCatching { JSONObject(r.body) }
+                .getOrElse { JSONObject().put("msg", r.body.take(200)) }
+        } else {
+            get(path, token())
+        }
         if (c !in 200..299) return null
         val d = j.optJSONObject("data") ?: return null
         val desc = d.optString("desc")
@@ -725,22 +741,22 @@ object Api {
         c in 200..299 && j.optInt("code", 0) == 0
     }.getOrDefault(false)
 
-    /** 人设广场一条。后端 `persona_public` 的真实字段：
-     *  `tagline`（一句话）/ `avatar_url` / `adopt_count`（被领养次数）/ `is_official`。*/
+    /** 人设广场一条（公开资源目录）。后端 `persona_public` 的真实字段：
+     *  `tagline`（一句话）/ `avatar_url` / `adopt_count`（被下载导入次数）/ `is_official`。*/
     data class Persona(val id: String, val name: String, val tagline: String,
                        val avatar: String, val adopt: Int, val official: Boolean,
                        val relation: String)
 
     /**
-     * 通讯录/会话列表真正该显示的人（2026-11-15 修）。
+     * 通讯录/会话列表真正该显示的人（2026-11-15 建；1.1.120 保留给 REST 兼容，
+     * UI 侧一律走 `PersonaLib.localList()`）。
      *
-     * 🔴 原来的坑：`/v1/psquare/mine` 返回的是 **`persona_public WHERE account_id=?`**，
-     *    也就是「**我创建的人设**」，不是「我领养的」。而且 `ps_adopt` 只给
-     *    `adopt_count` 加 1，**没有关系表** —— 领养关系一直只存在本地。
-     *    结果就是通讯录把账号下所有人设全列出来了（用户：「你怎么给我把所有的人都加进来了」）。
+     * 🔴 原来的坑：云端"我发布的"那份是服务端账号下所有角色，不是"我导入的"；
+     *    且下载计数只 +1、**没有关系表** —— 真正的关系一直只存在本地。
+     *    结果曾把账号下所有人设全列进通讯录（用户：「你怎么给我把所有的人都加进来了」）。
      *
      * 现在的口径：**有联系的人才算联系人** ——
-     *   · 本地记过领养的（`adoptedIds`）
+     *   · 本地导入过的（`adoptedIds`）
      *   · 或者已经聊过的（本地有会话记录）
      * 两个都空（全新账号）才回落到列表前 20 个，免得空着一屏没法开始。
      */
@@ -754,8 +770,14 @@ object Api {
         return if (mine.isEmpty()) all.take(20) else mine
     }
 
-    fun personas(mine: Boolean = false): List<Persona> {
-        if (mine) return personasMine().first
+    /**
+     * 广场公开目录（**可下载的资源目录**，不是"我的人设"）。
+     *
+     * 1.1.120：「自家角色」不再从云端拉 —— 云端「我发布的」那一路已删除，
+     * 只保留这一个公开列表给广场浏览 / 下载导入用。点导入后写进 `LocalPersonaStore`，
+     * 之后改名 / 改正文 / 改头像 / 删除全在本地，跟服务端没关系。
+     */
+    fun personas(): List<Persona> {
         val path = "/v1/psquare/list"
         val (code, json) = getWith(path, mapOf("X-Account" to email()), token())
         if (code !in 200..299) return emptyList()
@@ -778,36 +800,8 @@ object Api {
         return out
     }
 
-    /**
-     * 「我的角色」（服务端那一份）+ **错误原因**（2026-11-16，121）。
-     *
-     * `personas()` 把失败也吞成空列表 —— 自动恢复人设时要能给用户一句人话
-     * （「网络异常（HTTP 502）」），不能"恢复失败"和"你本来就没有角色"长得一样。
-     */
-    fun personasMine(): Pair<List<Persona>, String> {
-        val (code, json) = getWith("/v1/psquare/mine", mapOf("X-Account" to email()), token())
-        if (code !in 200..299) return emptyList<Persona>() to "网络异常（HTTP $code）"
-        val d = json.optJSONObject("data") ?: json
-        val arr = d.optJSONArray("rows") ?: d.optJSONArray("items")
-            ?: return emptyList<Persona>() to ""
-        val out = ArrayList<Persona>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            out.add(
-                Persona(
-                    o.optString("id"), o.optString("name"),
-                    o.optString("tagline").ifEmpty {
-                        o.optString("personality").ifEmpty { o.optString("persona") }
-                    },
-                    o.optString("avatar_url").ifEmpty { o.optString("avatar") },
-                    o.optInt("adopt_count"),
-                    o.optInt("is_official") == 1,
-                    o.optString("relation")
-                )
-            )
-        }
-        return out to ""
-    }
+    // 1.1.120：云端「我的人设」接口已删除 —— 自家角色只在本机，
+    // 广场是公开资源目录，不承载个人角色。设置页的「从云端恢复人设」入口也一并撤了。
 
     // ---------------- 主动唤醒（2026-11-16，132）----------------
     //
@@ -965,11 +959,12 @@ object Api {
         return code in 200..299
     }
 
-    // ---------------- 领养（2026-11-14）----------------
+    // ---------------- 广场资源「下载导入」（2026-12-10 改口径）----------------
     //
-    // 后端 `/v1/psquare/adopt` 只做 `adopt_count+1`，**没有"谁领养了谁"这张表**
-    // （`/psquare/mine` 是"我发布的"，不是"我领养的"）。
-    // 所以领养关系先记在本地；后端加表之后把 `adoptedIds()` 换成接口即可。
+    // 用户：「人设广场其实就是下载导入，其他的也是」—— 广场是公开资源市场，
+    // `adopt()` 只给服务端那一条目录 +1 计数（当作"被下载了一次"），
+    // **不是领养关系**：真正的导入动作由 UI 调 `LocalPersonaStore.save(...)` 完成，
+    // 导入后就是普通本地角色，能编辑 / 删除 / 聊天，跟服务端没有关系。
 
     private const val PREF_ADOPT = "aevis_adopted"
 
@@ -984,61 +979,12 @@ object Api {
 
     fun isAdopted(pid: String): Boolean = adoptedIds().contains(pid)
 
-    /** 调后端 +1，成功返回 true（本地标记由调用方决定要不要落）。*/
+    /** 广场那条资源被调用方"下载导入"成功后，顺手给服务端计数 +1；失败不影响本地导入。*/
     fun adopt(pid: String): Boolean {
         val (code, json) = post("/v1/psquare/adopt", JSONObject().put("id", pid), token())
         if (code !in 200..299) return false
         val d = json.optJSONObject("data") ?: json
         return d.optBoolean("ok", json.optInt("code", 200) == 200)
-    }
-
-    // ---------------- 创建人设（2026-11-24，对标 iOS createPersona）----------------
-    //
-    // 后端 `POST /v1/psquare/publish` 认 X-Account（不是 Bearer）。提交后走 AI 审核：
-    // status="listing" = 已上广场；"rejected" = 没过，reason 给原因。
-    // ⚠️ 这是**best-effort**：本地 `LocalPersonaStore` 先落盘（创建后立刻可见），
-    //    这一步失败只影响"是否上公共广场"，不影响本地能用。
-
-    data class PersonaCreateResult(
-        val ok: Boolean,
-        val id: String,
-        val status: String,
-        val reason: String
-    ) {
-        /** 审核通过、广场可见（status 可能是 listing / listed / approved）。*/
-        val listed: Boolean get() = status.equals("listing", true) ||
-            status.equals("listed", true) || status.equals("approved", true)
-    }
-
-    fun createPersona(
-        name: String,
-        tagline: String,
-        personality: String,
-        avatarUrl: String
-    ): PersonaCreateResult {
-        val acc = email()
-        if (acc.isEmpty()) return PersonaCreateResult(false, "", "", "请先登录后再创建人设")
-        val body = JSONObject()
-            .put("name", name)
-            .put("tagline", tagline)
-            .put("personality", personality)
-            .put("avatar_url", avatarUrl)
-            .put("relation", "lover")
-        val (code, json) = postWith(
-            "/v1/psquare/publish", body, mapOf("X-Account" to acc), token()
-        )
-        if (code !in 200..299) {
-            return PersonaCreateResult(
-                false, "", "", json.optString("msg").ifEmpty { "网络异常（HTTP $code）" }
-            )
-        }
-        val d = json.optJSONObject("data") ?: json
-        return PersonaCreateResult(
-            ok = true,
-            id = d.optString("id"),
-            status = d.optString("status"),
-            reason = d.optString("reason").ifEmpty { json.optString("msg") }
-        )
     }
 
     // ---------------- 聊天（2026-11-15）----------------

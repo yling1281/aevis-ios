@@ -56,6 +56,19 @@ object Http {
     }
 
     /**
+     * 抢时间的请求专用（1.1.120）：天气这种「有就用、没有就算」的东西
+     * 不能拖住发消息，超时必须压到 2s 以内。
+     */
+    val quickClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(2, TimeUnit.SECONDS)
+            .writeTimeout(2, TimeUnit.SECONDS)
+            .callTimeout(2, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
      * 一次请求的结果。
      *
      * - [code] <= 0 表示网络层就失败了（没拿到 HTTP 状态码）。
@@ -123,16 +136,18 @@ object Http {
      * @param body JSON 字符串；GET 传 null
      * @param headers 额外请求头（`Authorization` / `X-Account` 这类）
      * @param probe 用 [probeClient]（超时 4s/6s）而不是 [client]
+     * @param quick 用 [quickClient]（硬超时 2s），天气这类"可选项"专用
      */
     fun exec(
         method: String,
         url: String,
         body: String? = null,
         headers: Map<String, String> = emptyMap(),
-        probe: Boolean = false
+        probe: Boolean = false,
+        quick: Boolean = false
     ): Resp {
         val timing = Timing()
-        val c = (if (probe) probeClient else client).newBuilder()
+        val c = (if (quick) quickClient else if (probe) probeClient else client).newBuilder()
             .eventListener(timing)
             .build()
         val reqBody =

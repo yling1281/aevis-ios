@@ -118,7 +118,7 @@ fun WxBindScreen(onBack: () -> Unit) {
         // 2026-11-16：跟聊天列表同一个口径 —— 只能绑「我的角色」
         // （本地下载的 + 我创建的），不再用 `Api.contacts()` 带出广场的人
         persons = withContext(Dispatchers.IO) {
-            runCatching { com.aevis.android.core.PersonaLib.merged() }.getOrElse { emptyList() }
+            runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrElse { emptyList() }
         }
         if (persons.isNotEmpty()) persona = persons.first().id
         // 已经绑过就显示已绑状态

@@ -31,8 +31,9 @@ object OrphanConvs {
         val local = LocalPersonaStore.all()
         val localIds = local.map { it.id }.toSet()
 
-        // 服务端列表拿不到就别判（空列表也可能是网络失败）
-        val remote = runCatching { com.aevis.android.data.Api.personas(mine = true) }.getOrNull()
+        // 1.1.120：人设只在本机，**不再拿云端列表来判断"这条会话有没有角色"**
+        // （原来拉云端「我发布的」人设，断网就会给已有角色的会话补一堆假占位）。
+        val remote = runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrNull()
         val remoteOk = remote != null && remote.isNotEmpty()
         val remoteIds = remote?.map { it.id }?.toSet() ?: emptySet()
 

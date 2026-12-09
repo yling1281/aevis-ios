@@ -103,7 +103,7 @@ fun MessageBannerHost(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Avatar(item.avatar, item.name, 34.dp)
+                PersonaAvatar(item.pid, item.avatar, item.name, 34.dp)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(

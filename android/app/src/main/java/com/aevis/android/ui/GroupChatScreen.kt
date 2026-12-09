@@ -155,7 +155,9 @@ fun GroupChatScreen(
         group?.memberIds.orEmpty().mapNotNull { id -> persons.firstOrNull { it.id == id } }
     }
 
-    LaunchedEffect(gid) {
+    // 1.1.120：订阅本地人设版本 —— 改完某个成员的名字/头像，群成员列表立刻重算
+    val personaStoreVer = com.aevis.android.core.LocalPersonaStore.version
+    LaunchedEffect(gid, personaStoreVer) {
         persons = withContext(Dispatchers.IO) {
             runCatching { PersonaLib.localList() }.getOrElse { emptyList() }
         }
@@ -443,7 +445,8 @@ fun GroupChatScreen(
                         if (!mine && ChatPrefs.avatarMode != 2) {
                             if (prevSame) Spacer(Modifier.width(avatarSize + gap))
                             else {
-                                Avatar(
+                                PersonaAvatar(
+                                    speaker?.id.orEmpty(),
                                     speaker?.avatar.orEmpty(),
                                     speaker?.name ?: "AI",
                                     avatarSize
@@ -678,7 +681,7 @@ fun GroupChatScreen(
                                 .padding(vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Avatar(m.avatar, m.name, 38.dp)
+                            PersonaAvatar(m.id, m.avatar, m.name, 38.dp)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
@@ -835,7 +838,7 @@ private fun GroupAvatarStrip(
                     // 压一圈底色描边，叠起来才分得清是一个个圆
                     .border(1.2.dp, MaterialTheme.colorScheme.background, CircleShape)
             ) {
-                Avatar(m.avatar, m.name, size)
+                PersonaAvatar(m.id, m.avatar, m.name, size)
             }
         }
         if (extra == 1) {

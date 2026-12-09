@@ -302,7 +302,7 @@ internal fun MemberPicker(
                     .padding(horizontal = V2.gutter, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Avatar(p.avatar, p.name, 44.dp)
+                PersonaAvatar(p.id, p.avatar, p.name, 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(

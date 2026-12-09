@@ -1012,12 +1012,16 @@ internal fun PerCallSection(serverProducts: List<Api.ShopProduct> = emptyList())
 }
 
 /**
- * 广场列表一行（2026-11-16 加右侧「下载」）。
+ * 广场列表一行（1.1.120 口径：**下载导入**）。
  *
- * 用户：「人设广场下载去哪了」—— 以前必须点进详情页才看得到「下载到本地」，
- * 列表上完全没有入口。现在行尾直接给一颗胶囊：
- *   · 未下载 → 主色「下载」，点了**同步落本地**（不等网络）+ 后台只给服务端加个计数
- *   · 已下载 → 灰底「已下载」，不可点
+ * 用户：「人设广场其实就是下载导入，其他的也是」—— 广场是公开资源市场，
+ * 这一行右尾那颗胶囊就是「导入」：
+ *   · 未导入 → 主色「导入」，点了**同步写进 LocalPersonaStore**（不等网络），
+ *     服务端那颗下载计数（adopt）只是顺带 +1，失败也不影响本地；
+ *   · 已导入 → 灰底「已导入」，不可重复导入。
+ *
+ * 导入后它就是普通本地角色：能编辑（名字 / 正文 / 风格 / 头像）、能删、能聊天，
+ * 不看它当初是不是从广场来的。
  *
  * 两个点击区不打架：整行的 `tapable` 挂在 Row 上，按钮是 Row 的最后一个子项、
  * 自己再套一个 `tapable` —— Compose 里子项先命中，点按钮不会顺带触发整行。
@@ -1060,7 +1064,7 @@ private fun PersonaCardRow(p: Api.Persona, onClick: () -> Unit = {}) {
                 Text(p.tagline, fontSize = V2.tiny, maxLines = 2,
                     color = ink.copy(alpha = 0.45f))
             }
-            // 2026-11-14 用户：「领养数删掉…其实并没有真正的人领养」→ 换成人设编号
+            // 服务端那个下载计数不作为 UI 卖点，这里展示人设编号
             if (p.id.isNotEmpty()) {
                 Spacer(Modifier.height(3.dp))
                 Text("编号 ${p.id}", fontSize = V2.micro,
@@ -1072,12 +1076,12 @@ private fun PersonaCardRow(p: Api.Persona, onClick: () -> Unit = {}) {
         Spacer(Modifier.width(10.dp))
         Box(
             // 44dp = iOS 的最小可点高度，比行内文字高一点才戳得准。
-            // 116：`heightIn(min)` + 上下 6dp —— 大字号下「已下载 / 下载」不会被裁。
+            // 116：`heightIn(min)` + 上下 6dp —— 大字号下「已导入 / 导入」不会被裁。
             Modifier.heightIn(min = 44.dp)
                 .clip(squircle(14.dp))
                 .background(if (downloaded) ink.copy(alpha = 0.06f) else V2.accent)
                 .tapable(enabled = !downloaded) {
-                    // 本地立刻落盘：点完就该显示「已下载」，不该等网络回来才变色。
+                    // 本地立刻落盘：点完就该显示「已导入」，不该等网络回来才变色。
                     // BUG-A：**upsert** —— 已有的只更新字段，绝不新建第二条。
                     val exist = LocalPersonaStore.find(p.id)
                         ?: LocalPersonaStore.all().firstOrNull { it.name.trim() == p.name.trim() }
@@ -1109,7 +1113,7 @@ private fun PersonaCardRow(p: Api.Persona, onClick: () -> Unit = {}) {
             contentAlignment = Alignment.Center
         ) {
             Text(
-                if (downloaded) tr("已下载") else tr("下载"),
+                if (downloaded) tr("已导入") else tr("导入"),
                 fontSize = V2.tiny, fontWeight = FontWeight.Medium, maxLines = 1,
                 color = if (downloaded) ink.copy(alpha = 0.45f) else Color.White
             )
@@ -2032,14 +2036,15 @@ private fun fmtMs(ms: Int): String {
  * 人设详情（2026-11-14，2026-11-16 改成「广场只浏览 / 下载才进我的」）。
  *
  * 用户：「人设点进去应该是有个大图展示的…还能添加到联系人里面」，
- * 后面又把流程定死：**广场只用来浏览**，看到喜欢的点「下载到本地」，
- * 下载下来的才进「我的 / 聊天」，之后还能改（头像、性格、说话风格）。
+ * 1.1.120 口径定死：**广场是下载导入的资源市场**，看到喜欢的点「导入到本机」，
+ * 导入后就进「我的角色 / 聊天」，之后能改（名字、头像、性格、说话风格）也能删。
  *
- * 所以这颗底部按钮只有两种状态：
- *   · 没下载 → 「下载到本地」（落到 `LocalPersonaStore`，服务端只 +1 计数）
- *   · 下载过 → 「开始聊天」（进对话，不再重复下载）
+ * 底部按钮只有两种状态：
+ *   · 没导入 → 「导入到本机」（写进 `LocalPersonaStore`，服务端只 +1 下载计数）
+ *   · 已导入 → 「开始聊天」（进对话，不重复导入）
  *
- * ⚠️ 领养关系始终只记在本地（后端 `/psquare/adopt` 只加计数，没有关系表）。
+ * ⚠️ 服务端那个计数只是"这条资源被下载过"，**不是领养关系**；
+ *    真正的人设关系全部只在本机（`LocalPersonaStore`）。
  */
 @Composable
 fun PersonaDetailScreen(
@@ -2052,17 +2057,16 @@ fun PersonaDetailScreen(
     val scope = rememberCoroutineScope()
     var p by remember(pid) { mutableStateOf<Api.Persona?>(null) }
     var busy by remember(pid) { mutableStateOf(false) }
-    // 「下载过没有」= 本地库里有没有这一条。
-    // 以前判断的是 `Api.isAdopted`（老那套领养记录），跟用户嘴里的「下载」不是一回事。
+    // 「导入过没有」= 本地库里有没有这一条（这才是唯一真实的关系）。
     var downloaded by remember(pid) { mutableStateOf(LocalPersonaStore.has(pid)) }
     // 说话风格只在本地有（服务端没这个字段），单独拿出来，避免在组合里反复读盘
     var localStyle by remember(pid) { mutableStateOf("") }
 
     LaunchedEffect(pid) {
         p = withContext(Dispatchers.IO) {
-            // 本地这份优先：下载过的角色，用户改过的名字/头像/性格要立刻反映在详情页。
-            // 没下载过（从广场点进来）就按老路子查广场列表 —— 一次网络就能命中，
-            // `merged()` 只留作兜底（「我在服务端发布的、但本地还没下载」这种）。
+            // 本地这份优先：导入过的角色，用户改过的名字/头像/性格要立刻反映在详情页。
+            // 没导入过（从广场点进来）就查公开的广场目录 —— 一次网络就能命中，
+            // 拿到的只是"可下载的资源卡"，点导入后才写进本地库。
             PersonaLib.localOf(pid)?.let { PersonaLib.toPersona(it) }
                 ?: runCatching { Api.personas() }.getOrNull()?.firstOrNull { it.id == pid }
                 ?: PersonaLib.localList().firstOrNull { it.id == pid }
@@ -2099,7 +2103,8 @@ fun PersonaDetailScreen(
                         .background(V2.accent.copy(alpha = 0.10f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    BigImage(cur.avatar, cur.name, Modifier.fillMaxSize())
+                    // 1.1.120：头像统一解析（本地文件 → 本地头像库 → 远程 URL → 首字哈希色）
+                    BigImage(personaAvatarUrl(cur.id, cur.avatar), cur.name, Modifier.fillMaxSize())
                 }
 
                 Spacer(Modifier.height(16.dp))
@@ -2142,9 +2147,9 @@ fun PersonaDetailScreen(
                     }
                 }
 
-                // 「编辑这个角色」只给下载过的。
-                // 广场上没下载的角色没有本地副本，点进去也没有能改的东西 ——
-                // 后端没有「改别人发布的角色」这条通道，硬给入口就是骗人。
+                // 「编辑这个角色」只给**已经导入到本地**的：没导入就没有本地副本，
+                // 硬给入口等于让人去改广场上的公共数据（我们不提供这条通道）。
+                // 一旦导入，它就是普通本地角色：名字 / 正文 / 风格 / 头像都能改，也能删。
                 if (downloaded) {
                     Spacer(Modifier.height(12.dp))
                     Row(
@@ -2176,12 +2181,11 @@ fun PersonaDetailScreen(
                 Spacer(Modifier.height(110.dp))
             }
 
-            // 底部主按钮：**「下载到本地」**（2026-11-16）
+            // 底部主按钮：**「导入到本机」**（1.1.120）
             //
-            // 用户把流程定死了：广场只浏览 → 点下载 → 才进「我的 / 聊天」。
-            // 所以不再是以前「领养 + 已在聊天列表里了」那套自造文案，就两种状态：
-            //   没下载 → 「下载到本地」（落本地库，服务端只做计数）
-            //   下载过 → 「开始聊天」（进对话，不再重复下载）
+            // 广场 = 可下载的资源目录：没导入 → 点一下写进 LocalPersonaStore（不等网络）；
+            // 已导入 → 「开始聊天」。服务端那颗 adopt 计数只是顺手 +1，失败无感。
+            // 文案里没有"领养 / 采用 / 投稿"这些词了。
             Column(
                 Modifier.align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -2223,20 +2227,19 @@ fun PersonaDetailScreen(
                 ) {
                     Text(
                         when {
-                            busy -> tr("正在下载…")
+                            busy -> tr("正在导入…")
                             downloaded -> tr("开始聊天")
-                            else -> tr("下载到本地")
+                            else -> tr("导入到本机")
                         },
                         fontSize = 16.sp, fontWeight = FontWeight.Medium,
                         color = Color.White
                     )
                 }
-                // 下载完的那一句提示 —— 让用户知道这事**已经成了**，
-                // 而不是盯着按钮猜「我刚才点的是下载还是开始聊天」
+                // 导入完的那句提示 —— 明确告诉用户：这份已经归本机管，能编辑、能删、能聊
                 if (downloaded) {
                     Spacer(Modifier.height(7.dp))
                     Text(
-                        tr("已加入我的角色"),
+                        tr("已导入到本机，可在「我的角色」里编辑"),
                         fontSize = V2.micro, color = ink.copy(alpha = 0.45f),
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()

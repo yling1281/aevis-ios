@@ -89,7 +89,8 @@ class ProactiveService : Service() {
         scope.launch {
             runCatching {
                 // 只是提醒，不打扰：用户锁屏/省电模式下也照发（我们自己判断不了，交给系统）
-                val persons = Api.personas()
+                // 1.1.120：人设只在本机 —— 从本地库挑，不再拉云端人设列表
+                val persons = com.aevis.android.core.PersonaLib.localList()
                 if (persons.isEmpty()) return@runCatching
 
                 // 挑「最近聊过」的那个 —— 有记录的优先，都没记录就随机

@@ -166,10 +166,6 @@ private fun moreGroups(): List<Pair<String, List<MoreItem>>> = listOf(
             R.drawable.ic_import, MoreAction.Sheet("recover")
         ),
         MoreItem(
-            "restore_roles", tr("从云端恢复人设"), tr("本地角色不丢，同 id 按云端更新"),
-            R.drawable.ic_set_person, MoreAction.Sheet("restore_roles")
-        ),
-        MoreItem(
             "clear_cloud", tr("清理云端备份"), tr("只删云端那份，本机记录不动"),
             R.drawable.ic_export, MoreAction.Sheet("clear_cloud")
         )
@@ -639,42 +635,6 @@ internal fun MoreSheetHost(id: String?, onClose: () -> Unit) {
                     ctx, "已恢复 $n 个会话", android.widget.Toast.LENGTH_LONG
                 ).show()
             }
-        )
-
-        "restore_roles" -> AlertDialog(
-            onDismissRequest = { if (!busy) onClose() },
-            title = { Text(tr("从云端恢复人设？")) },
-            text = {
-                Text(
-                    tr("会把服务端「我的角色」写回本地；同 id 的按云端那份更新，本地新建的保留。"),
-                    fontSize = V2.sub, lineHeight = 20.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    busy = true
-                    scope.launch {
-                        val (n, err) = withContext(Dispatchers.IO) {
-                            com.aevis.android.core.PersonaLib.restoreFromCloud(force = true)
-                        }
-                        busy = false
-                        onClose()
-                        android.widget.Toast.makeText(
-                            ctx,
-                            when {
-                                err.isNotBlank() -> "恢复失败：$err"
-                                n > 0 -> "已恢复 $n 个角色"
-                                else -> "云端没有角色可恢复"
-                            },
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }) { Text(tr("恢复"), color = V2.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = onClose) { Text(tr("取消")) }
-            },
-            containerColor = MaterialTheme.colorScheme.surface
         )
 
         "clear_cloud" -> AlertDialog(
