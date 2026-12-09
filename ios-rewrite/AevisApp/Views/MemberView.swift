@@ -40,6 +40,11 @@ struct MemberView: View {
         let channel: String
         /// 实付金额（形如 "19.90"）：成功页跟网页一样显示 ¥。
         var priceYuan: String = ""
+
+        /// 二维码弹层用哪个通道：服务端 `channel` 优先（真实通道），老服务端回落用户点的那个。
+        var resolvedChannel: String {
+            order.payChannel.isEmpty ? channel : order.payChannel
+        }
     }
     @State private var showChannelPicker = false
     @State private var activePay: ActivePay? = nil
@@ -557,6 +562,18 @@ struct MemberView: View {
             let order = try await APIClient.memberOrder(
                 productID: prod.id, payType: channel.rawValue, token: token)
             guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
+            // 2026-12-10 支付宝直跳：channel == "alipay" → 系统打开 H5 网关，支付宝 App 接管。
+            // 不出二维码、不进 WebView（支付宝会拒绝渲染并提示「请在浏览器打开」）。
+            if order.isAlipayDirect {
+                APIClient.openDirectPayLink(order.directOpenURL,
+                                            onOpened: {
+                    payReturn.armForBrowser(order.orderID, owner: "member")
+                },
+                                            onFail: { msg in
+                    showTip(msg)
+                })
+                return
+            }
             // 2026-12-02 用户要求：点「立即支付」直接跳系统浏览器，在网页收银台里
             // 选支付方式、出码、扫码；App 内不再弹二维码半窗。
             let link = order.qrContent
@@ -653,9 +670,9 @@ struct MemberView: View {
     // 渠道行已收敛到 `Views/BrandMarks.swift` 的 `PayChannelRow`，这里不再本地实现。
     private var weChatQRSheet: some View {
         PayQRView(
-            payment: activePay?.order.qrContent ?? "",
+            payment: activePay?.order.directOpenURL ?? "",
             title: "扫码支付 · " + (activePay?.title ?? ""),
-            channel: activePay?.channel ?? "wxpay",
+            channel: activePay?.resolvedChannel ?? "wxpay",
             aggregated: activePay?.order.hasAggregateLink ?? false
         ) {
             try await verifyActivePay()

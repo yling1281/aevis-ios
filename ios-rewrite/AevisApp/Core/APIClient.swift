@@ -1726,11 +1726,65 @@ struct APIClient {
         /// 按扫码 App 的 UA 自动跳微信或支付宝。空串 = 老服务端还没下发。
         var payLink: String = ""
         var uses: Int = 0        // 按次订单：购买的次数（后端 order 响应新增）
+        /// 服务端下发的**真实支付通道**（2026-12-10 上线）：
+        ///   · `alipay` → pay_url 是 `openapi.alipay.com/gateway.do?...`（支付宝 H5，App 能接管）
+        ///   · `epay`   → 聚合短链（出微信码的收银台）
+        /// 空串 = 老服务端还没下发，按老的「跳浏览器看收银台」走。
+        var channel: String = ""
         var id: String { kind.rawValue + "-" + orderID }
+
+        /// 归一化通道名：去空白、转小写。`channel` / `pay_channel` 两种下发都兼容
+        /// （解析时已经合过一遍，这里再兜一次大小写/别名）。
+        var payChannel: String {
+            let c = channel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch c {
+            case "alipay", "ali", "ali_pay", "alipay_h5": return "alipay"
+            case "epay", "wxpay", "wechat", "wx": return "epay"
+            default: return c
+            }
+        }
+
+        /// 支付宝直跳：**不出二维码、不进 WebView**，直接交给系统（支付宝 App 接管）。
+        var isAlipayDirect: Bool { payChannel == "alipay" }
+
+        /// 直跳要用的链接：支付宝通道优先 `pay_url`（网关地址），
+        /// 因为 `qrContent` 会优先取聚合短链 —— 那个链接对支付宝是错的目标。
+        var directOpenURL: String {
+            if isAlipayDirect { return payURL.isEmpty ? payLink : payURL }
+            return qrContent
+        }
 
         /// 二维码真正编码的内容：有聚合短链就用它，否则回落收银台地址。
         var qrContent: String { payLink.isEmpty ? payURL : payLink }
         var hasAggregateLink: Bool { !payLink.isEmpty }
+    }
+
+    /// 把外部支付链接交给系统打开（支付宝 App 会接管 `openapi.alipay.com` 的 H5）。
+    /// 绝不走 `WKWebView`：支付宝页面检测到非浏览器会直接拒渲染。
+    /// 系统拒绝打开（没装 App 且没有浏览器接管）时把链接复制到剪贴板，让用户手动粘贴。
+    /// - Parameters:
+    ///   - onOpened: 系统真的把链接接走之后回调（主线程），调用方在这里再记「为付款离开」。
+    ///   - onFail: 打不开时回调一句人话（链接已复制到剪贴板）。
+    @MainActor
+    static func openDirectPayLink(_ link: String,
+                                  onOpened: @escaping () -> Void,
+                                  onFail: @escaping (String) -> Void) {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("http"), let u = URL(string: trimmed) else {
+            if !trimmed.isEmpty { UIPasteboard.general.string = trimmed }
+            onFail("支付链接无效，已复制到剪贴板")
+            return
+        }
+        UIApplication.shared.open(u, options: [:]) { ok in
+            DispatchQueue.main.async {
+                if ok {
+                    onOpened()
+                } else {
+                    UIPasteboard.general.string = trimmed
+                    onFail("未找到可打开的应用，链接已复制到剪贴板")
+                }
+            }
+        }
     }
 
     /// 查单结果：paid 表示已到账；amount 是到账墨点数或天数；unit 是展示单位。
@@ -1753,9 +1807,10 @@ struct APIClient {
         }
         return PayOrder(
             orderID: no,
-            payURL: (d["payUrl"] as? String) ?? "",
+            payURL: (d["payUrl"] as? String) ?? (d["pay_url"] as? String) ?? "",
             kind: .points,
-            payLink: (d["pay_link"] as? String) ?? (d["payLink"] as? String) ?? ""
+            payLink: (d["pay_link"] as? String) ?? (d["payLink"] as? String) ?? "",
+            channel: (d["channel"] as? String) ?? (d["pay_channel"] as? String) ?? ""
         )
     }
 
@@ -1793,10 +1848,11 @@ struct APIClient {
         }
         return PayOrder(
             orderID: oid,
-            payURL: (d["pay_url"] as? String) ?? "",
+            payURL: (d["pay_url"] as? String) ?? (d["payUrl"] as? String) ?? "",
             kind: .member,
             payLink: (d["pay_link"] as? String) ?? (d["payLink"] as? String) ?? "",
-            uses: (d["uses"] as? NSNumber)?.intValue ?? 0
+            uses: (d["uses"] as? NSNumber)?.intValue ?? 0,
+            channel: (d["channel"] as? String) ?? (d["pay_channel"] as? String) ?? ""
         )
     }
 

@@ -46,6 +46,12 @@ struct PayQRView: View {
 
     private enum StatusKind { case pending, scanned, done, bad }
 
+    /// 2026-12-10：支付宝通道**不出二维码**（支付宝 H5 只能在浏览器/支付宝 App 里打开）。
+    /// 这个弹窗对支付宝只当兜底：进来就尝试跳系统，失败了留一个「点这里再试」的方块。
+    private var isAlipay: Bool {
+        channel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alipay"
+    }
+
     init(
         payment payURL: String,
         title: String,
@@ -65,6 +71,9 @@ struct PayQRView: View {
     /// 扫码提示：有聚合短链时明确告诉用户两个 App 都能扫；
     /// 回落旧收银台时按用户刚才选的渠道说，避免让用户拿支付宝去扫只能微信开的链接。
     private var scanHint: String {
+        if isAlipay {
+            return "已帮你在支付宝里打开付款页；没反应就点下面的方块再试一次"
+        }
         if aggregated {
             return "请用微信或支付宝扫一扫付款，付完点下面的「未支付检查」"
         }
@@ -123,7 +132,11 @@ struct PayQRView: View {
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
 
-            qrBox
+            if isAlipay {
+                alipayBox
+            } else {
+                qrBox
+            }
 
             Text(statusText)
                 .font(.system(size: 13, weight: .medium))
@@ -152,13 +165,13 @@ struct PayQRView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
                         .background(
-                            (confirming || qrImage == nil)
+                            (confirming || (qrImage == nil && !isAlipay))
                                 ? AE.accentDeep.opacity(0.45) : AE.accentDeep,
                             in: Capsule()
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(confirming || qrImage == nil)
+                .disabled(confirming || (qrImage == nil && !isAlipay))
             }
             .padding(.top, 2)
 
@@ -225,6 +238,59 @@ struct PayQRView: View {
         .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.6)
     }
 
+    /// 支付宝通道：**没有二维码**，只有一个可点的方块 —— 点它就是「再用支付宝打开一次」。
+    /// 支付宝的 H5 收银台不接受扫码，也拒绝在 App 内 WebView 里渲染（会提示「请在浏览器打开」），
+    /// 所以这里唯一正确的动作是把链接交给系统。
+    private var alipayBox: some View {
+        Button {
+            openAlipay()
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 220, height: 220)
+                VStack(spacing: 10) {
+                    PayBrandMark(brand: .alipay, size: 46)
+                    Text("点这里用支付宝付款")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AE.accent)
+                    Text("会在支付宝里打开付款页")
+                        .font(.system(size: 11))
+                        .foregroundStyle(AE.textSecondary)
+                }
+                .frame(width: 200, height: 200)
+
+                if confirming {
+                    ZStack {
+                        Color.white.opacity(0.86)
+                        VStack(spacing: 8) {
+                            ProgressView()
+                            Text("正在确认支付…")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(AE.accent)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .transition(.opacity)
+                }
+            }
+            .frame(width: 220, height: 220)
+            .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.6)
+        }
+        .buttonStyle(.plain)
+        .disabled(confirming)
+    }
+
+    /// 把支付宝链接再交给系统一次（成功后不再更新文案，查单靠自动轮询）。
+    private func openAlipay() {
+        APIClient.openDirectPayLink(payURL,
+                                    onOpened: { statusText = "已在支付宝里打开付款页…" },
+                                    onFail: { msg in
+            statusKind = .bad
+            statusText = msg
+        })
+    }
+
     private var statusColor: Color {
         switch statusKind {
         case .done: return AE.accent
@@ -237,6 +303,19 @@ struct PayQRView: View {
     // MARK: - 二维码生成
 
     private func prepare() {
+        // 支付宝通道没有二维码可生成：进来先替用户开一次支付宝，之后靠下面的「点这里」重试。
+        if isAlipay {
+            qrImage = nil
+            if payURL.isEmpty {
+                statusKind = .bad
+                statusText = "支付链接为空，请关闭后重试"
+                return
+            }
+            statusKind = .pending
+            statusText = "正在打开支付宝…"
+            openAlipay()
+            return
+        }
         qrImage = Self.makeQRImage(payURL)
         if payURL.isEmpty {
             statusKind = .bad

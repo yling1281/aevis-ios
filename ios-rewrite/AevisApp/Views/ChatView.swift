@@ -162,7 +162,7 @@ struct ChatView: View {
                                         .id(pair.element.id)
                                 }
                             }
-                            .animation(.spring(response: 0.34, dampingFraction: 0.7),
+                            .animation(.spring(response: 0.42, dampingFraction: 0.72),
                                        value: msgs.count)
 
                             if sending {
@@ -203,14 +203,19 @@ struct ChatView: View {
                         proxy.scrollTo(last.id, anchor: .bottom)
                         didInitialScroll = true
                     } else if atBottom {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        // 2026-12-10：新消息滚到底走弹簧（不是 .linear 那种生硬平移）
+                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                        }
                     }
                 }
                 // 流式增量（msgs.count 不变、content 变）：只在贴底时才跟随，
                 // 用户往上翻历史看的时候绝不把他拽回底部。
                 .onChange(of: scrollTick) { _ in
                     guard let last = msgs.last, atBottom else { return }
-                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
                 }
             }
 
@@ -822,10 +827,13 @@ struct ChatView: View {
     @ViewBuilder
     private func row(_ m: Msg, popSlot: Int = 0) -> some View {
         let mine = m.role == "user"
-        HStack(alignment: .top, spacing: 10) {
+        // 头像与气泡之间 8pt（2026-12-10 按用户要求收窄，原来 10pt 显得两团各说各话）
+        HStack(alignment: .top, spacing: 8) {
             if !mine && avatarMode != 2 {
-                // 对方头像：空串/相对路径统一走 personaAvatarURL（空 → 占位）
-                avatar(personaAvatarURL, name: persona.name)
+                // 对方头像：空串/相对路径统一走 personaAvatarURL（空 → 按 persona.id 哈希的占位）
+                avatar(personaAvatarURL, name: persona.name,
+                       seed: persona.id.isEmpty ? persona.name : persona.id,
+                       scope: "persona:\(persona.id)")
             }
             if mine { Spacer(minLength: 40) }
 
@@ -841,6 +849,7 @@ struct ChatView: View {
                 .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
                 .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
                     .fill(bubbleFill(mine: mine)))
+                .modifier(BubblePressFeedback())
                 .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
             } else {
                 Text(annotated(m.content))
@@ -853,13 +862,17 @@ struct ChatView: View {
                     .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
                         .fill(bubbleFill(mine: mine)))
                     .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
+                    .modifier(BubblePressFeedback())
                     .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
             }
 
             if !mine { Spacer(minLength: 40) }
             if mine && avatarMode == 0 {
-                // 「我」的头像从当前登录用户取（Session.avatar），空则用矢量感占位
-                avatar(myAvatarURL, name: "我")
+                // 「我」的头像：登录态 `Session.avatar` 优先；没有就按账号哈希出稳定色占位，
+                // 绝不留一个空白圆圈（用户原话：「我没有头像，对面也没有」）。
+                avatar(myAvatarURL, name: sessionDisplayName,
+                       seed: session.email.isEmpty ? "me" : session.email,
+                       scope: "avatar:me")
             }
         }
         .padding(.horizontal, 12)
@@ -1035,39 +1048,90 @@ struct ChatView: View {
         }
     }
 
+    /// 头像边长：32–36 之间取 34pt（2026-12-10 用户要求，原 40pt 把气泡压得太窄）。
+    private static let avatarSize: CGFloat = 34
+
     /// 头像：硬缓存（磁盘 + 条件请求 304），AsyncImage 会每次重新下载且断网就没了。
-    /// 空URL直接出占位（渐变圆底 + 首字）。
+    /// 没有 URL 就走**哈希色占位**（按 uid / persona.id 取稳定色 + 首字），绝不留空白圆圈。
     @ViewBuilder
-    private func avatar(_ url: URL?, name: String) -> some View {
+    private func avatar(_ url: URL?, name: String, seed: String, scope: String) -> some View {
         if let url {
-            CachedRemoteImage(url: url, scope: "persona:\(persona.id)") {
-                avatarPlaceholder(name)
+            CachedRemoteImage(url: url, scope: scope) {
+                avatarPlaceholder(name, seed: seed)
             }
-            .frame(width: 40, height: 40)
+            .frame(width: Self.avatarSize, height: Self.avatarSize)
             .clipShape(Circle())
             .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1))
         } else {
-            avatarPlaceholder(name)
+            avatarPlaceholder(name, seed: seed)
         }
     }
 
-    /// 矢量感头像占位：深墨靛蓝渐变圆底 + 首字，和 ChatListView 的占位同一套视觉。
-    @ViewBuilder
-    private func avatarPlaceholder(_ name: String) -> some View {
-        ZStack {
+    /// 矢量感头像占位：哈希色渐变圆底 + 首字。
+    ///
+    /// 颜色由 `seed`（自己的邮箱 / 对方 persona.id）经 FNV-1a 定格 —— 同一个人
+    /// 在任何设备、任何次启动都是同一个色，一眼能认出「这是我/这是 TA」。
+    private func avatarPlaceholder(_ name: String, seed: String) -> some View {
+        let tint = Self.avatarTint(seed)
+        return ZStack {
             Circle().fill(
                 LinearGradient(
-                    colors: [AE.accentLift, AE.accentDeep],
+                    colors: tint,
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 )
             )
-            Text(String(name.prefix(1)))
-                .font(.system(size: 16, weight: .semibold))
+            Text(Self.avatarInitial(name))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
         }
-        .frame(width: 40, height: 40)
+        .frame(width: Self.avatarSize, height: Self.avatarSize)
         .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1))
         .shadow(color: AE.shadowColor, radius: 2, y: 1)
+    }
+
+    /// 占位首字：昵称第一个字符；昵称为空用品牌字「A」，不留空。
+    private static func avatarInitial(_ name: String) -> String {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let c = t.first { return String(c) }
+        return "A"
+    }
+
+    /// 稳定哈希（FNV-1a 64 位）：`String.hashValue` 每次进程启动都会变，
+    /// 拿它取色会导致「同一个人头像颜色随机跳」，必须用自己算的。
+    private static func stableHash(_ s: String) -> UInt64 {
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        for b in s.utf8 {
+            h ^= UInt64(b)
+            h = h &* 0x0000_0100_0000_01b3
+        }
+        return h
+    }
+
+    /// 8 组低饱和双色渐变：够区分，又不会在暗色背景上炸眼。
+    private static let avatarPalette: [[Color]] = [
+        [Color.hex(0x4C6EF5), Color.hex(0x22B8CF)],
+        [Color.hex(0x7048E8), Color.hex(0xE64980)],
+        [Color.hex(0x0CA678), Color.hex(0x66A80F)],
+        [Color.hex(0xE8590C), Color.hex(0xF08C00)],
+        [Color.hex(0x1C7ED6), Color.hex(0x5F3DC4)],
+        [Color.hex(0xC2255C), Color.hex(0x862E9C)],
+        [Color.hex(0x1098AD), Color.hex(0x0B7285)],
+        [Color.hex(0x495057), Color.hex(0x212529)]
+    ]
+
+    private static func avatarTint(_ seed: String) -> [Color] {
+        let key = seed.isEmpty ? "Aevis" : seed
+        let idx = Int(stableHash(key) % UInt64(avatarPalette.count))
+        return avatarPalette[idx]
+    }
+
+    /// 「我」在 UI 上的显示名：邮箱前缀（没有就用「我」）—— 占位头像上显示它的首字。
+    private var sessionDisplayName: String {
+        let mail = session.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let at = mail.firstIndex(of: "@"), at != mail.startIndex else {
+            return mail.isEmpty ? "我" : mail
+        }
+        return String(mail[mail.startIndex..<at])
     }
 
     /// 对方头像 URL：空 → nil（走占位）；相对路径拼当前线路 base；拼完非法也回落 nil。
@@ -1572,18 +1636,23 @@ private struct BubblePopIn: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
 
-    /// 40–60ms 取 50ms，最多叠 3 条（>150ms 就"卡"了，不像动效像卡顿）
+    /// 2026-12-10：错峰 40–60ms 取 **55ms**，最多叠 3 条（>165ms 就像卡顿而不是动效）。
     private var staggerDelay: Double {
-        Double(min(max(popSlot, 0), 3)) * 0.05
+        Double(min(max(popSlot, 0), 3)) * 0.055
     }
+
+    /// 条目入场弹簧：0.42s 落定、阻尼 0.72 —— 有回弹但不抖，微信那种「弹出来」。
+    private static let popAnimation: Animation = .spring(response: 0.42, dampingFraction: 0.72)
 
     func body(content: Content) -> some View {
         content
+            // 2026-12-10 三件套一起走：淡入 + 从 0.86 弹到 1.0 + 12pt 位移。
+            // 锚点贴气泡内侧角（自己右下 / 对方左下），像从对话那一侧"蹦"出来。
             .opacity(shown || reduceMotion ? 1 : 0)
-            .scaleEffect(shown || reduceMotion ? 1 : (isMine ? 1 : 0.92),
+            .scaleEffect(shown || reduceMotion ? 1 : 0.86,
                          anchor: isMine ? .bottomTrailing : .bottomLeading)
-            .offset(x: shown || reduceMotion ? 0 : (isMine ? 14 : 0),
-                    y: shown || reduceMotion ? 0 : (isMine ? 0 : 14))
+            .offset(x: shown || reduceMotion ? 0 : (isMine ? 12 : -12),
+                    y: shown || reduceMotion ? 0 : 12)
             .onAppear {
                 // 减弱动效：直接到位，连"先藏后显示"都不做
                 if reduceMotion || popped.contains(id) {
@@ -1593,18 +1662,32 @@ private struct BubblePopIn: ViewModifier {
                 popped.insert(id)
                 if staggerDelay <= 0 {
                     DispatchQueue.main.async {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            shown = true
-                        }
+                        withAnimation(Self.popAnimation) { shown = true }
                     }
                 } else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + staggerDelay) {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            shown = true
-                        }
+                        withAnimation(Self.popAnimation) { shown = true }
                     }
                 }
             }
+    }
+}
+
+/// 气泡按压反馈（2026-12-10）：按下缩到 0.97，松手弹回。
+///
+/// 用 `simultaneousGesture` 而不是 `onLongPressGesture`：后者会抢手势、
+/// 让聊天列表在气泡上起手时滚不动；simultaneous 只旁听按压状态，滚动不受影响。
+private struct BubblePressFeedback: ViewModifier {
+    @GestureState private var pressed = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed ? 0.97 : 1)
+            .animation(.spring(response: 0.2, dampingFraction: 0.8), value: pressed)
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.12)
+                    .updating($pressed) { value, state, _ in state = value }
+            )
     }
 }
 
