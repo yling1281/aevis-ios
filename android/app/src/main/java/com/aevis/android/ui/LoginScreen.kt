@@ -91,6 +91,8 @@ fun LoginScreen(onDone: () -> Unit) {
     var tip by remember { mutableStateOf<String?>(null) }
     /// 微信扫码登录弹窗（2026-11-14 真接上，不再是说明弹窗）
     var wxOpen by remember { mutableStateOf(false) }
+    /// 第三方登录（2026-12-09）：后端按机型下发的方式。空表 = 这排不出现（失败静默）。
+    var socials by remember { mutableStateOf<List<Api.SocialProvider>>(emptyList()) }
 
     val scope = rememberCoroutineScope()
     val ink = MaterialTheme.colorScheme.onSurface
@@ -101,6 +103,73 @@ fun LoginScreen(onDone: () -> Unit) {
 
     fun open(url: String) {
         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
+
+    /**
+     * 开第三方授权页：优先 Custom Tabs（真浏览器窗口，cookie 跟浏览器共用、
+     * 平台不会按「内嵌 WebView」拦），没有支持的浏览器就直接 VIEW —— 那就是 QQ 那条
+     * 已经验证过的老路。两条路 302 回 `aevis://login` 都由 MainActivity 接，格式一致。
+     */
+    fun openAuth(url: String) {
+        val ok = runCatching {
+            androidx.browser.customtabs.CustomTabsIntent.Builder()
+                .setShowTitle(true)
+                .build()
+                .launchUrl(ctx, Uri.parse(url))
+        }.isSuccess
+        if (!ok) open(url)
+    }
+
+    /**
+     * 进页面先问一次后端：**这台机器**能用哪些第三方登录方式。
+     * 厂商判断全在后端（荣耀→华为、红米/POCO→小米），这里只如实上报
+     * `Build.MANUFACTURER` / `Build.BRAND`。拉不到就静默：这排不显示，不弹错。
+     */
+    LaunchedEffect(Unit) {
+        val list = withContext(Dispatchers.IO) {
+            runCatching {
+                Api.socialProviders("android", android.os.Build.MANUFACTURER.orEmpty(),
+                                    android.os.Build.BRAND.orEmpty())
+            }.getOrDefault(emptyList())
+        }
+        // 微信（小程序码）、QQ（自家互联）底部本来就有圆圈入口，这排只补**新增的**
+        // （普通机型：微博/抖音；华为机 +华为；小米机 +小米），避免同一个入口出现两次。
+        socials = list.filter { it.key != "wx" && it.key != "qq" }
+    }
+
+    /**
+     * 点某个第三方入口的分流：
+     * · `key == "qq"` / `own == true` → **不调** socialStart，走现有 QQ 登录流程（/v1/auth/qq/url）；
+     * · 其余 → /v1/auth/social/start 拿 url，再用 Custom Tabs 打开。
+     */
+    fun socialTap(p: Api.SocialProvider) {
+        if (working) return
+        note = null
+        noteBad = false
+        if (p.key == "qq" || p.own) {
+            working = true
+            scope.launch {
+                val (url, e) = withContext(Dispatchers.IO) { Api.qqAuthUrl() }
+                working = false
+                if (url.isEmpty()) {
+                    note = e; noteBad = true
+                } else {
+                    openAuth(url)
+                }
+            }
+            return
+        }
+        working = true
+        scope.launch {
+            val (url, _) = withContext(Dispatchers.IO) { Api.socialStart(p.key) }
+            working = false
+            if (url.isEmpty()) {
+                note = "「${p.name}」登录暂时不可用，稍后再试。"
+                noteBad = true
+            } else {
+                openAuth(url)
+            }
+        }
     }
 
     val sendStep = (mode == Mode.Code && !codeSent) || (mode == Mode.Register && !invited)
@@ -336,6 +405,21 @@ fun LoginScreen(onDone: () -> Unit) {
                     .tapable { open("https://aevis.lingyan.cyou/support.html") }
                     .padding(horizontal = 18.dp, vertical = 11.dp))
         }
+
+        // —— 底部再往下：第三方登录（2026-12-09）——
+        // 后端按这台机器的厂商下发（普通机：微博/抖音；华为机 +华为；小米机 +小米），
+        // 拉不到就整排不显示。微信/QQ 上面已经有圆圈入口，这里不重复。
+        if (socials.isNotEmpty()) {
+            Spacer(Modifier.height(22.dp))
+            Text(tr("其他方式登录"), fontSize = 11.5.sp, color = tertiary)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                socials.forEach { p ->
+                    SocialPill("${p.name}登录", !working,
+                        Modifier.weight(1f)) { socialTap(p) }
+                }
+            }
+        }
     }
 
     if (tip != null) {
@@ -418,6 +502,27 @@ private fun BigField(icon: Int, placeholder: String, value: String,
                 }
             }
         )
+    }
+}
+
+/**
+ * 第三方登录的一颗胶囊按钮（2026-12-09）：白底 + 1px 暖灰描边 + 全圆角，跟输入卡同一套材质。
+ * 文字不用品牌色 —— 这一版整个登录页只有墨靛深一个强调色。
+ */
+@Composable
+private fun SocialPill(title: String, enabled: Boolean, modifier: Modifier = Modifier,
+                      onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier.height(40.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, loginHairline(), CircleShape)
+            .tapable(enabled = enabled) { onClick() }
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(title, fontSize = 12.5.sp, maxLines = 1,
+            color = ink.copy(alpha = if (enabled) 0.72f else 0.3f))
     }
 }
 

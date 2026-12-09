@@ -116,4 +116,7 @@ dependencies {
     // DNS+TCP+TLS（实测冷连接 70ms、复用 25ms）。换 OkHttp 后同域名第二个请求
     // 直接吃池里的连接，首包只剩服务端处理时间。
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Custom Tabs（2026-12-09）：第三方登录（微博/抖音/华为/小米）用真浏览器窗口开授权页 ——
+    // 和浏览器同一套 cookie，不会被平台当成「内嵌 WebView」拦；302 回 aevis://login 照样拉起 App。
+    implementation("androidx.browser:browser:1.8.0")
 }

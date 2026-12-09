@@ -273,6 +273,70 @@ object Api {
         return url to ""
     }
 
+    // ---------------- 第三方登录 · 按机型问后端要（2026-12-09）----------------
+    // 后端 /v1/auth/social/* 已上线实测：先问「这台机器能用哪些方式」，再拿各自跳转地址。
+    // **厂商判断全交给后端**（荣耀归华为、红米/POCO 归小米），客户端只如实上报
+    // Build.MANUFACTURER / Build.BRAND —— 本地绝不写品牌判断表。
+
+    data class SocialProvider(
+        val key: String,
+        val name: String,
+        val vendor: String = "",
+        /** 自家授权（目前只有 qq）：不能走 social/start，必须走 [qqAuthUrl]。*/
+        val own: Boolean = false,
+        val hint: String = ""
+    )
+
+    /**
+     * 这台机器可用的第三方登录方式（key/name/vendor/own）。
+     *
+     * 拉不到 / 后端没配 / 返回 not ok → **空表**，界面静默不显示这排，绝不弹错。
+     */
+    fun socialProviders(os: String, manufacturer: String, brand: String): List<SocialProvider> {
+        fun q(s: String) = runCatching { URLEncoder.encode(s, "UTF-8") }.getOrDefault(s)
+        val path = "/v1/auth/social/providers?os=" + q(os) +
+            "&manufacturer=" + q(manufacturer) + "&brand=" + q(brand)
+        val (code, json) = runCatching { get(path, null) }
+            .getOrElse { return emptyList() }
+        if (code !in 200..299) return emptyList()
+        val d = json.optJSONObject("data") ?: json
+        if (!d.optBoolean("ok", false)) return emptyList()
+        val arr = d.optJSONArray("providers") ?: return emptyList()
+        val out = ArrayList<SocialProvider>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val key = o.optString("key")
+            if (key.isEmpty()) continue
+            out.add(
+                SocialProvider(
+                    key = key,
+                    name = o.optString("name").ifEmpty { key },
+                    vendor = o.optString("vendor"),
+                    own = o.optBoolean("own", false),
+                    hint = o.optString("hint")
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * 拿某个平台的授权跳转地址（聚合平台那套）。返回 (url, qrcode)：
+     * 拿不到就都是空串；`qrcode` 非空时是扫码地址（微信那条会给，我们有自己入口）。
+     *
+     * ⚠️ `type=qq` 后端会直接拒（4301「请改用 /v1/auth/qq/url」）——
+     * QQ 必须走 [qqAuthUrl]，这条只给 sina/douyin/huawei/xiaomi 这类用。
+     */
+    fun socialStart(type: String): Pair<String, String> {
+        val t = runCatching { URLEncoder.encode(type, "UTF-8") }.getOrDefault(type)
+        val (code, json) = runCatching { get("/v1/auth/social/start?type=" + t, null) }
+            .getOrElse { return "" to "" }
+        if (code !in 200..299) return "" to ""
+        val d = json.optJSONObject("data") ?: json
+        if (!d.optBoolean("ok", false)) return "" to ""
+        return d.optString("url") to d.optString("qrcode")
+    }
+
     fun logout() = signOut()
 
     // ---------------- 微信扫码登录（2026-11-14）----------------
