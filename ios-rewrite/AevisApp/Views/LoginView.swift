@@ -271,21 +271,26 @@ struct LoginView: View {
             }
             if let hint = APIError.accountStatusHint(code: code) {
                 HStack(spacing: 6) {
+                    // 单行 + 缩字：登录页不允许滚动（见文件头「一屏布局」），横幅不能撑高
                     Text(hint)
                         .font(.system(size: 12))
                         .foregroundStyle(AE.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     if APIError.isAccountStatusCode(code) {
                         Button {
                             tip = "请联系 Aevis 客服（客服 QQ 3951214172），提供注册邮箱即可申请复核。"
                         } label: {
                             Text("联系客服")
                                 .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
                                 .underline()
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(AE.brandInk)
+                        .layoutPriority(1)
                     }
+                    Spacer(minLength: 0)
                 }
             }
         }
