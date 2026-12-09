@@ -89,6 +89,31 @@ enum APIError: LocalizedError {
         }
     }
 
+    /// 密码相关业务码 → 中文（找回 / 修改密码共用，别在 View 里各写一套）。
+    ///
+    /// 后端这两个接口把业务码放在 **data 里**（HTTP 恒 200、顶层 code 也是 200），
+    /// `attemptRequest` 只按顶层 code 抛错，所以 APIClient 里会显式
+    /// `throw APIError.http(业务码, msg)`，这里再翻译成用户话术。
+    ///
+    ///     4103 邮箱格式不对 / 4122 验证码不是 6 位 / 4104 密码太短（至少 8 位）
+    ///     4106 邮箱未注册   / 4123 验证码不对或已过期 / 4107 原密码不对
+    ///     4114 封禁         / 4115 冻结
+    static func passwordMessage(_ error: Error) -> String {
+        guard let api = error as? APIError, case let .http(code, msg) = api else {
+            let m = error.localizedDescription
+            return m.isEmpty ? "操作失败，请稍后再试" : m
+        }
+        switch code {
+        case 4103: return "邮箱格式不对"
+        case 4122: return "验证码必须是 6 位数字"
+        case 4104: return "密码太短，至少 8 位"
+        case 4106: return "这个邮箱还没注册，去注册一个"
+        case 4123: return "验证码不对或已过期"
+        case 4107: return "原密码不对"
+        default:   return userFacingMessage(code: code, serverMessage: msg)
+        }
+    }
+
     /// 是否「需要联网」类的错误。界面据此显示「重试」而不是「换线路」。
     var isOffline: Bool {
         if case .offline = self { return true }
@@ -1911,6 +1936,60 @@ struct APIClient {
             throw APIError.decode((json["msg"] as? String) ?? "没有 token")
         }
         return LoginResult(token: token, uid: json["uid"] as? String ?? "")
+    }
+
+    // MARK: - 忘记密码 / 修改密码（2026-12-09）
+
+    /// 重置密码成功后的返回。**成功即已登录**：服务端直接下发 token，调用方要 `applyLogin`。
+    struct ResetResult { let token: String; let email: String }
+
+    /// 忘记密码：邮箱 + 6 位验证码 + 新密码 → 成功直接给 token（重置完就是登录态）。
+    ///
+    /// 这个接口的信封和别的不一样，必须单独解：
+    ///   成功 `{code:200, data:{ok:true, token:"…", email:"…"}}`
+    ///   失败 `{code:200, data:{ok:false, code:4106, msg:"…"}}`  ← **HTTP 200，顶层 code 也是 200**
+    /// `attemptRequest` 只看顶层 code，所以这里要自己读 `data.ok` / `data.code` 再抛 `APIError.http`，
+    /// 否则「邮箱没注册」会被当成成功。
+    static func resetPassword(
+        email: String, code: String, newPassword: String
+    ) async throws -> ResetResult {
+        let json = try await request(
+            "/v1/auth/password/reset", method: "POST",
+            body: ["email": email, "code": code, "new_password": newPassword]
+        )
+        // request() 会把 data 的键平铺到顶层，但**不覆盖**已存在的键（顶层 code=200 会赢），
+        // 所以业务码/ok 必须从 data 里取；data 缺失时才退回顶层。
+        let data = (json["data"] as? [String: Any]) ?? json
+        let ok = (data["ok"] as? Bool) ?? (json["ok"] as? Bool) ?? false
+        if !ok {
+            let biz = (data["code"] as? NSNumber)?.intValue ?? 4000
+            throw APIError.http(biz, (data["msg"] as? String) ?? "")
+        }
+        guard let token = (data["token"] as? String) ?? (json["token"] as? String),
+              !token.isEmpty else {
+            throw APIError.decode("没有 token")
+        }
+        let mail = (data["email"] as? String) ?? (json["email"] as? String) ?? email
+        return ResetResult(token: token, email: mail)
+    }
+
+    /// 修改密码（需登录）。成功 `{code:200, data:{ok:true}}`；失败 4107 原密码不对 / 4104 太短。
+    /// 与 reset 同款信封：业务码在 data 里，HTTP 200。
+    static func changePassword(
+        token: String, oldPassword: String, newPassword: String
+    ) async throws {
+        let json = try await request(
+            "/v1/auth/password/change", method: "POST",
+            body: ["old_password": oldPassword, "new_password": newPassword],
+            token: token
+        )
+        let data = (json["data"] as? [String: Any]) ?? json
+        // 没下发 ok 字段时按成功处理（顶层 code 非 200 的已被 request 抛掉）
+        let ok = (data["ok"] as? Bool) ?? (json["ok"] as? Bool) ?? true
+        if !ok {
+            let biz = (data["code"] as? NSNumber)?.intValue ?? 4000
+            throw APIError.http(biz, (data["msg"] as? String) ?? "")
+        }
     }
 
     struct ModelInfo { let id: String; let name: String }

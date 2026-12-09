@@ -46,6 +46,9 @@ struct AccountCenterView: View {
     @State private var nicknameTip = ""
     @State private var savingNickname = false
 
+    /// 修改密码（2026-12-09）：旧密码 + 新密码 + 确认 → `POST /v1/auth/password/change`。
+    @State private var showChangePassword = false
+
     private let dangerRed = Color.hex(0xE5484D)
 
     var body: some View {
@@ -64,6 +67,8 @@ struct AccountCenterView: View {
                     // 可点的账号/头像设置（目前只有换头像；「目前没有的功能先不加按钮」）
                     groupBlock("账号") {
                         avatarRow
+                        rowDivider
+                        changePasswordRow
                     }
 
                     groupBlock("系统") {
@@ -90,6 +95,7 @@ struct AccountCenterView: View {
             .task { await load() }
             .refreshable { await load() }
             .sheet(isPresented: $showNicknameEdit) { nicknameSheet }
+            .sheet(isPresented: $showChangePassword) { ChangePasswordSheet() }
             .alert("头像换不了", isPresented: $showAvatarError) {
                 Button("好", role: .cancel) { }
             } message: {
@@ -218,6 +224,39 @@ struct AccountCenterView: View {
             guard let item else { return }
             Task { await uploadAvatar(item) }
         }
+    }
+
+    /// 分组内两行之间的细分割线（与「关于」页 `divider` 同款，左侧让开图标位）
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(AE.textSecondary.opacity(0.12))
+            .frame(height: 0.7)
+            .padding(.leading, 52)
+    }
+
+    /// 「修改密码」行：与「更换头像」同款（图标 24 + 15.5pt 文字 + 右箭头，54pt 行高）。
+    /// 点击进 sheet，不在本页内联输入。
+    private var changePasswordRow: some View {
+        Button { showChangePassword = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "lock.rotation")
+                    .font(.system(size: 16.5, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 24, alignment: .center)
+                Text("修改密码")
+                    .font(.system(size: 15.5))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.45))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("修改密码")
     }
 
     /// 头像上传：读 Data → 缩到长边 512 → JPEG → `/v1/media` → `/v1/me/profile`。
@@ -493,6 +532,157 @@ struct AccountCenterView: View {
             // Session 是主线程持有的 ObservableObject：登出跳回主线程做。
             await MainActor.run { _ = session.signOutIfAccountStatusBlocked(error) }
             return nil
+        }
+    }
+}
+
+// MARK: - 修改密码（2026-12-09）
+
+/// 修改密码 sheet：旧密码 + 新密码 + 确认新密码 → `POST /v1/auth/password/change`。
+///
+/// 校验顺序（本地先拦，省一次网络往返）：
+///   1. 两次新密码不一致 → 「两次输入不一致」（不发请求）
+///   2. 新密码 < 8 位 → 「密码太短，至少 8 位」
+///   3. 服务端 4107 → 「原密码不对」（文案统一走 `APIError.passwordMessage`）
+/// 成功 → toast「密码已修改」并关窗；**不强制重新登录**（服务端 token 未失效）。
+///
+/// 视觉照 `nicknameSheet`：GlassBackdrop + glassCard，输入框 44pt / 12 圆角 / accentSoft 内底。
+struct ChangePasswordSheet: View {
+    @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var oldPassword = ""
+    @State private var newPassword = ""
+    @State private var confirmPassword = ""
+    @State private var tip = ""
+    @State private var busy = false
+    @FocusState private var focused: Field?
+
+    enum Field: Hashable { case old, new, confirm }
+
+    /// 三个框都填了才亮：比逐条校验更省心，提示交给 submit()
+    private var canSubmit: Bool {
+        !busy
+            && !oldPassword.isEmpty
+            && newPassword.count >= 8
+            && confirmPassword.count >= 8
+    }
+
+    var body: some View {
+        ZStack {
+            GlassBackdrop()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("修改密码")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(AE.textPrimary)
+                    Spacer()
+                    Button("关闭") { dismiss() }
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(AE.accent)
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    secureField("当前密码", $oldPassword, .old, "输入现在的密码")
+                    secureField("新密码（至少 8 位）", $newPassword, .new, "至少 8 位")
+                    secureField("确认新密码", $confirmPassword, .confirm, "再输入一次新密码")
+                }
+
+                if !tip.isEmpty {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.circle")
+                            .font(.system(size: 12, weight: .medium))
+                        Text(tip)
+                            .font(.system(size: 12))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(Color.hex(0xE5484D))
+                }
+
+                Button {
+                    Task { await save() }
+                } label: {
+                    Text(busy ? "提交中…" : "确认修改")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(canSubmit ? Color.white : AE.textSecondary)
+                        .frame(maxWidth: .infinity).frame(height: 46)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(canSubmit ? AE.accentDeep : AE.accentSoft)
+                        )
+                }
+                .buttonStyle(AevisPressStyle(scale: 0.98))
+                // 只按 busy 禁用：条件不满足时由 save() 给出具体提示，而不是让按钮点不动
+                .disabled(busy)
+
+                Text("改完立即生效，当前设备不会被退出登录。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+            .glassCard(cornerRadius: AE.sheetRadius, material: .regular, tintOpacity: 0.42)
+            .padding(.horizontal, 16)
+        }
+        .presentationDetents([.large])
+        .glassSheetBackground()
+    }
+
+    /// 一个带标题的密码框（SecureField，不设 textContentType 以免系统强密码气泡遮挡）
+    private func secureField(
+        _ label: String, _ text: Binding<String>, _ field: Field, _ placeholder: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+            SecureField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 15))
+                .foregroundStyle(AE.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(focused == field ? AE.accent.opacity(0.55) : Color.clear, lineWidth: 1)
+                )
+                .focused($focused, equals: field)
+        }
+    }
+
+    @MainActor
+    private func save() async {
+        // 1) 本地先拦「两次不一致」——这类错误没必要打网
+        guard newPassword == confirmPassword else {
+            tip = "两次输入不一致"
+            return
+        }
+        guard newPassword.count >= 8 else {
+            tip = "密码太短，至少 8 位"
+            return
+        }
+        guard !oldPassword.isEmpty else {
+            tip = "请输入当前密码"
+            return
+        }
+        guard let token = session.token, !token.isEmpty else {
+            tip = "登录已过期，请重新登录"
+            return
+        }
+
+        tip = ""
+        busy = true
+        do {
+            try await APIClient.changePassword(
+                token: token, oldPassword: oldPassword, newPassword: newPassword)
+            busy = false
+            dismiss()
+            AppGate.shared.toast = "密码已修改"
+        } catch {
+            busy = false
+            tip = APIError.passwordMessage(error)
         }
     }
 }

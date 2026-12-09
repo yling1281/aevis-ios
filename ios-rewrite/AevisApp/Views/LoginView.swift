@@ -68,6 +68,9 @@ struct LoginView: View {
     @State private var resendUntil: Date? = nil
 
     @State private var showRecover = false
+    /// 忘记密码（邮箱 + 验证码 + 新密码 → 重置即登录）。与「找回账号」是两个不同入口：
+    /// 找回账号只发验证码验归属，不重置密码；这里走 `/v1/auth/password/reset`。
+    @State private var showReset = false
     @State private var showLines = false
     @State private var showRegister = false
     @State private var showTerms = false
@@ -161,6 +164,8 @@ struct LoginView: View {
         }
         .background(Color.paper.ignoresSafeArea())
         .sheet(isPresented: $showRecover) { RecoverView() }
+        // 忘记密码：默认带上登录页已经填好的邮箱，省一次输入
+        .sheet(isPresented: $showReset) { ResetPasswordView(email: email) }
         .sheet(isPresented: $showLines) { LineSheet() }
         .fullScreenCover(isPresented: $showRegister) { RegisterView() }
         .sheet(isPresented: $showTerms) { AgreementWebView(name: .terms) }
@@ -483,13 +488,31 @@ struct LoginView: View {
                     .foregroundStyle(AE.brandInk)
             }
             .buttonStyle(.plain)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
+            // 忘记密码：紧跟在输入区下面（用户原话「登录表单区域，邮箱/密码输入下面」）
+            Button {
+                tip = ""
+                showReset = true
+            } label: {
+                Text("忘记密码？")
+                    .font(.system(size: 13))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("忘记密码，用邮箱验证码重置")
             Button("没有账号，去注册") {
                 showRegister = true
             }
             .font(.system(size: 13))
             .foregroundStyle(AE.textSecondary)
             .buttonStyle(.plain)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
         }
     }
 
@@ -911,6 +934,305 @@ struct RecoverView: View {
         .background(Color.paper.ignoresSafeArea())
         .presentationDetents([.medium])
         .presentationDragIndicator(.hidden)
+    }
+}
+
+// MARK: - 忘记密码（重置密码，成功后直接登录）
+
+/// 忘记密码：邮箱 + 6 位验证码 + 新密码 → `POST /v1/auth/password/reset`。
+///
+/// 与上面 `RecoverView`（找回账号）的分工：找回账号只验证邮箱归属、不发新密码；
+/// 这里会把密码改成新的，且服务端**成功时直接返回 token**（重置完即登录态），
+/// 所以成功后必须 `session.applyLogin(token:email:)`，再把 sheet 关掉。
+///
+/// 视觉完全照搬 RecoverView：同一套 LK 令牌、12 圆角 46pt 输入框、AevisPressStyle，
+/// 不新造设计语言。
+struct ResetPasswordView: View {
+    @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var email: String
+    @State private var code = ""
+    @State private var newPassword = ""
+    @State private var tip = ""
+    @State private var busy = false
+    /// 发验证码单独一个 busy：它不该把「重置并登录」按钮一起按住
+    @State private var sending = false
+    @State private var resendLeft = 0
+    /// 绝对到期时刻：切后台回来后重算剩余秒数（与登录页 / 找回页同一套做法）
+    @State private var resendUntil: Date? = nil
+    @FocusState private var focused: Field?
+
+    enum Field: Hashable { case email, code, password }
+
+    /// 登录页已经填好的邮箱直接带进来，省一次输入
+    init(email: String) {
+        _email = State(initialValue: email)
+    }
+
+    private var canSubmit: Bool {
+        !busy && email.contains("@") && code.count == 6 && newPassword.count >= 8
+    }
+
+    private var sendCodeTitle: String {
+        if sending { return "发送中" }
+        if resendLeft > 0 { return "重新发送 \(resendLeft)s" }
+        return "发送验证码"
+    }
+
+    /// 发送按钮的禁用条件：发送中 / 冷却中 / 邮箱还没成形
+    private var sendLocked: Bool { sending || resendLeft > 0 || !email.contains("@") }
+
+    private var isGoodTip: Bool { tip.contains("已发送") || tip.contains("成功") }
+
+    @MainActor
+    private func startResendCountdown() {
+        let until = Date().addingTimeInterval(60)
+        resendUntil = until
+        resendLeft = 60
+        Task { @MainActor in
+            while true {
+                let left = max(0, Int(until.timeIntervalSinceNow.rounded(.up)))
+                resendLeft = left
+                if left <= 0 {
+                    resendUntil = nil
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(AE.brandInk)
+                    .frame(width: 44, height: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
+
+            Text("忘记密码")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(AE.brandInk)
+                .padding(.top, 6)
+            Text("验证邮箱后会直接把密码改成新的，成功后自动登录。")
+                .font(.system(size: 13))
+                .foregroundStyle(AE.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+
+            // 1) 邮箱
+            Text("邮箱")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+                .padding(.top, 20)
+            fieldBox(.email) {
+                HStack(spacing: 8) {
+                    Image(systemName: "envelope")
+                        .font(.system(size: 14))
+                        .foregroundStyle(AE.textSecondary)
+                        .frame(width: 18)
+                    TextField("注册邮箱", text: $email)
+                        .font(.system(size: 16))
+                        .foregroundStyle(AE.brandInk)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        .autocorrectionDisabled()
+                        .textContentType(.emailAddress)
+                        .focused($focused, equals: .email)
+                }
+            }
+            .padding(.top, 8)
+
+            // 2) 验证码 + 发送按钮
+            Text("验证码")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+                .padding(.top, 16)
+            HStack(spacing: 8) {
+                fieldBox(.code) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "number")
+                            .font(.system(size: 14))
+                            .foregroundStyle(AE.textSecondary)
+                            .frame(width: 18)
+                        TextField("6 位验证码", text: $code)
+                            .font(.system(size: 16))
+                            .monospacedDigit()
+                            .foregroundStyle(AE.brandInk)
+                            .keyboardType(.numberPad)
+                            .textContentType(.oneTimeCode)
+                            .focused($focused, equals: .code)
+                    }
+                }
+                Button {
+                    guard !sending, resendLeft <= 0 else { return }
+                    sending = true
+                    Task { await sendCode() }
+                } label: {
+                    Text(sendCodeTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .foregroundStyle(sendLocked ? AE.textSecondary : AE.brandInk)
+                        .frame(width: 100, height: 46)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(sendLocked ? Color.clear : LK.well)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(LK.hairline, lineWidth: 1)
+                        )
+                }
+                .disabled(sendLocked)
+                .buttonStyle(AevisPressStyle(scale: 0.97))
+            }
+            .padding(.top, 8)
+
+            // 3) 新密码
+            Text("新密码")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+                .padding(.top, 16)
+            fieldBox(.password) {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock")
+                        .font(.system(size: 14))
+                        .foregroundStyle(AE.textSecondary)
+                        .frame(width: 18)
+                    SecureField("至少 8 位", text: $newPassword)
+                        .font(.system(size: 16))
+                        .foregroundStyle(AE.brandInk)
+                        .focused($focused, equals: .password)
+                }
+            }
+            .padding(.top, 8)
+
+            if !tip.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: isGoodTip ? "checkmark.circle" : "exclamationmark.circle")
+                        .font(.system(size: 13, weight: .medium))
+                    Text(tip)
+                        .font(.system(size: 13))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(isGoodTip ? LK.ok : LK.bad)
+                .padding(.top, 12)
+            }
+
+            Button {
+                Task { await submit() }
+            } label: {
+                HStack(spacing: 8) {
+                    if busy {
+                        ProgressView()
+                            .scaleEffect(0.85)
+                            .tint(canSubmit ? Color.white : AE.textSecondary)
+                    }
+                    Text("重置并登录")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundStyle(canSubmit ? Color.white : AE.textSecondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(canSubmit ? LK.accent : AE.accentSoft)
+                )
+            }
+            // 与登录页一致：只按 busy 禁用，本地条件在 submit() 里给明确提示
+            .disabled(busy)
+            .buttonStyle(AevisPressStyle(scale: 0.99))
+            .padding(.top, 18)
+
+            Spacer(minLength: 12)
+
+            Text("验证码 60 秒内只能发送一次。重置成功后会用新密码直接登录。")
+                .font(.system(size: 12))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 16)
+        .background(Color.paper.ignoresSafeArea())
+        .presentationDetents([.large])
+        .presentationDragIndicator(.hidden)
+    }
+
+    /// 与登录页同款输入框外壳（1px 描边 + 12 圆角 + LK.well 内底，聚焦描边变深）
+    private func fieldBox<Content: View>(
+        _ field: Field?,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            .padding(.horizontal, 12)
+            .frame(height: 46)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LK.well)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(focused == field ? LK.focusLine : LK.hairline, lineWidth: 1)
+            )
+    }
+
+    // MARK: - 行为
+
+    private func sendCode() async {
+        tip = ""
+        sending = true
+        defer { sending = false }
+        do {
+            try await APIClient.sendEmailCode(email: email)
+            tip = "验证码已发送"
+            await startResendCountdown()
+        } catch {
+            tip = APIClient.passwordMessage(error)
+            // 服务端已在冷却中（刚在登录页发过）：同步本地 60 秒，别让用户以为坏了
+            let msg = error.localizedDescription
+            if msg.contains("频繁") || msg.contains("60") {
+                await startResendCountdown()
+            }
+        }
+    }
+
+    private func submit() async {
+        tip = ""
+        guard email.contains("@") else {
+            tip = "邮箱格式不对"
+            return
+        }
+        guard code.count == 6 else {
+            tip = "验证码必须是 6 位数字"
+            return
+        }
+        guard newPassword.count >= 8 else {
+            tip = "密码太短，至少 8 位"
+            return
+        }
+        busy = true
+        do {
+            let r = try await APIClient.resetPassword(
+                email: email, code: code, newPassword: newPassword)
+            // 先收起 sheet，再落登录态：applyLogin 会让根视图直接切到主界面，
+            // sheet 挂在上层不关会盖住 App。
+            dismiss()
+            busy = false
+            await session.applyLogin(token: r.token, email: r.email)
+        } catch {
+            tip = APIClient.passwordMessage(error)
+            busy = false
+        }
     }
 }
 
