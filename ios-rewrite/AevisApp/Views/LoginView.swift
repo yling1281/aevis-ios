@@ -1550,6 +1550,10 @@ final class SocialWebAuth: NSObject, ASWebAuthenticationPresentationContextProvi
     /// 打开授权页；返回 `session.start()` 的结果（false 一般是 aevis scheme 没注册）。
     @discardableResult
     func open(url: URL, onFinish: @escaping @MainActor (URL?, Error?) -> Void) -> Bool {
+        // 上一次的会话还在（用户点了取消 / 停在授权页）：先收掉，再开新的。
+        // 否则对同一个 session 再调 start() 只会返回 false，用户看到「打不开授权页」的假错误。
+        session?.cancel()
+        session = nil
         let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "aevis") { cb, err in
             // completion 不在主线程，界面状态一律回主线程改
             Task { @MainActor in onFinish(cb, err) }
