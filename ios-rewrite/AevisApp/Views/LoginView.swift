@@ -77,6 +77,13 @@ struct LoginView: View {
     @State private var showPrivacy = false
     @State private var qqSheet = false
     @State private var wxQR: APIClient.WXQR? = nil
+    /// 聚合登录入口（`/v1/auth/social/providers` 下发，进页面拉一次；失败静默不显示）。
+    /// **已过滤掉 wx**：登录页上面那排微信入口是真实实现（wxQRCreate/wxQRPoll），
+    /// 再放一个「微信」按钮只会让用户以为是两个不同的东西。
+    @State private var socialProviders: [APIClient.SocialProvider] = []
+    /// `ASWebAuthenticationSession` 必须强引用持有，否则 `start()` 回来就被释放、
+    /// 授权页刚弹出就消失。和 QQ 的 `authSession` 同一个理由。
+    @State private var socialAuth: SocialWebAuth?
     /// 顶部胶囊用的线路 id 镜像。`apiLineId` 存在 UserDefaults 里，**变化不会触发 SwiftUI 重绘**，
     /// 而线路半窗和「设置 → 服务器状态」页都能改它，所以这里留一份 @State，在关窗/回到前台时对齐。
     @State private var lineID: String = APIClient.activeLine.id
@@ -153,6 +160,11 @@ struct LoginView: View {
                     sectionLabel("其他登录方式")
                     thirdPartyRow
                         .padding(.top, 10)
+                    // 第三方聚合登录（微博 / 抖音…）：数据来自后端，拉不到就整排不出现
+                    if !socialProviders.isEmpty {
+                        socialRow
+                            .padding(.top, 8)
+                    }
                     recoverLink
                         .padding(.top, compact ? 8 : 10)
                 }
@@ -204,6 +216,9 @@ struct LoginView: View {
         .onChange(of: showLines) { shown in
             if !shown { syncLineID() }
         }
+        // 聚合登录入口：进页面拉一次。失败一概静默（见 loadSocialProviders）。
+        .task { await loadSocialProviders() }
+        .onDisappear { socialAuth?.cancel() }
     }
 
     // MARK: - 顶部：线路入口 + 帮助（不再有发光装饰层）
@@ -694,6 +709,132 @@ struct LoginView: View {
             tip = opened ? "等待确认超时，请重试" : "二维码已过期，请重试"
         } catch {
             tip = "微信登录失败：\(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - 第三方聚合登录（微博 / 抖音…；后端 providers 下发，wx 已跳过）
+
+    /// 一排按后端返回顺序渲染的小按钮。条数完全由接口决定，不在客户端写死。
+    private var socialRow: some View {
+        HStack(spacing: 8) {
+            ForEach(socialProviders) { p in
+                socialButton(p)
+            }
+        }
+    }
+
+    private func socialButton(_ p: APIClient.SocialProvider) -> some View {
+        let label = p.name.isEmpty ? p.key : p.name
+        return Button {
+            Task { await startSocial(p, label: label) }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: Self.socialIcon(p.key))
+                    .font(.system(size: 13))
+                Text(label)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(AE.brandInk)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AE.brandCard)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(LK.hairline, lineWidth: 1)
+            )
+        }
+        .buttonStyle(AevisPressStyle(scale: 0.98))
+        .accessibilityLabel("\(label)登录")
+    }
+
+    /// 品牌图标：不新增图片资源（仓库里只有微信/QQ/支付宝的品牌图），用系统符号近似；
+    /// 不认识的 key 一律给钥匙图标，**不冒充**任何品牌。
+    static func socialIcon(_ key: String) -> String {
+        switch key.lowercased() {
+        case "sina", "weibo":    return "at"
+        case "douyin", "tiktok": return "music.note"
+        case "wx", "wechat":     return "message"
+        case "qq":               return "bubble.left"
+        default:                 return "key"
+        }
+    }
+
+    /// 拉一次可用入口。失败**静默**：第三方登录是加分项，拉不到不该让用户觉得登录页坏了。
+    private func loadSocialProviders() async {
+        guard socialProviders.isEmpty else { return }
+        do {
+            let list = try await APIClient.socialProviders(os: "ios", manufacturer: "")
+            // wx 跳过：上面那排已有真实微信入口（wxQRCreate → weixin 小程序 → wxQRPoll）
+            socialProviders = list.filter { $0.key.lowercased() != "wx" }
+            NSLog("[SocialLogin] providers=\(list.map { $0.key }.joined(separator: ",")) 显示=\(socialProviders.map { $0.key }.joined(separator: ","))")
+        } catch {
+            NSLog("[SocialLogin] providers 拉取失败（静默不显示）：\(error.localizedDescription)")
+            socialProviders = []
+        }
+    }
+
+    /// 点某个入口 → `/v1/auth/social/start` → 系统浏览器打开授权页。
+    /// 失败（`ok:false`）用全局 toast 显示后端原话，不吞。
+    private func startSocial(_ p: APIClient.SocialProvider, label: String) async {
+        do {
+            let start = try await APIClient.socialStart(type: p.key)
+            // `url` 是授权页；个别平台（微信/抖音）只给扫码地址，退而求其次也能打开
+            let raw = start.url.isEmpty ? start.qrcode : start.url
+            guard !raw.isEmpty, let url = URL(string: raw) else {
+                NSLog("[SocialLogin] start \(p.key) 两个地址都为空")
+                AppGate.shared.toast = "\(label)登录地址无效，请稍后重试"
+                return
+            }
+            NSLog("[SocialLogin] start type=\(p.key) urlLen=\(start.url.count) qrLen=\(start.qrcode.count)")
+            openSocialWeb(url, label: label)
+        } catch {
+            NSLog("[SocialLogin] start \(p.key) 失败：\(error.localizedDescription)")
+            // 后端的 msg 已经由 APIError 带出来（HTTP 200 + ok:false 也是这条），原样给用户看
+            AppGate.shared.toast = "\(label)登录失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 用 `ASWebAuthenticationSession` 打开授权页；回调与 QQ 同一条路（`aevis://login?…`），
+    /// 交给 `LoginReturnCenter.handle` 走现有 token / need_email 流程。
+    private func openSocialWeb(_ url: URL, label: String) {
+        let auth = socialAuth ?? SocialWebAuth()
+        socialAuth = auth
+        let started = auth.open(url: url) { cb, err in
+            if let err {
+                let ns = err as NSError
+                // 用户自己点了「取消」：不提示错误（这是正常操作，不是失败）
+                if ns.code == ASWebAuthenticationSessionError.canceledLogin.rawValue { return }
+                NSLog("[SocialLogin] session error \(ns.domain)#\(ns.code) \(err.localizedDescription)")
+                AppGate.shared.toast = "\(label)登录未完成：\(err.localizedDescription)"
+                return
+            }
+            guard let cb else {
+                NSLog("[SocialLogin] completion 无 callbackURL 也无 error")
+                AppGate.shared.toast = "\(label)登录回调为空，请重试"
+                return
+            }
+            let items = URLComponents(url: cb, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ name: String) -> String {
+                items.first(where: { $0.name == name })?.value ?? ""
+            }
+            NSLog("[SocialLogin] completion src=\(value("src")) tokenLen=\(value("token").count) needEmail=\(value("need_email"))")
+            // token 去重 / applyLogin 全由 LoginReturnCenter 负责（与根视图 .onOpenURL 共用同一集合），
+            // 这里不再自己 claim，避免「claim 两次导致永不登录」（QQ 踩过）。
+            LoginReturnCenter.shared.handle(cb, email: email) { msg in
+                AppGate.shared.toast = "\(label)登录失败：\(msg)"
+            }
+            // need_email=1：账号还没有邮箱，按现有流程提示去账号中心绑定（不阻断本次登录）
+            if value("need_email") == "1" {
+                AppGate.shared.toast = "\(label)登录成功，请到「账号中心」绑定邮箱"
+            }
+        }
+        if !started {
+            NSLog("[SocialLogin] session.start() = false")
+            AppGate.shared.toast = "无法打开授权页面，请检查 aevis:// 回调地址是否已注册"
         }
     }
 
@@ -1385,6 +1526,45 @@ private final class QQAuthPresenter: NSObject, ASWebAuthenticationPresentationCo
             .compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }
             .first { $0.isKeyWindow } ?? ASPresentationAnchor()
+    }
+}
+
+// MARK: - 第三方聚合登录：系统浏览器（微博 / 抖音…）
+
+/// 聚合登录的 `ASWebAuthenticationSession` 持有者。
+///
+/// 与 QQ **同一条回跳链路**：授权完成后平台 302 回我们后端，后端再 302 到
+/// `aevis://login?src=sina&token=…&uid=…&need_email=1`，解析 / 去重 / 登录统一交给
+/// `LoginReturnCenter.handle` —— 本类只负责「把授权页打开、把回跳 URL 交出去」。
+final class SocialWebAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
+    /// 必须强引用，否则 `start()` 返回后 session 立刻被释放，授权页刚弹就消失。
+    private var session: ASWebAuthenticationSession?
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow } ?? ASPresentationAnchor()
+    }
+
+    /// 打开授权页；返回 `session.start()` 的结果（false 一般是 aevis scheme 没注册）。
+    @discardableResult
+    func open(url: URL, onFinish: @escaping @MainActor (URL?, Error?) -> Void) -> Bool {
+        let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "aevis") { cb, err in
+            // completion 不在主线程，界面状态一律回主线程改
+            Task { @MainActor in onFinish(cb, err) }
+        }
+        // false = 复用系统 Safari 的 cookie（用户在浏览器里已登录过微博/抖音就不用重登），
+        // 与 QQ 一致；无痕会话会让第三方每次都要重新扫码登录。
+        s.prefersEphemeralWebBrowserSession = false
+        s.presentationContextProvider = self
+        session = s
+        return s.start()
+    }
+
+    func cancel() {
+        session?.cancel()
+        session = nil
     }
 }
 

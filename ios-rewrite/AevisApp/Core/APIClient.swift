@@ -2325,6 +2325,54 @@ struct APIClient {
     /// 回调前缀（服务端 redirect_uri），WKWebView 拦到它就从 query 取 code
     static let qqCallbackPrefix = "https://aevis.lingyan.cyou/prod-api/aevis/v1/auth/qq/callback"
 
+    // MARK: - 第三方聚合登录（微博 / 抖音…；后端 2026-12-09 已上线）
+
+    /// `/v1/auth/social/providers` 下发的一个入口。
+    ///
+    /// 只描述「后端说这台设备能用」的方式；图标 / 文案由视图层按 key 决定，
+    /// 这里不写死任何品牌，也不自己补后端没给的方式（iOS 上永远没有 huawei/xiaomi）。
+    struct SocialProvider: Identifiable, Equatable {
+        let key: String
+        let name: String
+        let vendor: String
+        var id: String { key }
+    }
+
+    /// `GET /v1/auth/social/providers?os=ios[&manufacturer=…]`
+    ///
+    /// 失败抛 `APIError`（与 `qqAuthURL` 同一套 request 封装 + 错误处理）；
+    /// 登录页对它**静默**：拿不到就不显示这一排，不打扰用户。
+    static func socialProviders(os: String, manufacturer: String) async throws -> [SocialProvider] {
+        func esc(_ s: String) -> String {
+            s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s
+        }
+        var path = "/v1/auth/social/providers?os=" + esc(os)
+        if !manufacturer.isEmpty { path += "&manufacturer=" + esc(manufacturer) }
+        let json = try await request(path)
+        let rows = (json["providers"] as? [[String: Any]]) ?? []
+        return rows.compactMap { row in
+            let key = (row["key"] as? String) ?? ""
+            guard !key.isEmpty else { return nil }        // 没有 key 的条目点了也没用，直接丢
+            return SocialProvider(key: key,
+                                  name: (row["name"] as? String) ?? "",
+                                  vendor: (row["vendor"] as? String) ?? "")
+        }
+    }
+
+    /// `GET /v1/auth/social/start?type=sina` → 授权页地址 + 可选扫码地址。
+    ///
+    /// 服务端把「没配好 / 平台暂不可用」放在 `ok:false + msg`（HTTP 与业务 code 都可能是 200），
+    /// 所以这里显式抛 `APIError.http`，把后端那句 msg 原样带到界面（不许吞成「网络错误」）。
+    static func socialStart(type: String) async throws -> (url: String, qrcode: String) {
+        let esc = type.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? type
+        let json = try await request("/v1/auth/social/start?type=" + esc)
+        if let ok = json["ok"] as? Bool, !ok {
+            let code = (json["code"] as? NSNumber)?.intValue ?? 0
+            throw APIError.http(code, (json["msg"] as? String) ?? "第三方登录暂不可用")
+        }
+        return ((json["url"] as? String) ?? "", (json["qrcode"] as? String) ?? "")
+    }
+
     // MARK: - 主动消息（服务端 aevis_proactive.py）
 
     struct ProactiveItem: Identifiable {
