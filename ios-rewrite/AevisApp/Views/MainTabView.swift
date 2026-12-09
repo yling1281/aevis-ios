@@ -50,7 +50,7 @@ struct MainTabView: View {
                 // 2026-12-03 用户反对「用量提升」跳会员页：改成跳**商城的额度分类**（tab 3）。
                 onBuyQuota: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 0; showShop = true } : nil,
                 onPerUse: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 2; showShop = true } : nil,
-                onPlaza: AevisHosts.featureEnabled("stickers") ? { tab in
+                onPlaza: (AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")) ? { tab in
                     plazaTab = tab
                     withAnimation(AEMotion.pageAnimation) { showPlaza = true }
                 } : nil
@@ -98,7 +98,7 @@ struct MainTabView: View {
         .fullScreenCover(isPresented: $showMember) { MemberView() }
 
         if showPlaza {
-            StickerGalleryView(initialTab: plazaTab, onClose: {
+            PlazaView(initialTab: plazaTab, onClose: {
                 withAnimation(AEMotion.pageAnimation) { showPlaza = false }
             })
             .environmentObject(session)
@@ -128,15 +128,15 @@ struct MainTabView: View {
             if !AevisHosts.featureEnabled("chat") && selected == 1 { selected = 0 }
             if showShop && !AevisHosts.featureEnabled("shop") { showShop = false }
             if showMember && !AevisHosts.featureEnabled("member") { showMember = false }
-            let plazaOn = AevisHosts.featureEnabled("stickers")
+            let plazaOn = AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")
             if showPlaza && !plazaOn {
                 withAnimation(AEMotion.pageAnimation) { showPlaza = false }
             }
         }
-        // 聊天加号面板里「去表情包 tab 下载」：直接右滑打开表情包页。
+        // 聊天加号面板里「去表情包 tab 下载」：直接右滑打开广场表情包页。
         .onReceive(NotificationCenter.default.publisher(for: CharacterSettingsView.openStickerPlaza)) { _ in
             // 聊天加号面板的「去表情包 tab」同样受开关约束，关掉后这条通知不再拉起广场。
-            guard AevisHosts.featureEnabled("stickers") else { return }
+            guard AevisHosts.featureEnabled("stickers") || AevisHosts.featureEnabled("plaza") else { return }
             plazaTab = 1
             withAnimation(AEMotion.pageAnimation) { showPlaza = true }
         }

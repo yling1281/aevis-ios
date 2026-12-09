@@ -833,6 +833,7 @@ struct APIClient {
         let scope = email
         let jobs: [(HardCache.Key, String, String, TimeInterval, String?, String?)] = [
             (.appConfig, "/v1/app/config", "", 1800, nil, nil),
+            (.squarePersonas, "/v1/psquare/list", "", 1800, nil, nil),
             (.emojiPacks, "/v1/emoji/list", "", 1800, token, nil),
             // 余额 / 次数 / 会员状态 = 钱相关，TTL 0 → isFresh 恒 false，每次都打网；
             // cacheAndFetch 里 saveJSON 存储期仍有 max(0*6, 3600) 做断网兜底。
@@ -895,7 +896,58 @@ struct APIClient {
         return try await request("/v1/me/profile", method: "POST", body: body, token: token)
     }
 
-    // MARK: - 人设（本地化：2.70 起不再有任何云端人设接口）
+    // MARK: - 云端广场（只做可下载目录；自家角色卡不再投稿/拉取）
+    //
+    // 2.70：保留 `squarePersonas` / `parseSquarePersonas` / `adoptPersona`（广场 = 资源市场，
+    // 游客也能逛、也能下载）。仅删除「自家角色投稿到云端」与「从云端拉自家角色」两条，
+    // 下载导入后的落本地由 PlazaView 调 PersonaStore.upsert 完成。
+
+    /// 人设广场条目（对齐 `GET /v1/psquare/list` 的 data.rows[]）。
+    /// 该接口公开，返回 published/listing 的人设，最多 200 条；不上报 X-Account 也能看。
+    struct SquarePersona: Identifiable, Codable {
+        let id: String
+        let name: String
+        let tagline: String
+        let avatar: String
+        let cover: String
+        let adoptCount: Int
+        let isOfficial: Bool
+    }
+
+    static func squarePersonas() async throws -> [SquarePersona] {
+        let json = try await cacheAndFetch(.squarePersonas, path: "/v1/psquare/list", ttl: 1800)
+        return parseSquarePersonas(json)
+    }
+
+    /// 解析函数单独暴露：View 首帧可以用 `cachedJSON(.squarePersonas)` 同步种 state。
+    static func parseSquarePersonas(_ json: [String: Any]) -> [SquarePersona] {
+        let d = (json["data"] as? [String: Any]) ?? json
+        let rows = (d["rows"] as? [[String: Any]]) ?? []
+        return rows.compactMap { r in
+            guard let id = r["id"] as? String, !id.isEmpty else { return nil }
+            return SquarePersona(
+                id: id,
+                name: (r["name"] as? String) ?? "未命名人设",
+                tagline: (r["tagline"] as? String) ?? (r["personality"] as? String) ?? "",
+                avatar: (r["avatar_url"] as? String) ?? (r["avatar"] as? String) ?? "",
+                cover: (r["cover_url"] as? String) ?? (r["cover"] as? String) ?? "",
+                adoptCount: (r["adopt_count"] as? NSNumber)?.intValue ?? 0,
+                isOfficial: (r["is_official"] as? NSNumber)?.intValue == 1
+            )
+        }
+    }
+
+    /// 下载导入广场人设（后端仍叫 adopt）。返回最新 adoptCount。
+    /// token 可选：游客也能下载；调用方在成功后把条目写进 PersonaStore 本地库。
+    @discardableResult
+    static func adoptPersona(id: String, token: String? = nil) async throws -> Int {
+        let json = try await request(
+            "/v1/psquare/adopt", method: "POST", body: ["id": id], token: token)
+        let d = (json["data"] as? [String: Any]) ?? json
+        return (d["adoptCount"] as? NSNumber)?.intValue ?? 0
+    }
+
+    // MARK: - 人设（本地化）
 
     /// 把环境说明 + 人设拼进 messages 的最前面（已有 system 就不重复插）。
     ///

@@ -3,7 +3,8 @@ import CoreLocation
 import UIKit
 
 /// 主页：用量额度卡 + 服务入口（商城 → ShopView、会员 → MemberView、
-/// 表情包广场 → StickerGalleryView；人设广场已于 2.70 下线，人设改为纯本地创建）。
+/// 人设广场 / 表情包广场 → PlazaView，均为独立页面，不串返回层级）。
+/// 2.70：广场仍是在线**可下载目录**（点一下导入本地），自家角色卡创建 / 编辑 / 头像全在本地。
 /// 用量卡是真实数据：本周额度百分比来自 `GET /v1/quota/state`，
 /// 墨点余额 / 还能聊多少条来自 `GET /v1/points`；未登录或请求失败一律显示「—」，不写死数字。
 /// 整体可滚动（主页允许滚，登录页才禁止）；底部留 TabBar 高度 padding。
@@ -119,7 +120,7 @@ struct HomeView: View {
             .presentationDetents([.medium])
         }
         .sheet(isPresented: $showPlaza) {
-            StickerGalleryView(initialTab: plazaTab)
+            PlazaView(initialTab: plazaTab)
                 .environmentObject(session)
         }
         .sheet(isPresented: $showCheckIn) {
@@ -724,7 +725,7 @@ struct HomeView: View {
     }
 
     /// 只放真正能跳的入口，且逐项受服务端开关约束：
-    /// 商城 → shop / 会员 → member / 表情包 → stickers（人设广场已下线）。
+    /// 商城 → shop / 会员 → member / 人设广场 → plaza / 表情包 → stickers。
     /// 默认全关（服务端不下命令），此时服务宫格为空 —— 这是预期行为。
     private var serviceItems: [HomeEntry] {
         var items: [HomeEntry] = []
@@ -733,6 +734,9 @@ struct HomeView: View {
         }
         if AevisHosts.featureEnabled("member") {
             items.append(HomeEntry(label: "会员", symbol: "crown.fill", color: Color.hex(0xE5484D)))
+        }
+        if AevisHosts.featureEnabled("plaza") {
+            items.append(HomeEntry(label: "人设广场", symbol: "person.2.fill", color: Color.hex(0x6C7BC4)))
         }
         if AevisHosts.featureEnabled("stickers") {
             items.append(HomeEntry(label: "表情包", symbol: "face.smiling.fill", color: Color.hex(0x48A88B)))
@@ -761,6 +765,9 @@ struct HomeView: View {
                 if let onShop { onShop() } else { showShop = true }
             case "会员":
                 if let onMember { onMember() } else { showMember = true }
+            case "人设广场":
+                plazaTab = 0
+                if let onPlaza { onPlaza(0) } else { showPlaza = true }
             case "表情包":
                 plazaTab = 1
                 if let onPlaza { onPlaza(1) } else { showPlaza = true }
