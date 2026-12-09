@@ -1,36 +1,30 @@
 import SwiftUI
 import UIKit
-import CoreImage
 
-/// 聚合扫码支付弹窗：半屏 + 磨砂玻璃。
+/// 支付收银台弹层（半屏 + 磨砂玻璃）—— **只负责"把用户送出去付款 + 回来了查单"**。
 ///
-/// 2.8：下单响应里的 `pay_link` 是按扫码 App UA 自动跳微信/支付宝的短链，
-/// 本地只生成**一个二维码**，微信和支付宝扫的是同一张图。老服务端没给 `pay_link` 时
-/// 回落 `pay_url`，文案按 channel 区分，流程不变。
+/// 2026-12-10 用户第三次收敛口径：**所有渠道都不在 App 内画二维码**。
+/// 聚合码（paylink）后端照旧下发，只是客户端不再把它渲染成码 —— 一律交给系统浏览器 /
+/// 支付宝 App 打开（`openapi.alipay.com` 的 H5 只有浏览器和支付宝能接管，
+/// 用 `WKWebView` 会被支付宝拒绝渲染并提示「请在浏览器打开」）。
 ///
-/// 流程：下单 → 本地用 `CIQRCodeGenerator` 生成二维码 → 用微信或支付宝扫码付款
-/// → 点「未支付检查」→ 每 2 秒查单、最多 12 次（约 24 秒）：
-///   · 到账 → `onPaid(result)`（调用方关闭弹窗并弹成功动效）；
-///   · 未到账 → 二维码一直留在屏幕上，只把提示改成「支付失败，请重试」，不打断。
+/// 现在的流程：
+///   下单 → 本层立刻 `UIApplication.shared.open(链接)` → 用户付完切回 App
+///   → 「未支付检查」（或自动）查单 → 到账 `onPaid(result)`。
+///   跳不出去时，下面的「打开微信 / 打开支付宝」「复制链接」是兜底出口。
 ///
-/// 版式（2026-11-22 改）：半屏磨砂卡片 —— `.presentationDetents([.fraction(0.78)])` 限高，
-/// `glassSheetBackground()` 让 sheet 本身透明，内容用 `glassCard(material: .regular)` 做磨砂面板，
-/// 上方留一层轻微压暗（不铺底色），背后的商城透出来，看起来就是半屏。
-///
-/// 二维码为什么之前是白框：`CIQRCodeGenerator` 产出的是 CIImage，
-/// 旧实现直接 `UIImage(ciImage:)` 交给 `Image(uiImage:)` —— 这种 UIImage 没有 `cgImage`，
-/// SwiftUI 渲染成一片空白。现在统一经 `CIContext.createCGImage` 转成 CGImage 再包 UIImage。
-/// 也绝不走 `AsyncImage(url:)`：它只能加载远程/文件 URL，读不到内存里的图。
+/// 查单逻辑没动：进来静默自动查（每 4 秒、最多 5 分钟），「未支付检查」按钮仍是兜底，
+/// 回前台补一次。
 struct PayQRView: View {
     @Environment(\.dismiss) private var dismiss
-    /// 回前台要立刻补查一次：用户去微信付完款切回来，最多等一个轮询间隔太钝。
+    /// 回前台要立刻补查一次：用户付完切回来，最多等一个轮询间隔太钝。
     @Environment(\.scenePhase) private var scenePhase
 
-    /// 二维码实际编码的内容：优先聚合短链，回落收银台地址。
+    /// 要打开的支付链接：优先聚合短链，回落收银台地址（由调用方 `directOpenURL` 决定）。
     let payURL: String
     /// 是否聚合短链：决定文案说「微信或支付宝」还是只说单一渠道。
     let aggregated: Bool
-    /// 用户下单时选的渠道（`"wxpay"` / `"alipay"`），仅用于回落文案，不参与二维码内容。
+    /// 渠道（`"alipay"` / `"wxpay"` / `"epay"`），只影响文案与按钮名字。
     let channel: String
     /// 标题，由调用方拼（「扫码支付 · 会员 X · 30 天」）
     let title: String
@@ -39,18 +33,19 @@ struct PayQRView: View {
     /// 到账回调：关弹窗 + 弹成功动效由调用方处理
     let onPaid: (APIClient.PayVerifyResult) -> Void
 
-    @State private var qrImage: UIImage? = nil
     @State private var confirming = false
     @State private var statusKind: StatusKind = .pending
-    @State private var statusText = "等待扫码付款…"
+    @State private var statusText = "等待付款…"
 
     private enum StatusKind { case pending, scanned, done, bad }
 
-    /// 2026-12-10：支付宝通道**不出二维码**（支付宝 H5 只能在浏览器/支付宝 App 里打开）。
-    /// 这个弹窗对支付宝只当兜底：进来就尝试跳系统，失败了留一个「点这里再试」的方块。
+    /// 支付宝通道：文案和品牌标识换成支付宝，并优先用网关地址直跳。
     private var isAlipay: Bool {
         channel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alipay"
     }
+
+    /// 按钮上的渠道名（打开微信 / 打开支付宝）。
+    private var brandName: String { isAlipay ? "支付宝" : "微信" }
 
     init(
         payment payURL: String,
@@ -68,18 +63,12 @@ struct PayQRView: View {
         self.onPaid = onPaid
     }
 
-    /// 扫码提示：有聚合短链时明确告诉用户两个 App 都能扫；
-    /// 回落旧收银台时按用户刚才选的渠道说，避免让用户拿支付宝去扫只能微信开的链接。
-    private var scanHint: String {
-        if isAlipay {
-            return "已帮你在支付宝里打开付款页；没反应就点下面的方块再试一次"
-        }
+    /// 提示文案：不再提「扫一扫」，改说「在浏览器/微信里付款」。
+    private var openHint: String {
         if aggregated {
-            return "请用微信或支付宝扫一扫付款，付完点下面的「未支付检查」"
+            return "会在微信或浏览器里打开付款页，付完点下面的「未支付检查」"
         }
-        return channel == "alipay"
-            ? "请用支付宝扫一扫付款，付完点下面的「未支付检查」"
-            : "请用微信扫一扫付款，付完点下面的「未支付检查」"
+        return "会在\(brandName)或浏览器里打开付款页，付完点下面的「未支付检查」"
     }
 
     // MARK: - Body
@@ -87,8 +76,7 @@ struct PayQRView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             // 上半屏只压暗、不铺底：sheet 背景透明，背后商城透出来 → 半屏观感
-            // 2026-11-25：**取消点击空白处关闭** —— 用户明确要求只有「取消」和
-            // 「未支付检查」两个出口（点到旁边就关掉，会让人以为支付被取消了）。
+            // 2026-11-25：**取消点击空白处关闭** —— 用户明确要求只有按钮出口。
             Color.black.opacity(0.10)
                 .ignoresSafeArea()
 
@@ -100,9 +88,7 @@ struct PayQRView: View {
         .glassSheetBackground()                   // 16.4+ 走兼容包装，低版本退回系统默认底
         .onAppear(perform: prepare)
         // 2026-12-02 用户要求：「不要我们自己去点那个检查」。
-        // 弹窗一出现就静默自动查单（每 4 秒一次、最多 5 分钟），
-        // 微信里付完 →「回到商家」→ 回 App，本页还在就能自己翻成成功。
-        // 「未支付检查」按钮保留，只作兜底。
+        // 弹窗一出现就静默自动查单（每 4 秒一次、最多 5 分钟）。
         .task { await autoWatch() }
         .onChange(of: scenePhase) { phase in
             guard phase == .active, statusKind != .done else { return }
@@ -119,24 +105,45 @@ struct PayQRView: View {
 
             HStack(spacing: 8) {
                 if aggregated {
-                    // 两个官方品牌标识并列，直观说明「一个码两边都能扫」
+                    // 两个官方品牌标识并列，说明「浏览器里两边都能付」
                     PayBrandMark(brand: .wechat, size: 20)
                     PayBrandMark(brand: .alipay, size: 20)
                 } else {
-                    PayBrandMark(brand: channel == "alipay" ? .alipay : .wechat, size: 20)
+                    PayBrandMark(brand: isAlipay ? .alipay : .wechat, size: 20)
                 }
             }
 
-            Text(scanHint)
+            Text(openHint)
                 .font(.system(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
 
-            if isAlipay {
-                alipayBox
-            } else {
-                qrBox
+            // 主出口：**打开浏览器/微信/支付宝去付款**（不看码、不画码）
+            Button { openPayLink() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("打开\(brandName)付款")
+                        .font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(AE.accentDeep, in: Capsule())
             }
+            .buttonStyle(.plain)
+
+            Button { copyLink() } label: {
+                Text("复制支付链接")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .glassCard(cornerRadius: 22, material: .thin,
+                               tintOpacity: 0.08, strokeOpacity: 0.18)
+            }
+            .buttonStyle(.plain)
 
             Text(statusText)
                 .font(.system(size: 13, weight: .medium))
@@ -144,8 +151,7 @@ struct PayQRView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
-            // 底部固定两个动作（用户要求）：取消 / 未支付检查。
-            // 没有第三个出口 —— 下滑关闭已禁用、点空白也不关。
+            // 底部固定两个动作：取消 / 未支付检查（只有这两个出口，点空白不关）
             HStack(spacing: 10) {
                 Button { dismiss() } label: {
                     Text("取消")
@@ -164,14 +170,11 @@ struct PayQRView: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
-                        .background(
-                            (confirming || (qrImage == nil && !isAlipay))
-                                ? AE.accentDeep.opacity(0.45) : AE.accentDeep,
-                            in: Capsule()
-                        )
+                        .background(confirming ? AE.accentDeep.opacity(0.45) : AE.accentDeep,
+                                    in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(confirming || (qrImage == nil && !isAlipay))
+                .disabled(confirming)
             }
             .padding(.top, 2)
 
@@ -194,103 +197,6 @@ struct PayQRView: View {
         .animation(.easeInOut(duration: 0.18), value: confirming)
     }
 
-    /// 二维码白底方框：白底是给扫码识别的，不随磨砂改色。
-    private var qrBox: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white)
-                .frame(width: 220, height: 220)
-
-            if let qrImage {
-                Image(uiImage: qrImage)
-                    .resizable()
-                    .interpolation(.none)     // 二维码放大不做插值，否则边缘发虚扫不出来
-                    .scaledToFit()
-                    .frame(width: 200, height: 200)
-            } else {
-                VStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 20))
-                        .foregroundStyle(Color.hex(0xE5484D))
-                    Text("二维码生成失败\n请关闭后重新下单")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AE.textSecondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(width: 200, height: 200)
-            }
-
-            if confirming {
-                ZStack {
-                    Color.white.opacity(0.86)
-                    VStack(spacing: 8) {
-                        ProgressView()
-                        Text("正在确认支付…")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(AE.accent)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .transition(.opacity)
-            }
-        }
-        .frame(width: 220, height: 220)
-        .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.6)
-    }
-
-    /// 支付宝通道：**没有二维码**，只有一个可点的方块 —— 点它就是「再用支付宝打开一次」。
-    /// 支付宝的 H5 收银台不接受扫码，也拒绝在 App 内 WebView 里渲染（会提示「请在浏览器打开」），
-    /// 所以这里唯一正确的动作是把链接交给系统。
-    private var alipayBox: some View {
-        Button {
-            openAlipay()
-        } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white)
-                    .frame(width: 220, height: 220)
-                VStack(spacing: 10) {
-                    PayBrandMark(brand: .alipay, size: 46)
-                    Text("点这里用支付宝付款")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AE.accent)
-                    Text("会在支付宝里打开付款页")
-                        .font(.system(size: 11))
-                        .foregroundStyle(AE.textSecondary)
-                }
-                .frame(width: 200, height: 200)
-
-                if confirming {
-                    ZStack {
-                        Color.white.opacity(0.86)
-                        VStack(spacing: 8) {
-                            ProgressView()
-                            Text("正在确认支付…")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(AE.accent)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .transition(.opacity)
-                }
-            }
-            .frame(width: 220, height: 220)
-            .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.6)
-        }
-        .buttonStyle(.plain)
-        .disabled(confirming)
-    }
-
-    /// 把支付宝链接再交给系统一次（成功后不再更新文案，查单靠自动轮询）。
-    private func openAlipay() {
-        APIClient.openDirectPayLink(payURL,
-                                    onOpened: { statusText = "已在支付宝里打开付款页…" },
-                                    onFail: { msg in
-            statusKind = .bad
-            statusText = msg
-        })
-    }
-
     private var statusColor: Color {
         switch statusKind {
         case .done: return AE.accent
@@ -300,55 +206,51 @@ struct PayQRView: View {
         }
     }
 
-    // MARK: - 二维码生成
+    // MARK: - 打开 / 复制
 
+    /// 进弹窗就替用户开一次：多数人点「立即支付」就是要跳出去付，不该先看一个面板。
     private func prepare() {
-        // 支付宝通道没有二维码可生成：进来先替用户开一次支付宝，之后靠下面的「点这里」重试。
-        if isAlipay {
-            qrImage = nil
-            if payURL.isEmpty {
-                statusKind = .bad
-                statusText = "支付链接为空，请关闭后重试"
-                return
-            }
-            statusKind = .pending
-            statusText = "正在打开支付宝…"
-            openAlipay()
+        guard !payURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            statusKind = .bad
+            statusText = "支付链接为空，请关闭后重新下单"
             return
         }
-        qrImage = Self.makeQRImage(payURL)
-        if payURL.isEmpty {
-            statusKind = .bad
-            statusText = "支付链接为空，请关闭后重试"
-        } else if qrImage == nil {
-            statusKind = .bad
-            statusText = "二维码生成失败，请关闭后重新下单"
-        } else {
-            statusKind = .pending
-            statusText = "等待扫码付款…"
-        }
+        // 2026-12-10：支付宝直跳在调用方（ShopView/MemberView）已经做过一次；
+        // 走到这里的都是兜底场景，进来再试一次无副作用（打不开就把链接复制给用户）。
+        openPayLink()
     }
 
-    /// pay_url → 二维码。放大 12 倍再用 CIContext 转 CGImage，
-    /// `UIImage(cgImage:)` 才有位图数据，`Image(uiImage:)` 才画得出来。
-    private static func makeQRImage(_ text: String) -> UIImage? {
-        guard !text.isEmpty,
-              let data = text.data(using: .utf8),
-              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
-        filter.setValue(data, forKey: "inputMessage")
-        filter.setValue("M", forKey: "inputCorrectionLevel")   // M 级纠错：容错与密度平衡
-        guard let output = filter.outputImage else { return nil }
+    /// 把链接交给系统（浏览器 / 微信 / 支付宝 App 自己接管）。
+    private func openPayLink() {
+        statusKind = .pending
+        statusText = "正在打开\(brandName)付款页…"
+        APIClient.openDirectPayLink(payURL,
+                                    onOpened: {
+            statusText = "已在\(brandName)里打开付款页，付完点「未支付检查」"
+        },
+                                    onFail: { msg in
+            statusKind = .bad
+            statusText = msg
+        })
+    }
 
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
-        let context = CIContext(options: nil)
-        guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return UIImage(cgImage: cg)
+    /// 兜底：链接复制到剪贴板，用户可以自己粘到浏览器里付。
+    private func copyLink() {
+        let link = payURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty else {
+            statusKind = .bad
+            statusText = "支付链接为空，请关闭后重新下单"
+            return
+        }
+        UIPasteboard.general.string = link
+        statusKind = .pending
+        statusText = "链接已复制，粘到浏览器里打开就能付款"
     }
 
     // MARK: - 行为：自动查单（主）/ 手动检查（兜底）
 
     /// 静默自动查单：每 4 秒一次、最多 75 次（≈5 分钟）。
-    /// 不打断用户看二维码 —— 期间只查单，不动状态文案；查到已付才翻成功。
+    /// 不打断用户 —— 期间只查单，不动状态文案；查到已付才翻成功。
     private func autoWatch() async {
         for _ in 0..<75 {
             if Task.isCancelled || statusKind == .done { return }
@@ -383,7 +285,7 @@ struct PayQRView: View {
     }
 
     /// 点「未支付检查」后：置 confirming → 每 2 秒查单，最多 12 次（约 24 秒）。
-    /// 到账 → onPaid；超时未到账 → 回二维码 + 失败提示；网络抖动本轮跳过不中断。
+    /// 到账 → onPaid；超时未到账 → 回面板 + 失败提示；网络抖动本轮跳过不中断。
     private func confirmPayment() async {
         guard !confirming else { return }
         await MainActor.run {
@@ -414,7 +316,7 @@ struct PayQRView: View {
                 statusText = "支付成功"
                 onPaid(paidResult)   // 调用方关闭弹窗并弹成功动效
             } else {
-                // 二维码全程可见（没被替换），这里只改状态提示即可「回到二维码」
+                // 面板全过程可见，这里只改状态提示即可
                 statusKind = .bad
                 statusText = "还没查到这笔付款，确认已付就再点一次「未支付检查」"
             }

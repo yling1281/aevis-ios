@@ -754,7 +754,7 @@ struct ShopView: View {
                     ? String(format: "%.2f", Double(pkg.amountCents) / 100)
                     : pkg.amountYuan
             } else { return }
-            guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
+            guard !order.directOpenURL.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
             // 2026-12-10 支付宝直跳（用户要求「支付宝直接跳出 App，不出二维码」）：
             // 服务端 channel == "alipay" 时 pay_url 是 openapi.alipay.com 的 H5 网关，
             // 交给系统打开（支付宝 App 会接管）；**绝不**进 WebView 或自己出码。
@@ -769,18 +769,23 @@ struct ShopView: View {
                 return
             }
             // 2026-12-02 用户要求：点「立即支付」**直接跳系统浏览器** —— 在网页收银台里
-            // 选支付方式、出码、扫码。App 内不再弹二维码半窗（那个码在微信里长按识别
-            // 体验差，而且渠道切换要重开 App）。
-            let link = order.qrContent
-            if link.lowercased().hasPrefix("http"), let u = URL(string: link) {
-                // 先记账 + 打「为付款离开」标记，**再**跳浏览器；等待弹窗等真的
+            // 选支付方式、付款。2026-12-10 再收一遍：**任何渠道都不在 App 内出码**，
+            // 聚合短链（epay）也一律交给系统打开（微信 / 浏览器自己接管）。
+            let link = order.directOpenURL
+            if link.lowercased().hasPrefix("http") {
+                // 先记账 + 打「为付款离开」标记，**再**跳走；等待弹窗等真的
                 // 从浏览器切回来才弹（见 `PayReturnCenter.checkPendingIfNeeded`），
                 // 避免跳走的瞬间闪一下。owner = "shop" → 弹窗/成功卡都由本页负责。
-                payReturn.armForBrowser(order.orderID, owner: "shop")
-                UIApplication.shared.open(u, options: [:], completionHandler: nil)
+                APIClient.openDirectPayLink(link,
+                                            onOpened: {
+                    payReturn.armForBrowser(order.orderID, owner: "shop")
+                },
+                                            onFail: { msg in
+                    showTip(msg)
+                })
                 return
             }
-            // 浏览器打不开（理论上不会）才回落 App 内二维码
+            // 浏览器打不开（理论上不会）才回落到收银台面板（同样不出码，只给「打开/复制链接」）
             payReturn.rememberPending(order.orderID, owner: "shop")
             activePay = ActivePay(order: order, title: title, channel: channel.rawValue,
                                   isQuota: isQuota, priceYuan: priceYuan)

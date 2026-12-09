@@ -561,7 +561,7 @@ struct MemberView: View {
             guard let prod = selectedProduct else { return }
             let order = try await APIClient.memberOrder(
                 productID: prod.id, payType: channel.rawValue, token: token)
-            guard !order.qrContent.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
+            guard !order.directOpenURL.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
             // 2026-12-10 支付宝直跳：channel == "alipay" → 系统打开 H5 网关，支付宝 App 接管。
             // 不出二维码、不进 WebView（支付宝会拒绝渲染并提示「请在浏览器打开」）。
             if order.isAlipayDirect {
@@ -574,17 +574,22 @@ struct MemberView: View {
                 })
                 return
             }
-            // 2026-12-02 用户要求：点「立即支付」直接跳系统浏览器，在网页收银台里
-            // 选支付方式、出码、扫码；App 内不再弹二维码半窗。
-            let link = order.qrContent
-            if link.lowercased().hasPrefix("http"), let u = URL(string: link) {
-                // 先记账 + 打「为付款离开」标记，再跳浏览器；等待弹窗等真的切回来才弹。
+            // 2026-12-02 用户要求：点「立即支付」直接跳系统浏览器，在网页收银台里付款。
+            // 2026-12-10 再收一遍：**任何渠道都不在 App 内出码**（聚合短链也一样）。
+            let link = order.directOpenURL
+            if link.lowercased().hasPrefix("http") {
+                // 先记账 + 打「为付款离开」标记，再跳走；等待弹窗等真的切回来才弹。
                 // owner="member" → 弹窗/成功卡都由本页负责（根视图被 cover 挡住）。
-                payReturn.armForBrowser(order.orderID, owner: "member")
-                UIApplication.shared.open(u, options: [:], completionHandler: nil)
+                APIClient.openDirectPayLink(link,
+                                            onOpened: {
+                    payReturn.armForBrowser(order.orderID, owner: "member")
+                },
+                                            onFail: { msg in
+                    showTip(msg)
+                })
                 return
             }
-            // 兜底：浏览器打不开才走 App 内二维码
+            // 兜底：浏览器打不开才走收银台面板（不出码，只给「打开/复制链接」）
             payReturn.rememberPending(order.orderID, owner: "member")
             activePay = ActivePay(
                 order: order,
