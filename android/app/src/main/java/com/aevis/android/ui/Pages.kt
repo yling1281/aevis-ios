@@ -1343,7 +1343,6 @@ fun InboxScreen(onBack: () -> Unit) {
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
-    onOpenChangelog: () -> Unit = {},
     onOpenServerStatus: () -> Unit = {},
     // 2026-12-03：法律文档改成**应用内 WebView 渲染**（用户在骂「隐私政策一堆乱码」）。
     // 传 key，由 SubPageHost 路由到 LegalScreen。
@@ -1424,19 +1423,6 @@ fun AboutScreen(
             Spacer(Modifier.height(10.dp))
 
             // ---------- 官方链接（2026-11-16 补齐：用户说「隐私政策也没有、官网打不开」）----------
-                        // 更新日志（2026-11-16，104）：内容全在服务端，客户端不写死
-            V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 5.dp), pad = 0.dp) {
-                Row(
-                    Modifier.fillMaxWidth().tapable { onOpenChangelog() }
-                        .padding(horizontal = V2.gutter, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(tr("更新日志"), fontSize = V2.body)
-                    Spacer(Modifier.weight(1f))
-                    Text("›", fontSize = 18.sp, color = ink.copy(alpha = 0.3f))
-                }
-            }
-
 V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
                 AboutLink("官网", "https://aevis.cn")
                 RowDividerPublic()

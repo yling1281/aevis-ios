@@ -1394,7 +1394,6 @@ private fun SubPageHost(
         route == "inbox" -> InboxScreen(onBack = back)
         route == "about" -> AboutScreen(
             onBack = back,
-            onOpenChangelog = { go("changelog") },
             // 2026-11-25：线路状态基础入口永远可达，不受 serverStatus 开关影响
             onOpenServerStatus = { go("serverstatus") },
             // 2026-12-03：法律文档在 App 内用 WebView(UTF-8) 渲染，不再跳浏览器
@@ -1414,7 +1413,6 @@ private fun SubPageHost(
                 onBack = back
             )
         }
-        route == "changelog" -> ChangeLogScreen(onBack = back)
         route == "music" -> MusicScreen(onBack = back)
         route == "chatlook" ->
             ChatSettingsScreen(onBack = back, onOpenBackground = { go("chatbg") })

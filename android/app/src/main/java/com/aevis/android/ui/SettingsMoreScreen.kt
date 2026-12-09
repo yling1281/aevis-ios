@@ -156,7 +156,7 @@ private fun moreGroups(): List<Pair<String, List<MoreItem>>> = listOf(
             R.drawable.ic_set_monitor, MoreAction.Route("serverstatus")
         ),
         MoreItem(
-            "about", tr("关于"), tr("版本、更新日志"),
+            "about", tr("关于"), tr("版本、协议"),
             R.drawable.ic_set_info, MoreAction.Route("about")
         )
     ),
