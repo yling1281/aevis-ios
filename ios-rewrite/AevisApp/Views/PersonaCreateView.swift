@@ -3,8 +3,8 @@ import UIKit
 
 /// 自己搓一个人设（2026-11-24；2.70 改为纯本地创建）。
 ///
-/// 2.70：云端人设广场彻底下线，这里**不再调用任何云端人设接口**，
-/// 也不投稿、不审核 —— 保存后只存在这台设备（`PersonaStore` → `Documents/aevis-personas.json`）。
+/// 2.70：自家角色卡**纯本地创建**，这里**不投稿、不审核** —— 保存后只存在这台设备
+/// （`PersonaStore` → `Documents/aevis-personas.json`）。云端广场仍保留，但只是可下载目录。
 /// 最少只要求名字；标签/设定/头像 URL 都可选。头像可先填远程 URL，之后在角色设置里换本机图片。
 struct PersonaCreateView: View {
     @Environment(\.dismiss) private var dismiss

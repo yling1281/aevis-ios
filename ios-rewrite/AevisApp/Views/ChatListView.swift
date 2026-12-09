@@ -44,7 +44,7 @@ struct ChatListView: View {
     /// 导出：生成文件后弹系统分享。
     @State private var shareURL: URL?
     @State private var showImporter = false
-    /// 新建人设（2.70：纯本地创建入口 —— 广场下线后必须有一个明显入口）。
+    /// 新建人设（2.70：纯本地创建入口，广场改为下载导入目录，所以这里给一个明显入口）。
     @State private var showCreatePersona = false
     @State private var actionToast = ""
 
