@@ -24,7 +24,9 @@ android {
         applicationId = "com.aevis.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 218
+        // 2026-12-10：218 → 219（支付分链，见下面 2026-12-10 那条说明）
+        // 2026-12-10 第二轮：219 → 220。所有支付一律外跳付款页，客户端不再渲染二维码。
+        versionCode = 220
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -53,7 +55,15 @@ android {
         //             ③会员页四档 2×2 网格（不划线原价、不提折扣）；
         //             ④悬浮锁屏（SYSTEM_ALERT_WINDOW + 前台服务）；
         //             ⑤无障碍服务 + 聊天 tool_calls 多轮操控手机。versionCode 217 → 218。
-        versionName = "1.1.118"
+        // 2026-12-10：1.1.118 第二轮，versionCode 218 → 219。支付分链对齐后端
+        //             `/v1/shop/order`、`/v1/points/recharge` 的 `channel`：
+        //             支付宝（channel=alipay）不再画二维码，直接 ACTION_VIEW 外跳官方 H5
+        //             （以前把收银台链接画成码，支付宝扫出来只提示「请用浏览器打开」）；
+        //             微信（epay）出码逻辑一行没动；下单前加「选择支付方式」半窗。
+        // 2026-12-10 第二轮（versionCode 220）：用户改口径 —— **所有支付一律外跳**
+        //             （系统浏览器 / 微信 / 支付宝），客户端支付链路不再渲染任何二维码；
+        //             聚合短链（paylink）、后端接口全部不动。
+        versionName = "1.1.119"
     }
 
     signingConfigs {

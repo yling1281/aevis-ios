@@ -448,34 +448,107 @@ object Api {
         val orderNo: String,
         val amountYuan: String,
         val points: Int,
-        val qrContent: String
-    )
+        val qrContent: String,
+        /// 2026-12-09 支付分链：`alipay` = 支付宝 H5（App 内**外跳**，不出码）；
+        /// `epay` = 聚合短链（扫同一张码，按 UA 出微信码）；空 = 老服务端。
+        val channel: String = "",
+        /// 支付宝 H5 链接（`https://openapi.alipay.com/gateway.do?...`）。**只给
+        /// `Intent.ACTION_VIEW`**，绝不用 WebView 加载（支付宝会拒付）。
+        val payUrl: String = ""
+    ) {
+        /** 支付宝单：不出二维码，直接交给支付宝 App。*/
+        val isAlipay: Boolean get() = channel.equals("alipay", ignoreCase = true)
+
+        /**
+         * 真正要编码进二维码的内容。2026-12-09 的口径：
+         *   · `alipay` → 空串（收银台 HTTPS 链接画成码，支付宝扫出来只会提示
+         *     「请用浏览器打开」，这就是用户投诉的那个坑）；
+         *   · `epay`   → 网关码 `qrContent` 优先，退聚合短链；
+         *   · 空 channel（老服务端）→ 原样沿用。
+         */
+        val qrContentForScan: String get() = when {
+            isAlipay -> ""
+            qrContent.isNotBlank() -> qrContent
+            else -> payUrl
+        }
+    }
 
     /**
      * `POST /v1/points/recharge/qr` —— 拿二维码内容（不跳浏览器）。
      * 失败返回 null，原因写进 [lastPayError]（网关原话，例如「下单频率过快」）。
+     *
+     * 2026-12-09：老端点只给码、**不认 pay_type 分流**，新后端里已经下线（405/404）。
+     * 所以这里先打老的，拿不到 `data`（下线 / 没给码）就退回
+     * `POST /v1/points/recharge`（按 pay_type 真分支付宝 / 微信，返回 `channel`）。
      */
     fun rechargeQr(pkg: String, type: String = "wxpay"): QrOrder? {
         lastPayError = ""
+        val body = JSONObject()
+            .put("pkg", pkg).put("type", type).put("pay_type", type)
+            // 支付宝要手机站 H5 才能唤起支付宝 App；后端按这个字段判 pc=False
+            .put("platform", "android")
+        val (c, j) = post("/v1/points/recharge/qr", body, token())
+        if (c in 200..299) {
+            val code = j.optInt("code", -1)
+            if (code == 200 || code == 0) {
+                val d = j.optJSONObject("data")
+                if (d != null) {
+                    val qr = d.optString("qrContent").ifBlank { d.optString("qrcode") }
+                    val url = d.optString("payurl").ifBlank { d.optString("payUrl") }
+                        .ifBlank { d.optString("pay_url") }
+                    if (qr.isNotBlank() || url.isNotBlank()) {
+                        return QrOrder(
+                            d.optString("orderNo"), d.optString("amountYuan"),
+                            d.optInt("points"), qr,
+                            channel = channelOf(d), payUrl = url
+                        )
+                    }
+                }
+            }
+        }
+        // 老端点不可用 → 新契约
+        return rechargeOrder(pkg, type)
+    }
+
+    /**
+     * `POST /v1/points/recharge`（2026-12-09 后端已按 `pay_type` 分流）。
+     * 返回同一种 [QrOrder]，老调用点不用改。
+     */
+    fun rechargeOrder(pkg: String, type: String = "wxpay"): QrOrder? {
+        lastPayError = ""
         val (c, j) = post(
-            "/v1/points/recharge/qr",
-            JSONObject().put("pkg", pkg).put("type", type), token()
+            "/v1/points/recharge",
+            JSONObject().put("package", pkg).put("pkg", pkg).put("pay_type", type)
+                .put("platform", "android"),
+            token()
         )
         if (c !in 200..299) { lastPayError = friendlyError(c, j.optString("msg")); return null }
-        if (j.optInt("code", -1) != 200 && j.optInt("code", -1) != 0) {
+        val code = j.optInt("code", -1)
+        if (code != 200 && code != 0) {
             lastPayError = j.optString("msg").ifBlank { "下单失败" }
             return null
         }
-        val d = j.optJSONObject("data") ?: run {
-            lastPayError = "返回格式不对"; return null
+        val d = j.optJSONObject("data") ?: run { lastPayError = "返回格式不对"; return null }
+        // 支付宝单没有二维码，只有 H5 链接 —— 只认链接存在与否
+        val url = d.optString("pay_url").ifBlank { d.optString("payUrl") }
+        val link = d.optString("pay_link").ifBlank { d.optString("payLink") }
+        val qr = d.optString("qrcode").ifBlank { d.optString("qrContent") }
+        if (url.isBlank() && link.isBlank() && qr.isBlank()) {
+            lastPayError = "没拿到支付链接"; return null
         }
-        val qr = d.optString("qrContent")
-        if (qr.isBlank()) { lastPayError = "没拿到二维码内容"; return null }
         return QrOrder(
-            d.optString("orderNo"), d.optString("amountYuan"),
-            d.optInt("points"), qr
+            d.optString("orderNo").ifBlank { d.optString("order_id") },
+            d.optString("amountYuan").ifBlank {
+                "%.2f".format(java.util.Locale.US, d.optInt("amountCents") / 100.0)
+            },
+            d.optInt("points"), qr.ifBlank { link },
+            channel = channelOf(d), payUrl = url.ifBlank { link }
         )
     }
+
+    /** `channel` / `pay_channel` 两种写法都兼容（2026-12-09 后端下发 `channel`）。*/
+    private fun channelOf(d: JSONObject): String =
+        d.optString("channel").ifBlank { d.optString("pay_channel") }
 
     /** 会员扫码下单（2026-11-18，182）：`POST /v1/pay/member/qr {plan}`。*/
     data class MemberQr(
@@ -2381,7 +2454,12 @@ object Api {
      * `pay_link` 是服务端聚合短链，微信 / 支付宝扫**同一张码**按 UA 自动分流。
      * 空串 = 老服务端还没下发，退回 code_url / 收银台 url。
      */
-    data class PaySessionInfo(val url: String, val codeUrl: String, val payLink: String) {
+    data class PaySessionInfo(
+        val url: String, val codeUrl: String, val payLink: String,
+        /// 2026-12-09：老收银台接口也会带 `channel`（`alipay` 时 `url` 就是支付宝 H5）。
+        val channel: String = ""
+    ) {
+        val isAlipay: Boolean get() = channel.equals("alipay", ignoreCase = true)
         /** 二维码真正应编码的内容：优先聚合短链。*/
         val qrContent: String get() = payLink.ifEmpty { codeUrl.ifEmpty { url } }
     }
@@ -2390,8 +2468,12 @@ object Api {
     fun paySessionInfoV2(product: String): PaySessionInfo? {
         val legacy = paySessionInfo(product) ?: return null
         // pay_link 从最后一次下单响应读 —— 见 paySessionInfo 内部解析
-        return PaySessionInfo(legacy.first, legacy.second, lastPayLink)
+        return PaySessionInfo(legacy.first, legacy.second, lastPayLink, lastPayChannel)
     }
+
+    /** 最近一次 paySession 的支付通道（`alipay` / `epay` / 空）。*/
+    @Volatile
+    var lastPayChannel: String = ""
 
     /** 最近一次 paySession 的聚合短链（paySessionInfo 解析时填）。*/
     @Volatile
@@ -2410,6 +2492,7 @@ object Api {
     fun paySessionInfo(product: String): Pair<String, String>? {
         lastPayError = ""
         lastPayLink = ""
+        lastPayChannel = ""
         val body = JSONObject().put("product", product)
         runCatching {
             val me = cachedMe() ?: me()
@@ -2435,6 +2518,8 @@ object Api {
         }
         // 2026-11-25 聚合短链：微信 / 支付宝扫同一张码，按 UA 自动分流
         lastPayLink = d.optString("pay_link").ifEmpty { d.optString("payLink") }
+        // 2026-12-09：支付宝单的 `url` 是官方 H5（openapi.alipay.com），必须外跳
+        lastPayChannel = channelOf(d)
         return url to d.optString("code_url")
     }
 
@@ -2861,13 +2946,29 @@ object Api {
         val kind: String,
         val days: Int,
         val points: Int,
-        val uses: Int
+        val uses: Int,
+        /// 2026-12-09 支付分链（`POST /v1/shop/order` 下发）：
+        /// `alipay` = 支付宝官方 H5（App 内**外跳**，不出码）/ `epay` = 聚合短链出码 /
+        /// `manual` = 人工。空 = 老服务端，按老逻辑走。
+        val channel: String = ""
     ) {
+        /** 支付宝单：不出二维码，直接 `Intent.ACTION_VIEW` 交给支付宝 App。*/
+        val isAlipay: Boolean get() = channel.equals("alipay", ignoreCase = true)
+
         /**
-         * 二维码真正要编码的内容：`qrcode` → 聚合短链 → `payurl`。
-         * 后端保证 `qrcode` 与 `payurl` 都会非空，客户端这层兜底只是防灰度期。
+         * 二维码真正要编码的内容。
+         *
+         * 2026-12-09 用户投诉的就是这里：支付宝单把
+         * `https://openapi.alipay.com/gateway.do?...` 收银台链接画成二维码，
+         * 支付宝「扫一扫」认出是普通网址 →「未完成支付，请用浏览器打开」。
+         * 现在 `alipay` 一律**不出码**（返回空串），走外跳。
          */
-        val qrContent: String get() = qrcode.ifBlank { payLink.ifBlank { payUrl } }
+        val qrContent: String get() = when {
+            isAlipay -> ""
+            // epay / 老服务端：网关码优先（微信能识别的 code_url），退聚合短链
+            qrcode.isNotBlank() -> qrcode
+            else -> payLink.ifBlank { payUrl }
+        }
     }
 
     /** POST /v1/shop/order。失败返回 null，原因进 [lastPayError]。*/
@@ -2897,7 +2998,9 @@ object Api {
             kind = d.optString("kind", "member"),
             days = d.optInt("days"),
             points = d.optInt("points"),
-            uses = d.optInt("uses")
+            uses = d.optInt("uses"),
+            // 2026-12-09：支付宝 / 聚合短链的分流标记，界面靠它决定「出码还是外跳」
+            channel = channelOf(d)
         )
     }
 

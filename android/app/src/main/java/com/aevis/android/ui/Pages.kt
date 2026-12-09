@@ -183,19 +183,28 @@ fun MallScreen(
     // 广场里点表情 → 大图预览（跟表情页同一个 sheet）
     var preview by remember { mutableStateOf<String?>(null) }
 
-    // 商城下单（会员 / 额度共用）：走 /v1/shop/order，本地出二维码 + 轮询查单。
+    // 商城下单（会员 / 额度共用）：走 /v1/shop/order，下单后**直接外跳付款页** + 轮询查单。
+    // 2026-12-10：客户端不再画二维码（用户口径：所有支付都跳浏览器/微信/支付宝）。
     // 2026-11-27 之前会员走 /v1/pay/session（只给收银台跳转，没聚合码也轮询不到到账），
     // 现在与 iOS 同源。
     var shopPay by remember { mutableStateOf<PayInfo?>(null) }
     var shopPaying by remember { mutableStateOf(false) }
+    /// 2026-12-09 支付分链：点商品先选支付方式（微信聚合码 / 支付宝官方 H5 外跳）。
+    var askChannel by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    askChannel?.let { pick ->
+        PayChannelPicker(
+            onDismiss = { askChannel = null },
+            onPick = { ch -> askChannel = null; pick(ch) }
+        )
+    }
 
-    fun buyShopProduct(p: Api.ShopProduct) {
+    fun buyShopProduct(p: Api.ShopProduct, ch: String = PAY_CH_WX) {
         if (shopPaying) return
         shopPaying = true
         scope.launch(Dispatchers.IO) {
             val o = runCatching {
-                // 2026-11-27：聚合支付，固定 wxpay（服务端按扫码 UA 自动分流微信/支付宝）
-                Api.shopOrder(p.id, "wxpay")
+                // 2026-12-09：`ch` 由用户选（微信 wxpay 出码 / 支付宝 alipay 外跳）
+                Api.shopOrder(p.id, ch)
             }.getOrNull()
             withContext(Dispatchers.Main) {
                 shopPaying = false
@@ -234,8 +243,10 @@ fun MallScreen(
                             else -> "member"
                         },
                         shop = true,
-                        // 2026-11-30：收银台地址给「在浏览器打开」，也是 qrcode 为空时的兜底
-                        payUrl = o.payUrl.ifBlank { o.payLink }
+                        // 2026-12-10：这是**唯一**付款入口（外跳），不再拿来兜底画码
+                        payUrl = o.payUrl.ifBlank { o.payLink },
+                        // 2026-12-09：`alipay` 时弹层不出码、直接外跳支付宝 H5
+                        channel = o.channel
                     )
                 }
             }
@@ -502,7 +513,10 @@ fun MallScreen(
                                 "¥%.1f".format(java.util.Locale.US, it.priceCents / 100.0)
                             } ?: "",
                             onCta = {
-                                memberProducts.firstOrNull()?.let { buyShopProduct(it) }
+                                // 2026-12-09：先选支付方式（支付宝不再扫码）
+                                memberProducts.firstOrNull()?.let { p ->
+                                    askChannel = { ch -> buyShopProduct(p, ch) }
+                                }
                             }
                         )
                         // ② 档位网格
@@ -529,7 +543,7 @@ fun MallScreen(
                                     .padding(horizontal = V2.gutter)
                                     .clip(squircle(14.dp))
                                     .background(V2.accent)
-                                    .tapable { buyShopProduct(sel) }
+                                    .tapable { askChannel = { ch -> buyShopProduct(sel, ch) } }
                                     .padding(vertical = 13.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -545,7 +559,8 @@ fun MallScreen(
                     // ---------- 商城 · 额度（2026-11-27 新增，聊天额度包）----------
                     1 -> QuotaSection(
                         serverProducts = products.filter { it.kind == "quota" },
-                        onBuy = { buyShopProduct(it) }
+                        // 2026-12-09：额度包同样先选支付方式
+                        onBuy = { p -> askChannel = { ch -> buyShopProduct(p, ch) } }
                     )
 
                     // ---------- 商城 · 墨点（真能买）----------
