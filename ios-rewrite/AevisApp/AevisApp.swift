@@ -227,8 +227,8 @@ struct AevisApp: App {
             // 回跳后仍然要能弹成功动效，所以由根视图统一接。
             .onOpenURL { url in
                 PayReturnCenter.shared.handle(url)
-                // QQ 授权回跳：`aevis://login?src=qq&token=…`（或失败时的
-                // `qq_error` / `msg`）。ASWebAuthenticationSession 拿到 token 后
+                // 第三方授权回跳：`aevis://login?src=qq|wx|sina|douyin&token=…`（或失败时的
+                // `qq_error` / `social_error` / `msg`）。ASWebAuthenticationSession 拿到 token 后
                 // App 可能还没做完交接，系统仍会把 deep link 投递到这里；
                 // 所以这里必须兜底登录，并由 LoginReturnCenter 去重。
                 LoginReturnCenter.shared.handle(url) { msg in
@@ -700,6 +700,7 @@ final class LoginReturnCenter: ObservableObject {
             switch src {
             case "sina", "weibo": return "微博"
             case "douyin", "tiktok": return "抖音"
+            case "wx", "wechat": return "微信"
             case "qq": return "QQ"
             default: return "第三方"
             }
@@ -712,16 +713,19 @@ final class LoginReturnCenter: ObservableObject {
         let openid = value("openid")
         let state = value("state")
         let qqError = value("qq_error")
+        /// 聚合登录（`aevis_social_login.py`）的失败字段：`aevis://login?src=wx&social_error=<code>&msg=<中文>`
+        let socialError = value("social_error")
         let message = value("msg")
 
-        NSLog("[QQLogin] 参数 tokenLen=\(token.count) relayLen=\(relayToken.count) codeLen=\(code.count) accessLen=\(accessToken.count) stateLen=\(state.count) qqError=\(qqError) msg=\(message.isEmpty ? "<空>" : message)")
+        NSLog("[QQLogin] 参数 tokenLen=\(token.count) relayLen=\(relayToken.count) codeLen=\(code.count) accessLen=\(accessToken.count) stateLen=\(state.count) qqError=\(qqError) socialError=\(socialError) msg=\(message.isEmpty ? "<空>" : message)")
 
-        if !qqError.isEmpty || !message.isEmpty {
+        if !qqError.isEmpty || !socialError.isEmpty || !message.isEmpty {
             // 同一条失败只提示一次，避免 completion / onOpenURL 弹两条。
-            let key = "\(qqError)|\(message)"
+            let key = "\(qqError)|\(socialError)|\(message)"
             if claim("error", key) {
-                let detail = message.isEmpty ? qqError : message
-                showError("QQ 登录失败：\(detail.isEmpty ? "未知错误，请重试" : detail)")
+                // detail 取第一个非空：msg（后端中文原话）优先，其次社交聚合错误码，最后 QQ 错误
+                let detail = !message.isEmpty ? message : (!socialError.isEmpty ? socialError : qqError)
+                showError("\(platformLabel)登录失败：\(detail.isEmpty ? "未知错误，请重试" : detail)")
             }
         }
 

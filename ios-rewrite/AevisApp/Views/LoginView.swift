@@ -46,7 +46,8 @@ enum LK {
 /// 规矩（功能一点没动）：
 ///   · 未勾协议点按钮 → 提示「请先阅读并同意用户协议和隐私政策。」（真的拦住提交）；
 ///   · 微信 / QQ 需要真实授权，点了只给明确提示，**绝不假装登录成功**；
-///   · QQ 走 `ASWebAuthenticationSession` 跳系统浏览器，服务端 302 回 `aevis://login?token=…`；
+///   · QQ / 微信 / 微博 / 抖音都走 `ASWebAuthenticationSession` 跳系统浏览器（微信自 2.72 起
+///     改由后端聚合中转 login.uz6.cn 下发地址），服务端 302 回 `aevis://login?…`；
 ///   · 扫码走 `/v1/auth/wx/qr/create` + `/poll`，二维码用 CoreImage 现画（不引第三方库）。
 ///   · 所有登录方式统一走 `session.applyLogin(token:email:)`：先 `/v1/me` 验 token，通过才落登录态。
 struct LoginView: View {
@@ -78,8 +79,8 @@ struct LoginView: View {
     @State private var qqSheet = false
     @State private var wxQR: APIClient.WXQR? = nil
     /// 聚合登录入口（`/v1/auth/social/providers` 下发，进页面拉一次；失败静默不显示）。
-    /// **已过滤 wx / qq / douyin**：wx、qq 上面那排有真实自建入口；douyin 的 https 回跳
-    /// iOS 接不到（见 `loadSocialProviders`）。实际剩下的就是微博及以后新增的可用 key。
+    /// **2.72 起只过滤 qq / wx / wechat**：上面那排已有真实「微信」「QQ」按钮，再放一个会重复；
+    /// douyin / tiktok 已放开（后端对它们也统一 302 回 `aevis://login?…`，见 `loadSocialProviders`）。
     @State private var socialProviders: [APIClient.SocialProvider] = []
     /// 第三方账号没邮箱时，回跳中心扣住 token 并置这个 intent；本页据此 push 绑定页。
     @ObservedObject private var loginReturn = LoginReturnCenter.shared
@@ -658,9 +659,11 @@ struct LoginView: View {
 
     private var thirdPartyRow: some View {
         HStack(spacing: 8) {
-            // 微信：`startWeChat()` 是既有真实实现（wxQRCreate → weixin:// 小程序 → wxQRPoll 轮询）
+            // 微信（2.72 起）：走聚合中转 login.uz6.cn —— `/v1/auth/social/start?type=wx`
+            // → ASWebAuthenticationSession → 服务端 302 `aevis://login?src=wx&token=…`，
+            // 与微博/抖音/QQ 完全同一条回跳链路（不再唤起自建小程序）。
             sideButton(icon: "message", label: "微信") {
-                Task { await startWeChat() }
+                Task { await startSocial("wx") }
             }
             // QQ：ASWebAuthenticationSession 走系统浏览器，服务端 302 回 aevis://login
             sideButton(icon: "bubble.left", label: "QQ") {
@@ -709,7 +712,10 @@ struct LoginView: View {
 
     // MARK: - 行为
 
-    /// 唤起小程序 + 轮询；唤起失败就退回二维码
+    /// 唤起小程序 + 轮询；唤起失败就退回二维码。两条路拿到 token 后都走同一个校验入口。
+    ///
+    /// 2.72 起「微信」按钮已改走聚合中转（`startSocial("wx")`），本方法**保留备用**：
+    /// `APIClient.wxQRCreate` / `wxPollResult` 与自建小程序那条路都还在，别再删。
     private func startWeChat() async {
         do {
             let info = try await APIClient.wxQRCreate()
@@ -795,14 +801,13 @@ struct LoginView: View {
         do {
             let list = try await APIClient.socialProviders(os: "ios", manufacturer: "")
             // 去重与不可入口过滤：
-            // · wx / qq 属于「自建入口」——上面那排已有真实微信/QQ 实现，再放一个就是两个 QQ；
-            // · douyin 的后端 redirect_uri 指向 login.uz6.cn 的 https 回跳，
-            //   ASWebAuthenticationSession 只接 aevis://，点了接不到回调 = 没反应的按钮；
-            //   本轮先不展示，等后端回调改名再放开。
-            // 微博保留：它的回跳走 aevis://login?need_email=1，能 push 绑定邮箱页。
+            // · qq 是「自建入口」——上面那排已有真实 QQ 实现，再放一个就是两个 QQ；
+            // · wx / wechat 同样有上面那排的真实「微信」按钮（2.72 已改聚合中转），再放一个会重复；
+            // · douyin / tiktok 2.72 起放开：后端对它们也统一 302 回 `aevis://login?…`，
+            //   原来「https 回跳 ASWebAuthenticationSession 接不到」的理由已不成立。
             socialProviders = list.filter { p in
                 let k = p.key.lowercased()
-                return k != "wx" && k != "qq" && k != "douyin" && k != "tiktok"
+                return k != "qq" && k != "wx" && k != "wechat"
             }
             NSLog("[SocialLogin] providers=\(list.map { $0.key }.joined(separator: ",")) 显示=\(socialProviders.map { $0.key }.joined(separator: ","))")
         } catch {
@@ -811,22 +816,43 @@ struct LoginView: View {
         }
     }
 
+    /// 品牌文案：按钮 label 与报错前缀共用一套，别在两处各写一遍。
+    static func socialLabel(_ key: String) -> String {
+        switch key.lowercased() {
+        case "wx", "wechat":     return "微信"
+        case "qq":               return "QQ"
+        case "sina", "weibo":    return "微博"
+        case "douyin", "tiktok": return "抖音"
+        default:                 return "第三方"
+        }
+    }
+
+    /// 按 key 直接开某个入口（2.72：上面那排固定的「微信」按钮走 `startSocial("wx")`）。
+    /// 与 `startSocial(_:label:)` 同一条链路，只是文案由 key 推出来。
+    private func startSocial(_ type: String) async {
+        await startSocial(type: type, label: Self.socialLabel(type))
+    }
+
     /// 点某个入口 → `/v1/auth/social/start` → 系统浏览器打开授权页。
     /// 失败（`ok:false`）用全局 toast 显示后端原话，不吞。
     private func startSocial(_ p: APIClient.SocialProvider, label: String) async {
+        await startSocial(type: p.key, label: label)
+    }
+
+    private func startSocial(type: String, label: String) async {
         do {
-            let start = try await APIClient.socialStart(type: p.key)
+            let start = try await APIClient.socialStart(type: type)
             // `url` 是授权页；个别平台（微信/抖音）只给扫码地址，退而求其次也能打开
             let raw = start.url.isEmpty ? start.qrcode : start.url
             guard !raw.isEmpty, let url = URL(string: raw) else {
-                NSLog("[SocialLogin] start \(p.key) 两个地址都为空")
+                NSLog("[SocialLogin] start \(type) 两个地址都为空")
                 AppGate.shared.toast = "\(label)登录地址无效，请稍后重试"
                 return
             }
-            NSLog("[SocialLogin] start type=\(p.key) urlLen=\(start.url.count) qrLen=\(start.qrcode.count)")
+            NSLog("[SocialLogin] start type=\(type) urlLen=\(start.url.count) qrLen=\(start.qrcode.count)")
             openSocialWeb(url, label: label)
         } catch {
-            NSLog("[SocialLogin] start \(p.key) 失败：\(error.localizedDescription)")
+            NSLog("[SocialLogin] start \(type) 失败：\(error.localizedDescription)")
             // 后端的 msg 已经由 APIError 带出来（HTTP 200 + ok:false 也是这条），原样给用户看
             AppGate.shared.toast = "\(label)登录失败：\(error.localizedDescription)"
         }
@@ -859,7 +885,9 @@ struct LoginView: View {
             // token 去重 / applyLogin 全由 LoginReturnCenter 负责（与根视图 .onOpenURL 共用同一集合），
             // 这里不再自己 claim，避免「claim 两次导致永不登录」（QQ 踩过）。
             LoginReturnCenter.shared.handle(cb, email: email) { msg in
-                AppGate.shared.toast = "\(label)登录失败：\(msg)"
+                // msg 已自带「<平台>登录失败：…」前缀（handle 内部按 src 生成），
+                // 这里别再拼一次 label，否则会出现「微信登录失败：微信登录失败：…」。
+                AppGate.shared.toast = msg
             }
             // need_email=1 已由 LoginReturnCenter 扣住 token 并置 pendingEmailBind，
             // 本页的 .navigationDestination 会 push BindEmailView；绑定完成才进主界面。
