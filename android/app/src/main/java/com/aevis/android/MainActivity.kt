@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.sp
 import com.aevis.android.core.I18n
 import com.aevis.android.data.Api
 import com.aevis.android.ui.AevisTheme
@@ -30,6 +31,33 @@ class MainActivity : ComponentActivity() {
     /** 网页要求授权登录时的确认框（2026-11-13）。null = 不显示。 */
     private val webLoginReq = mutableStateOf<WebLoginRequest?>(null)
     private val webLoginBusy = mutableStateOf(false)
+
+    /**
+     * 第三方（聚集中转）首次登录提示：`need_email=1` 时后端给的是占位邮箱
+     * `uz6_wx_xx@aevis.social`，必须提醒用户去换绑真邮箱。非空 = 弹窗里的平台名。
+     */
+    private val needEmailHint = mutableStateOf("")
+
+    /** `src` → 平台中文名（消掉「一律写 QQ 登录失败」那种糊弄）。*/
+    private fun socialName(src: String): String = when (src.lowercase()) {
+        "wx", "wechat" -> "微信"
+        "qq", "" -> "QQ"
+        "sina", "weibo" -> "微博"
+        "douyin", "tiktok" -> "抖音"
+        "alipay" -> "支付宝"
+        "baidu" -> "百度"
+        "huawei" -> "华为"
+        "xiaomi" -> "小米"
+        "google" -> "谷歌"
+        "microsoft" -> "微软"
+        "feishu" -> "飞书"
+        "dingtalk" -> "钉钉"
+        "gitee" -> "Gitee"
+        "github" -> "GitHub"
+        "telegram" -> "Telegram"
+        "social" -> "第三方"
+        else -> src
+    }
 
     // ---------------- 启动门禁（2026-11-29，空壳 App）----------------
     //
@@ -160,6 +188,29 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    // 第三方首登提示（2026-12-10）：新号是占位邮箱，提醒换绑真邮箱
+                    val who = needEmailHint.value
+                    if (who.isNotEmpty()) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { needEmailHint.value = "" },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(
+                                    onClick = { needEmailHint.value = "" }
+                                ) {
+                                    androidx.compose.material3.Text("知道了")
+                                }
+                            },
+                            title = { androidx.compose.material3.Text("${who}登录成功") },
+                            text = {
+                                androidx.compose.material3.Text(
+                                    "这是新账号，现在用的是系统占位邮箱。建议去「我 → 账号」" +
+                                        "换绑一个真实邮箱 —— 换手机或重装时靠它找回账号。",
+                                    fontSize = 14.sp, lineHeight = 21.sp
+                                )
+                            }
+                        )
+                    }
+
                     // 维护遮罩（2026-12-04）：盖在业务界面之上；「暂时关闭」后只留悬浮按钮
                     val mm = maint.value
                     if (mm != null && mm.enabled) {
@@ -244,16 +295,26 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "已回到 Aevis，正在核对到账", Toast.LENGTH_SHORT).show()
                 payReturn.value += 1
             }
-            // QQ 授权完：服务端把 token 直接 302 过来
+            // 第三方登录回调：QQ（自家互联）**和**聚集中转（微信/微博/抖音/华为/小米…）
+            // 都 302 回这里，格式统一：
+            //   成功   aevis://login?src=wx&token=…&uid=…
+            //   新用户 同上 + need_email=1（占位邮箱，要提示去绑真邮箱）
+            //   失败   aevis://login?src=wx&social_error=<code>&msg=<中文>
+            // QQ 那条不带 src（保持老口径），按 QQ 说。
             "login" -> {
+                val src = uri.getQueryParameter("src").orEmpty()
+                val who = socialName(src)
                 val token = uri.getQueryParameter("token").orEmpty()
+                val socialErr = uri.getQueryParameter("social_error").orEmpty()
                 if (token.isEmpty()) {
-                    // 服务端会把 QQ 那边的原话放在 msg 里（比如「redirect_uri 不对」，
-                    // 或者 QQ 互联 应用没上线），照原样弹出来，别只说「失败」。
+                    // 服务端把平台那边的原话放在 msg 里（「换用户信息失败」「授权未完成」…），
+                    // 照原样弹出来，别一律写「QQ 登录失败」。
                     val why = uri.getQueryParameter("msg").orEmpty()
+                    val codeTxt = if (socialErr.isEmpty()) "" else "（$socialErr）"
                     Toast.makeText(
                         this,
-                        if (why.isEmpty()) "登录失败：没拿到凭证" else why,
+                        if (why.isEmpty()) "${who}登录失败$codeTxt，请稍后再试"
+                        else "${who}登录失败：$why$codeTxt",
                         Toast.LENGTH_LONG
                     ).show()
                     return
@@ -261,7 +322,12 @@ class MainActivity : ComponentActivity() {
                 Api.save(token, uri.getQueryParameter("email").orEmpty(),
                     uri.getQueryParameter("uid").orEmpty())
                 signedInState.value = true
-                Toast.makeText(this, "登录成功", Toast.LENGTH_SHORT).show()
+                // need_email=1：新号用的是 uz6_xx@aevis.social 占位邮箱，提醒换绑真邮箱，
+                // 否则换手机/重装就找不回来了。
+                if (uri.getQueryParameter("need_email").orEmpty() == "1") {
+                    needEmailHint.value = who
+                }
+                Toast.makeText(this, "${who}登录成功", Toast.LENGTH_SHORT).show()
             }
             // 网页要授权登录（2026-11-13）：`aevis://weblogin?t=…`
             // 浏览器那边已经开着票在轮询，这里只负责问用户同不同意。

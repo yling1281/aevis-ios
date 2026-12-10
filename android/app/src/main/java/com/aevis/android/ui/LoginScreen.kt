@@ -132,15 +132,49 @@ fun LoginScreen(onDone: () -> Unit) {
                                     android.os.Build.BRAND.orEmpty())
             }.getOrDefault(emptyList())
         }
-        // 微信（小程序码）、QQ（自家互联）底部本来就有圆圈入口，这排只补**新增的**
-        // （普通机型：微博/抖音；华为机 +华为；小米机 +小米），避免同一个入口出现两次。
+        // 微信（2026-12-10 起走聚集中转，但入口仍是底部那个圆圈）、QQ（自家互联）底部
+        // 本来就有圆圈入口，这排只补**新增的**（普通机型：微博/抖音；华为机 +华为；
+        // 小米机 +小米），避免同一个入口出现两次。**抖音不过滤**。
         socials = list.filter { it.key != "wx" && it.key != "qq" }
+    }
+
+    /**
+     * 微信入口（2026-12-10 改）：**走聚合中转**（login.uz6.cn）。
+     *
+     * 用户：「微信登录改成走聚合中转，抖音一并放开」。
+     * 流程：`/v1/auth/social/start?type=wx` 拿 `url` → Custom Tabs 打开 → 微信里授权 →
+     * 平台回调后端 → 后端 302 回 `aevis://login?src=wx&token=…`，由 MainActivity 接管。
+     * **绝不内嵌 WebView**（微信在 WebView 里授权必失败）。
+     *
+     * 中转挂了（拿不到 url）才退回旧的扫码/小程序弹窗 —— 老路留着当兜底，不再当主路。
+     */
+    fun wxStart() {
+        if (working) return
+        note = null
+        noteBad = false
+        working = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { Api.socialStart("wx") }.getOrElse {
+                    Api.SocialStart(err = "网络异常，检查一下网络再试")
+                }
+            }
+            working = false
+            if (r.url.isNotEmpty()) {
+                openAuth(r.url)
+            } else {
+                // 兜底：老的小程序码/二维码那条，至少还能登
+                note = "微信中转暂时不可用（${r.err.ifEmpty { "没拿到授权地址" }}），已切到扫码登录。"
+                noteBad = true
+                wxOpen = true
+            }
+        }
     }
 
     /**
      * 点某个第三方入口的分流：
      * · `key == "qq"` / `own == true` → **不调** socialStart，走现有 QQ 登录流程（/v1/auth/qq/url）；
-     * · 其余 → /v1/auth/social/start 拿 url，再用 Custom Tabs 打开。
+     * · 其余（微信 / 微博 / 抖音 / 华为 / 小米 …）→ /v1/auth/social/start 拿 url，Custom Tabs 打开。
      */
     fun socialTap(p: Api.SocialProvider) {
         if (working) return
@@ -161,13 +195,17 @@ fun LoginScreen(onDone: () -> Unit) {
         }
         working = true
         scope.launch {
-            val (url, _) = withContext(Dispatchers.IO) { Api.socialStart(p.key) }
+            val r = withContext(Dispatchers.IO) {
+                runCatching { Api.socialStart(p.key) }
+                    .getOrElse { Api.SocialStart(err = "网络异常，检查一下网络再试") }
+            }
             working = false
-            if (url.isEmpty()) {
-                note = "「${p.name}」登录暂时不可用，稍后再试。"
+            if (r.url.isEmpty()) {
+                // 错误按平台说清楚，别一律「登录失败」
+                note = "「${p.name}」登录暂时不可用：${r.err.ifEmpty { "没拿到授权地址" }}"
                 noteBad = true
             } else {
-                openAuth(url)
+                openAuth(r.url)
             }
         }
     }
@@ -372,9 +410,10 @@ fun LoginScreen(onDone: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CircleEntry("微信", R.drawable.brand_wechat,
                 Color(0xFF4AB85C), !working, brand = true) {
-                // 真扫码登录：出小程序码 → 微信扫 → 轮询拿 token
-                if (working) return@CircleEntry
-                wxOpen = true
+                // 2026-12-10：**走聚合中转** —— 拿 url → Custom Tabs 开 → 微信授权 →
+                // 后端 302 回 aevis://login?src=wx，MainActivity 接完直接登录态。
+                // 老的小程序码弹窗只在「中转拿不到 url」时兜底拉起（见 wxStart）。
+                wxStart()
             }
             Spacer(Modifier.width(14.dp))
             CircleEntry("QQ", R.drawable.brand_qq,
@@ -409,15 +448,23 @@ fun LoginScreen(onDone: () -> Unit) {
         // —— 底部再往下：第三方登录（2026-12-09）——
         // 后端按这台机器的厂商下发（普通机：微博/抖音；华为机 +华为；小米机 +小米），
         // 拉不到就整排不显示。微信/QQ 上面已经有圆圈入口，这里不重复。
+        // 2026-12-10：**不再过滤抖音** —— 抖音现在也统一 302 回 `aevis://login`，能接到回调；
+        // 后端一次给多家时三列一行自动换行，不做数量截断（排不下不能把某家吞掉）。
         if (socials.isNotEmpty()) {
             Spacer(Modifier.height(22.dp))
             Text(tr("其他方式登录"), fontSize = 11.5.sp, color = tertiary)
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                socials.forEach { p ->
-                    SocialPill("${p.name}登录", !working,
-                        Modifier.weight(1f)) { socialTap(p) }
+            socials.chunked(3).forEach { chunk ->
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    chunk.forEach { p ->
+                        SocialPill("${p.name}登录", !working,
+                            Modifier.weight(1f)) { socialTap(p) }
+                    }
+                    // 不满一行时补空的 weight，别让最后两颗被拉成整宽
+                    repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
                 }
+                Spacer(Modifier.height(8.dp))
             }
         }
     }

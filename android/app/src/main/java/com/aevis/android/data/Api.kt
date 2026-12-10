@@ -320,21 +320,48 @@ object Api {
         return out
     }
 
+    /** `/v1/auth/social/start` 的结果：url 是浏览器授权地址，qrcode 可选（微信那条会给）。*/
+    data class SocialStart(
+        val url: String = "",
+        val qrcode: String = "",
+        val name: String = "",
+        val err: String = ""
+    ) {
+        val ok: Boolean get() = url.isNotEmpty()
+    }
+
     /**
-     * 拿某个平台的授权跳转地址（聚合平台那套）。返回 (url, qrcode)：
-     * 拿不到就都是空串；`qrcode` 非空时是扫码地址（微信那条会给，我们有自己入口）。
+     * 拿某个平台的授权跳转地址（聚合中转 login.uz6.cn 那套）。
+     *
+     * 客户端只做一件事：把 `url` 丢给 **Custom Tabs / 系统浏览器**打开（千万不能塞内嵌
+     * WebView，微信/抖音在 WebView 里一律授权失败）。平台回调后端，后端 302 回
+     * `aevis://login?src=<t>&token=…`，由 MainActivity 接。
+     *
+     * 响应两种形状都吃：`{"ok":true,"url":…}` 顶层，或 `{"code":0,"data":{"ok":true,"url":…}}`。
      *
      * ⚠️ `type=qq` 后端会直接拒（4301「请改用 /v1/auth/qq/url」）——
-     * QQ 必须走 [qqAuthUrl]，这条只给 sina/douyin/huawei/xiaomi 这类用。
+     * QQ 必须走 [qqAuthUrl]（自家 QQ 互联），这条只给 wx/sina/douyin/huawei/xiaomi 这类用。
      */
-    fun socialStart(type: String): Pair<String, String> {
+    fun socialStart(type: String): SocialStart {
         val t = runCatching { URLEncoder.encode(type, "UTF-8") }.getOrDefault(type)
         val (code, json) = runCatching { get("/v1/auth/social/start?type=" + t, null) }
-            .getOrElse { return "" to "" }
-        if (code !in 200..299) return "" to ""
-        val d = json.optJSONObject("data") ?: json
-        if (!d.optBoolean("ok", false)) return "" to ""
-        return d.optString("url") to d.optString("qrcode")
+            .getOrElse { return SocialStart(err = "网络异常，检查一下网络再试") }
+        if (code !in 200..299) return SocialStart(err = "网络异常（HTTP $code）")
+        // 后端：顶层 {ok,url}；包一层时 {code, data:{ok,url}} —— 两处都兼容
+        val body = json.optJSONObject("data") ?: json
+        val okTop = json.optBoolean("ok", false)
+        val okBody = body.optBoolean("ok", false)
+        val url = body.optString("url").ifEmpty { json.optString("url") }
+        val msg = body.optString("msg").ifEmpty { json.optString("msg") }
+        if (url.isEmpty() && !okTop && !okBody) {
+            return SocialStart(err = msg.ifEmpty { "登录方式暂时不可用" })
+        }
+        return SocialStart(
+            url = url,
+            qrcode = body.optString("qrcode").ifEmpty { json.optString("qrcode") },
+            name = body.optString("name").ifEmpty { json.optString("name") },
+            err = if (url.isEmpty()) msg.ifEmpty { "没拿到授权地址" } else ""
+        )
     }
 
     fun logout() = signOut()
