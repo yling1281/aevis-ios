@@ -617,18 +617,22 @@ final class LoginReturnCenter: ObservableObject {
         let token: String
         let email: String
         let label: String
+        /// 回跳 URL 里的 uid（聚合登录 always 带）；绑完邮箱后继续登录时透传，
+        /// 免得再为「拿 uid」多打一次 `/v1/me`。空串 = 老入口（走 /v1/me 校验）。
+        var uid: String = ""
         var id: String { token }
     }
     @Published var pendingEmailBind: EmailBindIntent?
 
     /// `showError` 由入口提供：QQ 走登录页 tip / 根视图 toast，绑定完成后的失败走全局 toast。
-    private func apply(token: String, email: String, label: String,
+    /// `uid` 非空 → `Session.applyLogin` 跳过 `/v1/me`（2026-12-10 修「登录抽风 / 莫名登出」）。
+    private func apply(token: String, email: String, label: String, uid: String = "",
                        showError: @escaping @MainActor (String) -> Void) {
         guard !token.isEmpty else { return }
-        NSLog("[QQLogin] 准备 applyLogin tokenLen=\(token.count) email=\(email.isEmpty ? "<空>" : email)")
+        NSLog("[QQLogin] 准备 applyLogin tokenLen=\(token.count) email=\(email.isEmpty ? "<空>" : email) uid=\(uid.isEmpty ? "<空>" : uid)")
         loginTick &+= 1
         Task {
-            let ok = await Session.shared.applyLogin(token: token, email: email)
+            let ok = await Session.shared.applyLogin(token: token, email: email, uid: uid)
             NSLog("[QQLogin] Session.applyLogin 返回 ok=\(ok)")
             if !ok {
                 showError("\(label)登录失败：账号无效或已失效，请重试")
@@ -640,19 +644,20 @@ final class LoginReturnCenter: ObservableObject {
     func finishEmailBind(email: String) {
         guard let intent = pendingEmailBind else { return }
         pendingEmailBind = nil
-        apply(token: intent.token, email: email, label: intent.label) { msg in
+        apply(token: intent.token, email: email, label: intent.label, uid: intent.uid) { msg in
             AppGate.shared.toast = msg
         }
     }
 
     /// need_email=1 的 token 先验证再展示绑定页；无效 token 直接失败，不写登录态。
-    private func stageEmailBind(token: String, email: String, label: String,
-                                showError: @escaping @MainActor (String) -> Void) async {
+    /// `uid` 只做透传（存进 intent，绑完邮箱后交给 applyLogin 走快路径）。
+    private func stageEmailBind(token: String, email: String, label: String, uid: String = "",
+                        showError: @escaping @MainActor (String) -> Void) async {
         guard await Session.shared.validateToken(token) else {
             showError("\(label)登录失败：账号无效或已失效，请重试")
             return
         }
-        pendingEmailBind = EmailBindIntent(token: token, email: email, label: label)
+        pendingEmailBind = EmailBindIntent(token: token, email: email, label: label, uid: uid)
     }
 
     /// 解析 login 回跳；成功走统一登录入口，失败回调给根视图的 toastBar。
@@ -706,6 +711,8 @@ final class LoginReturnCenter: ObservableObject {
             }
         }()
         let needsEmailBind = src != "qq" && value("need_email") == "1"
+        /// 账号 id（聚合/QQ 回跳都带）：有它就不必再拿 token 打一次 `/v1/me` 才知道 uid。
+        let uid = value("uid")
         // relay 模式服务端把 token 改名为 qq_token（aevis_auth.py 的 next 分支）
         let relayToken = value("qq_token")
         let code = value("code")
@@ -717,7 +724,7 @@ final class LoginReturnCenter: ObservableObject {
         let socialError = value("social_error")
         let message = value("msg")
 
-        NSLog("[QQLogin] 参数 tokenLen=\(token.count) relayLen=\(relayToken.count) codeLen=\(code.count) accessLen=\(accessToken.count) stateLen=\(state.count) qqError=\(qqError) socialError=\(socialError) msg=\(message.isEmpty ? "<空>" : message)")
+        NSLog("[QQLogin] 参数 tokenLen=\(token.count) relayLen=\(relayToken.count) codeLen=\(code.count) accessLen=\(accessToken.count) stateLen=\(state.count) uid=\(uid.isEmpty ? "<空>" : uid) qqError=\(qqError) socialError=\(socialError) msg=\(message.isEmpty ? "<空>" : message)")
 
         if !qqError.isEmpty || !socialError.isEmpty || !message.isEmpty {
             // 同一条失败只提示一次，避免 completion / onOpenURL 弹两条。
@@ -736,9 +743,9 @@ final class LoginReturnCenter: ObservableObject {
             }
             if needsEmailBind {
                 Task { await stageEmailBind(token: token, email: email,
-                                            label: platformLabel, showError: showError) }
+                                            label: platformLabel, uid: uid, showError: showError) }
             } else {
-                apply(token: token, email: email, label: platformLabel, showError: showError)
+                apply(token: token, email: email, label: platformLabel, uid: uid, showError: showError)
             }
             return
         }
@@ -749,9 +756,9 @@ final class LoginReturnCenter: ObservableObject {
             }
             if needsEmailBind {
                 Task { await stageEmailBind(token: relayToken, email: email,
-                                            label: platformLabel, showError: showError) }
+                                            label: platformLabel, uid: uid, showError: showError) }
             } else {
-                apply(token: relayToken, email: email, label: platformLabel, showError: showError)
+                apply(token: relayToken, email: email, label: platformLabel, uid: uid, showError: showError)
             }
             return
         }

@@ -174,29 +174,60 @@ final class Session: ObservableObject {
     /// 现在顺序反过来：`/v1/me` 成功且 uid 非空 → 才 save → 同步头像 → 探测备份 → 预热缓存；
     /// 失败则清掉本次残留登录态（不踢已登录的其它账号），返回 false 让调用方给用户明确提示。
     /// 所有登录方式（验证码 / 密码 / 注册 / 微信 / QQ / 扫码）都应改调它。
+    ///
+    /// 2026-12-10 第二轮（用户报「登录抽风 / 账号莫名登出 / 账号会炸掉」）改两处：
+    /// 1. `uid` 非空 → 回跳 URL 里服务端已经认定这个 token 属于该账号
+    ///    （`aevis://login?src=wx&token=…&uid=…`），**不再多打一次 `/v1/me`**。
+    ///    旧实现每登录一次多一个网络往返，网络抖一下就走进 catch 把自己登出。
+    /// 2. `catch` 必须**分类**：只有 401/403/4401/4113/4114/4115 这类「凭证或账号确定无效」
+    ///    才 `signOut`；超时 / URLError / 5xx / 解码失败一律 **不登出**，只记日志并返回 false。
+    ///    旧实现一把梭 `signOut()` → 删 Keychain 里的 token → App 把自己登出 → 用户重登 →
+    ///    服务端同一分钟内堆出 8 个 auth_session（101 主库实测：账号 28 在 06:39–06:40 连开 8 个）。
     @MainActor
     @discardableResult
-    func applyLogin(token: String, email: String) async -> Bool {
-        NSLog("[QQLogin] Session.applyLogin 入口 tokenLen=\(token.count) email=\(email.isEmpty ? "<空>" : email)")
+    func applyLogin(token: String, email: String, uid: String = "") async -> Bool {
+        NSLog("[QQLogin] Session.applyLogin 入口 tokenLen=\(token.count) email=\(email.isEmpty ? "<空>" : email) uid=\(uid.isEmpty ? "<空>" : uid)")
         guard !token.isEmpty else { return false }
-        do {
-            let json = try await APIClient.me(token: token)
-            let uid = Self.meUID(json)
-            guard !uid.isEmpty, uid != "0" else {
-                throw APIError.decode("账号信息无效")
-            }
-            // 验证通过才落盘：这一步之前本地登录态绝不能被新 token 污染。
+        let callbackUID = uid.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !callbackUID.isEmpty && callbackUID != "0" {
+            // 快路径：服务端下发的回跳已带 uid，等于「token 已由服务端确认归属」。
+            // 直接落盘，不打 /v1/me —— 少一次往返，也就少一次「网络抖 → 误登出」的机会。
             save(token: token, email: email)
             if signOutCode != nil { signOutCode = nil }
-            syncAvatar(from: json)
-            NSLog("[QQLogin] Session.applyLogin token 验证通过，登录态已落盘")
-        } catch {
-            NSLog("[QQLogin] Session.applyLogin token 无效，拒绝登录：\(error.localizedDescription)")
-            // 只清本次这条 token 对应的残留态；已登录的其它账号不受影响。
-            if self.token == nil || self.token == token {
-                signOut(reasonCode: signOutCode)
+            NSLog("[QQLogin] Session.applyLogin 回跳自带 uid=\(callbackUID)，跳过 /v1/me 直接落盘")
+            // 头像不在登录关键路径上：完成后台 best-effort 补拉（refreshAvatar 自己吞错、不阻塞）。
+            Task { await self.refreshAvatar() }
+        } else {
+            // 旧路径（没带 uid 的入口：验证码 / 密码 / 注册 / 重置密码 / QQ code 换 token…）
+            do {
+                let json = try await APIClient.me(token: token)
+                let meUID = Self.meUID(json)
+                guard !meUID.isEmpty, meUID != "0" else {
+                    // HTTP 200 但拿不到 uid：账号确实无效（不是网络问题），清掉本次残留态。
+                    NSLog("[QQLogin] Session.applyLogin /v1/me 没有 uid，判定账号无效")
+                    if self.token == nil || self.token == token {
+                        signOut(reasonCode: signOutCode)
+                    }
+                    return false
+                }
+                // 验证通过才落盘：这一步之前本地登录态绝不能被新 token 污染。
+                save(token: token, email: email)
+                if signOutCode != nil { signOutCode = nil }
+                syncAvatar(from: json)
+                NSLog("[QQLogin] Session.applyLogin token 验证通过，登录态已落盘")
+            } catch {
+                // 关键：只有「确定无效」才登出。网络类错误绝不能删本地 token。
+                if Self.isDefinitelyInvalid(error) {
+                    NSLog("[QQLogin] Session.applyLogin token 确定无效，清登录态：\(error.localizedDescription)")
+                    // 只清本次这条 token 对应的残留态；已登录的其它账号不受影响。
+                    if self.token == nil || self.token == token {
+                        signOut(reasonCode: signOutCode)
+                    }
+                } else {
+                    NSLog("[QQLogin] Session.applyLogin 校验未完成（网络/解码类，保留登录态）：\(error.localizedDescription)")
+                }
+                return false
             }
-            return false
         }
         // 只探测、不落盘：检测到云端有数据就标记「待确认」，由 ChatListView 弹框
         await CloudBackup.shared.probeForRestoreConfirm(token: token, email: email)
@@ -207,6 +238,18 @@ final class Session: ObservableObject {
         }
         NSLog("[QQLogin] Session.applyLogin 结束")
         return true
+    }
+
+    /// 「凭证 / 账号**确定**无效」的判据（决定了要不要清本地登录态）。
+    ///
+    /// 只有 HTTP 侧的 401 / 403 / 4401（token 无效、过期、被 revoke）与账号状态码
+    /// 4113 / 4114 / 4115（注销 / 封禁 / 冻结）才算 —— 与冷启动 `validateOnLaunch` 同一套
+    /// （`APIError.isReloginCode`）。
+    /// 超时、`URLError`、5xx、`APIError.decode`、`.offline` 一律**不算**：这些是「没验成」，
+    /// 不是「无效」，按它们登出就是本 bug 的根因。
+    private static func isDefinitelyInvalid(_ error: Error) -> Bool {
+        guard let apiErr = error as? APIError, case let .http(code, _) = apiErr else { return false }
+        return APIError.isReloginCode(code)
     }
 
     /// 手动刷新头像（头像设置页/登录后补拉）。供 ChatView 在没有头像时兜底调用。
