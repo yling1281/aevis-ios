@@ -43,7 +43,8 @@ struct AppBootstrapSnapshot {
 
     /// `nil` = 服务端整个没下发 `features` 这个键（后台没配过 → 全部按开）。
     var features: [String: Bool]?
-    /// 云端线路（只取 `base` 地址串，不参与排序，排序永远由本地实测决定）。
+    /// 云端线路的**地址串**（`line_urls` 优先，否则从对象数组 `lines` 里取 `base`）。
+    /// 不参与排序，排序永远由本地实测决定。
     var lines: [String] = []
     /// `/v1/app/config` 时代的公告文案（兼容保留）。
     var announcement: String = ""
@@ -290,7 +291,7 @@ final class AppBootstrap: ObservableObject {
     /// 绝不能当成「全量」，否则维护 / 开关会被默认值（全关、非维护）静默打回去。
     private func parse(_ d: [String: Any]) -> AppBootstrapSnapshot? {
         let known = ["maintenance", "maintenance_text", "features", "update",
-                     "allow", "lines", "hotcfg", "notice_title"]
+                     "allow", "lines", "line_urls", "hotcfg", "notice_title"]
         guard known.contains(where: { d[$0] != nil }) else { return nil }
 
         var s = AppBootstrapSnapshot()
@@ -312,6 +313,8 @@ final class AppBootstrap: ObservableObject {
         if s.minVersion.isEmpty { s.minVersion = Self.text(d["min_version"]) }
         s.notes = Self.text(d["notes"])
         s.url = Self.text(d["url"])
+        // `size` / `md5`：服务端不现算包大小，线上**恒为 0 / ""**。
+        // 只做原样透传，绝不能拿它们判断「要不要更新」或显示体积。
         s.size = Self.intValue(d["size"]) ?? 0
         s.md5 = Self.text(d["md5"])
 
@@ -320,7 +323,7 @@ final class AppBootstrap: ObservableObject {
         s.noticeID = Self.text(d["notice_id"])
 
         s.features = Self.parseFeatures(d["features"])
-        s.lines = Self.parseLines(d["lines"])
+        s.lines = Self.parseLines(urls: d["line_urls"], rows: d["lines"])
         s.announcement = Self.text(d["announcement"])
 
         s.hotcfg = (d["hotcfg"] as? [String: Any]) ?? [:]
@@ -340,15 +343,39 @@ final class AppBootstrap: ObservableObject {
         return out.isEmpty ? nil : out
     }
 
-    private static func parseLines(_ any: Any?) -> [String] {
-        guard let rows = any as? [Any] else { return [] }
+    /// 云端线路解析（2026-12-11 按后端实测契约修正）。
+    ///
+    /// 线上 `lines` 下发的是**对象数组**（与 `/v1/app/config` 一致）：
+    /// ```json
+    /// "lines":[{"name":"主线路","base":"https://api.lingyan.cyou"}],
+    /// "line_urls":["https://api.lingyan.cyou"]
+    /// ```
+    /// 取值顺序：
+    /// 1. `line_urls` 是**非空**字符串数组 → 直接用；
+    /// 2. 否则读 `lines`：元素是字符串取本身，是对象取 `base`（空则跳过该条）；
+    /// 3. 两者都没有 / 全被过滤 → 空列表（**不覆盖** `AevisHosts` 的线路真源）。
+    ///
+    /// 注意：这里只做「取地址串」，排序仍由本地实测（`/v1/ping`）决定，
+    /// 云端的数组顺序一律忽略 —— 见 `AevisHosts` 的三条硬约束。
+    private static func parseLines(urls: Any?, rows: Any?) -> [String] {
+        if let list = urls as? [Any] {
+            var out: [String] = []
+            for row in list {
+                guard let s = row as? String else { continue }
+                let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { out.append(t) }
+            }
+            if !out.isEmpty { return out }
+        }
+        guard let list = rows as? [Any] else { return [] }
         var out: [String] = []
-        for row in rows {
+        for row in list {
             if let s = row as? String {
                 let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !t.isEmpty { out.append(t) }
             } else if let o = row as? [String: Any] {
-                let t = text(o["base"]).isEmpty ? text(o["url"]) : text(o["base"])
+                let base = text(o["base"])
+                let t = base.isEmpty ? text(o["url"]) : base
                 if !t.isEmpty { out.append(t) }
             }
         }
