@@ -152,6 +152,29 @@ final class Session: ObservableObject {
         return ""
     }
 
+    /// `/v1/me` 里的邮箱（可能是占位 `@aevis.wx`，那不算真实邮箱）。
+    private static func meEmail(_ json: [String: Any]) -> String {
+        let data = (json["data"] as? [String: Any]) ?? json
+        return ((data["email"] as? String) ?? (json["email"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// 微信轮询后判定是否需要先绑邮箱。
+    /// 返回 nil = token 无效（别落登录态）；true = 要 push 绑定页；false = 正常登录。
+    /// 判据：token 有效（uid 非空）且 `/v1/me` 里邮箱为空或仍是微信占位邮箱。
+    func weChatNeedsEmailBind(token: String) async -> Bool? {
+        guard !token.isEmpty else { return nil }
+        do {
+            let json = try await APIClient.me(token: token)
+            guard !Self.meUID(json).isEmpty, Self.meUID(json) != "0" else { return nil }
+            let mail = Self.meEmail(json)
+            return mail.isEmpty || mail.hasSuffix("@aevis.wx")
+        } catch {
+            NSLog("[Session] 微信 token 校验失败：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
     /// 只验 token 有效性、不写登录态。供「拿到 token 但还没绑邮箱」的中间态使用：
     /// 第三方回跳带 token + need_email=1 时，先验一次，无效就别给用户一个注定失败的绑定页。
     func validateToken(_ token: String) async -> Bool {

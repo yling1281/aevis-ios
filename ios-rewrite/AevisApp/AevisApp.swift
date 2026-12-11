@@ -651,7 +651,7 @@ final class LoginReturnCenter: ObservableObject {
 
     /// need_email=1 的 token 先验证再展示绑定页；无效 token 直接失败，不写登录态。
     /// `uid` 只做透传（存进 intent，绑完邮箱后交给 applyLogin 走快路径）。
-    private func stageEmailBind(token: String, email: String, label: String, uid: String = "",
+    func stageEmailBind(token: String, email: String, label: String, uid: String = "",
                         showError: @escaping @MainActor (String) -> Void) async {
         guard await Session.shared.validateToken(token) else {
             showError("\(label)登录失败：账号无效或已失效，请重试")
@@ -665,6 +665,15 @@ final class LoginReturnCenter: ObservableObject {
     func handle(_ url: URL, email: String = "",
                 onNeedBind: @escaping @MainActor (APIClient.QQNeedBind) -> Void = { _ in },
                 showError: @escaping @MainActor (String) -> Void) {
+        // 第三方账号**绑定**回跳（2026-12-10）：`aevis://bind?src=wx&ok=1`。
+        // 它和 `aevis://login` 长得像，但**没有 token**，是「给已登录账号加挂一个平台」，
+        // 绝不能进下面的 applyLogin 分支（否则会把当前账号踢成未登录/登错号）。
+        // 命中就直接返回，解析/提示/刷新都由 IdentityBindCenter 负责。
+        if IdentityBindCenter.shared.handle(url) {
+            NSLog("[IdentityBind] 绑定回跳已交给 IdentityBindCenter，跳过登录解析")
+            return
+        }
+
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let items = comps?.queryItems ?? []
         func value(_ name: String) -> String {

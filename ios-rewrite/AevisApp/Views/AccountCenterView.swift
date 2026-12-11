@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import AuthenticationServices
 
 /// 账号中心（2026-11-22 新增，照「忆伴」账号中心参考图做）。
 ///
@@ -32,6 +33,22 @@ struct AccountCenterView: View {
     @State private var info = MeInfo()
     /// `/v1/me` 失败时给一行明确提示（占位仍在），可下拉重试；不再静默空白。
     @State private var loadFailed = false
+
+    // MARK: 第三方账号（2026-12-10）
+    //
+    // 数据来自 `/v1/me/identities`，与上面的 `/v1/me` 是**两个请求**：
+    // 邮箱那块继续走自己的流程，这里只负责「微信/QQ/微博/抖音/华为/小米」六行的绑定状态。
+    @ObservedObject private var bindCenter = IdentityBindCenter.shared
+    @State private var platforms: [APIClient.IdentityPlatform] = []
+    @State private var platformsLoading = false
+    /// 失败文案（非空时在分组末尾显示一行可点重试的提示，不静默空白）。
+    @State private var platformsError = ""
+    /// 待确认解绑的平台（`confirmationDialog` 用）。
+    @State private var pendingUnbind: APIClient.IdentityPlatform?
+    /// 正在跑解绑 / 正在取绑定地址的平台 key（行内按钮做「进行中」文字）。
+    @State private var workingKey = ""
+    /// `ASWebAuthenticationSession` 必须强引用持有，否则 start() 后立刻释放。
+    @State private var webAuth: SocialWebAuth?
 
     /// 2.71：个人资料 / 头像 / 绑定邮箱 / 修改密码统一改成 NavigationStack push 二级页；
     /// 只有「选照片」「确认删除」这类小交互才保留系统弹层。
@@ -66,6 +83,9 @@ struct AccountCenterView: View {
                         changePasswordRow
                     }
 
+                    // 第三方账号：绑定状态 + 解绑 / 去绑定（2026-12-10）
+                    thirdPartyBlock
+
                     groupBlock("系统") {
                         aboutRow
                     }
@@ -87,8 +107,34 @@ struct AccountCenterView: View {
                         .foregroundStyle(AE.accent)
                 }
             }
-            .task { await load() }
-            .refreshable { await load() }
+            .task {
+                await load()
+                await loadIdentities()
+            }
+            .refreshable {
+                await load()
+                await loadIdentities()
+            }
+            // 绑定成功（`aevis://bind?ok=1`，completion 与根视图 onOpenURL 任一入口）→ 重拉一次列表
+            .onChange(of: bindCenter.tick) { _ in
+                Task { await loadIdentities() }
+            }
+            .confirmationDialog(
+                pendingUnbind.map { "解绑\($0.name)？" } ?? "解绑？",
+                isPresented: Binding(
+                    get: { pendingUnbind != nil },
+                    set: { if !$0 { pendingUnbind = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingUnbind
+            ) { p in
+                Button("解绑\(p.name)", role: .destructive) {
+                    Task { await unbind(p) }
+                }
+                Button("取消", role: .cancel) { pendingUnbind = nil }
+            } message: { p in
+                Text("解绑后就不能再用\(p.name)登录这个账号了，其它已绑定方式不受影响。")
+            }
             // 完整二级页：昵称 / 头像 / 绑定邮箱 / 修改密码，全部 push，不用半屏弹窗。
             .navigationDestination(isPresented: $showNicknameEdit) {
                 NicknameEditView(initial: info.nickname) {
@@ -320,6 +366,256 @@ struct AccountCenterView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("修改密码")
+    }
+
+    // MARK: - 第三方账号（微信 / QQ / 微博 / 抖音 / 华为 / 小米）
+
+    /// 六行绑定状态（2026-12-10）。
+    ///
+    /// **顺序完全按后端 `platforms` 给的顺序**，客户端不重排、不补行：
+    /// 老节点只下发 `wechat` / `qq` 时就只显示两行（`APIClient.identities` 已经拼好），
+    /// 绝不在客户端编出「没绑过也没法绑」的平台。
+    private var thirdPartyBlock: some View {
+        groupBlock("第三方账号") {
+            if platformsLoading && platforms.isEmpty {
+                loadingRow("正在获取绑定状态…")
+            } else if platforms.isEmpty {
+                platformsProblemRow(
+                    platformsError.isEmpty ? "暂时没取到可管理的第三方账号" : platformsError)
+            } else {
+                ForEach(Array(platforms.enumerated()), id: \.element.id) { index, p in
+                    if index > 0 { rowDivider }
+                    identityRow(p)
+                }
+                if !platformsError.isEmpty {
+                    rowDivider
+                    platformsProblemRow(platformsError)
+                }
+            }
+        }
+    }
+
+    private func loadingRow(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(AE.textSecondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 54)
+    }
+
+    /// 加载失败 / 空结果：整行可点重试（不静默空白，也不假装「都绑着」）。
+    private func platformsProblemRow(_ text: String) -> some View {
+        Button {
+            Task { await loadIdentities() }
+        } label: {
+            HStack(spacing: 10) {
+                Text(text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(AE.textSecondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Text("重试")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(AE.accent)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("重新获取第三方账号绑定状态")
+    }
+
+    /// 一行：平台名 + 状态（已绑定带昵称/日期，未绑定写「未绑定」）+ 右侧动作。
+    private func identityRow(_ p: APIClient.IdentityPlatform) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: identityIcon(p.key))
+                .font(.system(size: 16.5, weight: .medium))
+                .foregroundStyle(AE.accent)
+                .frame(width: 24, alignment: .center)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.name)
+                    .font(.system(size: 15.5))
+                    .foregroundStyle(AE.textPrimary)
+                    .lineLimit(1)
+                Text(identitySubtitle(p))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            identityTrailing(p)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 58)
+    }
+
+    private func identitySubtitle(_ p: APIClient.IdentityPlatform) -> String {
+        guard p.bound else { return p.canBind ? "未绑定" : "暂不支持绑定" }
+        var parts: [String] = ["已绑定"]
+        if !p.nickname.isEmpty { parts.append(p.nickname) }
+        if !p.boundDate.isEmpty { parts.append(p.boundDate) }
+        // 后端 can_unbind = 「登录方式多于一种」；false 就是只剩它了，说清楚免得用户以为按钮坏了
+        if !p.canUnbind { parts.append("唯一登录方式") }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func identityTrailing(_ p: APIClient.IdentityPlatform) -> some View {
+        if p.bound {
+            // 已绑定：能解就弹确认（大动作，先问一句），只剩这一种方式就置灰
+            Button {
+                pendingUnbind = p
+            } label: {
+                Text(workingKey == p.key ? "解绑中…" : "解绑")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(p.canUnbind ? dangerRed : AE.textSecondary)
+                    .opacity(p.canUnbind ? 1 : 0.45)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!p.canUnbind || !workingKey.isEmpty)
+            .accessibilityLabel("解绑\(p.name)")
+        } else if p.canBind {
+            Button {
+                Task { await startBind(p) }
+            } label: {
+                Text(workingKey == p.key ? "打开中…" : "去绑定")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!workingKey.isEmpty)
+            .accessibilityLabel("绑定\(p.name)")
+        } else {
+            Text("不可绑定")
+                .font(.system(size: 12.5))
+                .foregroundStyle(AE.textSecondary)
+        }
+    }
+
+    /// 品牌图标：沿用登录页那套（`LoginView.socialIcon`，不新增图片资源、不冒充品牌），
+    /// 这里只补 iOS 端后加的华为 / 小米两个符号。
+    private func identityIcon(_ key: String) -> String {
+        switch key.lowercased() {
+        case "huawei": return "antenna.radiowaves.left.and.right"
+        case "xiaomi": return "circle.grid.2x2"
+        default:       return LoginView.socialIcon(key)
+        }
+    }
+
+    // MARK: - 第三方账号：加载 / 解绑 / 绑定
+
+    /// `GET /v1/me/identities`：与 `/v1/me` 分开拉，邮箱那块不受影响。
+    /// 失败保留已渲染的行 + 末尾一行可点重试，不把整块打成空白。
+    @MainActor
+    private func loadIdentities() async {
+        guard let token = session.token, !token.isEmpty else { return }
+        platformsLoading = true
+        do {
+            let result = try await APIClient.identities(token: token)
+            platforms = result.platforms
+            platformsError = result.platforms.isEmpty ? "暂时没取到可管理的第三方账号" : ""
+        } catch {
+            platformsError = error.localizedDescription
+        }
+        platformsLoading = false
+    }
+
+    /// `POST /v1/auth/unbind`（provider 用 `platforms[].provider` 原值）。
+    ///
+    /// 4041 / 4044 / 4045 / 4040 都是 **HTTP 200 + body.code**，`APIError` 已把后端那句中文带出来，
+    /// 这里原样进 toast —— 尤其是 4045「解绑需要邮箱验证码」，本版没做验证码输入，
+    /// 直接告诉用户后端的要求，不硬凑一个假的验证码流程。
+    @MainActor
+    private func unbind(_ p: APIClient.IdentityPlatform) async {
+        pendingUnbind = nil
+        guard workingKey.isEmpty else { return }
+        guard let token = session.token, !token.isEmpty else {
+            AppGate.shared.toast = "登录已过期，请重新登录"
+            return
+        }
+        workingKey = p.key
+        defer { workingKey = "" }
+        do {
+            try await APIClient.unbindIdentity(provider: p.provider, token: token)
+            AppGate.shared.toast = "\(p.name)已解绑"
+            await loadIdentities()
+        } catch {
+            AppGate.shared.toast = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func startBind(_ p: APIClient.IdentityPlatform) async {
+        guard workingKey.isEmpty else { return }
+        guard let token = session.token, !token.isEmpty else {
+            AppGate.shared.toast = "登录已过期，请重新登录"
+            return
+        }
+        // QQ 走自建入口：后端 `/v1/auth/social/bind/start?type=qq` 直接回 4301，
+        // 已登录态加绑 QQ 要用 `/v1/auth/qq/bind-session`，而那条必须有一个 QQ 授权 code，
+        // 目前只有「QQ 登录 → 发现没绑 → 绑定账号」这条链路能拿到（服务端 QQ 回调固定做登录）。
+        // 所以这一行给明确指引，而不是发一个必然失败的请求。
+        guard p.key.lowercased() != "qq" else {
+            AppGate.shared.toast = "QQ 请在登录页用「QQ」入口完成绑定"
+            return
+        }
+        workingKey = p.key
+        defer { workingKey = "" }
+        do {
+            let start = try await APIClient.socialBindStart(type: p.key, token: token)
+            // 授权页地址由服务端下发（uz6 中转），客户端**绝不自己拼**
+            let raw = start.url.isEmpty ? start.qrcode : start.url
+            guard !raw.isEmpty, let url = URL(string: raw) else {
+                AppGate.shared.toast = "\(p.name)绑定地址无效，请稍后重试"
+                return
+            }
+            openBindWeb(url, name: start.name.isEmpty ? p.name : start.name)
+        } catch {
+            AppGate.shared.toast = "\(p.name)绑定失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 系统浏览器打开绑定授权页；回跳 `aevis://bind?…` 交 `IdentityBindCenter`
+    /// （它与根视图 `.onOpenURL` 共用去重集合，两边都收到也只处理一次）。
+    @MainActor
+    private func openBindWeb(_ url: URL, name: String) {
+        let auth = webAuth ?? SocialWebAuth()
+        webAuth = auth
+        let started = auth.open(url: url) { cb, err in
+            if let err {
+                let ns = err as NSError
+                // 用户自己点了「取消」：正常操作，不提示
+                if ns.code == ASWebAuthenticationSessionError.canceledLogin.rawValue { return }
+                NSLog("[IdentityBind] session error \(ns.domain)#\(ns.code) \(err.localizedDescription)")
+                AppGate.shared.toast = "\(name)绑定未完成：\(err.localizedDescription)"
+                return
+            }
+            guard let cb else {
+                AppGate.shared.toast = "\(name)绑定回调为空，请重试"
+                return
+            }
+            if !IdentityBindCenter.shared.handle(cb) {
+                AppGate.shared.toast = "\(name)绑定回调无法识别，请重试"
+            }
+        }
+        if !started {
+            AppGate.shared.toast = "无法打开授权页面，请检查 aevis:// 回调地址是否已注册"
+        }
     }
 
     // MARK: - 分组（只读信息，不带可点感）
@@ -1025,5 +1321,89 @@ struct AboutView: View {
             .fill(AE.textSecondary.opacity(0.12))
             .frame(height: 0.7)
             .padding(.leading, 14)
+    }
+}
+
+// MARK: - 第三方账号绑定回跳（aevis://bind，2026-12-10）
+
+/// 绑定回跳的统一落地点。
+///
+/// 链路：账号中心点「去绑定」→ `GET /v1/auth/social/bind/start?type=<key>` 拿授权页 →
+/// `ASWebAuthenticationSession`（callbackURLScheme = "aevis"）打开 → 平台授权完 302 回后端 →
+/// 后端 302 到 `aevis://bind?src=<key>&ok=1`；失败是
+/// `aevis://bind?src=<key>&ok=0&err=<code>&msg=<中文>`。
+///
+/// 两条入口都可能收到同一个回跳：本页 `ASWebAuthenticationSession` 的 completion、
+/// 根视图 `.onOpenURL` → `LoginReturnCenter.handle`。所以按 URL 去重，
+/// 保证「只提示一次、只刷新一次」。
+///
+/// ⚠️ **它不是登录**：这里绝不碰 `Session.applyLogin` / `LoginReturnCenter` 的 token 分支，
+/// 只发 toast 并给设置页一个刷新信号（`tick`）。
+@MainActor
+final class IdentityBindCenter: ObservableObject {
+    static let shared = IdentityBindCenter()
+
+    /// 绑定成功后 +1：账号中心「第三方账号」区据此重拉 `/v1/me/identities`。
+    @Published private(set) var tick = 0
+
+    /// 已处理过的回跳 URL（completion / onOpenURL 共用同一集合做去重）。
+    private var handled: Set<String> = []
+
+    /// 平台 key → 中文名（回跳只带 key 不带 name，与后端 `PROVIDERS` 同一套口径）。
+    static func label(_ src: String) -> String {
+        switch src.lowercased() {
+        case "wx", "wechat":     return "微信"
+        case "qq":               return "QQ"
+        case "sina", "weibo":    return "微博"
+        case "douyin", "tiktok": return "抖音"
+        case "huawei":           return "华为"
+        case "xiaomi":           return "小米"
+        default:                 return "第三方账号"
+        }
+    }
+
+    /// 解析 `aevis://bind?…`。返回 true 表示「这条 URL 确实是绑定回跳」（已处理或已去重），
+    /// 调用方（`LoginReturnCenter.handle`）必须直接返回，不要再当登录解析。
+    @discardableResult
+    func handle(_ url: URL) -> Bool {
+        guard (url.scheme ?? "").lowercased() == "aevis" else { return false }
+        // werkzeug 的 redirect() 会把 `aevis://bind?…` 规范成 `aevis://bind/?…`（多一个斜杠），
+        // 与 login 一样要同时认 host 与 path 两种形态。
+        let host = (url.host ?? "").lowercased()
+        let path = url.path.lowercased()
+        guard host == "bind" || path == "/bind" || path.hasPrefix("/bind") else { return false }
+
+        // 同一条回跳只处理一次（completion 与 onOpenURL 都会到）
+        guard handled.insert(url.absoluteString).inserted else { return true }
+
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String {
+            items.first(where: { $0.name == name })?.value ?? ""
+        }
+        let src = value("src")
+        let name = Self.label(src)
+        let okRaw = value("ok").lowercased()
+        let ok = okRaw == "1" || okRaw == "true"
+        NSLog("[IdentityBind] 回跳 src=\(src) ok=\(okRaw) err=\(value("err")) msgLen=\(value("msg").count)")
+
+        if ok {
+            tick &+= 1
+            AppGate.shared.toast = "\(name)绑定成功"
+        } else {
+            let msg = value("msg")
+            let err = value("err")
+            AppGate.shared.toast = "\(name)绑定失败：\(msg.isEmpty ? Self.fallback(err) : msg)"
+        }
+        return true
+    }
+
+    /// `msg` 为空时按 err 给的兜底（后端正常都带中文 msg，这里只防旧节点或参数被截断）。
+    private static func fallback(_ err: String) -> String {
+        switch err {
+        case "4214":         return "不支持的绑定方式"
+        case "4215":         return "缺少授权码，请回到 App 重新发起绑定"
+        case "4216", "4300": return "第三方登录未配置，请联系客服"
+        default:             return err.isEmpty ? "请重试" : "请重试（错误码 \(err)）"
+        }
     }
 }

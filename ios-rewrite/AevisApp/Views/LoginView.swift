@@ -77,6 +77,9 @@ struct LoginView: View {
     @State private var showTerms = false
     @State private var showPrivacy = false
     @State private var qqSheet = false
+    /// 双端配对码登录（App ↔ 小程序）。微信禁止小程序跳转外部 App，
+    /// 所以「在小程序里点一下就登录」改成两端各出一个 6 位码互相核对，见 `PairLoginView`。
+    @State private var showPair = false
     @State private var wxQR: APIClient.WXQR? = nil
     /// 聚合登录入口（`/v1/auth/social/providers` 下发，进页面拉一次；失败静默不显示）。
     /// **2.72 起只过滤 qq / wx / wechat**：上面那排已有真实「微信」「QQ」按钮，再放一个会重复；
@@ -163,6 +166,8 @@ struct LoginView: View {
                     sectionLabel("其他登录方式")
                     thirdPartyRow
                         .padding(.top, 10)
+                    pairLoginEntry
+                        .padding(.top, compact ? 6 : 8)
                     // 第三方聚合登录（微博 / 抖音…）：数据来自后端，拉不到就整排不出现
                     if !socialProviders.isEmpty {
                         socialRow
@@ -211,12 +216,8 @@ struct LoginView: View {
             get: { wxQR.map { WXItem(info: $0) } },
             set: { if $0 == nil { wxQR = nil } }
         )) { item in
-            WxQRView(info: item.info) { token in
-                wxQR = nil
-                Task {
-                    let ok = await session.applyLogin(token: token, email: email)
-                    if !ok { AppGate.shared.toast = "微信登录失败：账号无效或已失效，请重试" }
-                }
+            WxQRView(info: item.info) { token, needEmail in
+                Task { await finishWeChat(token: token, needEmail: needEmail) }
             }
         }
         // 线路可能被两处改掉：本页的半窗、以及「设置 → 服务器状态」。
@@ -672,6 +673,29 @@ struct LoginView: View {
         }
     }
 
+    /// 双端配对码登录入口（App ↔ 小程序）。
+    ///
+    /// 只做一行「用小程序登录」的轻量入口，**不加 44pt 大按钮**：登录页一屏放下，
+    /// 矮屏（iPhone SE，compact）已经没有多余高度，这里 30pt 的文字行刚好塞进留白里。
+    private var pairLoginEntry: some View {
+        Button { showPair = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "qrcode")
+                    .font(.system(size: 13))
+                Text("用小程序登录")
+                    .font(.system(size: 13, weight: .medium))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .foregroundStyle(AE.brandInk)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("用小程序登录，两端各出一个配对码")
+    }
+
     private var recoverLink: some View {
         HStack {
             Spacer(minLength: 0)
@@ -729,11 +753,8 @@ struct LoginView: View {
             // 无论哪种方式都轮询（小程序里确认后服务端会给 token）
             let deadline = Date().addingTimeInterval(180)
             while Date() < deadline {
-                if let token = (try? await APIClient.wxQRPoll(ticket: info.ticket)) ?? nil {
-                    let ok = await session.applyLogin(token: token, email: email)
-                    wxQR = nil
-                    if ok { return }
-                    tip = "微信登录失败：账号无效或已失效，请重试"
+                if let result = (try? await APIClient.wxPollResult(ticket: info.ticket)) ?? nil {
+                    _ = await finishWeChat(token: result.token, needEmail: result.needEmail)
                     return
                 }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -744,7 +765,36 @@ struct LoginView: View {
         }
     }
 
-    // MARK: - 第三方聚合登录（微博 / 抖音…；后端 providers 下发，wx 已跳过）
+    /// 微信拿到 token 后的唯一入口：退回扫码页 → 判断是否需要绑邮箱 → token 先验再登录。
+    /// 返回 true 表示已进主界面；false 表示停在绑定页或提示了失败。
+    @MainActor
+    private func finishWeChat(token: String, needEmail: Bool) async -> Bool {
+        wxQR = nil
+        let stageBind = {
+            await LoginReturnCenter.shared.stageEmailBind(
+                token: token, email: self.email, label: "微信") { msg in
+                    self.tip = msg
+                }
+        }
+        if needEmail {
+            await stageBind()
+            return false
+        }
+        // 后端没标 need_email 时再看 /v1/me：空邮箱 / 微信占位邮箱都要先绑定。
+        guard let needsBind = await session.weChatNeedsEmailBind(token: token) else {
+            tip = "微信登录失败：账号无效或已失效，请重试"
+            return false
+        }
+        if needsBind {
+            await stageBind()
+            return false
+        }
+        let ok = await session.applyLogin(token: token, email: email)
+        if !ok { tip = "微信登录失败：账号无效或已失效，请重试" }
+        return ok
+    }
+
+    // MARK: - 第三方聚合登录（微博 / 抖音…；后端 providers 下发，wx/qq 由上面那排固定按钮负责）
 
     /// 一排按后端返回顺序渲染的小按钮。条数完全由接口决定，不在客户端写死。
     private var socialRow: some View {
@@ -1453,7 +1503,7 @@ struct WXItem: Identifiable {
 struct WxQRView: View {
     @Environment(\.dismiss) private var dismiss
     let info: APIClient.WXQR
-    var onToken: (String) -> Void
+    var onToken: (String, Bool) -> Void
 
     @State private var status = "等待微信里确认…（最长 180 秒）"
     @State private var expired = false
@@ -1565,9 +1615,10 @@ struct WxQRView: View {
     private func poll(ticket: String) async {
         let deadline = Date().addingTimeInterval(180)
         while !cancelled && Date() < deadline {
-            if let token = (try? await APIClient.wxQRPoll(ticket: ticket)) ?? nil {
-                status = "登录成功"
-                onToken(token)
+            if let result = (try? await APIClient.wxPollResult(ticket: ticket)) ?? nil {
+                // 扫码兜底与小程序唤起走同一条校验链；need_email 会 push 绑定页。
+                status = result.needEmail ? "请先绑定邮箱" : "正在校验账号…"
+                onToken(result.token, result.needEmail)
                 return
             }
             try? await Task.sleep(nanoseconds: 2_000_000_000)

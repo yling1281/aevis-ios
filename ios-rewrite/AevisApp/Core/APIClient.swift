@@ -2328,15 +2328,36 @@ struct APIClient {
         )
     }
 
-    /// `POST /v1/auth/wx/qr/poll`（带 ticket）→ 有 token 返回 token，未确认返回 nil
-    static func wxQRPoll(ticket: String) async throws -> String? {
+    /// 微信轮询结果：token + 后端是否标记「还没邮箱」。
+    /// 2.71：微信不再拿到 token 就直接登录；need_email 要先绑定邮箱。
+    struct WXPollResult {
+        let token: String
+        let needEmail: Bool
+    }
+
+    /// `POST /v1/auth/wx/qr/poll`（带 ticket）→ 有 token 返回结果，未确认返回 nil。
+    static func wxPollResult(ticket: String) async throws -> WXPollResult? {
         let json = try await request(
             "/v1/auth/wx/qr/poll", method: "POST", body: ["ticket": ticket]
         )
         let d = (json["data"] as? [String: Any]) ?? json
-        if let t = d["token"] as? String, !t.isEmpty { return t }
-        if let t = json["token"] as? String, !t.isEmpty { return t }
-        return nil
+        let token = (d["token"] as? String) ?? (json["token"] as? String) ?? ""
+        guard !token.isEmpty else { return nil }
+        func flag(_ name: String) -> Bool {
+            if let v = d[name] as? Bool { return v }
+            if let v = json[name] as? Bool { return v }
+            let s = (d[name] as? String) ?? (json[name] as? String) ?? ""
+            return s == "1" || s.lowercased() == "true"
+        }
+        return WXPollResult(
+            token: token,
+            needEmail: flag("need_email") || flag("need_bind_email")
+        )
+    }
+
+    /// 旧调用点兼容：只取 token，不带 need_email。
+    static func wxQRPoll(ticket: String) async throws -> String? {
+        try await wxPollResult(ticket: ticket)?.token
     }
 
     // MARK: - QQ 网页授权（149：服务端已配 client_id，不需要 AppID）
@@ -2474,6 +2495,142 @@ struct APIClient {
             throw APIError.http(code, (json["msg"] as? String) ?? "第三方登录暂不可用")
         }
         return ((json["url"] as? String) ?? "", (json["qrcode"] as? String) ?? "")
+    }
+
+    // MARK: - 第三方账号绑定管理（2026-12-10，后端 aevis_auth.list_identities 已上线 101）
+    //
+    // 三个接口配合使用：
+    //   列表 `GET /v1/me/identities`  →  绑 `GET /v1/auth/social/bind/start?type=`  →  解 `POST /v1/auth/unbind`
+    // `platforms[]` 的 `key` 是平台标识（wechat / qq / sina…），`provider` 是**库内值**
+    // （uz6_wx / uz6_sina / qq…）；解绑只认 `provider`，两者不能混用。
+
+    /// `platforms[]` 的一行。
+    struct IdentityPlatform: Identifiable, Equatable {
+        let key: String          // wechat / qq / sina / douyin / huawei / xiaomi
+        let name: String         // 展示名（后端 PLATFORM_LABELS：微信 / QQ / 微博…）
+        let provider: String     // 解绑时**原样回传**的库内值：uz6_wx / uz6_sina / qq
+        let bound: Bool
+        let nickname: String
+        let boundAt: String      // 服务端口径两种都有：`2026-11-13T06:51:08+00:00` / `2026-10-31 09:31:07`
+        let canBind: Bool
+        let canUnbind: Bool
+        var id: String { key }
+
+        /// 只取日期部分（副标题里不展示时分秒，太长且没意义）。
+        var boundDate: String {
+            boundAt.count >= 10 ? String(boundAt.prefix(10)) : boundAt
+        }
+    }
+
+    /// `/v1/me/identities` 的解析结果。
+    ///
+    /// `email` / `phone` 只是**顺带**读出来（同一响应里本来就有），绑定邮箱那块 UI 仍走自己的流程，
+    /// 这里不覆盖任何既有状态；后端把两者给成对象（`{bound, placeholder, value}`），
+    /// 老版本可能是字符串，所以统一按「字符串 or 对象取 value」防着读。
+    struct IdentitiesInfo {
+        var platforms: [IdentityPlatform] = []
+        var email: String = ""
+        var phone: String = ""
+        /// 「至少两种登录方式」才为真（后端 `can_unbind`）。
+        var canUnbind: Bool = false
+    }
+
+    /// `GET /v1/me/identities`（Bearer）。
+    ///
+    /// 展示顺序 = 后端 `platforms` 数组顺序（微信→QQ→微博→抖音→华为→小米），客户端**不重排**。
+    /// 老节点还没有 `platforms` 时退回旧的 `wechat` / `qq` 两个对象（只这两行，不编造其他平台）。
+    static func identities(token: String) async throws -> IdentitiesInfo {
+        let json = try await request("/v1/me/identities", token: token)
+        let data = (json["data"] as? [String: Any]) ?? json
+
+        var info = IdentitiesInfo()
+        let rows = (data["platforms"] as? [[String: Any]])
+            ?? (json["platforms"] as? [[String: Any]])
+            ?? []
+        info.platforms = rows.compactMap { row in
+            let key = (row["key"] as? String) ?? ""
+            guard !key.isEmpty else { return nil }   // 没有 key 的行点了也没用，直接丢
+            let bound = (row["bound"] as? Bool) ?? false
+            let rawName = (row["name"] as? String) ?? ""
+            return IdentityPlatform(
+                key: key,
+                name: rawName.isEmpty ? key : rawName,
+                provider: (row["provider"] as? String) ?? key,
+                bound: bound,
+                nickname: (row["nickname"] as? String) ?? "",
+                boundAt: (row["bound_at"] as? String) ?? "",
+                canBind: (row["can_bind"] as? Bool) ?? !bound,
+                canUnbind: (row["can_unbind"] as? Bool) ?? false)
+        }
+        if info.platforms.isEmpty {
+            info.platforms = legacyIdentityPlatforms(data)
+        }
+
+        func text(_ v: Any?) -> String {
+            if let s = v as? String { return s }
+            if let d = v as? [String: Any] { return (d["value"] as? String) ?? "" }
+            return ""
+        }
+        info.email = text(data["email"] ?? json["email"])
+        info.phone = text(data["phone"] ?? json["phone"])
+        info.canUnbind = (data["can_unbind"] as? Bool) ?? (json["can_unbind"] as? Bool) ?? false
+        return info
+    }
+
+    /// 老节点兼容：只有 `wechat` / `qq` 两个对象时拼出两行。
+    private static func legacyIdentityPlatforms(_ json: [String: Any]) -> [IdentityPlatform] {
+        let methods = (json["methods"] as? [Any]) ?? []
+        let anyUnbind = (json["can_unbind"] as? Bool) ?? (methods.count > 1)
+        var out: [IdentityPlatform] = []
+        for (key, name) in [("wechat", "微信"), ("qq", "QQ")] {
+            guard let row = json[key] as? [String: Any] else { continue }
+            let bound = (row["bound"] as? Bool) ?? false
+            out.append(IdentityPlatform(
+                key: key, name: name,
+                provider: (row["provider"] as? String) ?? key,
+                bound: bound,
+                nickname: (row["nickname"] as? String) ?? "",
+                boundAt: (row["bound_at"] as? String) ?? "",
+                canBind: !bound,
+                canUnbind: bound && anyUnbind))
+        }
+        return out
+    }
+
+    /// `GET /v1/auth/social/bind/start?type=<key>`（Bearer）→ 绑定授权页地址。
+    ///
+    /// ⚠️ **QQ 不能调这里**：后端 `social_bind_start` 对 `type=qq` 直接回
+    /// `{ok:false, code:4301}`，要求走 `/v1/auth/qq/bind-session` 的自建入口。
+    /// 授权完成后平台 302 回后端，后端再 302 到 `aevis://bind?src=<key>&ok=1`
+    /// （失败 `ok=0&err=<code>&msg=<中文>`）—— 客户端**绝不自己拼 uz6 地址**。
+    static func socialBindStart(
+        type: String, token: String
+    ) async throws -> (url: String, qrcode: String, name: String) {
+        let esc = type.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? type
+        let json = try await request("/v1/auth/social/bind/start?type=" + esc, token: token)
+        if let ok = json["ok"] as? Bool, !ok {
+            let code = (json["code"] as? NSNumber)?.intValue ?? 0
+            throw APIError.http(code, (json["msg"] as? String) ?? "暂时无法发起绑定")
+        }
+        return ((json["url"] as? String) ?? "",
+                (json["qrcode"] as? String) ?? "",
+                (json["name"] as? String) ?? "")
+    }
+
+    /// `POST /v1/auth/unbind`：解绑一种第三方身份。
+    ///
+    /// 业务码走 **HTTP 200 + body.code**（`attemptRequest` 已统一按信封抛 `APIError`）：
+    ///   4041 最后一种登录方式 / 4044 需先绑真实邮箱 / 4045 需邮箱验证码 / 4040 provider 非法
+    /// —— 这里只把后端那句中文原样抛出去，**不在客户端另编文案**。
+    /// `code` 是邮箱验证码（4045 才需要）；本版 UI 没做验证码输入，留参数不挡后续接。
+    static func unbindIdentity(provider: String, code: String = "", token: String) async throws {
+        var body: [String: Any] = ["provider": provider]
+        if !code.isEmpty { body["code"] = code }
+        let json = try await request("/v1/auth/unbind", method: "POST", body: body, token: token)
+        if let ok = json["ok"] as? Bool, !ok {
+            let c = (json["code"] as? NSNumber)?.intValue ?? 0
+            throw APIError.http(c, (json["msg"] as? String) ?? "解绑失败，请重试")
+        }
     }
 
     // MARK: - 主动消息（服务端 aevis_proactive.py）
