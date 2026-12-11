@@ -83,6 +83,7 @@ struct PlazaView: View {
             }
 
             if bothEnabled {
+                // 2026-12-11 用户：「上面那个横条调长一点、调大一点」→ 38→46 高、13→15 字号、左右边距 18→12。
                 SegmentedTabs(tabs: tabs, selected: Binding(
                     get: { tab },
                     set: { new in
@@ -90,10 +91,10 @@ struct PlazaView: View {
                         forward = new > tab
                         withAnimation(AEMotion.pageAnimation) { tab = new }
                     }
-                ))
-                .frame(height: 38)
-                .padding(.horizontal, 18)
-                .padding(.top, 10)
+                ), height: 46, fontSize: 15)
+                .frame(height: 46)
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
             }
 
             searchField
@@ -272,35 +273,19 @@ struct PlazaView: View {
     }
 
     // MARK: - 二级胶囊
+    //
+    // 2026-12-11 用户：「热门/最新/我的上传 也应该可以划过去」。
+    // 原来三个独立 Button 各画 Capsule 背景，点了是硬切；改用通用 `SegmentedTabs`，
+    // 跟顶部主 tab 同一套滑动胶囊动画（内部已有 spring，外面不再套 withAnimation，避免双重动画）。
+    // 两边顺序不同（人设 热门/最新/我的上传，表情包 最新/热门/我的分享），
+    // 各绑自己的 @State，切 tab 时互不重置。
 
     private var sortChips: some View {
         let labels = tab == 0 ? ["热门", "最新", "我的上传"] : ["最新", "热门", "我的分享"]
-        let sel = tab == 0 ? personaSort : packSort
-        return HStack(spacing: 8) {
-            ForEach(Array(labels.enumerated()), id: \.offset) { pair in
-                let i = pair.offset
-                let name = pair.element
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        if tab == 0 { personaSort = i } else { packSort = i }
-                    }
-                } label: {
-                    Text(name)
-                        .font(.system(size: 13, weight: sel == i ? .semibold : .regular))
-                        .foregroundStyle(sel == i ? .white : AE.textSecondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 34)
-                        .background {
-                            if sel == i {
-                                Capsule().fill(AE.accentDeep)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
+        // 高度 40 < 顶部 46，保持主次层级。
+        return SegmentedTabs(tabs: labels,
+                             selected: tab == 0 ? $personaSort : $packSort,
+                             height: 40, fontSize: 13)
     }
 
     // MARK: - 人设：双列大图卡
