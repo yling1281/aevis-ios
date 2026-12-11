@@ -88,7 +88,7 @@ enum GrowthAPI {
         var modelShare: [ModelShare] = []
     }
 
-    /// /v1/usage/logs rows[]：额度（小鱼干）+ 按次次数流水。
+    /// /v1/usage/logs rows[]：额度（墨点）+ 按次次数流水。
     struct UsageLogEntry: Identifiable {
         let id: String
         var type: String = ""          // points | uses
@@ -343,7 +343,7 @@ enum GrowthAPI {
 
     // MARK: - GET /v1/usage/logs?cursor&limit
 
-    /// 「额度与小鱼干明细」入口的数据源：墨点负流水 + 按次次数负流水合并、按时间倒序。
+    /// 「额度与墨点明细」入口的数据源：墨点负流水 + 按次次数负流水合并、按时间倒序。
     static func usageLogs(
         cursor: String?, token: String?, limit: Int = 20
     ) async -> (rows: [UsageLogEntry], nextCursor: String?) {

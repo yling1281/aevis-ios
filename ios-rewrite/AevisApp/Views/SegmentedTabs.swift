@@ -9,7 +9,7 @@ import SwiftUI
 /// 严格固定高度 38pt —— 安卓踩过「指示块 fillMaxHeight 撑满全屏」的坑，
 /// 这里 `.frame(height: 38)` 约束，指示块只按段宽绘制，绝不撑破。
 ///
-/// 用法：`SegmentedTabs(tabs: ["畅聊","小鱼干"], selected: $tab).frame(width: 300)`
+/// 用法：`SegmentedTabs(tabs: ["畅聊","墨点"], selected: $tab).frame(width: 300)`
 struct SegmentedTabs: View {
     let tabs: [String]
     @Binding var selected: Int

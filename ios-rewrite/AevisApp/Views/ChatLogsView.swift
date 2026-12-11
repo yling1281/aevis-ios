@@ -65,7 +65,7 @@ struct ChatLogsView: View {
                         Task { await self.reloadAll() }
                     }
 
-                entryRow(systemImage: "chart.bar.doc.horizontal", title: "额度与小鱼干明细") {
+                entryRow(systemImage: "chart.bar.doc.horizontal", title: "额度与墨点明细") {
                     self.showUsage = true
                 }
                 entryRow(systemImage: "list.bullet.rectangle", title: "请求记录") {
@@ -165,7 +165,7 @@ struct ChatLogsView: View {
                         note: "每轮约 \(compact(s.tokens.perRound))"
                     )
                     statCard(
-                        title: "小鱼干消耗",
+                        title: "墨点消耗",
                         value: "\(s.points.total)",
                         note: "每轮约 \(s.points.perRound)"
                     )
@@ -721,7 +721,7 @@ private struct ChatLogDetailView: View {
     }
 }
 
-// MARK: - 额度与小鱼干明细
+// MARK: - 额度与墨点明细
 
 private struct UsageLedgerSheet: View {
     let token: String?
@@ -766,7 +766,7 @@ private struct UsageLedgerSheet: View {
                                     .background(AE.accentSoft, in: Capsule())
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(row.reason.isEmpty
-                                         ? (row.type == "points" ? "小鱼干消耗" : "按次消耗")
+                                         ? (row.type == "points" ? "墨点消耗" : "按次消耗")
                                          : row.reason)
                                         .font(.system(size: 13))
                                         .foregroundStyle(AE.textPrimary)
@@ -807,7 +807,7 @@ private struct UsageLedgerSheet: View {
                 .padding(16)
             }
             .background(Color.clear)
-            .navigationTitle("额度与小鱼干明细")
+            .navigationTitle("额度与墨点明细")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
