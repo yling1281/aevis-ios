@@ -749,8 +749,17 @@ struct HomeView: View {
     }
 
     private var serviceGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
-            ForEach(serviceItems) { item in
+        // 入口被功能开关关掉后可能只剩 1~3 项：列数跟着「可见项数」走，自动均分整行，
+        // 不留固定 4 列右侧的半行空缺（用户明确要求「关掉后 UI 自动对接、别显得怪」）。
+        // 下限 1 防止 serviceItems 为空时 Grid 没有列；上限 4 保留全开时的原始密度。
+        // HomeEntry.id 是稳定 label，不做 UUID，避免列数变化时重建格子。
+        let items = serviceItems
+        let columns = Array(
+            repeating: GridItem(.flexible(), spacing: 10),
+            count: min(max(items.count, 1), 4)
+        )
+        return LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(items) { item in
                 gridCell(item)
             }
         }
