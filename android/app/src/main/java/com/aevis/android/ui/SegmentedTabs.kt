@@ -99,8 +99,10 @@ internal fun SegmentedTabs(
                 ) {
                     Text(
                         name, fontSize = V2.sub, maxLines = 1,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (on) ink else ink.copy(alpha = 0.5f)
+                        // 2026-12-11 用户：「我支持你变短一点，但是你要变粗一点」
+                        // —— 选中 Bold、**未选中也 SemiBold**（原来是 Normal，看着发虚）。
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (on) ink else ink.copy(alpha = 0.55f)
                     )
                 }
             }

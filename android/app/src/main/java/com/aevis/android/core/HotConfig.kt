@@ -57,4 +57,113 @@ object HotConfig {
         if (ch is JSONObject) return ch.optBoolean("enabled", true)
         return true
     }
+
+    // ------------------------------------------------------------------ 商城 UI
+    // 2026-12-11 用户：「商城都说是可以热更新的，就上面那个那些名称也是可以热更新的」。
+    // 契约（后端 `GET /v1/app/hotcfg` 的 `shopUi` 段）：
+    //   "shopUi": {
+    //     "tabs": [{"key":"points","label":"墨点","icon":"drop.fill","badge":""}, …],
+    //     "currency": {"name":"墨点","rate":100,"rateText":"1 元 = 100 墨点","icon":"<url>"},
+    //     "banners": [...],
+    //     "sort": ["points","reset","uses","quota"]
+    //   }
+    // ⚠️ 字段名一个都不能改（后端按这个名字下发）。整段读不到 → `shopUi()` 返回 null，
+    //    调用方用 [shopTabFallback] / 自己的默认文案兜底，**不要**在这里编默认值。
+
+    /** 商城顶部一个分段（`shopUi.tabs[]` 的一项）。*/
+    data class ShopTab(
+        val key: String,
+        val label: String,
+        val icon: String = "",
+        val badge: String = ""
+    )
+
+    /** 商城币种（`shopUi.currency`）：名字 / 单位 / 换算说明 / 图标。*/
+    data class ShopCurrency(
+        val name: String,
+        val rate: Int,
+        val rateText: String,
+        val icon: String = ""
+    )
+
+    /** 商城 banner（`shopUi.banners[]`）：字段全部可选，服务端没给就是空串。*/
+    data class ShopBanner(
+        val title: String = "",
+        val subtitle: String = "",
+        val image: String = "",
+        val url: String = ""
+    )
+
+    /** `shopUi` 整段。*/
+    data class ShopUi(
+        val tabs: List<ShopTab> = emptyList(),
+        val currency: ShopCurrency? = null,
+        val banners: List<ShopBanner> = emptyList(),
+        val sort: List<String> = emptyList()
+    ) {
+        /** 按 key 取 tab 文案；没有 / 空串 → null（调用方兜底）。*/
+        fun label(key: String): String? =
+            tabs.firstOrNull { it.key.equals(key, ignoreCase = true) }
+                ?.label?.takeIf { it.isNotBlank() }
+    }
+
+    /** tab key → 客户端默认文案。后端没下发时用它兜底（顺序由客户端各页自己定）。*/
+    val shopTabFallback: Map<String, String> = mapOf(
+        "points" to "墨点",
+        "reset" to "重置",
+        "uses" to "按次",
+        "quota" to "额度",
+        "member" to "会员",
+        "voice" to "音色包"
+    )
+
+    /** 读 `shopUi`；没这一段（老服务端 / 冷启动没拉到）返回 null。*/
+    fun shopUi(): ShopUi? {
+        val o = payload()?.optJSONObject("shopUi") ?: return null
+
+        val tabs = o.optJSONArray("tabs")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val t = arr.optJSONObject(i) ?: return@mapNotNull null
+                val key = t.optString("key").orEmpty()
+                if (key.isBlank()) null else ShopTab(
+                    key = key,
+                    label = t.optString("label"),
+                    icon = t.optString("icon"),
+                    badge = t.optString("badge")
+                )
+            }
+        }.orEmpty()
+
+        val currency = o.optJSONObject("currency")?.let { c ->
+            ShopCurrency(
+                name = c.optString("name"),
+                rate = c.optInt("rate"),
+                rateText = c.optString("rateText"),
+                icon = c.optString("icon")
+            )
+        }
+
+        val banners = o.optJSONArray("banners")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { b ->
+                    ShopBanner(
+                        title = b.optString("title"),
+                        subtitle = b.optString("subtitle"),
+                        image = b.optString("image"),
+                        url = b.optString("url")
+                    )
+                }
+            }
+        }.orEmpty()
+
+        val sort = o.optJSONArray("sort")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optString(i).takeIf { it.isNotBlank() }
+            }
+        }.orEmpty()
+
+        // 三样都空 = 服务端给了个空壳，按"没配"处理，别让调用方拿到一堆空串
+        if (tabs.isEmpty() && currency == null && banners.isEmpty() && sort.isEmpty()) return null
+        return ShopUi(tabs = tabs, currency = currency, banners = banners, sort = sort)
+    }
 }

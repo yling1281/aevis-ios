@@ -1,17 +1,21 @@
 package com.aevis.android.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.font.FontWeight
@@ -276,3 +280,21 @@ fun pointAccentColor(): Color {
 
 @Composable
 fun pointTintColor(): Color = pointAccentColor().copy(alpha = 0.14f)
+
+/**
+ * 墨点标识（2026-12-11）。
+ *
+ * 用户：「小鱼干改成墨点，自己画一个可爱的小标识」—— 所以余额 / 套餐 / 到账文案旁边
+ * 统一挂这颗小墨点，不再用宝石 / 鱼这类借来的图标。
+ *
+ * 图在 `res/drawable/ic_inkdot.xml`（当前是占位水滴，正式图直接替换同名文件即可，
+ * 代码一行都不用改，也不做 tint —— 图本身带颜色，tint 会把设计稿涂掉）。
+ */
+@Composable
+fun InkDot(size: Dp = 18.dp) {
+    Image(
+        painter = painterResource(com.aevis.android.R.drawable.ic_inkdot),
+        contentDescription = null,
+        modifier = Modifier.size(size)
+    )
+}
