@@ -134,6 +134,13 @@ class MainActivity : ComponentActivity() {
         // 深链要等 allow==true 之后才处理（否则 `aevis://login?token=…` 能绕过门禁）。
         runGate()
 
+        // 2026-12-11：云端引导快照（前台每 2 秒一次）—— 功能开关 / 维护 / 更新**全部跟它走**。
+        // 先接回调：冷启动第一趟回来就能把维护页弹出来；磁盘上那份在 [AppBootstrap] 里先顶上。
+        com.aevis.android.core.AppBootstrap.onChanged = {
+            runOnUiThread { applyBootstrap() }
+        }
+        applyBootstrap()
+
         setContent {
             AevisTheme {
                 // 主背景（2026-11-16，125 改）：**不再在根节点垫一张图**。
@@ -275,13 +282,35 @@ class MainActivity : ComponentActivity() {
                 }
             }
             // 维护公告：门禁放行后才有意义（维护时后端通常仍 allow，用它来挡界面）
-            if (r.state == com.aevis.android.core.Gate.State.ALLOW) {
-                val m = runCatching { com.aevis.android.data.Api.maintenance() }.getOrNull()
-                if (m != null && m.enabled) {
-                    runOnUiThread { maint.value = m }
-                }
-            }
+            // 2026-12-11：这一段删了 —— 维护状态现在**只有一份来源**（AppBootstrap 快照，
+            // 每 1~2 秒刷新），见 [applyBootstrap]。两套来源会互相打架（一个说恢复了一个还在弹）。
         }.start()
+    }
+
+    /**
+     * 把云端快照里的「维护」落到界面状态（2026-12-11）。
+     *
+     * - false → true：**立刻**弹维护页；同一轮维护里用户点过「暂时关闭」就不再反复弹
+     * - true → false：自动收起，`maintDismissed` 归零 —— 下一轮维护要重新弹
+     * - 文案用 `maintenance_title` / `maintenance_text` / `maintenance_ends_at`
+     */
+    private fun applyBootstrap() {
+        val on = com.aevis.android.core.AppBootstrap.maintenance()
+        val showing = maint.value?.enabled == true
+        if (!on) {
+            if (showing) {
+                maint.value = null
+                maintDismissed.value = false
+            }
+            return
+        }
+        if (!showing) maintDismissed.value = false   // 新一轮维护 → 重新弹
+        maint.value = com.aevis.android.data.Api.Maintenance(
+            enabled = true,
+            title = com.aevis.android.core.AppBootstrap.maintenanceTitle(),
+            message = com.aevis.android.core.AppBootstrap.maintenanceText(),
+            endsAt = com.aevis.android.core.AppBootstrap.maintenanceEndsAt()
+        )
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -430,7 +459,8 @@ class MainActivity : ComponentActivity() {
      * 用户离开时是最该落云的时刻，不能再等 30 秒节流窗口。
      */
     override fun onStop() {
-        // 退后台停热配置轮询，省电。
+        // 退后台停云端配置轮询（2 秒一次的节奏不能带进后台），省电。
+        runCatching { com.aevis.android.core.AppBootstrap.stop() }
         runCatching { com.aevis.android.core.HotConfig.stop() }
         runCatching {
             if (com.aevis.android.data.Api.tokenIsThere()) {
@@ -453,10 +483,12 @@ class MainActivity : ComponentActivity() {
         // 2026-11-30：回前台也重新竞速一次（可能在后台换了网络，回调没收到）。
         // 内部 25 秒节流 + 手动选线时直接不动作。
         runCatching { com.aevis.android.data.Api.reevaluateLines("回前台") }
-        // 2026-12-11：热更新配置中心 —— 回前台立刻拉一次并开始秒级轮询（版本变了才拉全量）。
+        // 2026-12-11：**一条轮询拿全部云端配置**（开关 / 维护 / 更新 / 热配置）。
+        // 前台 2 秒一次、维护中 1 秒一次、失败 2→4→6→8 秒退避（见 core/AppBootstrap.kt）。
+        // 原来那套「每 8 秒拉版本号」的 HotConfig 轮询已经作废（现在 start/stop 是空实现）。
         runCatching {
-            com.aevis.android.core.HotConfig.refreshNow()
-            com.aevis.android.core.HotConfig.start()
+            com.aevis.android.core.AppBootstrap.refreshNow()
+            com.aevis.android.core.AppBootstrap.start()
         }
     }
 

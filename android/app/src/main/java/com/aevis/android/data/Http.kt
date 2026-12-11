@@ -69,6 +69,19 @@ object Http {
     }
 
     /**
+     * 轮询专用（2026-12-11）：前台每 2 秒拉一次云端引导快照，超时必须压到 3 秒，
+     * 不然一个卡住的请求就把后面的节拍全堵死。同样是**共享连接池**的派生 client。
+     */
+    val pollClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .writeTimeout(3, TimeUnit.SECONDS)
+            .callTimeout(3, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
      * 一次请求的结果。
      *
      * - [code] <= 0 表示网络层就失败了（没拿到 HTTP 状态码）。
@@ -137,6 +150,7 @@ object Http {
      * @param headers 额外请求头（`Authorization` / `X-Account` 这类）
      * @param probe 用 [probeClient]（超时 4s/6s）而不是 [client]
      * @param quick 用 [quickClient]（硬超时 2s），天气这类"可选项"专用
+     * @param poll 用 [pollClient]（硬超时 3s），2 秒节拍的引导快照专用
      */
     fun exec(
         method: String,
@@ -144,10 +158,14 @@ object Http {
         body: String? = null,
         headers: Map<String, String> = emptyMap(),
         probe: Boolean = false,
-        quick: Boolean = false
+        quick: Boolean = false,
+        poll: Boolean = false
     ): Resp {
         val timing = Timing()
-        val c = (if (quick) quickClient else if (probe) probeClient else client).newBuilder()
+        val c = (if (poll) pollClient
+                 else if (quick) quickClient
+                 else if (probe) probeClient
+                 else client).newBuilder()
             .eventListener(timing)
             .build()
         val reqBody =

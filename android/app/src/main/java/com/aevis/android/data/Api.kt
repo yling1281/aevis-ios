@@ -169,6 +169,14 @@ object Api {
      *   否则后端没部署那天 App 会变空白壳。
      */
     fun featureEnabled(name: String): Boolean {
+        // 2026-12-11：**以云端引导快照为准**（前台每 2 秒刷新一次，改完最多 2 秒生效）。
+        // · features 键整个不出现 → 后台没配过 → 全开（老后端 / 新装机不要变空白壳）
+        // · 键在但没这个 name → 关（后台明确配了表，就是开关表说了算）
+        com.aevis.android.core.AppBootstrap.snapshot?.let { snap ->
+            val f = snap.optJSONObject("features") ?: return true
+            return f.optBoolean(name, false)
+        }
+        // 还没有任何快照（冷启动第一帧 / 从来没联网）→ 老逻辑兜底
         val m = featureMap
         if (m != null) return m[name] ?: false
         if (!prefs().getBoolean(FEATURE_SYNCED, false)) return true
@@ -213,6 +221,35 @@ object Api {
     }
 
     fun hotcfgCachedVer(): Int = prefs().getInt("aevis_hotcfg_ver", 0)
+
+    // ---------------- 云端引导快照（2026-12-11）----------------
+    //
+    // `GET /v1/app/bootstrap` 一次拿回所有云端配置（开关 / 维护 / 更新 / 公告 / 线路 / 热配置）。
+    // 前台每 2 秒拉一次（见 `core/AppBootstrap.kt`），所以这里**必须短超时**（3 秒）、
+    // 而且只试「当前在用的那条 + 两条内置引导线」，不做竞速 —— 2 秒的节拍经不起一次竞速。
+    //
+    // @param v 上次拿到的指纹；带上它且没变化时服务端只回 `{v, changed:false}`。
+    // @return 响应里的 `data` 对象；网络层失败 / 非 2xx 返回 null（调用方 fail-open）。
+    fun bootstrap(v: String): JSONObject? {
+        val q = buildString {
+            append("/v1/app/bootstrap?platform=android&version=")
+            append(com.aevis.android.BuildConfig.VERSION_NAME)
+            append("&build=")
+            append(com.aevis.android.BuildConfig.VERSION_CODE)
+            if (v.isNotBlank()) {
+                append("&v=")
+                append(runCatching { URLEncoder.encode(v, "UTF-8") }.getOrDefault(v))
+            }
+        }
+        val order = LinkedHashSet<String>(4)
+        runCatching { order.add(baseUrl()) }
+        order.addAll(bootstrapOrder())
+        for (host in order) {
+            val r = callOnce(host, "GET", q, null, null, poll = true)
+            if (r.first in 200..299) return r.second.optJSONObject("data")
+        }
+        return null
+    }
 
     /** 把一份开关表灌进内存 + 落盘，并通知 Compose 重组。*/
     private fun applyFeatures(map: Map<String, Boolean>) {
@@ -5095,13 +5132,14 @@ object Api {
      * 同域名第二个请求只剩服务端处理时间。
      */
     private fun callOnce(host: String, method: String, path: String, body: JSONObject?,
-                         token: String?, extra: Map<String, String> = emptyMap())
+                         token: String?, extra: Map<String, String> = emptyMap(),
+                         poll: Boolean = false)
             : Pair<Int, JSONObject> {
         val headers = HashMap<String, String>(extra.size + 1)
         if (!token.isNullOrEmpty()) headers["Authorization"] = "Bearer $token"
         for ((k, v) in extra) if (v.isNotEmpty()) headers[k] = v
 
-        val r = Http.exec(method, host + path, body?.toString(), headers)
+        val r = Http.exec(method, host + path, body?.toString(), headers, poll = poll)
         // 2026-11-25：成功请求记耗时，连续 2 次 >3s（或当前线忙）触发自动换线评估
         if (r.code > 0) noteRequestLatency(host, r.rttMs)
         if (r.code <= 0) {
