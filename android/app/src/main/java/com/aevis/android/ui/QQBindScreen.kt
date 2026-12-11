@@ -1,15 +1,18 @@
 package com.aevis.android.ui
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -18,69 +21,124 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aevis.android.R
 import com.aevis.android.core.I18n.tr
 import com.aevis.android.data.Api
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
- * QQ 接入（2026-11-28 第三次口径：机器人是用户在 QQ 开放平台自己注册的，我们只提供通道）。
+ * QQ 接入（2026-12-11 重做：官方扫码即绑，删掉手工填 AppID / AppSecret）。
  *
- * 用户原话：「是要绑定用户自己的机器人啊…QQ 扫完码会提示这是一个什么 QQ 机器人，
- * 需要你自己去绑定，绑定你的哪个机器人」——
+ * 链路（后端 2026-12-11 起）：
+ *   `POST /v1/qqbot/bind/start` → 六位验证码 `code` + 服务端直出的 PNG 二维码 `qr`
+ *   → 用户用手机 QQ 扫码进机器人，把六位码发给它
+ *   → App 每 2 秒 `GET /v1/qqbot/bind/poll`，`done` 就刷新 `/v1/qqbot/status`。
  *
- *   1. 二维码内容是 QQ 开放平台的机器人入口（q.qq.com），我们不代注册；
- *   2. 用户扫码后在 QQ 里登录开放平台，创建/选择属于他自己的机器人；
- *   3. 页面直接给出这个机器人的 AppID / AppSecret，用户复制回来填；
- *   4. 服务端校验后按这份凭据单开一条 Bot 连接 —— 机器人是他的，人设挂他的账号。
+ * 二维码**不由客户端画**：`qr` 指向服务器现出的图，`Api.fetchQrBitmap` 只负责下载 + 解码。
+ * 未绑定态的机器人 QQ 号取自 `bind/start` 的 `bot_uin`（此时 `/status` 里可能还没有）。
  *
- * 一个账号仍然只能绑一个机器人；绑完可以解绑换。
+ * 已绑定态的「可用工具」目前**只有本地开关**（SharedPreferences 按机器人分账号存 JSON），
+ * 服务端工具接口还没上线，界面不做「已生效」的假承诺。
  */
-private const val STAGE_SCAN = 0
-private const val STAGE_CRED = 1
-private const val STAGE_DONE = 2
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/** QQ 工具开关的本地存储（`aevis_qq_tools`，键 `tools_<bot_uin 或 default>`，值是 JSON）。*/
+private const val QQ_TOOLS_PREFS = "aevis_qq_tools"
+
+/** 可用工具一项。[id] 即本地 JSON 的键，[on] 是首次安装时的默认值。*/
+private class QqTool(val id: String, val name: String, val desc: String, val on: Boolean)
+
+/** 用户 2026-12-11 明确保留的 10 项（画图 / 看图 / 语音 / 资源库 / 动态 / 红包 / 礼物已砍）。*/
+private fun qqToolList(): List<QqTool> = listOf(
+    QqTool("sticker", "表情包", "聊天时发表情包", true),
+    QqTool("memory", "记忆检索", "想起你们以前聊过的事", true),
+    QqTool("notebook", "笔记本", "把你说过的事记下来", true),
+    QqTool("wake", "唤醒器", "该说话的时候主动找你", true),
+    QqTool("quiet", "适时不回", "不方便的时候就先不说话", true),
+    QqTool("persona_edit", "修改设定", "按你的要求改自己的设定", false),
+    QqTool("emotion", "情绪控制", "更明确地表达情绪", true),
+    QqTool("profile", "资料卡", "看你的资料和偏好", true),
+    QqTool("diary", "日记与周记", "写日记、整理这一周", false),
+    QqTool("web", "联网搜索", "查新闻、时事和网页", true)
+)
+
+private fun toolsSp(ctx: Context) =
+    ctx.getSharedPreferences(QQ_TOOLS_PREFS, Context.MODE_PRIVATE)
+
+private fun toolsKey(account: String) = "tools_" + account.ifBlank { "default" }
+
+/** 读某个机器人（空 = default）的开关；JSON 里缺的键走默认值。`emoji` 是表情包总开关。*/
+private fun loadTools(ctx: Context, account: String): Map<String, Boolean> {
+    val raw = toolsSp(ctx).getString(toolsKey(account), "").orEmpty()
+    val o = runCatching { if (raw.isBlank()) null else JSONObject(raw) }.getOrNull()
+    val m = LinkedHashMap<String, Boolean>()
+    qqToolList().forEach { t -> m[t.id] = o?.optBoolean(t.id, t.on) ?: t.on }
+    m["emoji"] = o?.optBoolean("emoji", true) ?: true
+    return m
+}
+
+private fun saveTools(ctx: Context, account: String, m: Map<String, Boolean>) {
+    val o = JSONObject()
+    m.forEach { (k, v) -> o.put(k, v) }
+    toolsSp(ctx).edit().putString(toolsKey(account), o.toString()).apply()
+}
+
 @Composable
 fun QQBindScreen(onBack: () -> Unit) {
+    val dark = isDarkTheme()
     val ink = MaterialTheme.colorScheme.onSurface
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var ready by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(true) }
     var bound by remember { mutableStateOf(false) }
-    var appid by remember { mutableStateOf("") }
+    var botUin by remember { mutableStateOf("") }
     var botName by remember { mutableStateOf("") }
     var linkState by remember { mutableStateOf("") }
-
-    var officialUrl by remember { mutableStateOf("") }
-    var qr by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var stage by remember { mutableIntStateOf(STAGE_SCAN) }
-
-    var appidIn by remember { mutableStateOf("") }
-    var secretIn by remember { mutableStateOf("") }
-    var showSecret by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf("") }
+    var justBound by remember { mutableStateOf(false) }
 
+    // ---- 扫码会话 ----
+    var code by remember { mutableStateOf("") }
+    var qrBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var qrLoading by remember { mutableStateOf(false) }
+    var qrErr by remember { mutableStateOf("") }
+    var expired by remember { mutableStateOf(false) }
+    var nonce by remember { mutableIntStateOf(0) }
+
+    // ---- 人设 / 模型 ----
     var persona by remember { mutableStateOf("") }
     var persons by remember { mutableStateOf<List<Api.Persona>>(emptyList()) }
-    // 2026-12-04：QQ 侧独立模型选择（和聊天页互不影响）
     var model by remember { mutableStateOf("") }
     var models by remember { mutableStateOf<List<Api.ModelInfo>>(emptyList()) }
-    var botUin by remember { mutableStateOf("") }
     var modelSaving by remember { mutableStateOf(false) }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val scope = rememberCoroutineScope()
+
+    // ---- 本地工具开关 ----
+    var tools by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+
+    // ---- 面板 ----
+    var panel by remember { mutableStateOf<String?>(null) }
+    var askUnbind by remember { mutableStateOf(false) }
+
+    fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show()
+
+    fun copy(text: String, tag: String) {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(tag, text))
+        toast(tr("已复制"))
+    }
 
     suspend fun applyStatus() {
         val st = withContext(Dispatchers.IO) { runCatching { Api.qqStatus() }.getOrNull() }
@@ -89,26 +147,31 @@ fun QQBindScreen(onBack: () -> Unit) {
             return
         }
         enabled = st.enabled
-        bound = st.boundMine || (st.appid.isNotBlank() && st.bound)
-        appid = st.appid
-        botName = st.botName
-        linkState = st.state
-        if (st.officialUrl.isNotBlank()) officialUrl = st.officialUrl
-        if (st.persona.isNotBlank()) persona = st.persona
+        bound = st.boundMine || st.bound
         if (st.botUin.isNotBlank()) botUin = st.botUin
+        botName = st.botName.ifBlank { st.qqNick }
+        linkState = st.state
+        if (st.persona.isNotBlank()) persona = st.persona
         model = st.model
-        if (bound && stage == STAGE_SCAN) stage = STAGE_DONE
     }
 
-    suspend fun loadEntry() {
-        if (officialUrl.isNotBlank() && qr != null) return
+    suspend fun startScan() {
+        qrLoading = true
+        qrErr = ""
+        expired = false
+        qrBmp = null
         val r = withContext(Dispatchers.IO) { runCatching { Api.qqBindStart(persona) }.getOrNull() }
         if (r == null) {
-            err = Api.lastQqError.ifBlank { "拿不到官方入口，检查网络" }
+            qrLoading = false
+            qrErr = Api.lastQqError.ifBlank { tr("没拿到二维码，检查网络后重试") }
             return
         }
-        officialUrl = r.url
-        qr = withContext(Dispatchers.IO) { Api.qrToBitmap(r.url) }
+        code = r.code
+        if (r.botUin.isNotBlank()) botUin = r.botUin
+        val bmp = withContext(Dispatchers.IO) { Api.fetchQrBitmap(r.qr) }
+        qrBmp = bmp
+        qrLoading = false
+        if (bmp == null) qrErr = tr("二维码加载失败，点这里重试")
     }
 
     LaunchedEffect(Unit) {
@@ -117,454 +180,781 @@ fun QQBindScreen(onBack: () -> Unit) {
             runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrElse { emptyList() }
         }
         if (persona.isBlank() && persons.isNotEmpty()) persona = persons.first().id
-        // QQ 侧模型清单（与聊天页同一个来源，但选择存的是 QQ 自己那一份）
         models = withContext(Dispatchers.IO) {
             runCatching { Api.modelList() }.getOrElse { emptyList() }
         }
         ready = true
-        if (enabled && !bound) loadEntry()
     }
 
-    // 绑完等服务端把连接建起来：pending → online / error
-    LaunchedEffect(bound) {
-        if (!bound) return@LaunchedEffect
-        repeat(20) {
-            delay(3000)
-            applyStatus()
-            if (linkState == "online" || linkState == "error") return@LaunchedEffect
+    // 工具开关：跟着机器人账号走（未绑定态用 default）
+    LaunchedEffect(bound, botUin) {
+        tools = withContext(Dispatchers.IO) { loadTools(ctx, botUin) }
+    }
+
+    // 出码：进页面 / 点了「重新获取」/ 解绑后回到扫码态
+    LaunchedEffect(nonce, ready, bound, enabled) {
+        if (!ready || !enabled || bound) return@LaunchedEffect
+        startScan()
+    }
+
+    // 轮询绑定结果
+    LaunchedEffect(code, bound) {
+        if (code.isBlank() || bound) return@LaunchedEffect
+        while (true) {
+            delay(2000)
+            val st = withContext(Dispatchers.IO) {
+                runCatching { Api.qqBindPoll(code) }.getOrNull()
+            }
+            when (st) {
+                "done" -> {
+                    applyStatus()
+                    if (!bound) bound = true
+                    justBound = true
+                    return@LaunchedEffect
+                }
+                "expired" -> {
+                    expired = true
+                    return@LaunchedEffect
+                }
+            }
         }
     }
 
-    BackHandler { onBack() }
-
-    Column(
-        Modifier.fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-    ) {
-        SubPageHeader(title = "QQ 接入", onBack = onBack)
-
-        if (!ready) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(tr("读取中…"), fontSize = 13.sp, color = ink.copy(alpha = 0.4f))
-            }
-            return@Column
+    LaunchedEffect(justBound) {
+        if (justBound) {
+            toast(tr("绑定成功，去 QQ 里找 TA 吧"))
+            justBound = false
         }
+    }
 
-        if (!enabled) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(tr("QQ 接入暂未开放"), fontSize = 15.sp)
-                    Spacer(Modifier.height(6.dp))
-                    Text(tr("后台打开开关后这里就能用"),
-                        fontSize = 12.sp, color = ink.copy(alpha = 0.42f))
-                }
-            }
-            return@Column
+    BackHandler {
+        when {
+            panel != null -> panel = null
+            askUnbind -> askUnbind = false
+            else -> onBack()
         }
+    }
 
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            StepBar(step = if (bound) STAGE_DONE else stage)
-            Spacer(Modifier.height(10.dp))
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        AppBackdrop(Modifier.fillMaxSize())
 
-            if (bound) {
-                BoundCard(appid = appid, botName = botName, linkState = linkState, err = err)
-            } else if (stage == STAGE_SCAN) {
-                V2Card(Modifier.padding(horizontal = V2.gutter)) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(tr("用手机 QQ 扫这个码"), fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold, color = ink)
-                        Spacer(Modifier.height(4.dp))
-                        Text(tr("在 QQ 里创建或选择你自己的机器人（注册在 QQ 那边，不是我们替你建）"),
-                            fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f),
-                            textAlign = TextAlign.Center, lineHeight = 16.sp)
-                        Spacer(Modifier.height(12.dp))
-                        val bmp = qr
-                        if (bmp != null) {
-                            Image(bitmap = bmp.asImageBitmap(), contentDescription = "QQ 开放平台入口",
-                                modifier = Modifier.size(200.dp))
-                        } else {
-                            Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
-                                Text(tr("二维码生成中…"), fontSize = 12.sp,
-                                    color = ink.copy(alpha = 0.4f))
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Column(Modifier.fillMaxWidth()) {
-                            listOf(
-                                "1. 手机 QQ 扫码，进 QQ 开放平台的机器人页",
-                                "2. 点「创建机器人」，或用你已经有的那个",
-                                "3. 复制页面上这个机器人的 AppID 和 AppSecret",
-                                "4. 回来点下面「我复制好了」，填进来就绑上了"
-                            ).forEach {
-                                Text(it, fontSize = 11.5.sp, lineHeight = 18.sp,
-                                    color = ink.copy(alpha = 0.55f),
-                                    modifier = Modifier.padding(vertical = 1.dp))
-                            }
-                        }
-                    }
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            SubPageHeader(title = "QQ 接入", onBack = onBack)
+
+            if (!ready) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(tr("读取中…"), fontSize = 13.sp, color = ink.copy(alpha = 0.4f))
                 }
-            } else {
-                V2Card(Modifier.padding(horizontal = V2.gutter)) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(tr("填你自己机器人的凭据"), fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold, color = ink)
-                        Spacer(Modifier.height(3.dp))
-                        Text(tr("在 QQ 开放平台刚创建的那个机器人，「开发设置」里能看到"),
-                            fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f), lineHeight = 16.sp)
-                        Spacer(Modifier.height(12.dp))
+                return@Column
+            }
 
-                        LabeledField(
-                            label = "AppID", value = appidIn,
-                            onValueChange = { appidIn = it.filter { c -> c.isDigit() }.take(14) },
-                            placeholder = "纯数字，例如 1905697056",
-                            keyboardType = KeyboardType.Number
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        LabeledField(
-                            label = "AppSecret", value = secretIn,
-                            onValueChange = { secretIn = it.trim().take(64) },
-                            placeholder = "32 位字符串，只用来连你的机器人",
-                            password = !showSecret,
-                            trailing = {
-                                Text(
-                                    if (showSecret) tr("隐藏") else tr("显示"),
-                                    fontSize = 11.5.sp, color = V2.accent,
-                                    modifier = Modifier.tapable { showSecret = !showSecret }
-                                )
-                            }
-                        )
+            if (!enabled) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(tr("QQ 接入暂未开放"), fontSize = 15.sp)
                         Spacer(Modifier.height(6.dp))
-                        Text(tr("密钥只存服务端、只写不读，后台和 App 都不会回显"),
-                            fontSize = 10.5.sp, color = ink.copy(alpha = 0.38f), lineHeight = 15.sp)
+                        Text(
+                            tr("后台打开开关后这里就能用"),
+                            fontSize = 12.sp, color = ink.copy(alpha = 0.42f)
+                        )
                     }
                 }
+                return@Column
             }
 
-            if (err.isNotEmpty()) {
-                Text(err, fontSize = 12.sp, color = V2.alert, lineHeight = 17.sp,
-                    modifier = Modifier.padding(horizontal = V2.gutter, vertical = 6.dp))
-            }
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                if (bound) {
+                    // ---------------- 已绑定 ----------------
+                    QqRobotCard(dark = dark, name = botName, linkState = linkState)
+                    if (err.isNotBlank()) QqErrLine(err)
 
-            Spacer(Modifier.height(12.dp))
-
-            if (!bound) {
-                val canGo = if (stage == STAGE_SCAN) true
-                else appidIn.length >= 5 && secretIn.length >= 16
-                val label = when {
-                    busy -> tr("请稍候…")
-                    stage == STAGE_SCAN -> tr("我复制好了，去填")
-                    else -> tr("绑定这个机器人")
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = V2.gutter)
-                        .clip(squircle(14.dp))
-                        .background(if (busy || !canGo) ink.copy(alpha = 0.08f) else V2.accent)
-                        .tapable {
-                            if (busy || !canGo) return@tapable
-                            if (stage == STAGE_SCAN) {
-                                err = ""
-                                stage = STAGE_CRED
-                                if (officialUrl.isBlank()) {
-                                    // 没拿到入口也不挡着填凭据
-                                }
-                            } else {
-                                scope.launch {
-                                    busy = true
-                                    err = ""
-                                    val ok = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            Api.qqBindCred(appidIn, secretIn, persona)
-                                        }.getOrDefault(false)
-                                    }
-                                    busy = false
-                                    if (ok) {
-                                        secretIn = ""
-                                        stage = STAGE_DONE
-                                        bound = true
-                                        applyStatus()
-                                    } else {
-                                        err = Api.lastQqError.ifBlank { "绑定失败，检查 AppID/Secret" }
-                                    }
-                                }
-                            }
-                        }
-                        .padding(vertical = 14.dp),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                        color = if (busy || !canGo) ink.copy(alpha = 0.42f) else Color.White)
-                }
-            } else {
-                Text(
-                    tr("解除绑定"), fontSize = 13.sp, color = V2.alert,
-                    modifier = Modifier.padding(horizontal = V2.gutter)
-                        .tapable {
-                            scope.launch {
-                                busy = true
-                                withContext(Dispatchers.IO) { runCatching { Api.qqUnbind() } }
-                                busy = false
-                                bound = false
-                                appid = ""
-                                botName = ""
-                                linkState = ""
-                                appidIn = ""
-                                secretIn = ""
-                                stage = STAGE_SCAN
-                            }
-                        }
-                        .padding(vertical = 8.dp)
-                )
-            }
-
-            Spacer(Modifier.height(6.dp))
-            Text(
-                tr("一个账号只能绑一个机器人 · 换绑先解绑"),
-                fontSize = 11.sp, color = ink.copy(alpha = 0.36f),
-                modifier = Modifier.padding(horizontal = V2.gutter)
-            )
-
-            Spacer(Modifier.height(18.dp))
-
-            if (!bound) {
-                Text(tr("QQ 里用哪个人设回你"), fontSize = V2.sub,
-                    fontWeight = FontWeight.Medium, color = ink.copy(alpha = 0.5f),
-                    modifier = Modifier.padding(horizontal = V2.gutter, vertical = 4.dp))
-                if (persons.isEmpty()) {
-                    Text(tr("还没有人设，先去通讯录加一个"),
-                        fontSize = 12.sp, color = ink.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(horizontal = V2.gutter, vertical = 8.dp))
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = V2.gutter, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    QqSectionTitle(tr("聊天"))
+                    GlassSurface(
+                        dark = dark,
+                        modifier = Modifier.padding(horizontal = V2.gutter),
+                        corner = 18.dp
                     ) {
-                        persons.take(20).forEach { p ->
-                            val on = p.id == persona
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(squircle(12.dp))
-                                    .background(if (on) V2.accent.copy(alpha = 0.10f)
-                                    else ink.copy(alpha = 0.04f))
-                                    .tapable { persona = p.id }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                            ) {
-                                PersonaAvatar(p.id, p.avatar, p.name, 38.dp)
-                                Spacer(Modifier.height(4.dp))
-                                Text(p.name, fontSize = 10.5.sp, maxLines = 1,
-                                    color = if (on) V2.accent else ink.copy(alpha = 0.6f))
+                        Column(Modifier.fillMaxWidth()) {
+                            QqRow(
+                                title = tr("发言方式"),
+                                value = tr("分段回复")
+                            ) { panel = "speak" }
+                            QqRow(
+                                title = tr("模型"),
+                                value = if (model.isBlank()) tr("跟随角色")
+                                else Api.shortLabel(model)
+                            ) { panel = "model" }
+                            QqRow(
+                                title = tr("表情包与语音"),
+                                value = if (tools["emoji"] != false) tr("表情包") else tr("关闭")
+                            ) { panel = "emoji" }
+                            QqRow(
+                                title = tr("可用工具"),
+                                value = tr(
+                                    "%d 项",
+                                    qqToolList().count { tools[it.id] != false }
+                                )
+                            ) { panel = "tools" }
+                            QqRow(
+                                title = tr("人设"),
+                                value = persons.firstOrNull { it.id == persona }?.name
+                                    ?: tr("未选择"),
+                                last = true
+                            ) { panel = "persona" }
+                        }
+                    }
+
+                    QqSectionTitle(tr("机器人"))
+                    GlassSurface(
+                        dark = dark,
+                        modifier = Modifier.padding(horizontal = V2.gutter),
+                        corner = 18.dp
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            QqRow(title = tr("切回软件")) {
+                                toast(tr("QQ 侧与 App 侧共用同一份人设与记忆"))
+                            }
+                            QqRow(
+                                title = tr("解绑 QQ"),
+                                danger = true,
+                                chevron = false,
+                                last = true
+                            ) { askUnbind = true }
+                        }
+                    }
+                } else {
+                    // ---------------- 未绑定：扫码 ----------------
+                    GlassSurface(
+                        dark = dark,
+                        modifier = Modifier.padding(horizontal = V2.gutter),
+                        corner = 18.dp
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                            Text(
+                                tr("用手机 QQ 扫码绑定"), fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold, color = ink
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            listOf(
+                                tr("用手机 QQ 扫下面的码"),
+                                tr("在 QQ 里打开机器人，把下面这 6 位验证码发给它"),
+                                tr("发完自动绑定，不用回来点确认")
+                            ).forEachIndexed { i, t ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Box(
+                                        Modifier.padding(top = 1.dp).size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(V2.accent.copy(alpha = 0.12f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "${i + 1}", fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold, color = V2.accent
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        t, fontSize = 12.5.sp, lineHeight = 18.sp,
+                                        color = ink.copy(alpha = 0.6f)
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            // ---------- QQ 回复用哪个模型（2026-12-04）----------
-            // 用户：「QQ 接入要能单独选模型」。这里存的是 QQ 那一份，**不改聊天页**。
-            Spacer(Modifier.height(16.dp))
-            Text(
-                tr("QQ 里用哪个模型回复"), fontSize = V2.sub,
-                fontWeight = FontWeight.Medium, color = ink.copy(alpha = 0.5f),
-                modifier = Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)
-            )
-            Text(
-                tr("和聊天页的选择互不影响，改完立即对 QQ 回复生效"),
-                fontSize = 11.sp, color = ink.copy(alpha = 0.36f),
-                modifier = Modifier.padding(horizontal = V2.gutter)
-            )
-            if (models.isEmpty()) {
-                Text(
-                    tr("模型列表暂时拿不到，检查网络后重试"),
-                    fontSize = 12.sp, color = ink.copy(alpha = 0.4f),
-                    modifier = Modifier.padding(horizontal = V2.gutter, vertical = 8.dp)
-                )
-            } else {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = V2.gutter, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // 默认 = 空串（服务端按账号默认策略走）
-                    val options = listOf("" to tr("默认")) +
-                        models.map { it.id to it.label.ifBlank { Api.shortLabel(it.id) } }
-                    options.forEach { (id, name) ->
-                        val on = id == model
-                        Box(
-                            Modifier.clip(squircle(11.dp))
-                                .background(
-                                    if (on) V2.accent.copy(alpha = 0.14f)
-                                    else ink.copy(alpha = 0.05f)
-                                )
-                                .tapable {
-                                    if (modelSaving || id == model) return@tapable
-                                    modelSaving = true
-                                    val acct = botUin.ifBlank { "3951214172" }
-                                    scope.launch {
-                                        val ok = withContext(Dispatchers.IO) {
-                                            runCatching { Api.qqSetModel(acct, id) }
-                                                .getOrDefault(false)
-                                        }
-                                        modelSaving = false
-                                        if (ok) {
-                                            model = id
-                                            Toast.makeText(
-                                                ctx,
-                                                if (id.isEmpty()) tr("已恢复默认模型")
-                                                else tr("已切换 QQ 回复模型"),
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        } else {
-                                            Toast.makeText(
-                                                ctx,
-                                                Api.lastQqError.ifBlank { tr("保存失败") },
-                                                Toast.LENGTH_LONG
-                                            ).show()
+                    Spacer(Modifier.height(12.dp))
+
+                    // 二维码 + 六位验证码
+                    GlassSurface(
+                        dark = dark,
+                        modifier = Modifier.padding(horizontal = V2.gutter),
+                        corner = 18.dp
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                Modifier.size(220.dp).clip(squircle(16.dp))
+                                    .background(Color.White),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val bmp = qrBmp
+                                when {
+                                    bmp != null -> Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = tr("QQ 绑定二维码"),
+                                        modifier = Modifier.fillMaxSize().padding(20.dp)
+                                    )
+                                    qrLoading -> QrSkeleton()
+                                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            qrErr.ifBlank { tr("二维码没出来") },
+                                            fontSize = 12.sp, color = Color(0xFF6B6B6B),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            tr("点这里重试"), fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = V2.accent,
+                                            modifier = Modifier.tapable {
+                                                scope.launch { startScan() }
+                                            }
+                                        )
+                                    }
+                                }
+                                if (expired) {
+                                    Box(
+                                        Modifier.fillMaxSize()
+                                            .background(Color.White.copy(alpha = 0.94f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(
+                                                tr("二维码过期"), fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF1C2231)
+                                            )
+                                            Spacer(Modifier.height(10.dp))
+                                            Box(
+                                                Modifier.clip(squircle(11.dp))
+                                                    .background(V2.accentDeep)
+                                                    .tapable { scope.launch { startScan() } }
+                                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    tr("重新获取"), fontSize = 12.5.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) {
+                            }
+
+                            Spacer(Modifier.height(14.dp))
                             Text(
-                                name, fontSize = 12.sp, maxLines = 1,
-                                color = if (on) V2.accent else ink.copy(alpha = 0.65f),
-                                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+                                tr("验证码"), fontSize = 11.sp, color = ink.copy(alpha = 0.42f)
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                code.ifBlank { "——————" },
+                                fontSize = 26.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 4.sp,
+                                color = V2.accent,
+                                modifier = Modifier.tapable(enabled = code.isNotBlank()) {
+                                    copy(code, "QQ 验证码")
+                                }
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                tr("点验证码可复制"), fontSize = 10.5.sp,
+                                color = ink.copy(alpha = 0.35f)
                             )
                         }
                     }
+
+                    if (botUin.isNotBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        GlassSurface(
+                            dark = dark,
+                            modifier = Modifier.padding(horizontal = V2.gutter),
+                            corner = 18.dp
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    tr("机器人 QQ：%s", botUin), fontSize = V2.sub,
+                                    color = ink.copy(alpha = 0.75f), maxLines = 1
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    tr("复制"), fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium, color = V2.accent,
+                                    modifier = Modifier.tapable { copy(botUin, "QQ 机器人") }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = V2.gutter)
+                                .clip(squircle(14.dp))
+                                .background(V2.accentDeep)
+                                .tapable { openInQq(ctx, botUin) }
+                                .padding(vertical = 15.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                tr("在 QQ 里打开"), fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium, color = Color.White
+                            )
+                        }
+                    }
+
+                    if (err.isNotBlank()) QqErrLine(err)
+
+                    if (persons.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        QqSectionTitle(tr("用哪个人设"))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = V2.gutter, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            persons.take(20).forEach { p ->
+                                val on = p.id == persona
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .clip(squircle(12.dp))
+                                        .background(
+                                            if (on) V2.accent.copy(alpha = 0.10f)
+                                            else ink.copy(alpha = 0.04f)
+                                        )
+                                        .tapable { persona = p.id }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    PersonaAvatar(p.id, p.avatar, p.name, 38.dp)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        p.name, fontSize = 10.5.sp, maxLines = 1,
+                                        color = if (on) V2.accent else ink.copy(alpha = 0.6f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    tr("一个账号只能绑一个机器人 · 换绑先解绑"),
+                    fontSize = 11.sp, color = ink.copy(alpha = 0.36f),
+                    modifier = Modifier.padding(horizontal = V2.gutter)
+                )
+                Spacer(Modifier.height(34.dp))
+            }
+        }
+
+        // ---------------- 面板 ----------------
+        when (panel) {
+            "speak" -> QqPanel(dark, tr("发言方式"), { panel = null }) {
+                QqPanelLine(tr("QQ 里的回复按分段发：一句一条，像真人聊天。"), ink)
+                QqPanelLine(tr("这条和聊天页共用同一个设置，暂时不能在 QQ 侧单独改。"), ink)
+            }
+
+            "model" -> QqPanel(dark, tr("QQ 里用哪个模型回复"), { panel = null }) {
+                val acct = botUin
+                val options = listOf("" to tr("跟随角色")) +
+                    models.map { it.id to it.label.ifBlank { Api.shortLabel(it.id) } }
+                options.forEach { (id, name) ->
+                    QqPickRow(name = name, on = id == model, onClick = {
+                        if (modelSaving || id == model) return@QqPickRow
+                        if (acct.isBlank()) {
+                            toast(tr("还没拿到机器人账号，稍后再试"))
+                            return@QqPickRow
+                        }
+                        modelSaving = true
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching { Api.qqSetModel(acct, id) }.getOrDefault(false)
+                            }
+                            modelSaving = false
+                            if (ok) {
+                                model = id
+                                toast(
+                                    if (id.isEmpty()) tr("已跟随角色")
+                                    else tr("已切换 QQ 回复模型")
+                                )
+                                panel = null
+                            } else {
+                                toast(Api.lastQqError.ifBlank { tr("保存失败") })
+                            }
+                        }
+                    })
+                }
+                if (models.isEmpty()) {
+                    QqPanelLine(tr("模型列表暂时拿不到，检查网络后重试。"), ink)
                 }
             }
 
-            Spacer(Modifier.height(34.dp))
-        }
-    }
-}
+            "emoji" -> QqPanel(dark, tr("表情包与语音"), { panel = null }) {
+                QqSwitchRow(
+                    name = tr("表情包"),
+                    desc = tr("让 TA 在 QQ 里发发表情"),
+                    on = tools["emoji"] != false
+                ) { v ->
+                    tools = tools + ("emoji" to v)
+                    saveTools(ctx, botUin, tools)
+                }
+                QqPanelLine(tr("QQ 里还不能发语音（没有 TTS），所以这里只有表情包。"), ink)
+            }
 
-/** 已绑定卡片：机器人名 + AppID 尾号 + 连接状态。 */
-@Composable
-private fun BoundCard(appid: String, botName: String, linkState: String, err: String) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    V2Card(Modifier.padding(horizontal = V2.gutter)) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier.size(58.dp).clip(squircle(29.dp))
-                    .background(Color(0xFF34C759)),
-                contentAlignment = Alignment.Center
+            "tools" -> QqPanel(
+                dark, tr("可用工具"), { panel = null },
+                sub = tr("开关只记在这台手机上，服务端工具接口上线后才会真正生效")
             ) {
-                Text("✓", fontSize = 30.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                qqToolList().forEach { t ->
+                    QqSwitchRow(
+                        name = tr(t.name), desc = tr(t.desc),
+                        on = tools[t.id] != false
+                    ) { v ->
+                        tools = tools + (t.id to v)
+                        saveTools(ctx, botUin, tools)
+                    }
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            Text(tr("已绑定你的机器人"), fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold, color = V2.accent)
-            Spacer(Modifier.height(4.dp))
-            if (botName.isNotBlank()) {
-                Text(botName, fontSize = 12.5.sp, color = ink.copy(alpha = 0.6f))
-                Spacer(Modifier.height(2.dp))
+
+            "persona" -> QqPanel(dark, tr("用哪个人设"), { panel = null }) {
+                persons.forEach { p ->
+                    QqPickRow(name = p.name, on = p.id == persona) {
+                        persona = p.id
+                        panel = null
+                    }
+                }
+                QqPanelLine(tr("换人设要解绑后重新扫码绑定，绑定时会带上这一个。"), ink)
             }
-            if (appid.isNotBlank()) {
-                Text("AppID " + appid, fontSize = 11.5.sp, color = ink.copy(alpha = 0.42f))
-            }
-            Spacer(Modifier.height(8.dp))
-            val (txt, col) = when (linkState) {
-                "online" -> tr("连接正常，可以在 QQ 里直接聊") to Color(0xFF34C759)
-                "error" -> tr("连接异常，检查密钥或开放平台 IP 白名单") to V2.alert
-                "pending", "" -> tr("正在连接…") to ink.copy(alpha = 0.5f)
-                else -> linkState to ink.copy(alpha = 0.5f)
-            }
-            Text(txt, fontSize = 11.5.sp, color = col, textAlign = TextAlign.Center, lineHeight = 16.sp)
-            if (err.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(err, fontSize = 10.5.sp, color = ink.copy(alpha = 0.42f),
-                    textAlign = TextAlign.Center, lineHeight = 15.sp)
-            }
+        }
+
+        if (askUnbind) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { askUnbind = false },
+                title = { Text(tr("解绑 QQ？")) },
+                text = {
+                    Text(
+                        tr("解绑后 QQ 里就找不到 TA 了，聊天记录仍留在 App 里。想再用要重新扫码绑定。"),
+                        fontSize = 12.5.sp, color = ink.copy(alpha = 0.6f), lineHeight = 18.sp
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        askUnbind = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { Api.qqUnbind() } }
+                            bound = false
+                            botName = ""
+                            linkState = ""
+                            model = ""
+                            code = ""
+                            nonce++
+                            applyStatus()
+                            toast(tr("已解绑"))
+                        }
+                    }) {
+                        Text(tr("解绑"), color = V2.alert)
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { askUnbind = false }) {
+                        Text(tr("取消"))
+                    }
+                },
+                containerColor = MaterialTheme.colorScheme.surface
+            )
         }
     }
 }
 
-/** 带标签的输入框（跟页面其它地方一样用 BasicTextField，不引 Material 大组件）。 */
+/** 已绑定态的机器人卡：圆形头像 + 名字 + 状态绿点。*/
 @Composable
-private fun LabeledField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    password: Boolean = false,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    trailing: (@Composable () -> Unit)? = null
-) {
+private fun QqRobotCard(dark: Boolean, name: String, linkState: String) {
     val ink = MaterialTheme.colorScheme.onSurface
-    Column(Modifier.fillMaxWidth()) {
-        Text(label, fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f),
-            modifier = Modifier.padding(bottom = 5.dp))
+    val warm = Color(0xFFD9903F)
+    val show = name.ifBlank { "QQ 机器人" }
+    GlassSurface(
+        dark = dark,
+        modifier = Modifier.padding(horizontal = V2.gutter),
+        corner = 18.dp
+    ) {
         Row(
-            Modifier.fillMaxWidth().clip(squircle(12.dp))
-                .background(ink.copy(alpha = 0.05f))
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.weight(1f)) {
-                if (value.isEmpty()) {
-                    Text(placeholder, fontSize = 13.sp, color = ink.copy(alpha = 0.3f))
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 13.sp, color = ink),
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                    visualTransformation = if (password) PasswordVisualTransformation()
-                    else VisualTransformation.None,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (trailing != null) {
-                Spacer(Modifier.width(8.dp))
-                trailing()
-            }
-        }
-    }
-}
-
-/** 三步进度条：扫码 → 填密钥 → 完成。 */
-@Composable
-private fun StepBar(step: Int) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val labels = listOf("扫码", "填密钥", "完成")
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        labels.forEachIndexed { i, t ->
-            val done = step > i
-            val cur = step == i
             Box(
-                Modifier.size(18.dp).clip(squircle(9.dp))
-                    .background(
-                        when {
-                            done -> V2.accent
-                            cur -> V2.accent.copy(alpha = 0.18f)
-                            else -> ink.copy(alpha = 0.07f)
-                        }
-                    ),
+                Modifier.size(52.dp).clip(CircleShape).background(warm.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    if (done) "✓" else "${i + 1}",
-                    fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (done) Color.White else if (cur) V2.accent else ink.copy(alpha = 0.4f)
+                    show.take(1), fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold, color = warm
                 )
             }
-            Spacer(Modifier.width(5.dp))
-            Text(t, fontSize = 11.sp,
-                color = if (cur) V2.accent else ink.copy(alpha = if (done) 0.6f else 0.35f))
-            if (i < labels.size - 1) {
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.weight(1f).height(1.dp).background(ink.copy(alpha = 0.10f)))
-                Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    show, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    color = ink, maxLines = 1
+                )
+                Spacer(Modifier.height(4.dp))
+                val (dot, label) = when (linkState) {
+                    "error" -> V2.alert to tr("连接异常")
+                    "pending" -> ink.copy(alpha = 0.3f) to tr("正在连接…")
+                    else -> Color(0xFF34C759) to tr("在 QQ 里陪你")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+                    Spacer(Modifier.width(5.dp))
+                    Text(label, fontSize = 11.5.sp, color = ink.copy(alpha = 0.45f))
+                }
             }
         }
+    }
+}
+
+/** 分组标题（聊天 / 机器人）。*/
+@Composable
+private fun QqSectionTitle(text: String) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Text(
+        text, fontSize = V2.sub, fontWeight = FontWeight.Medium,
+        color = ink.copy(alpha = 0.5f),
+        modifier = Modifier.padding(start = V2.gutter, top = 18.dp, bottom = 7.dp)
+    )
+}
+
+/** 列表卡里的一行：标题 + 右值 + `›`。*/
+@Composable
+private fun QqRow(
+    title: String,
+    value: String = "",
+    chevron: Boolean = true,
+    danger: Boolean = false,
+    last: Boolean = false,
+    onClick: () -> Unit
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().tapable { onClick() }
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                title, fontSize = V2.body,
+                color = if (danger) V2.alert else ink, maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            if (value.isNotBlank()) {
+                Text(
+                    value, fontSize = V2.sub,
+                    color = ink.copy(alpha = 0.42f), maxLines = 1
+                )
+                Spacer(Modifier.width(3.dp))
+            }
+            if (chevron) {
+                Icon(
+                    painterResource(R.drawable.ic_row_chevron), null,
+                    tint = ink.copy(alpha = 0.22f),
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+        if (!last) {
+            Box(
+                Modifier.fillMaxWidth().height(0.7.dp)
+                    .padding(start = 14.dp)
+                    .background(ink.copy(alpha = 0.07f))
+            )
+        }
+    }
+}
+
+/** 错误行（服务端原话）。*/
+@Composable
+private fun QqErrLine(msg: String) {
+    Text(
+        msg, fontSize = 12.sp, color = V2.alert, lineHeight = 17.sp,
+        modifier = Modifier.padding(horizontal = V2.gutter, vertical = 8.dp)
+    )
+}
+
+/** 二维码加载中的骨架（灰格子，不做动画，省电）。*/
+@Composable
+private fun QrSkeleton() {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        repeat(6) { r ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(6) { c ->
+                    Box(
+                        Modifier.weight(1f).aspectRatio(1f)
+                            .clip(squircle(3.dp))
+                            .background(
+                                if ((r + c) % 3 == 0) Color(0x14000000)
+                                else Color(0x08000000)
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 底部面板：遮罩 + 玻璃卡，点遮罩关。*/
+@Composable
+private fun QqPanel(
+    dark: Boolean,
+    title: String,
+    onClose: () -> Unit,
+    sub: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier.fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.28f))
+            .tapable { onClose() },
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        GlassSurface(
+            dark = dark,
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 10.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 8.dp)
+                .pointerInput(Unit) { detectTapGestures { } },
+            corner = 22.dp
+        ) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 540.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            color = ink, maxLines = 1
+                        )
+                        if (sub != null) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                sub, fontSize = 10.5.sp, lineHeight = 15.sp,
+                                color = ink.copy(alpha = 0.42f)
+                            )
+                        }
+                    }
+                    Text(
+                        tr("完成"), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        color = V2.accent,
+                        modifier = Modifier.tapable { onClose() }
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier.fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 12.dp),
+                    content = content
+                )
+            }
+        }
+    }
+}
+
+/** 面板里的一段说明文字。*/
+@Composable
+private fun QqPanelLine(text: String, ink: Color) {
+    Text(
+        text, fontSize = 12.sp, lineHeight = 18.sp, color = ink.copy(alpha = 0.5f),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
+    )
+}
+
+/** 面板里可选中的一行（人设 / 模型）。*/
+@Composable
+private fun QqPickRow(name: String, on: Boolean, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().tapable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            name, fontSize = V2.body,
+            fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+            color = if (on) V2.accent else ink, maxLines = 1
+        )
+        Spacer(Modifier.weight(1f))
+        if (on) {
+            Text("✓", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = V2.accent)
+        }
+    }
+}
+
+/** 面板里带开关的一行（工具 / 表情包）。*/
+@Composable
+private fun QqSwitchRow(name: String, desc: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().tapable { onChange(!on) }
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = V2.body, color = ink, maxLines = 1)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                desc, fontSize = 10.5.sp, lineHeight = 15.sp,
+                color = ink.copy(alpha = 0.42f)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        QqSwitch(on = on, onChange = onChange)
+    }
+}
+
+/** 小开关（38×22，跟设置页同尺寸）。*/
+@Composable
+private fun QqSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier.size(width = 38.dp, height = 22.dp)
+            .clip(CircleShape)
+            .background(if (on) V2.accent else ink.copy(alpha = 0.15f))
+            .tapable { onChange(!on) },
+        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart
+    ) {
+        Box(
+            Modifier.padding(horizontal = 2.dp).size(18.dp)
+                .clip(CircleShape).background(Color.White)
+        )
+    }
+}
+
+/** 拉起手机 QQ 的资料卡（没装 QQ 就给一句能照做的话）。*/
+private fun openInQq(ctx: Context, uin: String) {
+    if (uin.isBlank()) {
+        Toast.makeText(ctx, tr("还没拿到机器人 QQ 号，稍等再看"), Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = android.net.Uri.parse(
+        "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=$uin&card_type=person&source=qrcode"
+    )
+    try {
+        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+    } catch (e: android.content.ActivityNotFoundException) {
+        Toast.makeText(
+            ctx, tr("没装 QQ 或版本不支持，直接搜上面的号"), Toast.LENGTH_LONG
+        ).show()
+    } catch (e: Exception) {
+        Toast.makeText(
+            ctx, tr("没装 QQ 或版本不支持，直接搜上面的号"), Toast.LENGTH_LONG
+        ).show()
     }
 }

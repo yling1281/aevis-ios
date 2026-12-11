@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -2818,8 +2819,12 @@ object Api {
     // 发给机器人 → 服务端核验 QQID 并写入 qq_bot_bind → App 轮询变「已绑定」。
     // 二维码和六位码都是**本地生成**的（不依赖官方扫码登录能力）。
 
-    /** 一次绑定会话：六位码、落地页地址、过期秒数。*/
-    data class QqBindCode(val code: String, val url: String, val qr: String, val expire: Int)
+    /** 一次绑定会话：六位验证码、落地页地址、二维码图地址、过期秒数。
+     *  `botUin` = 机器人 QQ 号（未绑定态 `/status` 里可能还没有，所以由 `bind/start` 带回来）。*/
+    data class QqBindCode(
+        val code: String, val url: String, val qr: String, val expire: Int,
+        val botUin: String = ""
+    )
 
     /** 接入总状态：开关、是否已绑、绑的 QQ 昵称、人设。*/
     data class QqStatus(
@@ -2889,10 +2894,10 @@ object Api {
     }
 
     /**
-     * 第一步：拿「QQ 官方扫码入口」的地址。
+     * 第一步：开一次扫码绑定会话。
      *
-     * 2026-11-28 纠正：用户绑的是**他自己的机器人**，不是共用后台那一个，
-     * 也不是发六位码。二维码内容就是 q.qq.com 的 OpenClaw 入口。
+     * 2026-12-11：`code` 是**六位验证码**，`qr` 是服务端直出的 PNG（二维码图由服务器画，
+     * 客户端只下载解码，见 [fetchQrBitmap]）；用户扫码进机器人后把六位码发过去。
      */
     fun qqBindStart(persona: String): QqBindCode? {
         lastQqError = ""
@@ -2903,11 +2908,32 @@ object Api {
         }
         val d = j.optJSONObject("data") ?: run { lastQqError = "返回格式不对"; return null }
         val url = d.optString("official_url").ifBlank { d.optString("url") }
+        val qr = d.optString("qr")
+        // 2026-12-11：二维码只有服务端能出，没这张图就没法绑 —— 直接报错，不要静默留空。
+        if (qr.isBlank()) {
+            lastQqError = "没拿到二维码"
+            return null
+        }
         if (url.isBlank()) {
             lastQqError = "没拿到官方入口地址"
             return null
         }
-        return QqBindCode(d.optString("code"), url, d.optString("qr"), d.optInt("expire", 0))
+        return QqBindCode(
+            d.optString("code"), url, qr, d.optInt("expire", 0),
+            d.optString("bot_uin")
+        )
+    }
+
+    /** 服务端出的二维码 PNG → Bitmap（网络 + 解码都在 IO 线程，调用方直接 await）。*/
+    suspend fun fetchQrBitmap(url: String): android.graphics.Bitmap? {
+        if (url.isBlank()) return null
+        return withContext(Dispatchers.IO) {
+            val bytes = runCatching { fetchImageRaw(url) }.getOrNull() ?: return@withContext null
+            if (bytes.isEmpty()) return@withContext null
+            runCatching {
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
     }
 
     /** 第二步：把用户自己机器人的 AppID / AppSecret 交回服务端校验并落库。*/
