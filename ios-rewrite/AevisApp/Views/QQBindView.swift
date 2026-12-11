@@ -1,19 +1,35 @@
 import SwiftUI
 import UIKit
 
-/// QQ 接入（2026-12-11 整页重写：官方扫码 → 在 QQ 里给机器人发 6 位验证码 → 自动绑定）。
+/// QQ 接入（2026-12-11 官方通道重写：扫码勾选自己的机器人 → QQ 里回一句话确认 → 自动绑定）。
 ///
-/// 旧的三步手工流（扫码 → 自己去开放平台建机器人 → 填 AppID / AppSecret）**整段删掉**，
-/// 服务端也不再接受客户端提交密钥（`/v1/qqbot/bind/cred` 不再从这里调）。
+/// 后端契约（三台已实测）：
+///   `POST /v1/qqbot/bind/start` → `data{mode, task_id, qr(PNG URL), qr_url, expire, persona}`，
+///                                 已绑定（bound=active）时回 4004；
+///   `GET  /v1/qqbot/bind/poll?task_id=` → `pending` / `done + stage=cred`（带 6 位 code）/
+///                                          `done + stage=linked`（已确认绑定）；
+///   `GET  /v1/qqbot/bind/code` → 同一个账号复用同一张码（兜底 / 重新取码）；
+///   `GET  /v1/qqbot/status` → `bind_mode / bound(只认 active) / stage / bot_appid / speak / sticker_packs / tools`。
 ///
-/// 未绑定：
-///   `POST /v1/qqbot/bind/start` 拿 `code / qr / expire / bot_uin`，
-///   二维码直接显示服务端 PNG（`/v1/qqbot/qr?c=code`，客户端不再自己画码），
-///   然后 `.task(id: code)` 每 2 秒轮询 `/v1/qqbot/bind/poll?code=`，`done` 即切成已绑定。
+/// 页面四个状态（`bindStage` + `bound`）：
+///   1. 未开始 —— 副标题「用自己的 QQ 机器人接入」+「生成绑定码」；
+///   2. 出码中 —— 服务端 PNG 二维码 + 「用 QQ 扫码，勾选你的机器人」+ 等待态 + 剩余秒数；
+///   3. 等待验证码（stage=cred）—— 二维码收起，大字显示 6 位码，让用户在 QQ 里发给机器人；
+///   4. 已绑定 —— 机器人卡 + 聊天 5 行（发言人设 / 发言方式 / 模型 / 表情包 / 工具）。
 ///
-/// 已绑定：机器人卡 + 两组列表（聊天 5 行 / 机器人 2 行），
-/// 所有值来自 `/v1/qqbot/status`，模型写到 `/v1/qqbot/model`，解绑走 `/v1/qqbot/unbind`。
+/// 轮询：**每 3 秒一次**（腾讯上游 2 秒必被限频，retcode 30012），单次请求最多等 5 秒，
+/// 失败不弹错、连续 3 次才显示一行淡色「网络有点慢」；整条流程 600 秒超时即停。
+/// 二维码**只显示服务端 PNG**，客户端不再用 CoreImage 自己画码。
 ///
+/// 已绑定：所有值来自 `/v1/qqbot/status`，模型写到 `/v1/qqbot/model`，解绑走 `/v1/qqbot/unbind`。
+///
+/// 2026-12-11 用户纠正三点（原话：「发言方式和模型这些都是可以调的，表情包也是可以……
+/// 就是那个可用工具它是所有的……在我们主页就是单独做一个工具，这个东西它是所有全局的」）：
+///   1. 「发言方式」不再是只弹说明的假入口 —— 点开真能选，选中 `POST /v1/qqbot/speak`；
+///   2. 「表情包」不再只有一个总开关 —— 能挑具体哪几套，`POST /v1/qqbot/sticker {packs:[...]}`；
+///   3. 「工具」是**全局**的，不在这里按机器人各存一份 —— 本行改成跳主页那个 `ToolsView()`，
+///      原来的 `toolsetSheet` 与 `QQToolStore` 全部删掉。
+/// 用户明确砍掉的能力（画图 / 语音回复 / 资源库 / 动态 / 发红包 / 送礼物）这里不出现。
 /// 2026-12-11 用户纠正三点（原话：「发言方式和模型这些都是可以调的，表情包也是可以……
 /// 就是那个可用工具它是所有的……在我们主页就是单独做一个工具，这个东西它是所有全局的」）：
 ///   1. 「发言方式」不再是只弹说明的假入口 —— 点开真能选，选中 `POST /v1/qqbot/speak`；
@@ -33,17 +49,32 @@ struct QQBindView: View {
     @State private var appid = ""
     @State private var linkState = ""
 
-    // MARK: - 未绑定：扫码 + 验证码
+    // MARK: - 未绑定：三态（未开始 / 出码中 / 等待验证码）
 
-    @State private var code = ""
-    @State private var qrURL: URL?
-    /// 二维码「重新加载」计数：只用来改 `CachedRemoteImage` 的 scope，强制再拉一次图。
-    @State private var qrRetry = 0
-    @State private var expireSeconds = 600
-    @State private var starting = false
-    /// 页面生命周期内要过几次码（防止 4004 与刷新状态互相弹回）
-    @State private var startAttempts = 0
-    /// 验证码过期的一句话提示（轮询里给，不当作请求错误）
+    /// `none` = 还没生成码；`qr` = 二维码已出等扫码；`code` = 已连上，等用户在 QQ 里发 6 位码。
+    /// 第四态「已绑定」由 `bound` 单独判断（服务端只认 bound=active）。
+    private enum BindStage: String {
+        case none, qr, code
+    }
+    @State private var bindStage: BindStage = .none
+    /// `bind/start` 给的 `task_id`：poll 用它，变了就重启整条流程
+    @State private var taskID = ""
+    /// 服务端渲染的二维码 PNG（不再自己用 CoreImage 画码）
+    @State private var qrImageURL: URL?
+    /// `qr_url`：只用于「在 QQ 里打开」按钮
+    @State private var qrOpenURL: URL?
+    /// 第 3 态的大字 6 位码
+    @State private var verifyCode = ""
+    /// 整条流程剩余秒数（`expire`，默认 600）
+    @State private var remaining = 0
+    /// 出码后过了几秒：满 180 秒还没扫就给「重新生成」
+    @State private var qrAge = 0
+    @State private var startingBind = false
+    /// 连续 3 次 poll 失败才为 true（只显示一行淡色提示，不弹错）
+    @State private var slowNet = false
+    /// 二维码图重试计数：只用来改 `CachedRemoteImage` 的 scope 强制重拉
+    @State private var qrRefresh = 0
+    /// 验证码过期/超时的一句话提示（轮询里给，不当作请求错误）
     @State private var expiredTip = ""
 
     // MARK: - 已绑定：人设 / 模型
@@ -131,8 +162,11 @@ struct QQBindView: View {
         .hidesCapsuleDock()
         .toolbar(.hidden, for: .tabBar)
         .task { await loadStatus() }
-        .task(id: code) { await pollLoop() }
-        .onDisappear { stateTask?.cancel() }
+        // task_id 一换（重新生成码）就重启倒计时 + 轮询；3 秒一次，别打死上游
+        .task(id: taskID) { await runBindFlow() }
+        .onDisappear {
+            stateTask?.cancel()
+        }
         .sheet(item: $popup) { kind in
             switch kind {
             case .persona: personaSheet
@@ -157,35 +191,72 @@ struct QQBindView: View {
         }
     }
 
-    // MARK: - A. 未绑定
+    // MARK: - A. 未绑定（未开始 / 出码中 / 等待验证码）
 
     private var scanContent: some View {
         VStack(alignment: .leading, spacing: AE.groupGap) {
             introCard
-            qrCard
-            codeCard
-            if !botUin.isEmpty { botUinCard }
+
+            switch bindStage {
+            case .none: startCard
+            case .qr:   qrCard
+            case .code: verifyCodeCard
+            }
 
             if !expiredTip.isEmpty {
                 Text(expiredTip)
                     .font(.system(size: 12))
                     .foregroundStyle(LK.warn)
                     .padding(.horizontal, 2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            refreshButton
+
+            if showRegenerate { regenerateButton }
         }
     }
 
+    /// 副标题：「用自己的 QQ 机器人接入」+ 官方通道的三步（全程不填密钥）
     private var introCard: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("三步绑定")
+            Text("用自己的 QQ 机器人接入")
                 .font(.system(size: 15.5, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
-            stepLine("1", "用手机 QQ 扫下面的二维码")
-            stepLine("2", "在 QQ 里打开机器人，把下面的 6 位验证码发给它")
-            stepLine("3", "发完自动绑定，不用回来点确认")
+            stepLine("1", "扫下面的二维码，在 QQ 里勾选你自己的机器人")
+            stepLine("2", "回到 QQ，给这个机器人随便发一句话")
+            stepLine("3", "它问「请输入验证码」时，把 App 里显示的 6 位发过去")
+            Text("不用填 AppID / AppSecret，也不用先加好友。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.20)
+        .shadow(color: AE.shadowColor, radius: 8, y: 3)
+    }
+
+    /// 状态 1：还没生成码 —— 只要一个按钮，不摆假的二维码框
+    private var startCard: some View {
+        VStack(spacing: 12) {
+            Button {
+                Task { await startBind() }
+            } label: {
+                HStack(spacing: 6) {
+                    if startingBind { ProgressView().controlSize(.small) }
+                    Text(startingBind ? "正在生成…" : "生成绑定码")
+                        .font(.system(size: 14.5, weight: .medium))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(AE.accentDeep, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(startingBind)
+
+            hint("点一下会生成一张二维码，用手机 QQ 扫它。")
+        }
+        .frame(maxWidth: .infinity)
         .padding(16)
         .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.20)
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
@@ -205,10 +276,11 @@ struct QQBindView: View {
         }
     }
 
+    /// 状态 2：出码中 —— 只显示服务端 PNG 的二维码 + 明确的等待态（不能让用户以为卡死）
     private var qrCard: some View {
         VStack(spacing: 12) {
-            if let qrURL {
-                CachedRemoteImage(url: qrURL, scope: "qqbind:\(code)#\(qrRetry)") {
+            if let url = qrImageURL {
+                CachedRemoteImage(url: url, scope: "qqbind:\(taskID)#\(qrRefresh)") {
                     VStack(spacing: 8) {
                         ProgressView()
                         Text("二维码加载中…")
@@ -228,28 +300,48 @@ struct QQBindView: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(Color.white)
                     .frame(width: 220, height: 220)
-                    .overlay {
-                        VStack(spacing: 10) {
-                            if starting {
-                                ProgressView()
-                                Text("正在获取二维码…")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(AE.textSecondary)
-                            } else {
-                                Image(systemName: "qrcode")
-                                    .font(.system(size: 34))
-                                    .foregroundStyle(AE.textSecondary.opacity(0.6))
-                                Button("重新获取") { startAttempts = 0; Task { await startBind() } }
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(AE.accent)
-                            }
-                        }
-                    }
+                    .overlay { ProgressView() }
             }
 
-            if qrURL != nil {
+            Text("用 QQ 扫码，勾选你的机器人")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(AE.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // 等待态：扫码 → 确认这段时间界面必须有东西在动
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(LK.warn)
+                    .frame(width: 5, height: 5)
+                Text("等待你在 QQ 里确认…\(countdownText)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AE.textSecondary)
+                    .monospacedDigit()
+            }
+
+            if slowNet {
+                Text("网络有点慢，仍在等待…")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary.opacity(0.8))
+            }
+
+            if let u = qrOpenURL {
                 Button {
-                    qrRetry += 1
+                    UIApplication.shared.open(u)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.right.square").font(.system(size: 12))
+                        Text("在 QQ 里打开").font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundStyle(AE.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if qrImageURL != nil {
+                Button {
+                    qrRefresh += 1
                 } label: {
                     Text("二维码没出来？点这里重试")
                         .font(.system(size: 12))
@@ -265,41 +357,54 @@ struct QQBindView: View {
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 
-    private var codeCard: some View {
-        VStack(spacing: 10) {
-            Text("把这段验证码发给机器人")
-                .font(.system(size: 12))
-                .foregroundStyle(AE.textSecondary)
+    /// 状态 3：已连上，等用户在 QQ 里把 6 位码发过去（二维码这时收起，只留大字码）
+    private var verifyCodeCard: some View {
+        VStack(spacing: 12) {
+            Text("已连接，回到 QQ 里给这个机器人发一句话")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(AE.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
 
+            // 大字 + 等宽 + 拉开字距；点一下或长按都能复制
             Text(displayCode)
-                .font(.system(size: 28, weight: .semibold, design: .monospaced))
-                .kerning(2)
+                .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                .kerning(4)
                 .foregroundStyle(AE.textPrimary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.vertical, 14)
                 .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            Button {
-                copyToPasteboard(code, "验证码已复制")
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "doc.on.doc").font(.system(size: 12))
-                    Text("复制验证码").font(.system(size: 13, weight: .medium))
+                .contentShape(Rectangle())
+                .onTapGesture { copyToPasteboard(verifyCode, "验证码已复制") }
+                .contextMenu {
+                    Button {
+                        copyToPasteboard(verifyCode, "验证码已复制")
+                    } label: {
+                        Label("复制验证码", systemImage: "doc.on.doc")
+                    }
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(AE.accentDeep, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(code.isEmpty)
-            .opacity(code.isEmpty ? 0.5 : 1)
 
-            Text("验证码 \(max(1, expireSeconds / 60)) 分钟内有效，过期后点下面的「重新获取」。")
-                .font(.system(size: 11))
+            Text("它会问你「请输入验证码」，把上面这 6 位发过去")
+                .font(.system(size: 12.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(LK.warn)
+                    .frame(width: 5, height: 5)
+                Text("发完自动绑定，不用回 App 点确认 · \(countdownText)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .monospacedDigit()
+            }
+
+            if slowNet {
+                Text("网络有点慢，仍在等待…")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary.opacity(0.8))
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(16)
@@ -308,63 +413,30 @@ struct QQBindView: View {
     }
 
     private var displayCode: String {
-        code.isEmpty ? "－－－－－－" : code
+        verifyCode.isEmpty ? "－－－－－－" : verifyCode.map { String($0) }.joined(separator: " ")
     }
 
-    private var botUinCard: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text("机器人 QQ")
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(AE.textPrimary)
-                Spacer(minLength: 8)
-                Text(botUin)
-                    .font(.system(size: 14, design: .monospaced))
-                    .foregroundStyle(AE.textSecondary)
-                Button("复制") { copyToPasteboard(botUin, "机器人 QQ 已复制") }
-                    .font(.system(size: 12))
-                    .foregroundStyle(AE.accent)
-                    .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 50)
-
-            divider
-
-            Button {
-                openQQ(uin: botUin)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 14))
-                        .foregroundStyle(AE.accent)
-                    Text("在 QQ 里打开")
-                        .font(.system(size: 14.5))
-                        .foregroundStyle(AE.textPrimary)
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(AE.textSecondary.opacity(0.45))
-                }
-                .padding(.horizontal, 16)
-                .frame(height: 50)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+    /// 还要不要给「重新生成」：出码后满 3 分钟还没扫 → 给；整条流程超时 → 给。
+    private var showRegenerate: Bool {
+        switch bindStage {
+        case .none: return false
+        case .qr:   return qrAge >= 180 || remaining <= 0
+        case .code: return remaining <= 0
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.20)
-        .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 
-    private var refreshButton: some View {
+    private var countdownText: String {
+        guard remaining > 0 else { return "已超时" }
+        return "还剩 \(remaining / 60):\(String(format: "%02d", remaining % 60))"
+    }
+
+    private var regenerateButton: some View {
         Button {
-            startAttempts = 0
             Task { await startBind() }
         } label: {
             HStack(spacing: 6) {
-                if starting { ProgressView().controlSize(.small) }
-                Text(starting ? "正在获取…" : "重新获取二维码")
+                if startingBind { ProgressView().controlSize(.small) }
+                Text(startingBind ? "正在生成…" : "重新生成")
                     .font(.system(size: 14, weight: .medium))
             }
             .foregroundStyle(AE.accent)
@@ -373,7 +445,7 @@ struct QQBindView: View {
             .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(starting)
+        .disabled(startingBind)
     }
 
     // MARK: - B. 已绑定
@@ -944,11 +1016,10 @@ struct QQBindView: View {
               let d = j["data"] as? [String: Any] else { return }
 
         enabled = (d["enabled"] as? Bool) ?? true
-        let isBound = (d["bound"] as? Bool) ?? false
-        let mine = (d["bound_mine"] as? Bool) ?? false
-        bound = isBound || mine
+        // 只认 bound=active：服务端已按这个口径算好，客户端不再自己 OR 别的字段
+        bound = (d["bound"] as? Bool) ?? false
         botName = (d["bot_name"] as? String) ?? ""
-        appid = (d["appid"] as? String) ?? ""
+        appid = (d["bot_appid"] as? String) ?? (d["appid"] as? String) ?? ""
         linkState = (d["state"] as? String) ?? ""
         let uin = (d["bot_uin"] as? String) ?? ""
         if !uin.isEmpty && uin != "11111" { botUin = uin }
@@ -981,51 +1052,62 @@ struct QQBindView: View {
         }
 
         if bound {
+            // 第四态：已绑定。把绑定流程的临时状态清干净（清 taskID 会顺带停掉轮询）
             expiredTip = ""
-            code = ""
-            startAttempts = 0
+            slowNet = false
+            verifyCode = ""
+            bindStage = .none
+            taskID = ""
             await loadModels()
             if linkState != "online" && linkState != "error" { startStatePolling() }
-        } else if enabled && code.isEmpty {
-            await startBind()
+            return
+        }
+
+        // 未绑定：服务端 stage 决定是停在「等扫码」还是「等验证码」。
+        // 页面中途退出再进来时 taskID 是空的（@State 重来），所以 code_pending 要顺手补一张码 +
+        // 一个新的 task_id，轮询才接得上（同一个账号复用同一张 6 位码）。
+        let stage = (d["stage"] as? String) ?? ""
+        if stage == "code_pending" || stage == "verified" {
+            // 顺序要紧：startBind 会把 verifyCode 清空，所以先补码再取码
+            if taskID.isEmpty && enabled { await startBind() }
+            if bound { return }      // 补码时服务端说 4004（已经绑过了）→ 上面的 loadStatus 已切成已绑定
+            if verifyCode.isEmpty { await fetchBindCode() }
+            bindStage = .code
+        } else if taskID.isEmpty {
+            bindStage = .none
         }
     }
 
-    /// 拿一张新的绑定码 + 二维码（服务端出 PNG，客户端不画码）。
+    /// `POST /v1/qqbot/bind/start`：拿 `task_id` + 二维码 PNG + `qr_url`。
+    /// 已经绑过（4004）就直接切已绑定视图，不停在扫码页。
     private func startBind() async {
         guard let token = session.token, !token.isEmpty else {
             err = "未登录"
             return
         }
-        if starting { return }
-        // 防止「4004 → 刷新状态 → 又去要码」互相弹回把栈打穿
-        startAttempts += 1
-        guard startAttempts <= 3 else {
-            starting = false
-            err = "拿不到二维码，请检查网络后重试"
-            return
-        }
-        starting = true
+        if startingBind { return }
+        startingBind = true
         err = ""
         expiredTip = ""
+        defer { startingBind = false }
 
         var req: [String: Any] = [:]
         let pid = effectivePersonaID
         if !pid.isEmpty { req["persona"] = pid }
 
         let j = try? await APIClient.request("/v1/qqbot/bind/start", method: "POST",
-                                             body: req, token: token)
-        starting = false
-
+                                            body: req, token: token)
         guard let j else {
             err = "网络不通，稍后重试"
             return
         }
         let codeNum = (j["code"] as? NSNumber)?.intValue ?? 0
+        if codeNum == 4004 {
+            await loadStatus()
+            return
+        }
         guard codeNum == 0 || codeNum == 200 else {
-            err = (j["msg"] as? String) ?? "获取二维码失败"
-            // 4004 = 已经绑过了：直接切到已绑定视图，不要留在扫码页
-            if codeNum == 4004 { await loadStatus() }
+            err = (j["msg"] as? String) ?? "拿不到绑定码"
             return
         }
         guard let d = j["data"] as? [String: Any] else {
@@ -1033,51 +1115,127 @@ struct QQBindView: View {
             return
         }
 
-        let c = (d["code"] as? String) ?? ""
-        let q = (d["qr"] as? String) ?? ""
-        let exp = (d["expire"] as? NSNumber)?.intValue ?? 600
-        let uin = (d["bot_uin"] as? String) ?? ""
+        let tid = (d["task_id"] as? String) ?? ""
+        let qr = (d["qr"] as? String) ?? ""
+        let qru = (d["qr_url"] as? String) ?? ""
+        guard !tid.isEmpty, !qr.isEmpty else {
+            err = "服务端没返回二维码"
+            return
+        }
 
-        qrRetry = 0
-        qrURL = q.isEmpty ? nil : URL(string: q)
-        expireSeconds = exp
-        if !uin.isEmpty { botUin = uin }
-        // code 一改，`.task(id: code)` 自动重启轮询
-        code = c
+        qrImageURL = URL(string: qr)
+        qrOpenURL = qru.isEmpty ? nil : URL(string: qru)
+        remaining = (d["expire"] as? NSNumber)?.intValue ?? 600
+        qrAge = 0
+        verifyCode = ""
+        slowNet = false
+        qrRefresh += 1
+        bindStage = .qr
+        // task_id 一变，`.task(id: taskID)` 自动重启倒计时 + 轮询
+        taskID = tid
         if let p = d["persona"] as? String, !p.isEmpty { persona = p }
     }
 
-    /// 每 2 秒问一次：`done` → 刷新 status 切到已绑定；`expired` → 提示过期。
-    private func pollLoop() async {
-        guard !bound, !code.isEmpty else { return }
-        let deadline = Date().addingTimeInterval(Double(expireSeconds) + 10)
-        while !Task.isCancelled && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if Task.isCancelled { return }
-            guard let token = session.token, !token.isEmpty else { return }
-            guard let j = try? await APIClient.request(
-                "/v1/qqbot/bind/poll?code=\(code)", token: token),
-                  let d = j["data"] as? [String: Any] else { continue }
+    /// 整条绑定流程：1 秒一跳的倒计时 + **每 3 秒**一次 poll。
+    ///
+    /// 3 秒是硬要求：腾讯 `q.qq.com` 上游 2 秒必被限频（retcode 30012），
+    /// 后端就算加了缓存，客户端也别再打死。失败不弹错，连续 3 次才显示一行淡色提示。
+    private func runBindFlow() async {
+        guard !bound, !taskID.isEmpty else { return }
+        let total = Double(remaining > 0 ? remaining : 600)
+        let deadline = Date().addingTimeInterval(total)
+        var failures = 0
+        var tick = 0
 
-            let st = (d["status"] as? String) ?? ""
-            if st == "done" {
-                await loadStatus()
-                if bound {
-                    await MainActor.run {
-                        code = ""
-                        expiredTip = ""
+        while !Task.isCancelled {
+            if bound { return }
+            remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded()))
+            qrAge = max(0, Int(total) - remaining)
+
+            if remaining <= 0 {
+                expiredTip = "这次等待超时了，点「重新生成」再来一次"
+                return
+            }
+
+            if tick % 3 == 0, let token = session.token, !token.isEmpty {
+                if let j = await pollOnce(taskID: taskID, token: token),
+                   let d = j["data"] as? [String: Any] {
+                    failures = 0
+                    slowNet = false
+
+                    let st = (d["status"] as? String) ?? ""
+                    let stage = (d["stage"] as? String) ?? ""
+                    let nm = (d["bot_name"] as? String) ?? ""
+                    let ap = (d["bot_appid"] as? String) ?? ""
+                    if !nm.isEmpty { botName = nm }
+                    if !ap.isEmpty { appid = ap }
+
+                    if st == "done" {
+                        if stage == "cred" {
+                            // 已连上：切第 3 态，显示 6 位码（二维码收起）
+                            let c = (d["code"] as? String) ?? ""
+                            if !c.isEmpty {
+                                verifyCode = c
+                            } else {
+                                await fetchBindCode()
+                            }
+                            bindStage = .code
+                        } else {
+                            // linked（或老服务端没给 stage）：以 status 为准
+                            await loadStatus()
+                            if bound { return }
+                            if stage == "linked" { return }
+                        }
+                    } else if st == "expired" {
+                        expiredTip = "二维码过期了，点「重新生成」换一张"
+                        return
                     }
+                } else {
+                    failures += 1
+                    slowNet = failures >= 3
                 }
-                return
             }
-            if st == "expired" {
-                await MainActor.run {
-                    expiredTip = "验证码已过期，点下面的「重新获取二维码」换一个新的"
-                    code = ""
-                }
-                return
-            }
+
+            tick += 1
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
+    }
+
+    /// poll 的返回壳：`[String: Any]` 不是 `Sendable`，过 task group 时套一层
+    /// `@unchecked Sendable` 的盒子（真值只在这一处读写，没有并发别名）。
+    private final class PollBox: @unchecked Sendable {
+        let json: [String: Any]?
+        init(_ json: [String: Any]?) { self.json = json }
+    }
+
+    /// 单次 poll 最多等 5 秒（后端最多 200ms 就回，网络抖动时别一直挂着）。
+    /// 用「和 5 秒计时器竞速」实现 —— 不改 `APIClient.request`，它是全 App 唯一请求入口。
+    private func pollOnce(taskID: String, token: String) async -> [String: Any]? {
+        let box = await withTaskGroup(of: PollBox.self) { group -> PollBox in
+            group.addTask {
+                PollBox(try? await APIClient.request(
+                    "/v1/qqbot/bind/poll?task_id=\(taskID)", token: token))
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                return PollBox(nil)
+            }
+            let first = await group.next() ?? PollBox(nil)
+            group.cancelAll()
+            return first
+        }
+        return box.json
+    }
+
+    /// 兜底取码：`GET /v1/qqbot/bind/code`（同一个账号复用同一张 6 位码）。
+    private func fetchBindCode() async {
+        guard let token = session.token, !token.isEmpty else { return }
+        guard let j = try? await APIClient.request("/v1/qqbot/bind/code", token: token),
+              let d = j["data"] as? [String: Any] else { return }
+        let c = (d["code"] as? String) ?? ""
+        if !c.isEmpty { verifyCode = c }
+        let ap = (d["bot_appid"] as? String) ?? ""
+        if !ap.isEmpty { appid = ap }
     }
 
     private func loadModels() async {
@@ -1258,8 +1416,15 @@ struct QQBindView: View {
         botName = ""
         appid = ""
         linkState = ""
-        code = ""
-        qrURL = nil
+        // 绑定流程的临时状态要一起清（否则会残留上一张码的 code / 倒计时）
+        verifyCode = ""
+        taskID = ""
+        qrImageURL = nil
+        qrOpenURL = nil
+        bindStage = .none
+        remaining = 0
+        qrAge = 0
+        slowNet = false
         expiredTip = ""
         err = ""
         await startBind()
@@ -1279,20 +1444,6 @@ struct QQBindView: View {
         Task {
             try? await Task.sleep(nanoseconds: 2_200_000_000)
             await MainActor.run { notice = "" }
-        }
-    }
-
-    /// 打开 QQ 的机器人资料卡。没装 QQ / 深链被拦时提示直接搜号，不假装打开成功。
-    private func openQQ(uin: String) {
-        let s = uin.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return }
-        let deep = "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=\(s)&card_type=person&source=qrcode"
-        guard let u = URL(string: deep) else { return }
-        UIApplication.shared.open(u, options: [:]) { ok in
-            guard !ok else { return }
-            DispatchQueue.main.async {
-                notice = "没打开 QQ？直接在 QQ 里搜号 \(s)"
-            }
         }
     }
 }
