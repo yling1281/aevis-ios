@@ -95,6 +95,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="aevis" android:host="login" />
             </intent-filter>
+            <!-- 绑定第三方账号回跳（2026-12-10，1.1.122）：aevis://bind?src=wx&ok=1
+                 与登录那条**分开**：这条只刷绑定列表，不碰登录态 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="aevis" android:host="bind" />
+            </intent-filter>
             <!-- 网页版充值要登录：浏览器跳 aevis://weblogin?t=… 让 App 点一下授权
                  （2026-11-13，和 iOS 的 weblogin 同一个口径） -->
             <intent-filter>

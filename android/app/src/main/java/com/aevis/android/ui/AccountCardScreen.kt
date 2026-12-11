@@ -52,6 +52,129 @@ fun AccountCardScreen(
     var searchText by remember { mutableStateOf("") }
     var confirmOut by remember { mutableStateOf(false) }
 
+    // ---------------- 第三方账号（2026-12-10，1.1.122）----------------
+    /** 六个平台的绑定状态。**后端给什么就画什么**，本地不写死平台表。*/
+    var platforms by remember { mutableStateOf<List<Api.Identity>>(emptyList()) }
+    var idLoading by remember { mutableStateOf(true) }
+    var idErr by remember { mutableStateOf("") }
+    /** 手动「重试」计数器（加载失败时点一下 +1 触发重拉）。*/
+    var idRetry by remember { mutableIntStateOf(0) }
+    /** 正在跑请求的平台 key（按钮显示「处理中」并防连点）。*/
+    var busyKey by remember { mutableStateOf("") }
+    /** 待二次确认的解绑平台。null = 不弹窗。*/
+    var confirmUnbind by remember { mutableStateOf<Api.Identity?>(null) }
+    /** 后端要邮箱验证码（4045）时切到这一步的平台。null = 不弹窗。*/
+    var codeFor by remember { mutableStateOf<Api.Identity?>(null) }
+    var codeText by remember { mutableStateOf("") }
+    var codeSending by remember { mutableStateOf(false) }
+
+    /**
+     * 拉一次 `/v1/me/identities`。
+     *
+     * key 里带 `Api.identitiesTick`：`aevis://bind` 回跳 / 解绑成功后在那里自增，
+     * 这个页面（Activity 没重建、组合还在）会自己重拉，不用手动刷新。
+     */
+    LaunchedEffect(Api.identitiesTick.intValue, idRetry) {
+        idLoading = true
+        val r = withContext(Dispatchers.IO) {
+            runCatching { Api.identities() }.getOrNull()
+        }
+        platforms = r?.platforms.orEmpty()
+        idErr = when {
+            r == null -> "网络异常，检查一下网络再试"
+            r.err.isNotBlank() -> r.err
+            else -> ""
+        }
+        idLoading = false
+    }
+
+    /** 去绑定：拿授权地址 → Custom Tabs 打开（没有支持的浏览器就退回系统浏览器）。*/
+    fun startBind(p: Api.Identity) {
+        if (busyKey.isNotEmpty()) return
+        busyKey = p.key
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { Api.socialBindStart(p.key) }.getOrNull()
+            }
+            busyKey = ""
+            if (r == null) { toast(ctx, "网络异常，检查一下网络再试"); return@launch }
+            if (r.url.isEmpty()) {
+                toast(ctx, r.err.ifEmpty { "「${p.name}」暂时绑不了，稍后再试" })
+                return@launch
+            }
+            // 必须真浏览器窗口：内嵌 WebView 里微信/抖音一律授权失败
+            val opened = runCatching {
+                androidx.browser.customtabs.CustomTabsIntent.Builder()
+                    .setShowTitle(true)
+                    .build()
+                    .launchUrl(ctx, android.net.Uri.parse(r.url))
+            }.isSuccess
+            if (!opened) {
+                runCatching {
+                    ctx.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW, android.net.Uri.parse(r.url)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 真去解绑（二次确认之后）。业务错误码全在 body.code，Api 里已翻译成中文。
+     * `4045` = 后端要邮箱验证码：先弹这一步，不把用户堵在「解绑失败」上。
+     */
+    fun doUnbind(p: Api.Identity, code: String) {
+        if (busyKey.isNotEmpty()) return
+        busyKey = p.key
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { Api.unbind(p.provider, code) }.getOrNull()
+            }
+            busyKey = ""
+            when {
+                r == null -> toast(ctx, "网络异常，检查一下网络再试")
+                r.ok -> {
+                    confirmUnbind = null
+                    codeFor = null
+                    codeText = ""
+                    toast(ctx, "已解绑${p.name}")
+                    idRetry++
+                }
+                // 第一次（没带验证码）→ 切到「输验证码」那一步
+                r.code == 4045 && code.isBlank() -> {
+                    confirmUnbind = null
+                    codeFor = p
+                    codeText = ""
+                }
+                else -> {
+                    toast(ctx, r.msg.ifEmpty { "解绑没成功，稍后再试" })
+                    // 验证码不对：弹窗留着，让用户改一个字再试
+                    if (r.code != 4045) confirmUnbind = null
+                    idRetry++
+                }
+            }
+        }
+    }
+
+    /** 发验证码到**当前账号自己的邮箱**（客户端只拿得到打码地址，拼不回去）。*/
+    fun sendCode() {
+        if (codeSending) return
+        codeSending = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { Api.sendEmailCodeSelf() }.getOrNull()
+            }
+            codeSending = false
+            toast(ctx, when {
+                r == null -> "网络异常，检查一下网络再试"
+                r.ok -> "验证码已发到你的账号邮箱"
+                else -> r.msg.ifEmpty { "验证码没发出去，稍后再试" }
+            })
+        }
+    }
+
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             val c = runCatching { Api.accountCard() }.getOrNull()
@@ -143,17 +266,70 @@ fun AccountCardScreen(
 
             Spacer(Modifier.height(V2.sectionGap))
 
-            // ---------- 第三方绑定 ----------
+            // ---------- 第三方账号（绑定管理，2026-12-10）----------
+            // 数据源 `/v1/me/identities`：六个平台一次给齐，每行自带 can_bind/can_unbind。
+            Text(
+                tr("第三方账号"),
+                fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f),
+                modifier = Modifier.padding(start = V2.gutter, bottom = 6.dp)
+            )
             V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
-                val providers = card?.bindings.orEmpty().map { it.provider.lowercase() }
-                val wxBound = providers.contains("wechat") || providers.contains("wx")
-                BindRow(tr("微信"), wxBound) {
-                    toast(ctx, if (wxBound) "暂不支持解绑" else "暂不支持")
-                }
-                AccountDivider()
-                val qqBound = providers.contains("qq")
-                BindRow(tr("QQ"), qqBound) {
-                    toast(ctx, if (qqBound) "暂不支持解绑" else "暂不支持")
+                if (idLoading && platforms.isEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(tr("正在读取绑定状态…"), fontSize = V2.sub, color = ink.copy(alpha = 0.45f))
+                    }
+                } else if (platforms.isEmpty()) {
+                    // 加载失败：**给一句人话 + 可点的重试**，不许留一块空白
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .tapable { idRetry++ }
+                            .padding(horizontal = V2.gutter, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            tr("没拿到绑定状态"), fontSize = V2.sub, color = ink
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            tr("点一下重试"), fontSize = 11.5.sp, color = V2.accent,
+                            modifier = Modifier.clip(squircle(8.dp))
+                                .background(V2.accent.copy(alpha = 0.12f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (idErr.isNotBlank()) {
+                        AccountDivider()
+                        Text(
+                            idErr, fontSize = 11.sp, color = ink.copy(alpha = 0.4f),
+                            modifier = Modifier.padding(
+                                start = V2.gutter, end = V2.gutter, top = 8.dp, bottom = 10.dp
+                            )
+                        )
+                    }
+                } else {
+                    platforms.forEachIndexed { i, p ->
+                        if (i > 0) AccountDivider()
+                        IdentityRow(
+                            p = p,
+                            busy = busyKey == p.key,
+                            onBind = { startBind(p) },
+                            onUnbind = { confirmUnbind = p }
+                        )
+                    }
+                    // 有旧数据但这次刷新失败：底下挂一行可点的提示，别让人以为状态是新的
+                    if (idErr.isNotBlank()) {
+                        AccountDivider()
+                        Text(
+                            tr("%s · 点这里重试", idErr), fontSize = 11.sp,
+                            color = V2.alert.copy(alpha = 0.8f),
+                            modifier = Modifier.fillMaxWidth()
+                                .tapable { idRetry++ }
+                                .padding(horizontal = V2.gutter, vertical = 9.dp)
+                        )
+                    }
                 }
                 AccountDivider()
                 // 云备份状态（复用 Api 里的同步结果，失败要看得见）
@@ -246,6 +422,80 @@ fun AccountCardScreen(
         )
     }
 
+    // ---------- 解绑二次确认（2026-12-10）----------
+    confirmUnbind?.let { p ->
+        AlertDialog(
+            onDismissRequest = { confirmUnbind = null },
+            title = { Text(tr("解绑%s？", p.name)) },
+            text = {
+                Text(
+                    tr("解绑后就不能再用%s登录这个账号了。账号至少要留一种登录方式。", p.name),
+                    fontSize = V2.sub, lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { doUnbind(p, "") }) {
+                    Text(tr("解绑"), color = V2.alert)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmUnbind = null }) { Text(tr("取消")) }
+            },
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
+
+    // ---------- 邮箱验证码（后端 4045：解绑微信/QQ 要它）----------
+    codeFor?.let { p ->
+        AlertDialog(
+            onDismissRequest = { codeFor = null },
+            title = { Text(tr("验证邮箱")) },
+            text = {
+                Column {
+                    Text(
+                        tr("解绑%s需要邮箱验证码，为了确认是你本人。", p.name),
+                        fontSize = V2.sub, lineHeight = 20.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        tr("点下面的按钮发到你的账号邮箱。"),
+                        fontSize = 11.5.sp, color = ink.copy(alpha = 0.45f)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BasicTextField(
+                            value = codeText,
+                            onValueChange = { codeText = it.filter { c -> c.isDigit() }.take(6) },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = 17.sp, color = ink
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            if (codeSending) tr("发送中…") else tr("发送验证码"),
+                            fontSize = 11.5.sp,
+                            color = if (codeSending) ink.copy(alpha = 0.3f) else V2.accent,
+                            modifier = Modifier.clip(squircle(8.dp))
+                                .background(V2.accent.copy(alpha = 0.12f))
+                                .tapable(enabled = !codeSending) { sendCode() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (codeText.length >= 4) doUnbind(p, codeText) else toast(ctx, "先填验证码")
+                }) { Text(tr("确认"), color = V2.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { codeFor = null; codeText = "" }) { Text(tr("取消")) }
+            },
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
+
     if (confirmOut) {
         AlertDialog(
             onDismissRequest = { confirmOut = false },
@@ -274,27 +524,76 @@ fun AccountCardScreen(
 }
 
 @Composable
-private fun BindRow(label: String, bound: Boolean, onClick: () -> Unit) {
+private fun IdentityRow(
+    p: Api.Identity,
+    busy: Boolean,
+    onBind: () -> Unit,
+    onUnbind: () -> Unit
+) {
     val ink = MaterialTheme.colorScheme.onSurface
+    // can_unbind=false 的已绑定行：置灰 + 副标题说清为什么（多半是「唯一登录方式」）
+    val locked = p.bound && !p.canUnbind
     Row(
-        // #6（99）：绑定了也要能点 —— 点了明确告诉用户"暂不支持解绑"，
-        // 不能像以前那样点了毫无反馈。
-        Modifier.fillMaxWidth().tapable { onClick() }
-            .padding(horizontal = V2.gutter, vertical = 13.dp),
+        Modifier.fillMaxWidth()
+            .tapable {
+                when {
+                    busy -> Unit
+                    p.bound -> if (p.canUnbind) onUnbind() else Unit
+                    p.canBind -> onBind()
+                    else -> Unit
+                }
+            }
+            .padding(horizontal = V2.gutter, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, fontSize = V2.body)
-        Spacer(Modifier.weight(1f))
-        if (bound) {
-            Box(
-                Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(Color(0xFF4AB85C))
+        Column(Modifier.weight(1f)) {
+            Text(
+                p.name, fontSize = V2.body,
+                color = if (locked) ink.copy(alpha = 0.4f) else ink
             )
-            Spacer(Modifier.width(5.dp))
-            Text(tr("已绑定 · 暂不支持解绑"), fontSize = 11.5.sp, color = ink.copy(alpha = 0.45f))
-        } else {
-            Text(tr("去绑定"), fontSize = 11.5.sp, color = V2.accent)
+            val sub = when {
+                busy -> tr("处理中…")
+                p.bound && p.nickname.isNotBlank() -> p.nickname
+                p.bound -> tr("已绑定")
+                else -> tr("未绑定")
+            }
+            Text(
+                sub, fontSize = 11.sp,
+                color = if (locked) ink.copy(alpha = 0.3f) else ink.copy(alpha = 0.42f)
+            )
+            if (locked) {
+                Text(
+                    tr("唯一登录方式，不能解绑"), fontSize = 10.5.sp,
+                    color = ink.copy(alpha = 0.32f)
+                )
+            }
+            if (!p.bound && p.key == "qq") {
+                // QQ 绑定要过 QQ 互联的授权页，后端 bind/start 回 4301（App 内走不通）
+                Text(
+                    tr("QQ 绑定暂不支持在 App 内完成"), fontSize = 10.5.sp,
+                    color = ink.copy(alpha = 0.32f)
+                )
+            }
         }
+        Spacer(Modifier.width(10.dp))
+        val label = when {
+            busy -> "…"
+            p.bound -> tr("解绑")
+            else -> tr("去绑定")
+        }
+        val canTap = !busy && if (p.bound) p.canUnbind else p.canBind
+        val fg = when {
+            !canTap -> ink.copy(alpha = 0.25f)
+            p.bound -> V2.alert
+            else -> V2.accent
+        }
+        Text(
+            label, fontSize = 11.5.sp, color = fg,
+            modifier = Modifier.clip(squircle(8.dp))
+                .background(fg.copy(alpha = 0.10f))
+                .tapable(enabled = canTap) { if (p.bound) onUnbind() else onBind() }
+                .padding(horizontal = 11.dp, vertical = 5.dp)
+        )
     }
 }
 

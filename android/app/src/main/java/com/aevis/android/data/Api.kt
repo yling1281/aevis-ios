@@ -52,12 +52,13 @@ object Api {
     private val DIRECT get() = d("Mi4uKilgdXVraml0aGlsdG1odGtqbWBvbmlrYw==")
 
     /**
-     * 新线路（2026-11-16，105）：北京机 `123.57.33.160` 经 SSH 隧道反代到 4-4，
-     * 实测 `/v1/app/config` 往返 **0.18–0.20 秒**（原来 1.1–3.3 秒）。
+     * 主节点（2026-12-10 迁移）：西安 `103.236.99.231`，域名 `api2.lingyan.cyou`。
+     * 实测 `/v1/ping` 往返 **0.11s**；原北京隧道 `q7m3ax.lingyan.cyou` 已返回 502，
+     * 2026-12-10 起不再作为线路（冷启动撞它只会白等一次）。
      * 用法与 `BASE` 完全一致（`/v1/...` 路径），所以可以直接当候选。
      * ⚠️ 和 BASE/DIRECT 一样：**只允许出现在网络层**，界面/日志一律不露域名。
      */
-    private val FASTLINE get() = d("Mi4uKilgdXUrbTdpOyJ0NjM0PSM7NHQ5IzUv")
+    private val FASTLINE get() = d("Mi4uKilgdXU7KjNodDYzND0jOzR0OSM1Lw==")
 
     /**
      * 备用自签线路（2026-11-16，106）：，证书是自签的。
@@ -71,7 +72,7 @@ object Api {
     /// 差 26 倍，没理由让用户先等慢线超时。直连一旦失败就切到备用，
     /// 下次也不会再去撞（除非进程重启）。
     @Volatile
-    private var preferDirect = true
+    private var preferDirect = false
 
     /**
      * 当前线路连续失败次数（2026-11-16）。
@@ -365,6 +366,206 @@ object Api {
     }
 
     fun logout() = signOut()
+
+    // ---------------- 第三方账号绑定管理（2026-12-10，1.1.122）----------------
+    //
+    // 和登录那条（socialStart）分开：登录是「还没有账号」，绑定是「已经有账号，再挂一个」。
+    // 后端 `/v1/me/identities` 一次给齐六个平台，每行自带 `can_bind` / `can_unbind`，
+    // **客户端不做业务判断**（最后一种不能解、要不要先绑邮箱 —— 全由后端算好）。
+    // 老节点没有 `platforms` 时回退读 `wechat` / `qq` 对象，界面别整块消失。
+
+    /** 一个第三方平台（微信/QQ/微博/抖音/华为/小米）的绑定状态。*/
+    data class Identity(
+        val key: String,
+        val name: String,
+        /** 解绑时要原样回传的 `provider`（微博/抖音/华为/小米 是 `uz6_*`）。*/
+        val provider: String,
+        val bound: Boolean,
+        val nickname: String = "",
+        val boundAt: String = "",
+        val canBind: Boolean = false,
+        val canUnbind: Boolean = false
+    )
+
+    /** `/v1/me/identities` 的结果。`err` 非空 = 没拉到（界面给可点重试，不许空白）。*/
+    data class Identities(
+        val platforms: List<Identity> = emptyList(),
+        val email: String = "",
+        val err: String = ""
+    )
+
+    fun identities(): Identities {
+        val t = token() ?: return Identities(err = "还没登录")
+        val (code, json) = runCatching { get("/v1/me/identities", t) }
+            .getOrElse { return Identities(err = "网络异常，检查一下网络再试") }
+        // 信封两种都吃：`{"code":200,"data":{…}}` / 直接把字段铺在顶层
+        val d = json.optJSONObject("data") ?: json
+        val msg = d.optString("msg").ifEmpty { json.optString("msg") }
+        if (code !in 200..299) return Identities(err = msg.ifEmpty { "加载失败（HTTP $code）" })
+        val arr = d.optJSONArray("platforms") ?: json.optJSONArray("platforms")
+        val out = ArrayList<Identity>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val k = o.optString("key")
+                if (k.isEmpty()) continue
+                val bound = o.optBoolean("bound", false)
+                out.add(
+                    Identity(
+                        key = k,
+                        name = o.optString("name").ifEmpty { k },
+                        provider = o.optString("provider").ifEmpty { k },
+                        bound = bound,
+                        nickname = o.optString("nickname"),
+                        boundAt = o.optString("bound_at"),
+                        canBind = o.optBoolean("can_bind", !bound),
+                        canUnbind = o.optBoolean("can_unbind", bound)
+                    )
+                )
+            }
+        }
+        if (out.isEmpty()) {
+            // 老节点兜底：`wechat` / `qq` 两个对象（只有绑定状态，没有 can_*）
+            fun legacy(key: String, name: String): Identity? {
+                val o = d.optJSONObject(key) ?: return null
+                val b = o.optBoolean("bound", false)
+                return Identity(key, name, key, b, o.optString("nickname"),
+                                o.optString("bound_at"), !b, b)
+            }
+            legacy("wechat", "微信")?.let { out.add(it) }
+            legacy("qq", "QQ")?.let { out.add(it) }
+            if (out.isEmpty()) return Identities(err = msg.ifEmpty { "没拿到第三方账号信息" })
+        }
+        return Identities(
+            platforms = out,
+            // 后端 `email` 是个对象（{bound,value,placeholder…}），老节点是字符串 —— 两种都读
+            email = d.optJSONObject("email")?.optString("value").orEmpty()
+                .ifEmpty { d.optString("email") },
+            err = ""
+        )
+    }
+
+    /**
+     * 开始绑定某个平台：`GET /v1/auth/social/bind/start?type=<key>`。
+     *
+     * 拿到 `url` 后由界面用 **Custom Tabs** 打开（失败退回 `ACTION_VIEW`），
+     * 千万别内嵌 WebView（微信/抖音在 WebView 里一律授权失败）。
+     * 平台回调后端，后端 302 回 `aevis://bind?src=wx&ok=1`，由 MainActivity 接。
+     *
+     * ⚠️ **QQ 不走这条**（后端直接 4301）—— QQ 还是老路 `/v1/auth/qq/bind-session`。
+     */
+    data class BindStart(
+        val url: String = "",
+        val name: String = "",
+        val key: String = "",
+        val code: Int = 0,
+        val err: String = ""
+    ) {
+        val ok: Boolean get() = url.isNotEmpty()
+    }
+
+    fun socialBindStart(type: String): BindStart {
+        val t = token() ?: return BindStart(err = "还没登录")
+        val q = runCatching { URLEncoder.encode(type, "UTF-8") }.getOrDefault(type)
+        val (code, json) = runCatching { get("/v1/auth/social/bind/start?type=" + q, t) }
+            .getOrElse { return BindStart(err = "网络异常，检查一下网络再试") }
+        val body = json.optJSONObject("data") ?: json
+        val url = body.optString("url").ifEmpty { json.optString("url") }
+        val name = body.optString("name").ifEmpty { json.optString("name") }
+        val msg = body.optString("msg").ifEmpty { json.optString("msg") }
+        val bcode = body.optInt("code", json.optInt("code", 0))
+        if (code !in 200..299) return BindStart(err = msg.ifEmpty { "网络异常（HTTP $code）" })
+        if (url.isEmpty()) {
+            return BindStart(
+                code = bcode,
+                err = when (bcode) {
+                    4301 -> "QQ 绑定暂不支持在 App 内完成，先去网页版绑定吧"
+                    4041 -> "这是最后一个登录方式，不能动"
+                    else -> msg.ifEmpty { "暂时绑不了，稍后再试" }
+                }
+            )
+        }
+        return BindStart(url = url, name = name, key = body.optString("type"))
+    }
+
+    /** 解绑结果。`code` 是后端 body 里的业务码（HTTP 仍是 200）。*/
+    data class UnbindResult(val ok: Boolean, val code: Int = 0, val msg: String = "")
+
+    /**
+     * 解绑一个第三方平台：`POST /v1/auth/unbind {"provider": <identities 里的原值>}`。
+     *
+     * 错误码（HTTP 200，看 body.code）：
+     * `4041` 最后一种不能解 / `4044` 要先绑真实邮箱 / `4045` 要先过邮箱验证码 /
+     * `4040` provider 非法。
+     */
+    fun unbind(provider: String, code: String = ""): UnbindResult {
+        val t = token() ?: return UnbindResult(false, 0, "还没登录")
+        val body0 = JSONObject().put("provider", provider)
+        // 有真实邮箱的账号解绑第三方要邮箱验证码（后端 4045 会要），没有就不传
+        if (code.isNotBlank()) body0.put("code", code.trim())
+        val (http, json) = runCatching { post("/v1/auth/unbind", body0, t) }
+            .getOrElse { return UnbindResult(false, 0, "网络异常，检查一下网络再试") }
+        val d = json.optJSONObject("data") ?: json
+        val bcode = when {
+            d.has("code") -> d.optInt("code", 0)
+            json.has("code") -> json.optInt("code", 0)
+            else -> 0
+        }
+        val msg = d.optString("msg").ifEmpty { json.optString("msg") }
+        if (http !in 200..299) {
+            return UnbindResult(false, http, msg.ifEmpty { "网络异常（HTTP $http）" })
+        }
+        val ok = if (d.has("ok")) d.optBoolean("ok", false) && (bcode == 0 || bcode == 200)
+                 else bcode == 0 || bcode == 200
+        if (ok) {
+            runCatching { identitiesTick.intValue++ }
+            return UnbindResult(true)
+        }
+        return UnbindResult(false, bcode, unbindMsg(bcode, msg))
+    }
+
+    /**
+     * 给**当前账号自己的邮箱**发一枚验证码（`{"self": true}`）。
+     *
+     * 解绑微信/QQ（以及有真实邮箱时的聚合平台）要邮箱验证码，但客户端只拿得到
+     * 打码地址（`a***@x.com`），拼不回去 —— 所以让服务端按 uid 取真实地址发。
+     */
+    fun sendEmailCodeSelf(): AuthResult {
+        // 要 Bearer（后端按 uid 取真实邮箱），所以不能走 simple()
+        val t = token() ?: return AuthResult(false, "还没登录")
+        val (code, json) = runCatching {
+            post("/v1/auth/email/code", JSONObject().put("self", true), t)
+        }.getOrElse { return AuthResult(false, "网络异常，检查一下网络再试") }
+        if (code !in 200..299) {
+            return AuthResult(false, json.optString("msg").ifEmpty { "网络异常（HTTP $code）" }, code)
+        }
+        val biz = json.optInt("code", 200)
+        val okFlag = json.optBoolean("ok", biz == 200)
+        if (!okFlag && biz != 0 && biz != 200) {
+            return AuthResult(false, json.optString("msg").ifEmpty { "验证码没发出去，稍后再试" }, biz)
+        }
+        return AuthResult(true)
+    }
+
+    /** 解绑失败的中文说法（后端也会给 msg，它为空/英文时按码兜底）。*/
+    private fun unbindMsg(code: Int, msg: String): String {
+        if (msg.isNotBlank() && msg != "ok" && msg != "success") return msg
+        return when (code) {
+            4041 -> "这是最后一个登录方式，解绑后就登不进来了"
+            4044 -> "先换绑一个真实邮箱，再来解绑"
+            4045 -> "要先完成邮箱验证码校验"
+            4040 -> "这个平台不支持解绑"
+            else -> "解绑没成功，稍后再试"
+        }
+    }
+
+    /**
+     * 绑定 / 解绑成功后自增（2026-12-10）。
+     *
+     * 账号页 `LaunchedEffect(这个值)` 订阅它 —— `aevis://bind` 回跳时 Activity 不重建，
+     * 不通知就只能看到旧状态（刚绑好还写着「未绑定」）。
+     */
+    val identitiesTick = androidx.compose.runtime.mutableIntStateOf(0)
 
     // ---------------- 微信扫码登录（2026-11-14）----------------
     // 后端 /v1/auth/wx/qr/create 出 ticket + 小程序码 PNG，App 轮 /poll 拿 token。
@@ -3678,9 +3879,9 @@ object Api {
     )
 
     /**
-     * 当前对外提供服务的线路（2026-11-25：用户明确「服务器就只有北京」）。
+     * 当前对外提供服务的线路（2026-12-10：西安 + 福建，由后台 `lines` 下发）。
      *
-     * 界面可选线路只保留一条：北京隧道反代（`FASTLINE`，≈0.20s）。
+     * 界面可选线路以服务端下发为准；内置兜底只有西安（`FASTLINE`，≈0.11s）+ 福建（`MAIN`）。
      * 直连 / 备用 / 原主站入口都从**用户可选列表**里移除（网络层内部兜底常量仍保留，
      * 但不再作为可选线路显示）。界面只显示 label，不露 IP / 端口。
      */
@@ -3703,16 +3904,16 @@ object Api {
     /**
      * 引导线路（**不是**展示用线路）：只在内置配置还没到手时用来打 `/v1/app/gate`。
      *
-     * 2026-11-30 收敛成**只有福建 + 北京**两条：
+     * 2026-12-10 收敛成**西安 + 福建**两条（原北京隧道已 502 下线）：
      * - 香港（`aevis.lingyan.cyou`）900–1900ms、偶发 502，已从云端线路表删除，
      *   客户端也不能再留 —— 留着只会让冷启动白等一次超时。
-     * - 旧 4-4 直连（自签 CA）也不再进引导表：用户实测「独立 IP 稳定 80 多 ms」，
-     *   比北京（30ms）慢一倍多，没必要让它抢在最前面。
+     * - 旧 4-4 直连（自签 CA）也不再进引导表：它在 2026-12-10 实测只剩兜底价值
+     *   （0.28s，且部分网络到 54319 被封），留给 `DIRECT` 常量在全部失败时最后一试。
      *
-     * 顺序按实测：北京 BGP ≈20–36ms（复用）→ 福建主库 ≈21ms（同网）/100ms（跨网）。
+     * 顺序按实测：西安 ≈0.11s → 福建 ≈0.20s。
      */
     private val BOOTSTRAP_LINES: List<Endpoint> = listOf(
-        Endpoint(1, FASTLINE, "北京", "BGP"),
+        Endpoint(1, FASTLINE, "西安", "主节点"),
         Endpoint(2, MAIN, "福建", "主库")
     )
 
@@ -4266,6 +4467,178 @@ object Api {
     fun signOut() {
         if (token() != null) runCatching { backupPush() }
         prefs().edit().clear().apply()
+    }
+
+    // ---------------- 小程序配对码登录（2026-12-10）----------------
+    //
+    // 微信禁止小程序跳外部 App，所以 App ↔ 小程序改成「两端各出一个 6 位码、互相确认」：
+    //   1. App `init` 拿自己的码 → 用户在**小程序**里输入它（小程序那边 `join`）
+    //      （或者反过来：用户把小程序上的码填进来，App `join`，`join` 会回一个**新码**给自己）
+    //   2. 两端各自轮 `status`，到 `waiting_confirm` 时把对方的码 + 设备名显示出来
+    //   3. 人工点确认 → `confirm`（approve=true/false）
+    //   4. 两边都确认 → `approved`，`status` 里直接带 `token` / `uid`
+    //
+    // 这几步**都不需要 token**（这时候还没登录），`side` 固定 `app`。
+    // 接口信封仍是 `{code,data,msg}`，字段同时兼容 camelCase / snake_case。
+
+    /** `init` 的结果：`code` 是给**自己**看的 6 位码，让对方输入。*/
+    data class PairInit(
+        val pairId: String = "",
+        val code: String = "",
+        val expireSeconds: Int = 0,
+        val err: String = ""
+    ) {
+        val ok: Boolean get() = pairId.isNotEmpty() && code.isNotEmpty()
+    }
+
+    /** `join` 的结果：`code` 是**自己**的新码（不是对方的），`peerDevice` 是对方的设备名。*/
+    data class PairJoin(
+        val pairId: String = "",
+        val code: String = "",
+        val peerDevice: String = "",
+        val status: String = "",
+        val err: String = ""
+    ) {
+        val ok: Boolean get() = pairId.isNotEmpty()
+    }
+
+    /**
+     * `status` 的结果。
+     *
+     * `status` 取值：`waiting_join` / `waiting_confirm` / `approved` / `rejected` / `expired`。
+     * `msg` 非空 = 这一次没问成（网络抖动），**不代表配对失败**，调用方下一轮接着问。
+     */
+    data class PairStatus(
+        val status: String = "",
+        val peerCode: String = "",
+        val peerDevice: String = "",
+        val peerApproved: Boolean = false,
+        val myApproved: Boolean = false,
+        val expireSeconds: Int = 0,
+        val token: String = "",
+        val uid: String = "",
+        val email: String = "",
+        val msg: String = ""
+    )
+
+    /** 这台机器报给对端看的名字（「Xiaomi 14」这种），别把型号写死。*/
+    fun pairDeviceName(): String {
+        val maker = android.os.Build.MANUFACTURER.orEmpty()
+        val model = android.os.Build.MODEL.orEmpty()
+        if (model.isEmpty()) return maker.ifEmpty { "Android" }
+        // 小米/华为的 MODEL 本身就以品牌开头（Xiaomi 14 / HUAWEI Mate…），别写两遍
+        if (maker.isEmpty() || model.startsWith(maker, ignoreCase = true)) return model
+        return "$maker $model"
+    }
+
+    /** 信封两种都吃：`{"code":0,"data":{…}}` 或字段直接铺在顶层。*/
+    private fun pairData(json: JSONObject): JSONObject = json.optJSONObject("data") ?: json
+
+    /** 第一步（出码）：拿自己的 6 位码。*/
+    fun pairInit(device: String = pairDeviceName()): PairInit {
+        val (http, json) = runCatching {
+            post(
+                "/v1/pair/init",
+                JSONObject().put("role", "app").put("device", device)
+                    .put("platform", "android"),
+                null
+            )
+        }.getOrElse { return PairInit(err = "网络异常，检查一下网络再试") }
+        val d = pairData(json)
+        val msg = d.optString("msg").ifEmpty { json.optString("msg") }
+        if (http !in 200..299) return PairInit(err = friendlyError(http, msg))
+        val pid = d.optString("pairId").ifEmpty { d.optString("pair_id") }
+        val code = d.optString("code")
+        if (pid.isEmpty() || code.isEmpty()) {
+            return PairInit(err = msg.ifEmpty { "配对服务暂时不可用，稍后再试" })
+        }
+        return PairInit(pid, code, d.optInt("expireSeconds", d.optInt("expire_seconds", 0)))
+    }
+
+    /** 第一步（填码）：用小程序给的码进来，后端回一个**自己的新码**。*/
+    fun pairJoin(code: String, device: String = pairDeviceName()): PairJoin {
+        val c = code.trim()
+        if (c.length < 4) return PairJoin(err = "请先填小程序的 6 位数字")
+        val (http, json) = runCatching {
+            post(
+                "/v1/pair/join",
+                JSONObject().put("code", c).put("role", "app").put("device", device)
+                    .put("platform", "android"),
+                null
+            )
+        }.getOrElse { return PairJoin(err = "网络异常，检查一下网络再试") }
+        val d = pairData(json)
+        val msg = d.optString("msg").ifEmpty { json.optString("msg") }
+        if (http !in 200..299) return PairJoin(err = friendlyError(http, msg))
+        val pid = d.optString("pairId").ifEmpty { d.optString("pair_id") }
+        if (pid.isEmpty()) return PairJoin(err = msg.ifEmpty { "这串码用不了，换一个再试" })
+        return PairJoin(
+            pairId = pid,
+            code = d.optString("code"),
+            peerDevice = d.optString("peerDevice").ifEmpty { d.optString("peer_device") },
+            status = d.optString("status")
+        )
+    }
+
+    /** 轮询：2 秒一次（界面用 `LaunchedEffect` + `delay`，离开页面自动取消）。*/
+    fun pairStatus(pairId: String): PairStatus {
+        if (pairId.isEmpty()) return PairStatus(msg = "配对已经失效了")
+        val q = runCatching { URLEncoder.encode(pairId, "UTF-8") }.getOrDefault(pairId)
+        val (http, json) = runCatching {
+            get("/v1/pair/status?pairId=$q&side=app", null)
+        }.getOrElse { return PairStatus(msg = "网络异常，检查一下网络再试") }
+        val d = pairData(json)
+        val msg = d.optString("msg").ifEmpty { json.optString("msg") }
+        if (http !in 200..299) return PairStatus(msg = friendlyError(http, msg))
+        val st = d.optString("status")
+        if (st.isEmpty()) return PairStatus(msg = msg.ifEmpty { "配对状态拿不到，稍后再试" })
+        return PairStatus(
+            status = st,
+            peerCode = d.optString("peerCode").ifEmpty { d.optString("peer_code") },
+            peerDevice = d.optString("peerDevice").ifEmpty { d.optString("peer_device") },
+            peerApproved = d.optBoolean("peerApproved", d.optBoolean("peer_approved", false)),
+            myApproved = d.optBoolean("myApproved", d.optBoolean("my_approved", false)),
+            expireSeconds = d.optInt("expireSeconds", d.optInt("expire_seconds", 0)),
+            token = d.optString("token"),
+            uid = d.optString("uid"),
+            email = d.optString("email"),
+            msg = msg
+        )
+    }
+
+    /**
+     * 确认 / 否认对方的码。返回 (成功?, 失败原因)。
+     * 后端只回 `{code:0}` 时没有明确失败就算成功 —— 不让用户卡在「确认没生效」。
+     */
+    fun pairConfirm(pairId: String, approve: Boolean): Pair<Boolean, String> {
+        if (pairId.isEmpty()) return false to "配对已经失效了，重新来一次"
+        val (http, json) = runCatching {
+            post(
+                "/v1/pair/confirm",
+                JSONObject().put("pairId", pairId).put("side", "app").put("approve", approve),
+                null
+            )
+        }.getOrElse { return false to "网络异常，检查一下网络再试" }
+        val d = pairData(json)
+        val msg = d.optString("msg").ifEmpty { json.optString("msg") }
+        if (http !in 200..299) return false to friendlyError(http, msg)
+        val biz = d.optInt("code", json.optInt("code", 0))
+        if (biz != 0 && biz !in 200..299) {
+            return false to msg.ifEmpty { "确认没发出去，再点一次试试" }
+        }
+        return true to ""
+    }
+
+    /** 取消（返回上一页 / 点了「不是我」）。失败静默 —— 服务端有超时，不能挡着用户退出。*/
+    fun pairCancel(pairId: String) {
+        if (pairId.isEmpty()) return
+        runCatching {
+            post(
+                "/v1/pair/cancel",
+                JSONObject().put("pairId", pairId).put("side", "app"),
+                null
+            )
+        }
     }
 
     // ---------------- 网页授权登录（2026-11-13）----------------

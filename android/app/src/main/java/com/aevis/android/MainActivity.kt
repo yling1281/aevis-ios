@@ -329,6 +329,31 @@ class MainActivity : ComponentActivity() {
                 }
                 Toast.makeText(this, "${who}登录成功", Toast.LENGTH_SHORT).show()
             }
+            // 绑定第三方账号回调（2026-12-10，1.1.122）：`aevis://bind?src=wx&ok=1`
+            //   成功   aevis://bind?src=wx&ok=1
+            //   失败   aevis://bind?src=wx&ok=0&err=<code>&msg=<中文>
+            // **绝不**走进 login 那条：这里不 save token、不改登录态，
+            // 只刷新「第三方账号」列表（identitiesTick）+ 弹一句提示。
+            "bind" -> {
+                val src = uri.getQueryParameter("src").orEmpty()
+                val who = if (src.isEmpty()) "第三方账号" else socialName(src)
+                val ok = uri.getQueryParameter("ok").orEmpty() == "1"
+                val msg = uri.getQueryParameter("msg").orEmpty()
+                val err = uri.getQueryParameter("err").orEmpty()
+                // 账号页 LaunchedEffect 订阅这个值，回来自动重拉一次绑定状态
+                Api.identitiesTick.intValue++
+                if (ok) {
+                    Toast.makeText(this, "${who}绑定成功", Toast.LENGTH_SHORT).show()
+                } else {
+                    val codeTxt = if (err.isEmpty()) "" else "（$err）"
+                    Toast.makeText(
+                        this,
+                        if (msg.isEmpty()) "${who}绑定失败$codeTxt，请稍后再试"
+                        else "${who}绑定失败：$msg$codeTxt",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
             // 网页要授权登录（2026-11-13）：`aevis://weblogin?t=…`
             // 浏览器那边已经开着票在轮询，这里只负责问用户同不同意。
             "weblogin" -> {

@@ -91,6 +91,8 @@ fun LoginScreen(onDone: () -> Unit) {
     var tip by remember { mutableStateOf<String?>(null) }
     /// 微信扫码登录弹窗（2026-11-14 真接上，不再是说明弹窗）
     var wxOpen by remember { mutableStateOf(false) }
+    /// 小程序配对码登录整页（2026-12-10）：微信不让小程序跳 App，改成双端互相确认
+    var pairOpen by remember { mutableStateOf(false) }
     /// 第三方登录（2026-12-09）：后端按机型下发的方式。空表 = 这排不出现（失败静默）。
     var socials by remember { mutableStateOf<List<Api.SocialProvider>>(emptyList()) }
 
@@ -267,6 +269,18 @@ fun LoginScreen(onDone: () -> Unit) {
         }
     }
 
+    // 小程序配对码登录：整页接管（返回就回到登录页，登录成功直接走 onDone）
+    if (pairOpen) {
+        PairLoginScreen(
+            onBack = { pairOpen = false },
+            onLoggedIn = {
+                pairOpen = false
+                onDone()
+            }
+        )
+        return
+    }
+
     Column(
         Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -399,6 +413,28 @@ fun LoginScreen(onDone: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             Text(note ?: "", fontSize = 12.5.sp,
                 color = if (noteBad) V2.alert else secondary, lineHeight = 19.sp)
+        }
+
+        // —— 小程序配对码登录（2026-12-10）——
+        // 微信禁止小程序跳外部 App，所以改成「两端各出一个 6 位码、互相确认」。
+        // 这里只放入口，整页逻辑在 PairLoginScreen。
+        Spacer(Modifier.height(16.dp))
+        Box(
+            Modifier.clip(CircleShape)
+                .border(1.dp, loginHairline(), CircleShape)
+                .tapable(enabled = !working) {
+                    note = null
+                    noteBad = false
+                    pairOpen = true
+                }
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_login_qr), null, tint = accent,
+                    modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(tr("用小程序登录"), fontSize = 13.sp, color = accent)
+            }
         }
 
         // 内容不满一屏时把圆圈那排顶到底部（抖音是贴着键盘上沿的）
