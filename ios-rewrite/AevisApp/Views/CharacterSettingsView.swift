@@ -1,6 +1,55 @@
 import SwiftUI
 import PhotosUI
 
+// MARK: - 模型健康类型（本文件私有）
+//
+// 2026-12-11 重做中心页时，旧的「模型卡 / 温度卡 / 风格卡」连同它们的类型定义一起被删了，
+// 但探测 `/v1/models/status` 的解析与展示还留着 —— 补回来，别再引用不存在的类型。
+
+/// 实时四态：`providers[].alive` 是最近一次探测结论，优先于聚合 history。
+/// 没有 providers 时看 `status` / `official_status`，两者都没有才「未监控」。
+enum LiveState {
+    case ok
+    case unstable
+    case down
+    case unknown
+
+    var text: String {
+        switch self {
+        case .ok: return "正常"
+        case .unstable: return "不稳定"
+        case .down: return "不可用"
+        case .unknown: return "未监控"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .ok:
+            return Color.adaptive(dark: Color.hex(0x6FCF97), light: Color.hex(0x1E7A4E))
+        case .unstable:
+            return Color.adaptive(dark: Color.hex(0xE8C36A), light: Color.hex(0xA9741B))
+        case .down:
+            return Color.adaptive(dark: Color.hex(0xF08A84), light: Color.hex(0xC0392B))
+        case .unknown:
+            return Color.adaptive(dark: Color.hex(0x9AA0A6), light: Color.hex(0x6B7075))
+        }
+    }
+}
+
+/// 一行 `/v1/models/status` 的解析结果。所有数字都已经被 `parseModelHealth` 归一化。
+struct ModelHealth {
+    /// 成功率 0~1；拿不到就是 nil，界面不画。
+    var rate: Double?
+    var live: LiveState
+    /// 12pt 小竖条：true = 该桶通过，false = 该桶失败。
+    var bars: [Bool]
+    var rangeLabel: String
+    var coverageMinutes: Int
+    var avgLatency: Double?
+    var officialDetail: String
+}
+
 /// 角色设置（2026-12-11 按用户 17 张参考图重做）。
 ///
 /// 入口不变：聊天页右上角三个点 / 聊天列表左滑 → `CharacterSettingsView(persona:)`。
