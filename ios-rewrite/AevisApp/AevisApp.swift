@@ -299,6 +299,9 @@ struct AevisApp: App {
                 if phase == .active {
                     BackgroundKeepAlive.shared.stop()
                     ProactiveCenter.shared.start(background: false)
+                    // 热更新配置：回前台立刻拉一次并开始秒级轮询（版本变了才拉全量）。
+                    HotConfig.startPolling()
+                    Task { await HotConfig.refreshNow() }
                     Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
                     Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }
@@ -307,6 +310,8 @@ struct AevisApp: App {
                     // 这条才是真能兜住的路（2026-12-02）。
                     PayReturnCenter.shared.checkPendingIfNeeded()
                 } else if phase == .background {
+                    // 退后台停热配置轮询，省电（回前台 .active 分支会重新拉起）。
+                    HotConfig.stopPolling()
                     // BGTask 兜底：即使静音音频被系统杀掉，也能隔一段时间被唤醒一次。
                     BackgroundRefresh.schedule()
                     if BackgroundKeepAlive.isEnabled {

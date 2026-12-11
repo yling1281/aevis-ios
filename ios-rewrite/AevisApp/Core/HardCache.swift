@@ -56,6 +56,8 @@ enum HardCache {
         case chatLogs
         /// 更新日志（2026-12-01 改成接口驱动，不再写死版本条目）
         case appChangelog
+        /// 热更新配置中心（2026-12-11）：四类支付模板 + 版本号
+        case hotcfg
     }
 
     // MARK: - 任意 JSON 的 Codable 容器

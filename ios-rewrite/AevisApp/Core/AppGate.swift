@@ -389,6 +389,8 @@ final class AppGate: ObservableObject {
     /// 拉 `/v1/app/config`（线路 + features），失败静默保留旧值。
     func refreshFeatures() async {
         await AevisHosts.refresh()
+        // 顺带拉热配置（支付模板/开关），冷启动首帧就能拿到最新的一版。
+        await HotConfig.refreshNow()
         featuresTick &+= 1
         if !AevisHosts.maintenanceText.isEmpty {
             maintenanceText = AevisHosts.maintenanceText
