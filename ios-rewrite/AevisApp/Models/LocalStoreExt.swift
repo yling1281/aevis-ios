@@ -169,8 +169,10 @@ extension LocalStore {
         var dict = (try? Data(contentsOf: convsURL))
             .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
         dict[pid] = [[String: Any]]()
-        if let data = try? JSONSerialization.data(withJSONObject: dict) {
-            try? data.write(to: convsURL)
+        if let data = try? JSONSerialization.data(withJSONObject: dict),
+           (try? data.write(to: convsURL)) != nil {
+            // 2.71：本地清空后立刻全量覆盖云端，避免下次登录被旧备份合回来。
+            CloudBackup.shared.pushNow(token: Session.shared.token)
         }
         setUnread(pid, 0)
     }
@@ -180,8 +182,10 @@ extension LocalStore {
         var dict = (try? Data(contentsOf: convsURL))
             .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
         dict.removeValue(forKey: pid)
-        if let data = try? JSONSerialization.data(withJSONObject: dict) {
-            try? data.write(to: convsURL)
+        if let data = try? JSONSerialization.data(withJSONObject: dict),
+           (try? data.write(to: convsURL)) != nil {
+            // 2.71：删完本地立刻全量覆盖云端（POST 是整包覆盖），彻底割断回灌来源。
+            CloudBackup.shared.pushNow(token: Session.shared.token)
         }
         let d = UserDefaults.standard
         d.removeObject(forKey: "convAt_\(pid)")

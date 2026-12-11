@@ -171,7 +171,7 @@ final class Session: ObservableObject {
     ///
     /// 2026-12-10 用户反馈「QQ 授权进不到真正账户」根因就是旧实现先 `save()` 再 `me()`，
     /// 且注释写明「失败不影响登录」—— 无效 token 也会被写进 Keychain 并放行主界面。
-    /// 现在顺序反过来：`/v1/me` 成功且 uid 非空 → 才 save → 同步头像 → 探测备份 → 预热缓存；
+    /// 现在顺序反过来：`/v1/me` 成功且 uid 非空 → 才 save → 同步头像 → 预热缓存；
     /// 失败则清掉本次残留登录态（不踢已登录的其它账号），返回 false 让调用方给用户明确提示。
     /// 所有登录方式（验证码 / 密码 / 注册 / 微信 / QQ / 扫码）都应改调它。
     ///
@@ -229,9 +229,8 @@ final class Session: ObservableObject {
                 return false
             }
         }
-        // 只探测、不落盘：检测到云端有数据就标记「待确认」，由 ChatListView 弹框
-        await CloudBackup.shared.probeForRestoreConfirm(token: token, email: email)
-        NSLog("[QQLogin] Session.applyLogin 备份探测完成")
+        // 2.71：聊天记录不再从云端回灌，登录后不做任何备份探测。
+        // 云端只保留 push（发消息 / 删会话后覆盖写），本地记录就是唯一真相。
         // 2.8：登录成功后空闲预热所有硬缓存；失败各自吞掉，不影响登录结果。
         Task.detached(priority: .utility) {
             await APIClient.preloadHardCache(token: token, email: email)

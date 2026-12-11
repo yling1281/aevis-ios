@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// - 外观：跟随系统 / 浅色 / 深色 —— 写 `themeMode`，由 `AevisApp` 根视图统一读取生效
 /// - 配置：服务器状态（真实探测四条线路 + `/v1/models/status`）、主题配置（背景图/位置/模糊）
 /// - 消息大小：小 / 标准 / 大（`msgSize`，ChatView 里 `AE.chatFont(msgSize)` 在用）
-/// - 聊天记录：云端同步 + 从云端恢复 + 导出 / 导入 JSON 备份（`LocalStore`）
+/// - 聊天记录：只展示云端单向同步状态 + 导出 / 导入 JSON 备份（`LocalStore`）；不再从云端回灌
 /// - 其他：退出登录 + 常驻版本号
 ///
 /// 存储键保持不变：themeMode / msgSize / aevisBgStyle / aevisBgBlur / aevisBgImagePath。
@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject private var session: Session
 
-    /// 云端备份状态（`CloudBackup.shared` 的 lastSyncText / restoreNow 都是真实实现）
+    /// 云端备份状态（只展示 push 同步结果；回灌入口已移除）
     @ObservedObject private var backup = CloudBackup.shared
     @ObservedObject private var push = PushCenter.shared
 
@@ -45,10 +45,7 @@ struct SettingsView: View {
     /// 账号中心：点顶部用户卡片打开（sheet）。
     @State private var showAccount = false
 
-    /// 手动云端恢复的进行中 / 结果提示。
-    @State private var restoring = false
-    @State private var restoreMessage = ""
-    @State private var showRestoreAlert = false
+    // 2.71：手动云端恢复已移除，聊天记录不再从云端回灌。
 
     /// 聊天记录导出：复用 LocalStore.exportChatArchive()，结果走系统分享面板。
     @State private var shareURL: URL?
@@ -117,11 +114,6 @@ struct SettingsView: View {
                           allowedContentTypes: [.json],
                           allowsMultipleSelection: false) { result in
                 handleImport(result)
-            }
-            .alert("从云端恢复", isPresented: $showRestoreAlert) {
-                Button("好", role: .cancel) { }
-            } message: {
-                Text(restoreMessage)
             }
             .alert("聊天记录", isPresented: $showImportAlert) {
                 Button("好", role: .cancel) { }
@@ -829,47 +821,6 @@ struct SettingsView: View {
         if !bgImagePath.isEmpty { return "自定义" }
         let idx = min(max(bgStyle, 0), bgNames.count - 1)
         return bgNames[idx]
-    }
-
-    /// 真实入口：从云端把已备份的聊天记录合并回本机（只补本地没有的）。
-    /// 未登录（拿不到 token）时置灰禁用。
-    private var restoreRow: some View {
-        let available = !(session.token ?? "").isEmpty
-        return Button {
-            restoreFromCloud()
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(AE.accent)
-                    .frame(width: 24, alignment: .center)
-                Text(restoring ? "正在从云端恢复…" : "从云端恢复聊天记录")
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(AE.textPrimary)
-                Spacer(minLength: 6)
-                if restoring {
-                    ProgressView().scaleEffect(0.7)
-                }
-            }
-            .frame(height: 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!available || restoring)
-        .opacity(available ? 1 : 0.4)
-    }
-
-    private func restoreFromCloud() {
-        guard let token = session.token, !token.isEmpty, !restoring else { return }
-        restoring = true
-        Task {
-            await CloudBackup.shared.restoreNow(token: token, email: session.email)
-            await MainActor.run {
-                restoring = false
-                restoreMessage = backup.lastSyncText.isEmpty ? "已完成云端恢复。" : backup.lastSyncText
-                showRestoreAlert = true
-            }
-        }
     }
 
     private func hint(_ text: String) -> some View {

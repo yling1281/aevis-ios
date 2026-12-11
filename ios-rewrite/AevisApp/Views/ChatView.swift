@@ -76,7 +76,8 @@ struct ChatView: View {
     /// 为什么要记这个集合：`LazyVStack` 滚出屏幕再滚回来会重建行、重新触发 `onAppear`，
     /// 不拦住就会「往上翻历史时每个气泡都重新弹一次」，非常廉价。
     /// 打开页面时先用已加载的历史把集合填满，只有之后新到/新发的 id 才走弹跳。
-    @State private var poppedIDs: Set<UUID> = []
+    /// 用 String 而不是 UUID：chat 模式一行一个气泡，稳定 id 是 `msgUUID-line-N`。
+    @State private var poppedIDs: Set<String> = []
     /// 发送瞬间输入条的回弹开关（0.98 → 1）
     @State private var inputBounce = false
 
@@ -475,7 +476,7 @@ struct ChatView: View {
             #endif
             // 历史消息全部标记为"已弹过"：打开聊天页时不能让一屏气泡同时弹，
             // 那看起来像抽搐。只有这之后新到/新发的才播进场动效。
-            poppedIDs = Set(msgs.map { $0.id })
+            poppedIDs = Set(msgs.map { $0.id.uuidString })
             reloadPersonaConfig()
         }
     }
@@ -831,54 +832,87 @@ struct ChatView: View {
     @ViewBuilder
     private func row(_ m: Msg, popSlot: Int = 0) -> some View {
         let mine = m.role == "user"
+        // 2.71：chat 模式下 assistant 的一行一句拆成多个气泡；只改渲染层。
+        // narrative 保持整段一个气泡；我的消息、表情包都不拆。
+        let lines = bubbleLines(m, mine: mine)
         // 头像与气泡之间 8pt（2026-12-10 按用户要求收窄，原来 10pt 显得两团各说各话）
         HStack(alignment: .top, spacing: 8) {
             if !mine && avatarMode != 2 {
                 // 对方头像：统一走 PersonaAvatar（local:// 本地文件 → 远程 → 哈希色占位）。
+                // 同一条回复拆出的多行共用这一个头像，视觉上仍是一组。
                 PersonaAvatar(persona: livePersona, size: Self.avatarSize,
                               scope: "persona:\(persona.id)")
             }
             if mine { Spacer(minLength: 40) }
 
-            if !m.img.isEmpty, let imgURL = URL(string: m.img) {
-                // 表情包图片消息：走同一套硬缓存；没有缓存时显示占位，不转圈。
-                CachedRemoteImage(url: imgURL, scope: "sticker:\(m.id.uuidString)") {
-                    ZStack {
-                        AE.accentSoft
-                        Image(systemName: "face.smiling").foregroundStyle(AE.textSecondary)
+            if lines.count > 1 {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { pair in
+                        bubble(m, text: pair.element, mine: mine,
+                               bubbleID: "\(m.id.uuidString)-line-\(pair.offset)",
+                               popSlot: popSlot + pair.offset)
                     }
                 }
-                .frame(width: 120, height: 120)
-                .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
-                .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
-                    .fill(bubbleFill(mine: mine)))
-                .modifier(BubblePressFeedback())
-                .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
             } else {
-                Text(annotated(m.content))
-                    .font(.system(size: fontSize))
-                    .lineSpacing(fontSize * 0.45)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    // 气泡（2026-11-25 二次校准，按用户参考图定妆）：
-                    // 底 white.opacity(0.70)（暗色 0.62 深灰），圆角 20 连续圆角，**无描边**。
-                    // 参考图的气泡上没有高光框 —— 之前那圈白描边撤掉了（`AEGlass.strokeOpacity` 统一控制）。
-                    .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
-                        .fill(bubbleFill(mine: mine)))
-                    .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
-                    .modifier(BubblePressFeedback())
-                    .modifier(BubblePopIn(id: m.id, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
+                bubble(m, text: m.content, mine: mine,
+                       bubbleID: m.id.uuidString, popSlot: popSlot)
             }
 
             if !mine { Spacer(minLength: 40) }
             if mine && avatarMode == 0 {
-                // 「我」的头像：登录态 `Session.avatar` 优先；没有就按账号哈希出稳定色占位，
-                // 绝不留一个空白圆圈（用户原话：「我没有头像，对面也没有」）。
+                // 「我」的头像：登录态 `Session.avatar` 优先；没有就按账号哈希出稳定色占位。
                 avatar(myAvatarURL, name: sessionDisplayName,
                        seed: session.email.isEmpty ? "me" : session.email,
                        scope: "avatar:me")
             }
         }
         .padding(.horizontal, 12)
+    }
+
+    /// chat 模式 assistant 按行拆气泡的文本列表。
+    /// 只返回 [String]，不创建 Msg —— 落盘仍是一条 content 含 \n 的消息，
+    /// 所以发给模型的上下文、LocalStore 备份格式和云备份都不受影响。
+    private func bubbleLines(_ m: Msg, mine: Bool) -> [String] {
+        guard !mine, m.img.isEmpty,
+              APIClient.outputStyle(for: chatPersona) == "chat" else { return [] }
+        let lines = m.content.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return lines.count > 1 ? lines : []
+    }
+
+    /// 单个气泡视图。bubbleID 对普通消息是 msgUUID，对拆行是 msgUUID-line-N。
+    @ViewBuilder
+    private func bubble(_ m: Msg, text: String, mine: Bool,
+                        bubbleID: String, popSlot: Int) -> some View {
+        if !m.img.isEmpty, let imgURL = URL(string: m.img) {
+            // 表情包图片消息：走同一套硬缓存；没有缓存时显示占位，不转圈。
+            CachedRemoteImage(url: imgURL, scope: "sticker:\(m.id.uuidString)") {
+                ZStack {
+                    AE.accentSoft
+                    Image(systemName: "face.smiling").foregroundStyle(AE.textSecondary)
+                }
+            }
+            .frame(width: 120, height: 120)
+            .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
+                .fill(bubbleFill(mine: mine)))
+            .modifier(BubblePressFeedback())
+            .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
+        } else {
+            Text(annotated(text))
+                .font(.system(size: fontSize))
+                .lineSpacing(fontSize * 0.45)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                // 气泡（2026-11-25 二次校准，按用户参考图定妆）：
+                // 底 white.opacity(0.70)（暗色 0.62 深灰），圆角 20 连续圆角，**无描边**。
+                // 参考图的气泡上没有高光框 —— 之前那圈白描边撤掉了（`AEGlass.strokeOpacity` 统一控制）。
+                .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
+                    .fill(bubbleFill(mine: mine)))
+                .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
+                .modifier(BubblePressFeedback())
+                .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
+        }
     }
 
     /// 气泡底色：半透明，让全屏背景透上来（数值见 `AEGlass`，参考图定妆 0.70 / 0.62）。
@@ -1626,9 +1660,9 @@ private final class StreamBuffer: @unchecked Sendable {
 /// 3. 动画放到下一个 runloop 起：和首帧布局在同一个事务里改状态，SwiftUI 会跳过动画，
 ///    变成"啪"地出现 —— 这是这类 `onAppear` 动效最常见的失效原因。
 private struct BubblePopIn: ViewModifier {
-    let id: UUID
+    let id: String
     let isMine: Bool
-    @Binding var popped: Set<UUID>
+    @Binding var popped: Set<String>
     /// 离末尾第几条（0 = 最新到的那条，0 延迟立即弹）
     var popSlot: Int = 0
 
