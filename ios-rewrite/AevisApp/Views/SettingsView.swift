@@ -973,7 +973,8 @@ struct MPBindView: View {
             .padding(.top, 8)
             .padding(.bottom, 30)
         }
-        .background(Color.paper)
+        // 整页透明：背景由 AppBackground 提供
+        .background(Color.clear)
         .navigationTitle("公众号绑定")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()

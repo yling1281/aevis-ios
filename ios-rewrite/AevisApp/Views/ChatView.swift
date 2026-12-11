@@ -334,10 +334,10 @@ struct ChatView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
         }
-        // 默认跟随全局背景；设置里打开「聊天页单独设置背景」后只铺聊天专用渐变，
-        // 避免花哨全局图片压住气泡文字（2026-11-24）
+        // 与主页**同一张**全局背景图（2026-12-11：去掉「聊天背景单独设置」后不再有第二套），
+        // 只有膜更薄（AEGlass.veilChat）；改背景请走面板里的「聊天背景」→ 同一个 ThemeSettingsView。
         .background(ChatBackground())
-        // 聊天页白膜压得轻（参考图 ≈0.60）：背景图看得清，文字靠气泡承载
+        // 聊天页白膜压得轻：背景图看得清，文字靠气泡承载
         .appBackgroundIntensity(AEGlass.veilChat)
         .navigationTitle(titleName.isEmpty ? livePersona.name : titleName)
         .navigationBarTitleDisplayMode(.inline)

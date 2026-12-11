@@ -47,7 +47,8 @@ struct ChangelogView: View {
             .padding(.top, 10)
             .padding(.bottom, 40)
         }
-        .background(Color.paper)
+        // 整页透明：背景由 AppBackground 提供
+        .background(Color.clear)
         .hidesCapsuleDock()
         // 下拉刷新（2026-12-03 用户要求「下拉刷新」）：内容全部来自 `/v1/app/changelog`，
         // 服务端加一条，用户下拉一次就能看到，不用等 App 发版。

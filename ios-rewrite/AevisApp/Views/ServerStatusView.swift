@@ -178,7 +178,7 @@ struct ServerStatusView: View {
             .padding(.top, 10)
             .padding(.bottom, 40)
         }
-        .background(Color.paper)
+        .background(Color.clear)   // 整页透明：背景由 AppBackground 提供
         .hidesCapsuleDock()
         .navigationTitle("服务器状态")
         .navigationBarTitleDisplayMode(.inline)
@@ -1352,7 +1352,8 @@ private struct ModelDetailSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
             }
-            .background(Color.paper)
+            // 整页透明：背景由 AppBackground 提供
+            .background(Color.clear)
             .navigationTitle(model.id)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

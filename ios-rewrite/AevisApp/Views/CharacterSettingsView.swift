@@ -175,7 +175,8 @@ struct CharacterSettingsView: View {
             .padding(.top, 8)
             .padding(.bottom, 34)
         }
-        .background(Color.paper)
+        // 整页透明：背景由 AppBackground 提供
+        .background(Color.clear)
         .hidesCapsuleDock()
         .navigationTitle("角色设置")
         .navigationBarTitleDisplayMode(.inline)

@@ -66,12 +66,15 @@ enum BackgroundImageStore {
 ///    `imageName` 和 `revision` 同时变，SwiftUI 可能只跑一次、读到的是旧状态。
 ///    现在统一成 `.task(id: signature)` —— 签名变了必然重新读盘，只触发一次。
 struct AppBackground: View {
-    /// 页面级白膜强度（2026-11-25 按用户参考图定妆）。
+    /// 页面级白膜强度（2026-11-25 定妆，2026-12-11 调薄）。
     ///
-    /// 参考图里全站是**同一张照片铺满**，靠一层白色蒙版区分页面：
-    /// - 首页压得很重（≈0.86）：照片只剩极淡纹理，整体读起来是暖白；
-    /// - 聊天页压得轻（≈0.60）：背景图看得清，文字靠气泡承载。
-    /// 默认取中间值 `AEGlass.veilDefault`。用户在主题页手动设的 `aevisBgDim` 作为整体倍率叠加。
+    /// 全站是**同一张照片铺满**，靠一层白色蒙版区分页面：
+    /// - 首页 `AEGlass.veilHome`（0.62）：照片仍看得清；
+    /// - 聊天页 `AEGlass.veilChat`（0.28）：背景图最清楚，文字靠气泡承载。
+    /// 默认取中间值 `AEGlass.veilDefault`（0.48）。用户在主题页手动设的 `aevisBgDim` 作为整体倍率叠加。
+    ///
+    /// 层级（严格从底到顶）：预设渐变 → 自定义照片 → 薄膜 → 页面内容。
+    /// 照片上的模糊**只**来自 `BackgroundKeys.blur`（0…20，默认 0 = 不模糊）。
     var intensity: Double = AEGlass.veilDefault
 
     @AppStorage(BackgroundKeys.style) private var style: Int = 0
@@ -114,10 +117,13 @@ struct AppBackground: View {
 
             if let img = customImage {
                 imageLayer(img)
-                // 真模糊层（参考图「真的是这种做的」）：系统材质，与 `UIVisualEffectView` 同源。
-                // 只压 `white.opacity(x)` 而不模糊，就是上一轮被打回的假半透明。
-                Rectangle().fill(.ultraThinMaterial)
-                // 白膜（深色模式换黑膜，否则整屏发灰）：强度由页面类型决定
+                // 白膜（深色模式换黑膜，否则整屏发灰）：强度由页面类型决定。
+                //
+                // 2026-12-11：这里原来还硬编码了一层系统重度模糊材质
+                // （`Rectangle().fill(...)` 填一个系统材质，不论用户把模糊设成多少都会盖上去），
+                // 它把整张照片糊成一片灰 —— 用户原话「我都没有开模糊，它应该是比较透透的一张图，
+                // 结果跟模糊了一样」。已删除：模糊**只**允许由 `blurAmount` 驱动（见 `imageLayer`
+                // 里的 `.blur`），默认状态 = 一张清楚的图 + 一层薄膜。
                 veilColor
             } else {
                 // 顶部一点柔光，层次靠材质不靠边框
@@ -265,52 +271,16 @@ extension View {
     }
 }
 
-/// 聊天页**独立背景**（2026-11-24）：默认跟随全局背景；用户在设置里打开
-/// 「聊天背景单独设置」后，聊天页只用这里的高对比纯色/渐变，不铺全局自定义图，
-/// 保证聊天气泡文字在花哨背景上仍可读。存储键与全局完全分离，互不覆盖。
+/// 聊天页背景（2026-12-11 收敛）。
+///
+/// 历史：这里曾有一套「聊天背景单独设置」的独立背景（一个独立开关 + 一个预设索引），
+/// 打开后聊天页不再用全局那张图 —— 用户的原话是
+/// 「背景它是不止的，就是主页聊天设置背景它也是一样更改的」，即**主页和聊天页必须是同一张**。
+/// 现在固定返回同一套 `AppBackground`，读的仍然是 `BackgroundKeys`
+/// （同一张图、同一个 blur、同一个 dim），只是膜更薄（`AEGlass.veilChat`）。
+/// 两个独立键及其设置 UI 已于 2026-12-11 一并删除，全工程 0 处引用。
 struct ChatBackground: View {
-    @AppStorage("aevisChatBgIndependent") private var independent = false
-    @AppStorage("aevisChatBgStyle") private var style = 0
-    @Environment(\.colorScheme) private var scheme
-
-    private enum Preset: Int, CaseIterable {
-        case ink = 0, cream, mist
-
-        var label: String {
-            switch self {
-            case .ink: return "深墨"
-            case .cream: return "奶油"
-            case .mist: return "雾蓝"
-            }
-        }
-
-        func colors(dark: Bool) -> [Color] {
-            switch (self, dark) {
-            case (.ink, false):   return [Color.hex(0xE8EAF0), Color.hex(0xDDE1EA)]
-            case (.ink, true):    return [Color.hex(0x14161C), Color.hex(0x1C2029)]
-            case (.cream, false): return [Color.hex(0xFFF8EC), Color.hex(0xFFF0D9)]
-            case (.cream, true):  return [Color.hex(0x241F1A), Color.hex(0x302820)]
-            case (.mist, false):  return [Color.hex(0xEAF2F7), Color.hex(0xD8E7F0)]
-            case (.mist, true):   return [Color.hex(0x141E26), Color.hex(0x1B2A35)]
-            }
-        }
-    }
-
-    static var presetLabels: [String] { Preset.allCases.map { $0.label } }
-
     var body: some View {
-        Group {
-            if independent {
-                LinearGradient(
-                    colors: (Preset(rawValue: style) ?? .ink).colors(dark: scheme == .dark),
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-            } else {
-                // 跟随全局：强度必须和聊天页偏好一致，否则内层会把外层盖成默认值
-                AppBackground(intensity: AEGlass.veilChat)
-            }
-        }
+        AppBackground(intensity: AEGlass.veilChat)
     }
 }

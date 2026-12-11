@@ -158,7 +158,8 @@ struct BindEmailView: View {
             }
             .padding(20)
         }
-        .background(Color.paper.ignoresSafeArea())
+        // 整页透明：背景由 AppBackground（账号中心/根视图）提供
+        .background(Color.clear)
         .navigationTitle("绑定邮箱")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
