@@ -49,9 +49,7 @@ struct QQBindView: View {
     @State private var modelsLoading = false
     /// QQ 回复用哪个模型（和 App 内聊天分开存，互不覆盖）。
     @AppStorage("qqModel") private var qqModel: String = ""
-    /// 人设草稿：人设是随 `bind/start` 一起提交的，绑过之后服务端不再收新的码，
-    /// 所以选择先记本机，解绑重绑时自动带上（不假装已经生效）。
-    @AppStorage("aevis.qq.personaDraft") private var personaDraft: String = ""
+    /// 人设切换：未绑定随 `bind/start` 提交；已绑定走 `/v1/qqbot/persona` 立即生效。
 
     /// 工具本地开关（表情包也在这里，`sticker` 一个 key 两处共用，不会出现两个开关打架）
     @State private var tools: [String: Bool] = [:]
@@ -548,9 +546,7 @@ struct QQBindView: View {
 
     // MARK: - 人设 / 模型 的显示值
 
-    private var effectivePersonaID: String {
-        persona.isEmpty ? personaDraft : persona
-    }
+    private var effectivePersonaID: String { persona }
 
     private var personaName: String {
         let id = effectivePersonaID
@@ -820,7 +816,8 @@ struct QQBindView: View {
                         personaOption(p)
                     }
                     if !personas.isEmpty {
-                        hint("人设在绑定时一起提交给服务端；要换人设先解绑再扫码绑定，选过的会记住。")
+                        hint(bound ? "已绑定后切换人设立即生效，QQ 侧下一句就用新的人设回你。"
+                                    : "人设会在绑定时一起提交给服务端。")
                             .padding(.top, 4)
                     }
                 }
@@ -840,7 +837,6 @@ struct QQBindView: View {
 
     private func personaOption(_ p: Persona) -> some View {
         Button {
-            personaDraft = p.id
             persona = p.id
             popup = nil
             Task { await applyPersona() }
@@ -1032,14 +1028,20 @@ struct QQBindView: View {
         }
     }
 
-    /// 人设没有单独的服务端接口（人设随 `bind/start` 提交），所以这里只记本机并讲清楚。
+    /// 人设：未绑定随 bind/start 提交；已绑定直接调 `/v1/qqbot/persona`，无需解绑重扫。
     private func applyPersona() async {
+        guard let token = session.token, !token.isEmpty, !persona.isEmpty else { return }
         if bound {
-            notice = "已记住这个人设，解绑重绑时会带上"
+            do {
+                _ = try await APIClient.request("/v1/qqbot/persona", method: "POST",
+                                                body: ["persona": persona], token: token)
+                notice = "已切换人设"
+            } catch {
+                notice = "切换失败：\(error.localizedDescription)"
+            }
             clearNoticeLater()
             return
         }
-        guard let token = session.token, !token.isEmpty, !persona.isEmpty else { return }
         _ = try? await APIClient.request("/v1/qqbot/bind/start", method: "POST",
                                          body: ["persona": persona], token: token)
     }
