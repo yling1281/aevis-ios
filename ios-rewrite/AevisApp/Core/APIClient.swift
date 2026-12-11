@@ -956,6 +956,15 @@ struct APIClient {
         let cover: String
         let adoptCount: Int
         let isOfficial: Bool
+        /// 2026-12-11 广场重做：作者显示名（后端下发 `author`，老后端没有就留空，
+        /// 界面上退回 `@官方` / `@匿名`，不编造名字）。
+        var author: String = ""
+        /// 人设正文全文（personality / appearance / worldview 拼起来），详情页「人设」卡用。
+        var body: String = ""
+        /// 形象图（cover + avatar，去重），详情页顶部「形象图 1/N」轮播用。
+        var images: [String] = []
+        /// 上架时间（`created_at` 原样字符串），「最新」排序用。
+        var createdAt: String = ""
     }
 
     static func squarePersonas() async throws -> [SquarePersona] {
@@ -969,16 +978,38 @@ struct APIClient {
         let rows = (d["rows"] as? [[String: Any]]) ?? []
         return rows.compactMap { r in
             guard let id = r["id"] as? String, !id.isEmpty else { return nil }
+            let avatar = (r["avatar_url"] as? String) ?? (r["avatar"] as? String) ?? ""
+            let cover = (r["cover_url"] as? String) ?? (r["cover"] as? String) ?? ""
+            // 正文：后端把人设拆成 personality / appearance / worldview 三段，
+            // 详情页要的是一段连续文字，这里按顺序拼，空段落直接跳过。
+            let bodyParts: [String] = [
+                (r["personality"] as? String) ?? "",
+                (r["appearance"] as? String) ?? "",
+                (r["worldview"] as? String) ?? ""
+            ].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            var images: [String] = []
+            for s in [cover, avatar] where !s.isEmpty && !images.contains(s) { images.append(s) }
             return SquarePersona(
                 id: id,
                 name: (r["name"] as? String) ?? "未命名人设",
                 tagline: (r["tagline"] as? String) ?? (r["personality"] as? String) ?? "",
-                avatar: (r["avatar_url"] as? String) ?? (r["avatar"] as? String) ?? "",
-                cover: (r["cover_url"] as? String) ?? (r["cover"] as? String) ?? "",
+                avatar: avatar,
+                cover: cover,
                 adoptCount: (r["adopt_count"] as? NSNumber)?.intValue ?? 0,
-                isOfficial: (r["is_official"] as? NSNumber)?.intValue == 1
+                isOfficial: (r["is_official"] as? NSNumber)?.intValue == 1,
+                author: (r["author"] as? String) ?? "",
+                body: bodyParts.joined(separator: "\n"),
+                images: images,
+                createdAt: (r["created_at"] as? String) ?? ""
             )
         }
+    }
+
+    /// 「我的上传」：`GET /v1/psquare/mine`（需要 X-Account，未登录会 401）。
+    /// 只在用户主动切到这个二级 tab 时才调，不参与首屏加载。
+    static func squareMine(account: String?, token: String?) async throws -> [SquarePersona] {
+        let json = try await request("/v1/psquare/mine", token: token, account: account)
+        return parseSquarePersonas(json)
     }
 
     /// 下载导入广场人设（后端仍叫 adopt）。返回最新 adoptCount。
@@ -2235,6 +2266,14 @@ struct APIClient {
         let useCount: Int
         let items: [String]
         var count: Int { items.count }
+        /// 2026-12-11 广场重做：作者显示名（老后端没有 → 空，界面退回 `@官方`）。
+        var author: String = ""
+        /// 下载次数（后端新增 download_count；没有就用 use_count 兜底）。
+        var downloads: Int = 0
+        /// 是否动图包（后端 `animated=1` 才有，卡片右上角出「动图」角标）。
+        var animated: Bool = false
+        /// 上架时间，「最新」排序用。
+        var createdAt: String = ""
     }
 
     static func emojiPacks(token: String?) async throws -> [EmojiPack] {
@@ -2252,15 +2291,37 @@ struct APIClient {
             else if let n = r["id"] as? NSNumber { ident = n.stringValue }
             else { return nil }
             let urls = (r["items"] as? [String]) ?? []
+            let useCount = (r["use_count"] as? NSNumber)?.intValue ?? 0
             return EmojiPack(
                 id: ident,
                 name: (r["name"] as? String) ?? "未命名表情包",
                 intro: (r["intro"] as? String) ?? "",
                 cover: (r["cover_url"] as? String) ?? (urls.first ?? ""),
-                useCount: (r["use_count"] as? NSNumber)?.intValue ?? 0,
-                items: urls
+                useCount: useCount,
+                items: urls,
+                author: (r["author"] as? String) ?? "",
+                downloads: (r["download_count"] as? NSNumber)?.intValue ?? useCount,
+                animated: (r["animated"] as? NSNumber)?.intValue == 1,
+                createdAt: (r["created_at"] as? String) ?? ""
             )
         }
+    }
+
+    /// 「我的分享」：`GET /v1/emoji/mine`（需要 X-Account）。
+    static func emojiMine(account: String?, token: String?) async throws -> [EmojiPack] {
+        let json = try await request("/v1/emoji/mine", token: token, account: account)
+        return parseEmojiPacks(json)
+    }
+
+    /// 下载整组表情包（后端 `POST /v1/emoji/adopt` 把 download_count +1）。
+    /// 后端还没升级时接口 404 —— 调用方吞掉错误，本地照样算「已下载」。
+    @discardableResult
+    static func adoptEmojiPack(id: String, account: String?, token: String?) async throws -> Int {
+        let json = try await request(
+            "/v1/emoji/adopt", method: "POST", body: ["id": id],
+            token: token, account: account)
+        let d = (json["data"] as? [String: Any]) ?? json
+        return (d["downloads"] as? NSNumber)?.intValue ?? 0
     }
 
     /// 上传图片，返回服务端相对路径（安卓同接口、同字段）。

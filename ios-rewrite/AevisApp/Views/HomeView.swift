@@ -735,11 +735,10 @@ struct HomeView: View {
         if AevisHosts.featureEnabled("member") {
             items.append(HomeEntry(label: "会员", symbol: "crown.fill", color: Color.hex(0xE5484D)))
         }
-        if AevisHosts.featureEnabled("plaza") {
-            items.append(HomeEntry(label: "人设广场", symbol: "person.2.fill", color: Color.hex(0x6C7BC4)))
-        }
-        if AevisHosts.featureEnabled("stickers") {
-            items.append(HomeEntry(label: "表情包", symbol: "face.smiling.fill", color: Color.hex(0x48A88B)))
+        // 广场（2026-12-11）：人设广场 + 表情包合并成一个入口，进去顶部胶囊切 tab。
+        // 两个开关只要开一个，入口就出现；两个都关才收起来。
+        if AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers") {
+            items.append(HomeEntry(label: "广场", symbol: "square.grid.2x2.fill", color: Color.hex(0x6C7BC4)))
         }
         // 群聊：后台配了邀请链接/群号才出现，点一下直接跳 QQ 进群（不做群管理）
         if !qqGroup.isEmpty {
@@ -774,12 +773,11 @@ struct HomeView: View {
                 if let onShop { onShop() } else { showShop = true }
             case "会员":
                 if let onMember { onMember() } else { showMember = true }
-            case "人设广场":
-                plazaTab = 0
-                if let onPlaza { onPlaza(0) } else { showPlaza = true }
-            case "表情包":
-                plazaTab = 1
-                if let onPlaza { onPlaza(1) } else { showPlaza = true }
+            case "广场":
+                // 合并入口：默认人设；只有表情包功能开着时直接进表情包 tab。
+                let start = AevisHosts.featureEnabled("plaza") ? 0 : 1
+                plazaTab = start
+                if let onPlaza { onPlaza(start) } else { showPlaza = true }
             case "群聊":
                 openQQGroup()
             default:
