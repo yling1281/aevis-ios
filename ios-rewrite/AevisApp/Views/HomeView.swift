@@ -32,6 +32,8 @@ struct HomeView: View {
     @State private var qqGroup = ""            // QQ 群邀请链接（后台一条配置，直接跳群）
     @State private var tip = ""
     @State private var serviceExpanded = true
+    /// 「工具」二级页（2026-12-11 用户要求：工具是全局的，主页单独一个入口）
+    @State private var showTools = false
 
     /// 真实用量（2026-11-24）：本周额度百分比 + 墨点余额 / 可聊条数。
     /// 取不到就是 nil，卡片显示「—」—— **不写死 92%、不按 /35 估算**。
@@ -49,55 +51,64 @@ struct HomeView: View {
     @State private var weatherAt: Date? = nil
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                // 开屏元素依次轻微上跳（用户要求）：0.05s 递进，不是整块一起淡入
-                greeting.staggerIn(0)
-                usageCard.staggerIn(1)
-                sectionHeader("服务", expanded: $serviceExpanded).staggerIn(2)
-                if serviceExpanded { serviceGrid.staggerIn(3) }
-                if !tip.isEmpty { tipBanner }
+        // 2026-12-11：主页自己本来没有导航栏（要干净），但「工具」是 push 进去的二级页
+        // （用户明确要求主页单独一个入口，不是弹窗），所以外面套一层 NavigationStack，
+        // 本页导航栏继续藏起来 —— 主页看起来和以前完全一样。
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    // 开屏元素依次轻微上跳（用户要求）：0.05s 递进，不是整块一起淡入
+                    greeting.staggerIn(0)
+                    usageCard.staggerIn(1)
+                    sectionHeader("服务", expanded: $serviceExpanded).staggerIn(2)
+                    if serviceExpanded { serviceGrid.staggerIn(3) }
+                    if !tip.isEmpty { tipBanner }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                // 底部留 TabBar 高度 + 安全区
+                .padding(.bottom, 96)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 12)
-            // 底部留 TabBar 高度 + 安全区
-            .padding(.bottom, 96)
-        }
-        .background(Color.clear)   // 背景统一由 AppBackgroundHost 最底层提供，这里不能再铺不透明底
-        // 首页白膜压得最重（参考图 ≈0.86）：照片只剩极淡纹理，整体读起来是暖白
-        .appBackgroundIntensity(AEGlass.veilHome)
-        .onAppear {
-            // 2.8 冷启动首帧：先同步读硬缓存，用量 / 余额 / 头像不转圈。
-            // 读不到就保持占位，随后 Task 走网络；失败时也还有上次的值。
-            if let raw = APIClient.cachedJSON(.quotaState, scope: APIClient.cacheScope) {
-                quota = APIClient.parseQuotaState(raw)
+            .background(Color.clear)   // 背景统一由 AppBackgroundHost 最底层提供，这里不能再铺不透明底
+            // 首页白膜压得最重（参考图 ≈0.86）：照片只剩极淡纹理，整体读起来是暖白
+            .appBackgroundIntensity(AEGlass.veilHome)
+            .onAppear {
+                // 2.8 冷启动首帧：先同步读硬缓存，用量 / 余额 / 头像不转圈。
+                // 读不到就保持占位，随后 Task 走网络；失败时也还有上次的值。
+                if let raw = APIClient.cachedJSON(.quotaState, scope: APIClient.cacheScope) {
+                    quota = APIClient.parseQuotaState(raw)
+                }
+                if let raw = APIClient.cachedJSON(.pointsHome, scope: APIClient.cacheScope) {
+                    points = APIClient.parsePointsHome(raw)
+                }
+                if let raw = APIClient.cachedJSON(.memberState, scope: APIClient.cacheScope) {
+                    let d = (raw["data"] as? [String: Any]) ?? raw
+                    let nick = (d["nickname"] as? String) ?? (raw["nickname"] as? String) ?? ""
+                    let pic = (d["avatar"] as? String) ?? (raw["avatar"] as? String) ?? ""
+                    if !nick.isEmpty { nickname = nick }
+                    if !pic.isEmpty { avatarPath = pic }
+                }
+                // 冷启动先显示上次的天气（不等定位/网络），再拉最新数据
+                restoreLastWeather()
+                // 用量额度优先级最高，必须独立 Task。
+                // 之前是 `await loadGreeting(); await loadUsage()` 串行——loadGreeting 内含
+                // 1.5s 延迟 + 最长 5s 定位 + 两次天气请求（最坏 10s+），
+                // 导致进主页好几秒用量卡都是「—」，用户以为"卡住 / 啥都没有"。
+                // 拆成两个独立 Task 后额度 ~0.3s 就显示，不被问候/天气链路拖住。
+                Task { await loadUsage() }
+                Task { await loadGreeting() }
+                Task { await loadQQGroup() }
             }
-            if let raw = APIClient.cachedJSON(.pointsHome, scope: APIClient.cacheScope) {
-                points = APIClient.parsePointsHome(raw)
+            .refreshable {
+                // 下拉刷新：额度与问候/天气并发，谁先回来谁先显示，不让天气拖住额度
+                async let usage: Void = loadUsage()
+                async let greeting: Void = loadGreeting(refreshWeather: true)
+                _ = await (usage, greeting)
             }
-            if let raw = APIClient.cachedJSON(.memberState, scope: APIClient.cacheScope) {
-                let d = (raw["data"] as? [String: Any]) ?? raw
-                let nick = (d["nickname"] as? String) ?? (raw["nickname"] as? String) ?? ""
-                let pic = (d["avatar"] as? String) ?? (raw["avatar"] as? String) ?? ""
-                if !nick.isEmpty { nickname = nick }
-                if !pic.isEmpty { avatarPath = pic }
+            .navigationDestination(isPresented: $showTools) {
+                ToolsView().environmentObject(session)
             }
-            // 冷启动先显示上次的天气（不等定位/网络），再拉最新数据
-            restoreLastWeather()
-            // 用量额度优先级最高，必须独立 Task。
-            // 之前是 `await loadGreeting(); await loadUsage()` 串行——loadGreeting 内含
-            // 1.5s 延迟 + 最长 5s 定位 + 两次天气请求（最坏 10s+），
-            // 导致进主页好几秒用量卡都是「—」，用户以为"卡住 / 啥都没有"。
-            // 拆成两个独立 Task 后额度 ~0.3s 就显示，不被问候/天气链路拖住。
-            Task { await loadUsage() }
-            Task { await loadGreeting() }
-            Task { await loadQQGroup() }
-        }
-        .refreshable {
-            // 下拉刷新：额度与问候/天气并发，谁先回来谁先显示，不让天气拖住额度
-            async let usage: Void = loadUsage()
-            async let greeting: Void = loadGreeting(refreshWeather: true)
-            _ = await (usage, greeting)
+            .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(isPresented: $showShop) {
             // 仅预览态（无 MainTabView 注入回调）时用；真机走 fullScreenCover
@@ -744,6 +755,9 @@ struct HomeView: View {
         if !qqGroup.isEmpty {
             items.append(HomeEntry(label: "群聊", symbol: "person.3.fill", color: Color.hex(0x2C9FD8)))
         }
+        // 工具（2026-12-11 用户要求）：**全局**开关（对所有角色 + QQ 回复统一生效），
+        // 所以单独一个主页入口、push 进二级页。服务端没有对应功能开关，就固定显示。
+        items.append(HomeEntry(label: "工具", symbol: "wrench.and.screwdriver.fill", color: Color.hex(0x8C7BC4)))
         return items
     }
 
@@ -780,6 +794,9 @@ struct HomeView: View {
                 if let onPlaza { onPlaza(start) } else { showPlaza = true }
             case "群聊":
                 openQQGroup()
+            case "工具":
+                // 全局工具页：push 进二级页（不是弹窗），改完返回主页
+                showTools = true
             default:
                 showTip("「\(item.label)」即将上线")
             }

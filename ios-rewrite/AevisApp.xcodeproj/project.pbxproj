@@ -54,6 +54,7 @@
 		A1000000000000000000002B /* BrandMarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002B /* BrandMarks.swift */; };
 		A10000000000000000000030 /* HardCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000030 /* HardCache.swift */; };
 		A10000000000000000000060 /* HotConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000060 /* HotConfig.swift */; };
+		A10000000000000000000071 /* SilentPrefetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000071 /* SilentPrefetch.swift */; };
 		A10000000000000000000070 /* AppBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000070 /* AppBootstrap.swift */; };
 		A10000000000000000000061 /* PlazaDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000061 /* PlazaDetailViews.swift */; };
 		A10000000000000000000040 /* PersonaStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000040 /* PersonaStore.swift */; };
@@ -69,6 +70,7 @@
 		A10000000000000000000039 /* NetPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000039 /* NetPathMonitor.swift */; };
 		A10000000000000000000050 /* ContextMemoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000050 /* ContextMemoryView.swift */; };
 		A10000000000000000000051 /* ContextLastSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000051 /* ContextLastSheet.swift */; };
+		A10000000000000000000072 /* ToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000072 /* ToolsView.swift */; };
 		A20000000000000000000001 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* AppIcon60x60@2x.png */; };
 		A20000000000000000000002 /* AppIcon60x60@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* AppIcon60x60@3x.png */; };
 		A20000000000000000000003 /* AppIcon1024.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* AppIcon1024.png */; };
@@ -137,6 +139,7 @@
 		B1000000000000000000002B /* BrandMarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandMarks.swift; sourceTree = "<group>"; };
 		B10000000000000000000030 /* HardCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardCache.swift; sourceTree = "<group>"; };
 		B10000000000000000000060 /* HotConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotConfig.swift; sourceTree = "<group>"; };
+		B10000000000000000000071 /* SilentPrefetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentPrefetch.swift; sourceTree = "<group>"; };
 		B10000000000000000000070 /* AppBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrap.swift; sourceTree = "<group>"; };
 		B10000000000000000000061 /* PlazaDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlazaDetailViews.swift; sourceTree = "<group>"; };
 		B10000000000000000000040 /* PersonaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaStore.swift; sourceTree = "<group>"; };
@@ -151,6 +154,7 @@
 		B10000000000000000000038 /* ChangelogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangelogView.swift; sourceTree = "<group>"; };
 		B10000000000000000000050 /* ContextMemoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextMemoryView.swift; sourceTree = "<group>"; };
 		B10000000000000000000051 /* ContextLastSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextLastSheet.swift; sourceTree = "<group>"; };
+		B10000000000000000000072 /* ToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolsView.swift; sourceTree = "<group>"; };
 		B10000000000000000000039 /* NetPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPathMonitor.swift; sourceTree = "<group>"; };
 		B20000000000000000000011 /* brand-qq.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-qq.png"; sourceTree = "<group>"; };
 		B20000000000000000000012 /* brand-wechat.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-wechat.png"; sourceTree = "<group>"; };
@@ -214,6 +218,7 @@
 				B1000000000000000000002E /* AevisHosts.swift */,
 				B10000000000000000000030 /* HardCache.swift */,
 				B10000000000000000000060 /* HotConfig.swift */,
+				B10000000000000000000071 /* SilentPrefetch.swift */,
 				B10000000000000000000070 /* AppBootstrap.swift */,
 				B10000000000000000000031 /* GrowthAPI.swift */,
 				B10000000000000000000036 /* AppGate.swift */,
@@ -278,6 +283,7 @@
 				B10000000000000000000038 /* ChangelogView.swift */,
 				B10000000000000000000050 /* ContextMemoryView.swift */,
 				B10000000000000000000051 /* ContextLastSheet.swift */,
+				B10000000000000000000072 /* ToolsView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -462,6 +468,7 @@
 				A1000000000000000000002B /* BrandMarks.swift in Sources */,
 				A10000000000000000000030 /* HardCache.swift in Sources */,
 				A10000000000000000000060 /* HotConfig.swift in Sources */,
+				A10000000000000000000071 /* SilentPrefetch.swift in Sources */,
 				A10000000000000000000070 /* AppBootstrap.swift in Sources */,
 				A10000000000000000000040 /* PersonaStore.swift in Sources */,
 				A10000000000000000000041 /* PersonaAvatar.swift in Sources */,
@@ -476,6 +483,7 @@
 				A10000000000000000000039 /* NetPathMonitor.swift in Sources */,
 				A10000000000000000000050 /* ContextMemoryView.swift in Sources */,
 				A10000000000000000000051 /* ContextLastSheet.swift in Sources */,
+				A10000000000000000000072 /* ToolsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -532,7 +540,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -541,7 +549,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.76;
+				MARKETING_VERSION = 2.77;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -555,7 +563,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 83;
+				CURRENT_PROJECT_VERSION = 84;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -564,7 +572,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.76;
+				MARKETING_VERSION = 2.77;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
