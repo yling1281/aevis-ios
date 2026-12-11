@@ -736,8 +736,9 @@ struct HomeView: View {
     }
 
     /// 只放真正能跳的入口，且逐项受服务端开关约束：
-    /// 商城 → shop / 会员 → member / 人设广场 → plaza / 表情包 → stickers。
-    /// 默认全关（服务端不下命令），此时服务宫格为空 —— 这是预期行为。
+    /// 商城 → shop / 会员 → member / 广场 → plaza|stickers。
+    /// 「群聊」看后台有没有配链接、「工具」是全局开关页（服务端没有对应开关，固定显示）。
+    /// 默认全关（服务端不下命令），此时服务宫格只剩「工具」—— 这是预期行为。
     private var serviceItems: [HomeEntry] {
         var items: [HomeEntry] = []
         if AevisHosts.featureEnabled("shop") {
