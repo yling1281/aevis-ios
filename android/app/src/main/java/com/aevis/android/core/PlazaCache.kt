@@ -47,7 +47,14 @@ object PlazaCache {
                     Api.Persona(
                         x.optString("id"), x.optString("name"), x.optString("tagline"),
                         x.optString("avatar"), x.optInt("adopt"),
-                        x.optBoolean("official"), x.optString("relation")
+                        x.optBoolean("official"), x.optString("relation"),
+                        // 2026-12-11 广场重做：作者 / 封面 / 正文 / 上架时间也进缓存，
+                        // 否则断网重进时卡片会掉成「@匿名」且封面退回头像。
+                        // 老缓存没有这几个键 → 空串，跟以前一样回落，不会崩。
+                        author = x.optString("author"),
+                        cover = x.optString("cover"),
+                        body = x.optString("body"),
+                        createdAt = x.optString("createdAt")
                     )
                 )
             }
@@ -65,7 +72,11 @@ object PlazaCache {
                     Api.EmojiPack(
                         x.optString("id"), x.optString("name"), x.optString("intro"),
                         x.optString("cover"), x.optInt("count", items.size),
-                        x.optBoolean("official"), items
+                        x.optBoolean("official"), items,
+                        author = x.optString("author"),
+                        downloads = x.optInt("downloads"),
+                        animated = x.optBoolean("animated"),
+                        createdAt = x.optString("createdAt")
                     )
                 )
             }
@@ -83,6 +94,10 @@ object PlazaCache {
                         .put("id", it.id).put("name", it.name).put("tagline", it.tagline)
                         .put("avatar", it.avatar).put("adopt", it.adopt)
                         .put("official", it.official).put("relation", it.relation)
+                        // 2026-12-11：广场卡片改成大图 + @作者，这几个字段必须进缓存，
+                        // 否则冷启动首帧会先闪一下「无封面 / @匿名」再被云端覆盖。
+                        .put("author", it.author).put("cover", it.cover)
+                        .put("body", it.body).put("createdAt", it.createdAt)
                 )
             }
             val ea = JSONArray()
@@ -94,6 +109,8 @@ object PlazaCache {
                         .put("id", it.id).put("name", it.name).put("intro", it.intro)
                         .put("cover", it.cover).put("count", it.count)
                         .put("official", it.official).put("items", ia)
+                        .put("author", it.author).put("downloads", it.downloads)
+                        .put("animated", it.animated).put("createdAt", it.createdAt)
                 )
             }
             val o = JSONObject()

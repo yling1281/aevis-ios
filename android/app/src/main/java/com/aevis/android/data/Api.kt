@@ -1003,10 +1003,50 @@ object Api {
     }.getOrDefault(false)
 
     /** 人设广场一条（公开资源目录）。后端 `persona_public` 的真实字段：
-     *  `tagline`（一句话）/ `avatar_url` / `adopt_count`（被下载导入次数）/ `is_official`。*/
+     *  `tagline`（一句话）/ `avatar_url` / `adopt_count`（被下载导入次数）/ `is_official`。
+     *
+     * 2026-12-11 广场重做（对齐 iOS）：后端每行多了 `author`（打码作者名，官方是「官方」）、
+     * `cover_url`、`created_at`；正文由 `personality` + `appearance` + `worldview` 拼成。
+     * **四个字段都给默认值** —— 老缓存 / 老后端缺字段时不至于渲染成空白，也不会动到别处的构造点。
+     * 注意 `post` 开头那行"relation" 是老字段，保持位置不变（PlazaCache 用位置参数构造）。*/
     data class Persona(val id: String, val name: String, val tagline: String,
                        val avatar: String, val adopt: Int, val official: Boolean,
-                       val relation: String)
+                       val relation: String,
+                       /** 作者显示名（后端 `author`，如 `3**`；官方为「官方」）。空 = 后端没给。*/
+                       val author: String = "",
+                       /** 封面图（`cover_url`）：列表 3:4 大图用，空就退回 `avatar`。*/
+                       val cover: String = "",
+                       /** 人设正文（personality + appearance + worldview，`\n` 分隔）。*/
+                       val body: String = "",
+                       /** 上架时间（`created_at` 原样字符串），「最新」排序用。*/
+                       val createdAt: String = "")
+
+    /**
+     * 一行人设 JSON → [Persona]（`/v1/psquare/list`、`/v1/psquare/mine` 同一套字段）。
+     * 抽出来是为了两个解析点（`personas()` / `personasChecked()`）不再各写一遍、
+     * 以后加字段只改这一处。
+     */
+    private fun personaRow(o: JSONObject): Persona {
+        // 正文：后端把人设拆成三段，详情页要的是一段连续文字 —— 空段落直接跳过。
+        val body = listOf(
+            o.optString("personality"),
+            o.optString("appearance"),
+            o.optString("worldview")
+        ).filter { it.isNotBlank() }.joinToString("\n")
+        return Persona(
+            id = o.optString("id"),
+            name = o.optString("name"),
+            tagline = o.optString("tagline").ifEmpty { o.optString("personality") },
+            avatar = o.optString("avatar_url").ifEmpty { o.optString("avatar") },
+            adopt = o.optInt("adopt_count"),
+            official = o.optInt("is_official") == 1,
+            relation = o.optString("relation"),
+            author = o.optString("author"),
+            cover = o.optString("cover_url").ifEmpty { o.optString("cover") },
+            body = body,
+            createdAt = o.optString("created_at")
+        )
+    }
 
     /**
      * 通讯录/会话列表真正该显示的人（2026-11-15 建；1.1.120 保留给 REST 兼容，
@@ -1047,16 +1087,7 @@ object Api {
         val out = ArrayList<Persona>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out.add(
-                Persona(
-                    o.optString("id"), o.optString("name"),
-                    o.optString("tagline").ifEmpty { o.optString("personality") },
-                    o.optString("avatar_url"),
-                    o.optInt("adopt_count"),
-                    o.optInt("is_official") == 1,
-                    o.optString("relation")
-                )
-            )
+            out.add(personaRow(o))
         }
         return out
     }
@@ -2551,14 +2582,7 @@ object Api {
         val out = ArrayList<Persona>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            out.add(
-                Persona(
-                    o.optString("id"), o.optString("name"),
-                    o.optString("tagline").ifEmpty { o.optString("personality") },
-                    o.optString("avatar_url"), o.optInt("adopt_count"),
-                    o.optInt("is_official") == 1, o.optString("relation")
-                )
-            )
+            out.add(personaRow(o))
         }
         return ListResult(out, true)
     }
@@ -2571,24 +2595,74 @@ object Api {
         val out = ArrayList<EmojiPack>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val items = o.optJSONArray("items")
-            val urls = ArrayList<String>(items?.length() ?: 0)
-            if (items != null) {
-                for (j in 0 until items.length()) {
-                    val u = items.optString(j)
-                    if (u.isNotEmpty()) urls.add(u)
-                }
-            }
-            out.add(
-                EmojiPack(
-                    o.optString("id"), o.optString("name"), o.optString("intro"),
-                    o.optString("cover_url").ifEmpty { urls.firstOrNull().orEmpty() },
-                    o.optInt("count").let { if (it > 0) it else urls.size },
-                    o.optInt("is_official") == 1, urls
-                )
-            )
+            out.add(emojiPackRow(o))
         }
         return ListResult(out, true)
+    }
+
+    // ---------------- 广场「我的」+ 表情包下载（2026-12-11 广场重做）----------------
+    //
+    // 后端契约（plaza-api 已三节点上线）：
+    //   GET  /v1/psquare/mine  需要 X-Account（邮箱/手机），未登录 401
+    //   GET  /v1/emoji/mine    同上
+    //   POST /v1/emoji/adopt   {id} → {code,data:{id,downloads}}，download_count +1，**游客可用**
+    //
+    // 「我的」只在用户主动切到那个二级 tab 时才调，不参与首屏加载（跟 iOS 一致）。
+
+    /** 我的上传（人设）。需要 `X-Account`；未登录直接返回空，不发请求。*/
+    fun squareMine(): ListResult<Persona> {
+        val acc = email()
+        if (acc.isEmpty() || token() == null) return ListResult(emptyList(), false)
+        val (code, json) = getWith(
+            "/v1/psquare/mine", mapOf("X-Account" to acc), token()
+        )
+        if (code !in 200..299) return ListResult(emptyList(), false)
+        val d = json.optJSONObject("data") ?: return ListResult(emptyList(), false)
+        val arr = d.optJSONArray("rows") ?: d.optJSONArray("items")
+            ?: return ListResult(emptyList(), true)
+        val out = ArrayList<Persona>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(personaRow(o))
+        }
+        return ListResult(out, true)
+    }
+
+    /** 我的分享（表情包）。需要 `X-Account`；未登录直接返回空，不发请求。*/
+    fun emojiMine(): ListResult<EmojiPack> {
+        val acc = email()
+        if (acc.isEmpty() || token() == null) return ListResult(emptyList(), false)
+        val (code, json) = getWith(
+            "/v1/emoji/mine", mapOf("X-Account" to acc), token()
+        )
+        if (code !in 200..299) return ListResult(emptyList(), false)
+        val d = json.optJSONObject("data") ?: return ListResult(emptyList(), false)
+        val arr = d.optJSONArray("rows") ?: d.optJSONArray("items")
+            ?: return ListResult(emptyList(), true)
+        val out = ArrayList<EmojiPack>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(emojiPackRow(o))
+        }
+        return ListResult(out, true)
+    }
+
+    /**
+     * 下载整组表情包：`POST /v1/emoji/adopt {id}` 把后端 `download_count` +1（游客可用）。
+     *
+     * 返回最新下载数；接口失败返回 null —— 调用方**照样记本地「已下载」**，
+     * 后端没升级不该让用户下不了表情。
+     */
+    fun adoptEmoji(id: String): Int? {
+        if (id.isBlank()) return null
+        val acc = email()
+        val headers = if (acc.isEmpty()) emptyMap() else mapOf("X-Account" to acc)
+        val (code, json) = postWith(
+            "/v1/emoji/adopt", JSONObject().put("id", id), headers, token()
+        )
+        if (code !in 200..299) return null
+        val d = json.optJSONObject("data") ?: json
+        return if (d.has("downloads")) d.optInt("downloads") else null
     }
 
     // ---------------- 语音合成（2026-11-16）----------------
@@ -2960,6 +3034,25 @@ object Api {
     fun qqUnbind(): Boolean {
         val (c, _) = post("/v1/qqbot/unbind", JSONObject(), token())
         return c in 200..299
+    }
+
+    /**
+     * 绑完之后换人设（2026-12-11）：`POST /v1/qqbot/persona`，body `{"persona":"<pid>"}`。
+     * 服务端同时更新两条绑定表，QQ 侧立刻按新人设回话 —— 不用解绑重绑。
+     */
+    fun qqSetPersona(persona: String): Boolean {
+        lastQqError = ""
+        val (c, j) = post("/v1/qqbot/persona", JSONObject().put("persona", persona), token())
+        if (c !in 200..299) {
+            lastQqError = friendlyError(c, j.optString("msg"))
+            return false
+        }
+        val code = j.optInt("code", 0)
+        if (code != 200 && code != 0) {
+            lastQqError = j.optString("msg").ifBlank { "保存失败" }
+            return false
+        }
+        return true
     }
 
     /** 二维码内容串 → Bitmap（本地画，不依赖第三方库）。*/
@@ -3513,8 +3606,44 @@ object Api {
         val cover: String,
         val count: Int,
         val official: Boolean,
-        val items: List<String> = emptyList()
+        val items: List<String> = emptyList(),
+        /** 2026-12-11 广场重做：作者显示名（后端 `author`；官方为「官方」，空 = 没给）。*/
+        val author: String = "",
+        /** 下载次数（后端 `download_count`；老后端没有就退回 `use_count`）。*/
+        val downloads: Int = 0,
+        /** 动图包（后端 `animated=1` 才有，卡片右上角出「动图」角标）。*/
+        val animated: Boolean = false,
+        /** 上架时间（`created_at`），「最新」排序用。*/
+        val createdAt: String = ""
     )
+
+    /** 一行表情包 JSON → [EmojiPack]（列表 / 我的分享共用一套字段）。*/
+    private fun emojiPackRow(o: JSONObject): EmojiPack {
+        val items = o.optJSONArray("items")
+        // items 是这一套里所有图的相对路径；顺序就是后端的顺序（别 shuffle，用户认得位置）
+        val urls = ArrayList<String>(items?.length() ?: 0)
+        if (items != null) {
+            for (j in 0 until items.length()) {
+                val u = items.optString(j)
+                if (u.isNotEmpty()) urls.add(u)
+            }
+        }
+        val use = o.optInt("use_count")
+        return EmojiPack(
+            id = o.optString("id"),
+            name = o.optString("name"),
+            intro = o.optString("intro"),
+            cover = o.optString("cover_url").ifEmpty { urls.firstOrNull().orEmpty() },
+            count = o.optInt("count").let { if (it > 0) it else urls.size },
+            official = o.optInt("is_official") == 1,
+            items = urls,
+            author = o.optString("author"),
+            // `download_count` 缺失（老后端）→ 用 use_count 兜底，不编造 0
+            downloads = if (o.has("download_count")) o.optInt("download_count") else use,
+            animated = o.optInt("animated") == 1,
+            createdAt = o.optString("created_at")
+        )
+    }
 
     fun emojiPacks(): List<EmojiPack> {
         val (code, json) = getWith("/v1/emoji/list", emptyMap(), token())
@@ -3524,24 +3653,7 @@ object Api {
         val out = ArrayList<EmojiPack>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val items = o.optJSONArray("items")
-            // items 是这一套里所有图的相对路径；顺序就是后端的顺序（别 shuffle，用户认得位置）
-            val urls = ArrayList<String>(items?.length() ?: 0)
-            if (items != null) {
-                for (j in 0 until items.length()) {
-                    val u = items.optString(j)
-                    if (u.isNotEmpty()) urls.add(u)
-                }
-            }
-            out.add(
-                EmojiPack(
-                    o.optString("id"), o.optString("name"), o.optString("intro"),
-                    o.optString("cover_url").ifEmpty { urls.firstOrNull().orEmpty() },
-                    o.optInt("count").let { if (it > 0) it else urls.size },
-                    o.optInt("is_official") == 1,
-                    urls
-                )
-            )
+            out.add(emojiPackRow(o))
         }
         return out
     }
@@ -3870,25 +3982,34 @@ object Api {
      * 现在把两条线路**同时发**，谁先回就用谁 —— 图片是小文件，
      * 并发两份的流量代价可以忽略，换来的是"不会因为一条线慢而干等"。
      */
-    suspend fun fetchImage(path: String): android.graphics.Bitmap? {
-        if (path.startsWith("http")) return loadBitmap(path)
+    suspend fun fetchImage(path: String): android.graphics.Bitmap? = fetchImage(path, 512)
+
+    /**
+     * 同一套多线路兜底，但按调用方要的边长采样（2026-12-11）。
+     *
+     * 广场的 3:4 大图卡 / 详情形象图按 512 解会糊，这里让调用方指定
+     * （大图给 1080，网格给 512）。默认 512 = 原来头像/表情那条路径，行为不变。
+     */
+    suspend fun fetchImage(path: String, reqPx: Int): android.graphics.Bitmap? {
+        if (path.startsWith("http")) return loadBitmap(path, reqPx)
         // 118：先走"实际在用的那条"（竞速赢家 / 用户选择），再按线路表兜底。
         // 顺序试而不是并发，是 105 那轮踩过的坑（Channel 版实测一张图都出不来）；
         // 图片是小文件，多试一次的代价只是一次超时。
         val primary = baseUrl()
         val order = (listOf(primary) + endpoints().map { it.host }).distinct().take(4)
         for (b in order) {
-            val r = runCatching { loadBitmap(b + path) }.getOrNull()
+            val r = runCatching { loadBitmap(b + path, reqPx) }.getOrNull()
             if (r != null) return r
         }
         return null
     }
 
-    private fun loadBitmap(full: String): android.graphics.Bitmap? {
+    private fun loadBitmap(full: String, reqPx: Int = 512): android.graphics.Bitmap? {
         // R-02：头像按 512 采样解码（原来解全尺寸，列表里几十张就 OOM）
         // 2026-11-29：走全局 Http（连接池复用）
         val bytes = Http.bytes(full, 5000, 10000) ?: return null
-        return java.io.ByteArrayInputStream(bytes).use { decodeSampled(it, 512, 512) }
+        val px = if (reqPx > 0) reqPx else 512
+        return java.io.ByteArrayInputStream(bytes).use { decodeSampled(it, px, px) }
     }
 
     /**

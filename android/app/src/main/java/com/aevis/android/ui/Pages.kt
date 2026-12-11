@@ -52,10 +52,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
@@ -64,6 +66,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -146,6 +149,8 @@ fun MallScreen(
     val ink = MaterialTheme.colorScheme.onSurface
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 广场「我的上传 / 我的分享」要不要发请求：没登录就不发（后端 `/mine` 会 401）。
+    val signedIn = Api.signedIn() && Api.email().isNotEmpty()
 
     // 商城多两段（2026-11-27）：会员 / 额度 彻底分开（用户：「会员是签到+赠送+充值卡，
     // 额度是聊天额度，两个不一样的东西」）。index 保持向后兼容：
@@ -180,8 +185,22 @@ fun MallScreen(
     // 2026-12-04：会员状态卡数据（档位/到期/周额度）。null = 未取到或未登录。
     var memberState by remember { mutableStateOf<Api.MemberQuota?>(null) }
 
-    // 广场里点表情 → 大图预览（跟表情页同一个 sheet）
-    var preview by remember { mutableStateOf<String?>(null) }
+    // ---------------- 广场重做（2026-12-11，对齐 iOS `PlazaView`）----------------
+    // 搜索（本地过滤，不发请求）
+    var query by remember { mutableStateOf("") }
+    // 二级胶囊：人设 0 热门 / 1 最新 / 2 我的上传；表情包 0 最新 / 1 热门 / 2 我的分享
+    var personaSort by remember { mutableIntStateOf(0) }
+    var packSort by remember { mutableIntStateOf(0) }
+    // 「我的」数据（懒加载，null = 还没拉过）—— 游客不发请求
+    var myPersonas by remember { mutableStateOf<List<Api.Persona>?>(null) }
+    var myPacks by remember { mutableStateOf<List<Api.EmojiPack>?>(null) }
+    var mineLoading by remember { mutableStateOf(false) }
+    var mineError by remember { mutableStateOf("") }
+    // 详情：页面内全屏覆盖（**不动 Screens.kt 的路由**）
+    var selectedPersona by remember { mutableStateOf<Api.Persona?>(null) }
+    var selectedPack by remember { mutableStateOf<Api.EmojiPack?>(null) }
+    // 已下载的表情包（本地集合，跨进程记）
+    var downloadedPacks by remember { mutableStateOf(plazaDownloadedPacks(ctx)) }
 
     // 商城下单（会员 / 额度共用）：走 /v1/shop/order，下单后**直接外跳付款页** + 轮询查单。
     // 2026-12-10：客户端不再画二维码（用户口径：所有支付都跳浏览器/微信/支付宝）。
@@ -340,6 +359,59 @@ fun MallScreen(
         }
     }
 
+    // 功能开关（plaza / stickers）口径跟 iOS 一致：只开一个时**不许停在被关掉的那一页**。
+    // 二级页拦截在 `Screens.kt` 的 `FeatureGate("plaza")`，这里只管页内 tab 落点。
+    LaunchedEffect(isPlaza) {
+        if (!isPlaza) return@LaunchedEffect
+        val plazaOn = Api.featureEnabled("plaza")
+        val stickersOn = Api.featureEnabled("stickers")
+        if (!plazaOn && stickersOn) tab = 1
+        if (plazaOn && !stickersOn) tab = 0
+    }
+
+    // 广场「我的上传 / 我的分享」：**切到第三个胶囊才请求**，游客直接给空（跟 iOS 一致）。
+    // 后端 `/v1/psquare/mine`、`/v1/emoji/mine` 认 `X-Account`，未登录 401。
+    LaunchedEffect(isPlaza, tab, personaSort, packSort) {
+        if (!isPlaza) return@LaunchedEffect
+        val wantPersona = tab == 0 && personaSort == 2
+        val wantPack = tab == 1 && packSort == 2
+        if (!wantPersona && !wantPack) return@LaunchedEffect
+
+        mineLoading = true
+        mineError = ""
+        if (wantPersona) {
+            if (!Api.signedIn() || Api.email().isEmpty()) {
+                myPersonas = emptyList()
+            } else {
+                val r = withContext(Dispatchers.IO) {
+                    runCatching { Api.squareMine() }.getOrNull()
+                }
+                if (r != null && r.ok) {
+                    myPersonas = r.items
+                } else {
+                    myPersonas = emptyList()
+                    mineError = tr("读取失败，稍后再试")
+                }
+            }
+        }
+        if (wantPack) {
+            if (!Api.signedIn() || Api.email().isEmpty()) {
+                myPacks = emptyList()
+            } else {
+                val r = withContext(Dispatchers.IO) {
+                    runCatching { Api.emojiMine() }.getOrNull()
+                }
+                if (r != null && r.ok) {
+                    myPacks = r.items
+                } else {
+                    myPacks = emptyList()
+                    mineError = tr("读取失败，稍后再试")
+                }
+            }
+        }
+        mineLoading = false
+    }
+
     PageScaffold(title, onBack) {
         // ---------- 余额（2026-11-29：按 iOS ShopView 的玻璃余额卡重做）----------
         if (!isPlaza) {
@@ -402,99 +474,140 @@ fun MallScreen(
         //   ③ AnimatedContent 用 `SizeTransform(clip = false)`，切换时不被裁切。
         Box(Modifier.weight(1f).fillMaxWidth()) {
             SegmentedContent(selected = tab) { seg ->
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            if (isPlaza) {
-                if (seg == 0) {
-                    // ---------- 广场 · 人设 ----------
-                    // 2026-11-24「添加不了」：以前广场只有"下载别人"，没有"创建自己的"。
-                    // 顶部常驻一张「创建人设」卡，点进去走 personanew（本地创建 + 可选投稿广场）。
-                    V2Card(
-                        Modifier.padding(horizontal = V2.gutter, vertical = 2.dp),
-                        pad = 14.dp
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().tapable { onCreatePersona() },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                Modifier.size(40.dp).clip(squircle(13.dp))
-                                    .background(V2.accent.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
+                if (isPlaza) {
+                    // =============== 广场（2026-12-11 重做，对齐 iOS `PlazaView`）===============
+                    // 结构：搜索框（钉在顶部，不跟内容滚）→ 三个三等分胶囊 → 网格自己滚。
+                    // 人设 = 双列大图卡；表情包 = 三列小卡；卡片一律 GlassSurface。
+                    Column(Modifier.fillMaxSize()) {
+                        PlazaSearchField(
+                            query = query,
+                            placeholder = if (seg == 0) tr("搜索人设名称或关键词")
+                            else tr("搜索上传人、分组名称或表情标签"),
+                            onQuery = { query = it },
+                            modifier = Modifier.padding(horizontal = V2.gutter)
+                                .padding(top = 2.dp)
+                        )
+
+                        Spacer(Modifier.height(10.dp))
+
+                        PlazaSortChips(
+                            labels = if (seg == 0) listOf(tr("热门"), tr("最新"), tr("我的上传"))
+                            else listOf(tr("最新"), tr("热门"), tr("我的分享")),
+                            selected = if (seg == 0) personaSort else packSort,
+                            onSelect = { if (seg == 0) personaSort = it else packSort = it }
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            Column(
+                                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                             ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_row_create), null,
-                                    tint = V2.accent, modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    tr("创建我的人设"), fontSize = V2.sub,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    tr("名字、标签、头像、设定自己写，创建后本地可见"),
-                                    fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
-                                )
-                            }
-                            Icon(
-                                painterResource(R.drawable.ic_chevron_right), null,
-                                tint = ink.copy(alpha = 0.3f), modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
+                                if (seg == 0) {
+                                    // ---------- 人设：双列大图卡 ----------
+                                    // 「创建我的人设」（2026-11-24 加的入口，保留）：
+                                    // 只在热门 / 最新顶部出现，「我的上传」页不再引导创建。
+                                    if (personaSort != 2) {
+                                        PlazaCreateEntry(onClick = onCreatePersona)
+                                        Spacer(Modifier.height(12.dp))
+                                    }
 
-                    val items = list
-                    when {
-                        items == null -> Box(
-                            Modifier.fillMaxWidth().padding(vertical = 60.dp),
-                            contentAlignment = Alignment.Center
-                        ) { Text(tr("正在加载…"), fontSize = V2.tiny,
-                                color = ink.copy(alpha = 0.45f)) }
+                                    val rows = plazaPersonaView(
+                                        list, myPersonas, personaSort, query
+                                    )
+                                    when {
+                                        list == null && personaSort != 2 ->
+                                            // 有缓存时上面已经渲染出来了；走到这儿说明既没缓存
+                                            // 也没网 —— 把真实原因说出来，别永远转圈。
+                                            PlazaEmptyState(
+                                                err.ifEmpty {
+                                                    if (offline) tr("连不上服务器，稍后再试")
+                                                    else tr("正在加载…")
+                                                }
+                                            )
 
-                        items.isEmpty() -> Box(
-                            Modifier.fillMaxWidth().padding(vertical = 60.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            // 措辞要让人看出这是**公共广场**（不是"我的人设"）
-                            Text(
-                                err.ifEmpty { tr("公共广场上还没有人设") },
-                                fontSize = V2.tiny, color = ink.copy(alpha = 0.45f)
-                            )
-                        }
+                                        rows.isEmpty() -> PlazaEmptyState(
+                                            plazaEmptyText(
+                                                isPersona = true, sort = personaSort,
+                                                query = query, loading = mineLoading,
+                                                error = mineError, signedIn = signedIn
+                                            )
+                                        )
 
-                        else -> V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
-                            items.forEachIndexed { i, p ->
-                                if (i > 0) RowDividerPublic()
-                                // 首屏错峰淡入（2026-11-16）：key 用人设 id，滚动/刷新不重播
-                                EnterOnce(p.id, i) {
-                                    PersonaCardRow(p) { onOpenPersona(p.id) }
+                                        else -> rows.chunked(2).forEachIndexed { rowIdx, row ->
+                                            Row(
+                                                Modifier.fillMaxWidth()
+                                                    .padding(horizontal = V2.gutter),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                row.forEachIndexed { i, p ->
+                                                    Box(Modifier.weight(1f)) {
+                                                        // key 用人设 id：滚动 / 切排序不重播
+                                                        EnterOnce(p.id, rowIdx * 2 + i) {
+                                                            PlazaPersonaCard(p) {
+                                                                selectedPersona = p
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                // 奇数个时补等宽空位，卡片不会被拉成整行宽
+                                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                                            }
+                                            Spacer(Modifier.height(12.dp))
+                                        }
+                                    }
+                                } else {
+                                    // ---------- 表情包：三列小卡 ----------
+                                    val rows = plazaPackView(
+                                        packs, myPacks, packSort, query
+                                    )
+                                    when {
+                                        packs == null && packSort != 2 ->
+                                            PlazaEmptyState(
+                                                if (offline) tr("连不上服务器，稍后再试")
+                                                else tr("正在加载…")
+                                            )
+
+                                        rows.isEmpty() -> PlazaEmptyState(
+                                            plazaEmptyText(
+                                                isPersona = false, sort = packSort,
+                                                query = query, loading = mineLoading,
+                                                error = mineError, signedIn = signedIn
+                                            )
+                                        )
+
+                                        else -> rows.chunked(3).forEachIndexed { rowIdx, row ->
+                                            Row(
+                                                Modifier.fillMaxWidth()
+                                                    .padding(horizontal = V2.gutter),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                row.forEachIndexed { i, p ->
+                                                    Box(Modifier.weight(1f)) {
+                                                        EnterOnce(p.id, rowIdx * 3 + i) {
+                                                            PlazaPackCard(
+                                                                p,
+                                                                downloaded = downloadedPacks.contains(p.id)
+                                                            ) { selectedPack = p }
+                                                        }
+                                                    }
+                                                }
+                                                repeat(3 - row.size) {
+                                                    Spacer(Modifier.weight(1f))
+                                                }
+                                            }
+                                            Spacer(Modifier.height(12.dp))
+                                        }
+                                    }
                                 }
+                                Spacer(Modifier.height(24.dp))
                             }
                         }
                     }
                 } else {
-                    // ---------- 广场 · 表情包 ----------
-                    val ps = packs
-                    when {
-                        ps == null -> Box(
-                            Modifier.fillMaxWidth().padding(vertical = 60.dp),
-                            contentAlignment = Alignment.Center
-                        ) { Text(tr("正在加载…"), fontSize = V2.tiny,
-                                color = ink.copy(alpha = 0.45f)) }
-
-                        ps.isEmpty() -> Box(
-                            Modifier.fillMaxWidth().padding(vertical = 60.dp),
-                            contentAlignment = Alignment.Center
-                        ) { Text(tr("暂时没有表情包"), fontSize = V2.tiny,
-                                color = ink.copy(alpha = 0.45f)) }
-
-                        else -> EmojiGallery(ps, onTap = { preview = it })
-                    }
-                }
-            } else {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 when (seg) {
                     // ---------- 商城 · 会员（2026-12-05：四档 2×2 网格，对齐 iOS 2.37）----------
                     0 -> {
@@ -620,15 +733,48 @@ fun MallScreen(
                 }
             }
                     Spacer(Modifier.height(30.dp))
-                }   // Column（每个分支自己的滚动容器）
+                    }   // Column（商城各分支自己的滚动容器）
             }       // SegmentedContent
         }           // Box(weight(1f))
     }
 
-    // 广场里点表情 → 预览（跟表情包页共用同一个 sheet）
-    val pv = preview
-    if (pv != null) {
-        EmojiPreviewSheet(url = pv, onDismiss = { preview = null })
+    // ---------------- 广场详情：页面内全屏覆盖 ----------------
+    // 走 state + AnimatedContent（横向滑入 + 淡入），**不改 Screens.kt 的路由**。
+    // 这两个 Composable 是 MallScreen 的「兄弟节点」，由外层 `PageBackdrop` 的 Box 叠在上面，
+    // 所以后发射 = 盖住整页（含上下安全区，详情页自己加 padding）。
+    androidx.compose.animation.AnimatedContent(
+        targetState = selectedPersona,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = { AEMotion.enterForward togetherWith AEMotion.exitForward },
+        label = "plazaPersonaDetail"
+    ) { p ->
+        if (p != null) {
+            PlazaPersonaDetail(
+                persona = p,
+                onBack = { selectedPersona = null },
+                onAdopted = { done ->
+                    // 服务端已 +1，这里只把列表里那条的展示数字跟上
+                    list = list?.map {
+                        if (it.id == done.id) it.copy(adopt = it.adopt + 1) else it
+                    }
+                }
+            )
+        }
+    }
+
+    androidx.compose.animation.AnimatedContent(
+        targetState = selectedPack,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = { AEMotion.enterForward togetherWith AEMotion.exitForward },
+        label = "plazaPackDetail"
+    ) { p ->
+        if (p != null) {
+            PlazaPackDetail(
+                pack = p,
+                onBack = { selectedPack = null },
+                onDownloaded = { downloadedPacks = downloadedPacks + p.id }
+            )
+        }
     }
 
     // 商城下单弹层（会员 / 额度共用，和充值页同一个 PayDialog）
@@ -651,6 +797,333 @@ fun MallScreen(
             }
         )
     }
+}
+
+// ------------------------------------------------------------------ 广场（2026-12-11 重做）
+//
+// 对齐 iOS `PlazaView.swift`：搜索框 + 三个二等分胶囊 + 双列大图（人设）/ 三列小卡（表情包）。
+// 卡片一律 GlassSurface（`AppBackdrop.kt`）：透出的是本页背景的**预模糊版本**，
+// 不是半透明白块，也没有整页 `Modifier.blur`（那会逐帧重采样、滚动掉帧）。
+
+/** 搜索框：圆角 + 放大镜 + placeholder 随 tab 变；只在本地过滤，不发请求。*/
+@Composable
+private fun PlazaSearchField(
+    query: String,
+    placeholder: String,
+    onQuery: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier.fillMaxWidth()
+            .clip(squircle(12.dp))
+            .background(ink.copy(alpha = 0.05f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_search), null,
+            tint = ink.copy(alpha = 0.3f), modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            value = query, onValueChange = onQuery, singleLine = true,
+            textStyle = TextStyle(fontSize = 13.5.sp, color = ink),
+            decorationBox = { inner ->
+                if (query.isEmpty()) {
+                    Text(
+                        placeholder, fontSize = 13.5.sp, color = ink.copy(alpha = 0.32f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                inner()
+            },
+            modifier = Modifier.weight(1f)
+        )
+        if (query.isNotEmpty()) {
+            Text(
+                "✕", fontSize = 13.sp, color = ink.copy(alpha = 0.4f),
+                modifier = Modifier.clip(CircleShape)
+                    .tapable { onQuery("") }
+                    .padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+/** 二级胶囊：三等分，选中 = 深墨底白字（跟 iOS `sortChips` 一致）。*/
+@Composable
+private fun PlazaSortChips(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = V2.gutter),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        labels.forEachIndexed { i, name ->
+            val on = selected == i
+            Box(
+                Modifier.weight(1f).height(34.dp).clip(CircleShape)
+                    .background(if (on) V2.accentDeep else ink.copy(alpha = 0.05f))
+                    .tapable { if (!on) onSelect(i) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    name, fontSize = 13.sp, maxLines = 1,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (on) Color.White else ink.copy(alpha = 0.55f)
+                )
+            }
+        }
+    }
+}
+
+/** 「创建我的人设」入口（2026-11-24 加的，重做后保留在热门 / 最新顶部）。*/
+@Composable
+private fun PlazaCreateEntry(onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    GlassSurface(
+        dark = isDarkTheme(), corner = 18.dp,
+        modifier = Modifier.padding(horizontal = V2.gutter)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().tapable { onClick() }.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(squircle(13.dp))
+                    .background(V2.accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_row_create), null,
+                    tint = V2.accent, modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(tr("创建我的人设"), fontSize = V2.sub, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    tr("名字、标签、头像、设定自己写，创建后本地可见"),
+                    fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
+                )
+            }
+            Icon(
+                painterResource(R.drawable.ic_chevron_right), null,
+                tint = ink.copy(alpha = 0.3f), modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 人设卡（双列大图）：封面 3:4 + 底部黑色渐变 + 名字粗体白字 + `@作者`，
+ * 右上角爪印 + 下载数（5.4 万），图下方浅色区 2~3 行简介。
+ * 整张卡是 GlassSurface —— 图是实底，只有图下方那一条透出磨砂背景。
+ */
+@Composable
+private fun PlazaPersonaCard(p: Api.Persona, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    GlassSurface(dark = isDarkTheme(), corner = 16.dp) {
+        Column(Modifier.fillMaxWidth().tapable { onClick() }) {
+            Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
+                PlazaImage(
+                    url = p.cover.ifBlank { p.avatar },
+                    modifier = Modifier.fillMaxSize(),
+                    radius = 0.dp, reqPx = 512, seed = p.name
+                )
+                // 底部黑色渐变：名字 / @作者 压在图上也看得清
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0.40f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.72f)
+                        )
+                    )
+                )
+                Column(
+                    Modifier.align(Alignment.BottomStart)
+                        .padding(horizontal = 10.dp).padding(bottom = 9.dp)
+                ) {
+                    Text(
+                        p.name, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        plazaAuthorLine(p.official, p.author), fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.85f), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                // 右上角：爪子 + 下载数
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(8.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🐾", fontSize = 9.sp, color = Color.White)
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        plazaCompactCount(p.adopt), fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold, color = Color.White
+                    )
+                }
+            }
+            Text(
+                p.tagline.ifBlank { " " }, fontSize = 11.5.sp, lineHeight = 16.sp,
+                color = ink.copy(alpha = 0.55f),
+                // minLines 把卡片高度撑齐：简介只有一行的卡不会比邻居矮一截
+                minLines = 2, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+/** 表情包卡（三列小）：方形封面圆角 12 + 动图角标 + 标题 1 行 + `N 张 · @作者`。*/
+@Composable
+private fun PlazaPackCard(
+    pack: Api.EmojiPack,
+    downloaded: Boolean = false,
+    onClick: () -> Unit
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val n = if (pack.count > 0) pack.count else pack.items.size
+    GlassSurface(dark = isDarkTheme(), corner = 14.dp) {
+        Column(Modifier.fillMaxWidth().tapable { onClick() }.padding(6.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                PlazaImage(
+                    url = pack.cover.ifBlank { pack.items.firstOrNull().orEmpty() },
+                    modifier = Modifier.fillMaxSize(),
+                    radius = 12.dp, reqPx = 512, seed = pack.name
+                )
+                if (pack.animated) {
+                    Text(
+                        tr("动图"), fontSize = 9.sp, fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xE6D93B3B))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+                // 已经下载过的给个明确的勾，别让用户重复下
+                if (downloaded) {
+                    Text(
+                        "✓", fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.TopStart).padding(5.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                pack.name.ifBlank { tr("表情包") }, fontSize = 12.sp,
+                fontWeight = FontWeight.Medium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                tr("%d 张 · %s", n, plazaAuthorLine(pack.official, pack.author)),
+                fontSize = 10.5.sp, color = ink.copy(alpha = 0.45f), maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+/** 空态：如实说，不造假数据（「登录后可以查看」/「还没有…」/「没有搜到…」）。*/
+@Composable
+private fun PlazaEmptyState(text: String) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 30.dp, vertical = 60.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text, fontSize = 12.5.sp, color = ink.copy(alpha = 0.45f),
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/** 广场人设：二级胶囊排序 + 本地搜索过滤（纯函数，不发请求）。*/
+private fun plazaPersonaView(
+    all: List<Api.Persona>?,
+    mine: List<Api.Persona>?,
+    sort: Int,
+    query: String
+): List<Api.Persona> {
+    val base = when (sort) {
+        2 -> mine.orEmpty()
+        1 -> all.orEmpty().sortedByDescending { it.createdAt }
+        else -> all.orEmpty().sortedByDescending { it.adopt }
+    }
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return base
+    return base.filter {
+        it.name.lowercase().contains(q) ||
+            it.tagline.lowercase().contains(q) ||
+            it.author.lowercase().contains(q)
+    }
+}
+
+/** 广场表情包：最新 / 热门（按下载数）/ 我的分享 + 本地搜索过滤。*/
+private fun plazaPackView(
+    all: List<Api.EmojiPack>?,
+    mine: List<Api.EmojiPack>?,
+    sort: Int,
+    query: String
+): List<Api.EmojiPack> {
+    val base = when (sort) {
+        2 -> mine.orEmpty()
+        1 -> all.orEmpty().sortedByDescending { it.downloads }
+        else -> all.orEmpty().sortedByDescending { it.createdAt }
+    }
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return base
+    return base.filter {
+        it.name.lowercase().contains(q) ||
+            it.intro.lowercase().contains(q) ||
+            it.author.lowercase().contains(q)
+    }
+}
+
+/** 空态文案。`sort == 2` 是「我的上传 / 我的分享」—— 没登录就直说，不去请求。*/
+private fun plazaEmptyText(
+    isPersona: Boolean,
+    sort: Int,
+    query: String,
+    loading: Boolean,
+    error: String,
+    signedIn: Boolean
+): String {
+    if (sort == 2) {
+        if (!signedIn) {
+            return if (isPersona) tr("登录后可以查看自己上传的人设")
+            else tr("登录后可以查看自己分享的表情包")
+        }
+        if (loading) {
+            return if (isPersona) tr("正在读取我的上传…") else tr("正在读取我的分享…")
+        }
+        if (error.isNotBlank()) return error
+        return if (isPersona) tr("还没有上传过人设") else tr("还没有分享过表情包")
+    }
+    val q = query.trim()
+    if (q.isNotEmpty()) {
+        return if (isPersona) tr("没有搜到「%s」相关的人设", q)
+        else tr("没有搜到「%s」相关的表情包", q)
+    }
+    return if (isPersona) tr("广场还没有已上架的人设") else tr("广场还没有已上架的表情包")
 }
 
 /**

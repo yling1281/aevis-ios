@@ -124,6 +124,7 @@ fun QQBindScreen(onBack: () -> Unit) {
     var model by remember { mutableStateOf("") }
     var models by remember { mutableStateOf<List<Api.ModelInfo>>(emptyList()) }
     var modelSaving by remember { mutableStateOf(false) }
+    var personaSaving by remember { mutableStateOf(false) }
 
     // ---- 本地工具开关 ----
     var tools by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -619,13 +620,26 @@ fun QQBindScreen(onBack: () -> Unit) {
             }
 
             "persona" -> QqPanel(dark, tr("用哪个人设"), { panel = null }) {
+                val cur = persona
                 persons.forEach { p ->
-                    QqPickRow(name = p.name, on = p.id == persona) {
-                        persona = p.id
-                        panel = null
+                    QqPickRow(name = p.name, on = p.id == cur) {
+                        if (p.id == cur || personaSaving) return@QqPickRow
+                        personaSaving = true
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching { Api.qqSetPersona(p.id) }.getOrDefault(false)
+                            }
+                            personaSaving = false
+                            if (ok) {
+                                persona = p.id
+                                toast(tr("已切换人设"))
+                                panel = null
+                            } else {
+                                toast(Api.lastQqError.ifBlank { tr("保存失败") })
+                            }
+                        }
                     }
                 }
-                QqPanelLine(tr("换人设要解绑后重新扫码绑定，绑定时会带上这一个。"), ink)
             }
         }
 
