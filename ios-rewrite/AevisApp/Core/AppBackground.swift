@@ -66,14 +66,14 @@ enum BackgroundImageStore {
 ///    `imageName` 和 `revision` 同时变，SwiftUI 可能只跑一次、读到的是旧状态。
 ///    现在统一成 `.task(id: signature)` —— 签名变了必然重新读盘，只触发一次。
 struct AppBackground: View {
-    /// 页面级白膜强度（2026-11-25 定妆，2026-12-11 调薄）。
+    /// 页面级薄膜强度（2026-11-25 定妆，2026-12-11 两次调薄后**归零**）。
     ///
-    /// 全站是**同一张照片铺满**，靠一层白色蒙版区分页面：
-    /// - 首页 `AEGlass.veilHome`（0.62）：照片仍看得清；
-    /// - 聊天页 `AEGlass.veilChat`（0.28）：背景图最清楚，文字靠气泡承载。
-    /// 默认取中间值 `AEGlass.veilDefault`（0.48）。用户在主题页手动设的 `aevisBgDim` 作为整体倍率叠加。
+    /// 用户的原话：「透透的一张图就相当于原图」—— 所以默认 `AEGlass.veil*` 全是 0：
+    /// 背景就是他选的那张照片本身，不盖白膜、不模糊、不压暗。可读性由卡片 / 气泡
+    /// 自己的半透明底承担，不靠给背景盖膜。
+    /// 想压暗得用户自己去主题页拖「压暗」（`aevisBgDim`），默认 `-1` = 不压。
     ///
-    /// 层级（严格从底到顶）：预设渐变 → 自定义照片 → 薄膜 → 页面内容。
+    /// 层级（严格从底到顶）：预设渐变 → 自定义照片 → 薄膜（用户调了才有） → 页面内容。
     /// 照片上的模糊**只**来自 `BackgroundKeys.blur`（0…20，默认 0 = 不模糊）。
     var intensity: Double = AEGlass.veilDefault
 
@@ -117,14 +117,17 @@ struct AppBackground: View {
 
             if let img = customImage {
                 imageLayer(img)
-                // 白膜（深色模式换黑膜，否则整屏发灰）：强度由页面类型决定。
+                // 薄膜（深色模式换黑膜）：**默认不渲染**。
                 //
                 // 2026-12-11：这里原来还硬编码了一层系统重度模糊材质
                 // （`Rectangle().fill(...)` 填一个系统材质，不论用户把模糊设成多少都会盖上去），
                 // 它把整张照片糊成一片灰 —— 用户原话「我都没有开模糊，它应该是比较透透的一张图，
                 // 结果跟模糊了一样」。已删除：模糊**只**允许由 `blurAmount` 驱动（见 `imageLayer`
-                // 里的 `.blur`），默认状态 = 一张清楚的图 + 一层薄膜。
-                veilColor
+                // 里的 `.blur`）。
+                // 薄膜同理归零（`AEGlass.veil* = 0`）：`Color.white.opacity(0)` 虽然看不见，
+                // 仍会多一层合成、个别机型上还有轻微色偏 —— 所以 0 就干脆不画，原图直出。
+                // 只有用户自己去主题页拖了「压暗」（`aevisBgDim`）才会出现这层膜。
+                if veilOpacity > 0.001 { veilColor }
             } else {
                 // 顶部一点柔光，层次靠材质不靠边框
                 RadialGradient(
@@ -148,18 +151,21 @@ struct AppBackground: View {
     }
 
     /// 膜的强度。
-    /// - 基准值来自 `intensity`（首页 0.86 / 聊天页 0.60 / 其它 0.74）；
-    /// - 用户在主题页手动设的 `aevisBgDim`（0…0.6）当作整体倍率：0 = 完全露出照片，0.6 = 用满基准值；
-    /// - 深色模式封顶 0.55 —— 黑膜再厚照片就彻底看不见了，和「留一点通透」冲突。
+    /// - 基准值来自 `intensity`（`AEGlass.veil*`，2026-12-11 起**全部为 0** = 原图直出，不盖膜）；
+    /// - 用户在主题页手动设的 `aevisBgDim`（0…0.6，默认 -1 = 自动）仍要能压暗：
+    ///   - 基准值 > 0 的老语义：`dim` 的 0…0.6 当倍率乘上去（保持原有手感）；
+    ///   - 基准值 = 0（现在默认）：`dim` 直接当**绝对强度**（0…0.6），否则乘出来永远是 0，
+    ///     用户拖滑杆就没反应了 —— 这正是「默认原图、想压暗得自己调」的落点；
+    /// - 深色模式封顶 0.55 —— 黑膜再厚照片就彻底看不见了。
     private var veilOpacity: Double {
         let base = min(max(intensity, 0), 0.95)
-        let userScale: Double
+        let value: Double
         if dimOverride >= 0 {
-            userScale = min(max(dimOverride, 0), 0.6) / 0.6
+            let userScale = min(max(dimOverride, 0), 0.6) / 0.6      // 0…1
+            value = base > 0.001 ? base * userScale : userScale * 0.6
         } else {
-            userScale = 1
+            value = base
         }
-        let value = base * userScale
         return scheme == .dark ? min(value, 0.55) : value
     }
 

@@ -478,6 +478,8 @@ struct ThemeSettingsView: View {
             clearCustomImage()
             imagePos = 0
             bgBlur = 0
+            // 压暗也复位成「自动」= 不压暗（2026-12-11：默认就是原图，不盖膜）
+            bgDim = -1
         }
     }
 

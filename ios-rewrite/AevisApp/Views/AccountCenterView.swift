@@ -50,10 +50,10 @@ struct AccountCenterView: View {
     /// `ASWebAuthenticationSession` 必须强引用持有，否则 start() 后立刻释放。
     @State private var webAuth: SocialWebAuth?
 
-    /// 2.71：个人资料 / 头像 / 绑定邮箱 / 修改密码统一改成 NavigationStack push 二级页；
+    /// 2.71：绑定邮箱 / 修改密码改成 NavigationStack push 二级页；
+    /// 2026-12-11：头像 + 昵称合并成一个「个人资料」整页（用户：「不只是修改头像」）。
     /// 只有「选照片」「确认删除」这类小交互才保留系统弹层。
-    @State private var showNicknameEdit = false
-    @State private var showAvatarEdit = false
+    @State private var showProfileEdit = false
     @State private var showBindEmail = false
     @State private var showChangePassword = false
 
@@ -72,11 +72,9 @@ struct AccountCenterView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    // 可点的账号/头像设置：都是完整二级页（push），不再用半屏弹窗。
+                    // 可点的账号设置：都是完整二级页（push），不再用半屏弹窗。
                     groupBlock("账号") {
-                        avatarRow
-                        rowDivider
-                        nicknameRow
+                        profileRow
                         rowDivider
                         bindEmailRow
                         rowDivider
@@ -135,14 +133,15 @@ struct AccountCenterView: View {
             } message: { p in
                 Text("解绑后就不能再用\(p.name)登录这个账号了，其它已绑定方式不受影响。")
             }
-            // 完整二级页：昵称 / 头像 / 绑定邮箱 / 修改密码，全部 push，不用半屏弹窗。
-            .navigationDestination(isPresented: $showNicknameEdit) {
-                NicknameEditView(initial: info.nickname) {
-                    Task { await load() }
-                }
-            }
-            .navigationDestination(isPresented: $showAvatarEdit) {
-                AvatarEditView {
+            // 完整二级页：个人资料（头像 + 昵称）/ 绑定邮箱 / 修改密码，全部 push，不用半屏弹窗。
+            .navigationDestination(isPresented: $showProfileEdit) {
+                ProfileEditView(
+                    initialNickname: info.nickname,
+                    accountText: accountText,
+                    uidText: info.uid,
+                    memberText: badgeText,
+                    currentAvatarPath: session.avatar
+                ) {
                     Task { await load() }
                 }
             }
@@ -161,6 +160,9 @@ struct AccountCenterView: View {
                 ChangePasswordView()
             }
         }
+        // 账号中心是全屏盖层（`fullScreenCover`，不在 `AppBackgroundHost` 里），必须自己垫同一张
+        // 全局背景；否则二级页改成透明后会露出系统白底（层级断层）。
+        .background(AppBackground(intensity: AEGlass.veilDefault))
         .tint(AE.accent)
     }
 
@@ -171,7 +173,7 @@ struct AccountCenterView: View {
             avatarView
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 7) {
-                    Button { showNicknameEdit = true } label: {
+                    Button { showProfileEdit = true } label: {
                         HStack(spacing: 3) {
                             Text(displayName)
                                 .font(.system(size: 20, weight: .bold, design: .rounded))
@@ -183,7 +185,7 @@ struct AccountCenterView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("编辑昵称")
+                    .accessibilityLabel("编辑个人资料")
                     badge
                 }
                 Text("账号 \(accountText)")
@@ -251,48 +253,34 @@ struct AccountCenterView: View {
         return info.memberDays > 0 ? "会员 · \(info.memberDays) 天" : "会员"
     }
 
-    /// 「更换头像」行：push 一个完整二级页；相册选择只作为页内的小交互。
-    private var avatarRow: some View {
-        Button { showAvatarEdit = true } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "person.crop.circle")
-                    .font(.system(size: 16.5, weight: .medium))
-                    .foregroundStyle(AE.accent)
-                    .frame(width: 24, alignment: .center)
-                Text("修改头像")
-                    .font(.system(size: 15.5))
-                    .foregroundStyle(AE.textPrimary)
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(AE.textSecondary.opacity(0.45))
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 54)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("修改头像")
-    }
-
-    /// 「个人资料」行：与头像同款，push 昵称编辑二级页。
-    private var nicknameRow: some View {
-        Button { showNicknameEdit = true } label: {
+    /// 「个人资料」行（2026-12-11）：头像 + 昵称合并成一个整页。
+    ///
+    /// 用户：「个人资料的话，我希望就是不只是修改头像」。以前这里是「修改头像」「个人资料」两行，
+    /// 分别只做一件事；现在合成一行进 `ProfileEditView`，头像和昵称在同一页改、一次性保存。
+    /// 副标题带上当前昵称，让用户一眼看到现在叫什么。
+    private var profileRow: some View {
+        Button { showProfileEdit = true } label: {
             HStack(spacing: 12) {
                 Image(systemName: "person.text.rectangle")
                     .font(.system(size: 16.5, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 24, alignment: .center)
-                Text("个人资料")
-                    .font(.system(size: 15.5))
-                    .foregroundStyle(AE.textPrimary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("个人资料")
+                        .font(.system(size: 15.5))
+                        .foregroundStyle(AE.textPrimary)
+                    Text(info.nickname.isEmpty ? "头像、昵称" : "头像、昵称 · \(info.nickname)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.45))
             }
             .padding(.horizontal, 16)
-            .frame(height: 54)
+            .frame(height: 62)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -762,46 +750,99 @@ struct AccountCenterView: View {
     }
 }
 
-// MARK: - 个人资料 / 头像（2.71：完整二级页，push 进入）
+// MARK: - 个人资料（2026-12-11：头像 + 昵称一页改完）
 
-/// 个人资料：只改昵称，字段与保存接口沿用原来的 `POST /v1/me/profile`。
-struct NicknameEditView: View {
+/// 个人资料整页（从账号中心 push 进来）。
+///
+/// 用户原话：「个人资料的话，我希望就是不只是修改头像」。
+/// 以前是「修改头像」「个人资料（只改昵称）」两行两个页面，现在合成一页：
+/// 上面大头像 + 从相册换（`POST /v1/media` 上传 → `POST /v1/me/profile` 写 `avatar`），
+/// 下面昵称输入框（同一个接口写 `nickname`），最下面只读展示账号信息。
+///
+/// ## 为什么没有「简介」输入框
+/// 后端**真的没有这个字段**：`srv_edit/aevis_auth.py:2890` 的 `POST /v1/me/profile`
+/// 只取 `b.get("nickname")` 和 `b.get("avatar")` 两个键，落库是
+/// `store.update_profile(uid, nickname, avatar)`（同文件 1064 行，只 UPDATE nickname/avatar），
+/// 表里也没有 bio/intro 列。按「不做假功能」的口径，这里不摆一个存不住的输入框。
+///
+/// ## 校验（本地先拦，不发请求）
+/// 昵称去空白后 1…24 字；超了直接给红字提示。服务端只做非空校验，长度这条是我们自己加的。
+struct ProfileEditView: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
-    let initial: String
+
+    let initialNickname: String
+    /// 以下三项只读展示，来自账号中心的 `/v1/me`（脱敏邮箱 / uid / 会员徽章文案）
+    let accountText: String
+    let uidText: String
+    let memberText: String
+    /// 当前头像路径（`Session.avatar`），换完头像由 `session.applyAvatar` 更新
+    let currentAvatarPath: String
     let onSaved: () -> Void
 
     @State private var nickname = ""
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var uploading = false
+    @State private var saving = false
     @State private var tip = ""
-    @State private var busy = false
+    @State private var avatarPath = ""
+
+    private let dangerRed = Color.hex(0xE5484D)
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
+                avatarBlock
+
+                VStack(alignment: .leading, spacing: 8) {
                     Text("昵称")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AE.textPrimary)
-                    Text("昵称会显示在聊天和账号中心，修改后立刻生效。")
-                        .font(.system(size: 13))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(AE.textSecondary)
+                    TextField("给自己起个名字", text: $nickname)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 15))
+                        .foregroundStyle(AE.textPrimary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 46)
+                        .background(AE.accentSoft,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    HStack {
+                        Text("1…24 个字，会显示在聊天和账号中心。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(AE.textSecondary)
+                        Spacer(minLength: 6)
+                        Text("\(nickname.trimmingCharacters(in: .whitespacesAndNewlines).count)/24")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(nicknameTooLong ? dangerRed : AE.textSecondary)
+                            .monospacedDigit()
+                    }
                 }
-                TextField("新的昵称", text: $nickname)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15))
-                    .foregroundStyle(AE.textPrimary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 46)
-                    .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("账号信息")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary)
+                    VStack(spacing: 0) {
+                        infoRow("账号", accountText)
+                        divider
+                        infoRow("UID", uidText.isEmpty ? "—" : uidText)
+                        divider
+                        infoRow("会员", memberText)
+                    }
+                    .glassCard(cornerRadius: 16, material: .regular, tintOpacity: 0.16)
+                }
+
                 if !tip.isEmpty {
                     Text(tip)
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.hex(0xE5484D))
+                        .foregroundStyle(dangerRed)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+
                 Button {
                     Task { await save() }
                 } label: {
-                    Text(busy ? "保存中…" : "保存")
+                    Text(saving ? "保存中…" : "保存")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(canSave ? Color.white : AE.textSecondary)
                         .frame(maxWidth: .infinity).frame(height: 46)
@@ -815,121 +856,124 @@ struct NicknameEditView: View {
             }
             .padding(20)
         }
-        .background(Color.paper.ignoresSafeArea())
+        // 整页透明：背景由 AppBackground（本例已在本文件根部垫了一层）提供
+        .background(Color.clear)
         .navigationTitle("个人资料")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { if nickname.isEmpty { nickname = initial } }
-    }
-
-    private var canSave: Bool {
-        !busy && !nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    @MainActor
-    private func save() async {
-        guard let token = session.token, !token.isEmpty else {
-            tip = APIError.userFacingMessage(code: 4401)
-            return
+        .onAppear {
+            if nickname.isEmpty { nickname = initialNickname }
+            if avatarPath.isEmpty { avatarPath = currentAvatarPath }
         }
-        let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        busy = true
-        defer { busy = false }
-        do {
-            _ = try await APIClient.updateProfile(token: token, nickname: name)
-            dismiss()
-            onSaved()
-        } catch {
-            tip = "保存失败：\(error.localizedDescription)"
-        }
-    }
-}
-
-/// 修改头像：完整二级页，页内 PhotosPicker 只负责选图（系统小交互，不是半屏业务弹窗）。
-/// 上传继续走 `/v1/media` → `POST /v1/me/profile` → `Session.applyAvatar`。
-struct AvatarEditView: View {
-    @EnvironmentObject private var session: Session
-    let onUpdated: () -> Void
-
-    @State private var pickerItem: PhotosPickerItem?
-    @State private var busy = false
-    @State private var tip = ""
-
-    private var avatarURL: URL? {
-        let path = session.avatar
-        guard !path.isEmpty else { return nil }
-        if path.hasPrefix("http") { return URL(string: path) }
-        if path.hasPrefix("/") { return URL(string: APIClient.base + path) }
-        return URL(string: path)
-    }
-
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Spacer(minLength: 0)
-                    Group {
-                        if let url = avatarURL {
-                            CachedRemoteImage(url: url, scope: "user:\(session.email)") {
-                                placeholder
-                            }
-                        } else {
-                            placeholder
-                        }
-                    }
-                    .frame(width: 132, height: 132)
-                    .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
-                    Spacer(minLength: 0)
-                }
-                Text("选一张清晰的正面照片，上传后会自动压缩到长边 512 像素。")
-                    .font(.system(size: 13))
-                    .foregroundStyle(AE.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
-                    HStack(spacing: 8) {
-                        if busy { ProgressView().controlSize(.small) }
-                        Image(systemName: "photo")
-                        Text(busy ? "上传中…" : "从相册选择")
-                    }
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(busy ? AE.textSecondary : Color.white)
-                    .frame(maxWidth: .infinity).frame(height: 46)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(busy ? AE.accentSoft : AE.accentDeep)
-                    )
-                }
-                .buttonStyle(AevisPressStyle(scale: 0.98))
-                .disabled(busy)
-
-                if !tip.isEmpty {
-                    Text(tip)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.hex(0xE5484D))
-                }
-            }
-            .padding(20)
-        }
-        .background(Color.paper.ignoresSafeArea())
-        .navigationTitle("修改头像")
-        .navigationBarTitleDisplayMode(.inline)
         .onChange(of: pickerItem) { item in
             guard let item else { return }
             Task { await upload(item) }
         }
     }
 
-    private var placeholder: some View {
+    // MARK: 头像
+
+    private var avatarBlock: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Spacer(minLength: 0)
+                Group {
+                    if let url = avatarURL {
+                        CachedRemoteImage(url: url, scope: "user:\(session.email)") {
+                            avatarPlaceholder
+                        }
+                    } else {
+                        avatarPlaceholder
+                    }
+                }
+                .frame(width: 108, height: 108)
+                .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                Spacer(minLength: 0)
+            }
+
+            PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
+                HStack(spacing: 7) {
+                    if uploading { ProgressView().controlSize(.small) }
+                    Image(systemName: "photo")
+                    Text(uploading ? "上传中…" : "更换头像")
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(uploading ? AE.textSecondary : AE.accentDeep)
+                .padding(.horizontal, 16)
+                .frame(height: 38)
+                .background(AE.accentSoft,
+                            in: Capsule())
+            }
+            .buttonStyle(AevisPressStyle(scale: 0.97))
+            .disabled(uploading || saving)
+
+            Text("从相册选一张正面照，会自动压缩到长边 512 像素再上传。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var avatarURL: URL? {
+        let path = avatarPath.isEmpty ? session.avatar : avatarPath
+        guard !path.isEmpty else { return nil }
+        if path.hasPrefix("http") { return URL(string: path) }
+        if path.hasPrefix("/") { return URL(string: APIClient.base + path) }
+        return URL(string: path)
+    }
+
+    private var avatarPlaceholder: some View {
         ZStack {
             LinearGradient(colors: [AE.accentLift, AE.accentDeep],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             Image(systemName: "person.fill")
-                .font(.system(size: 44))
+                .font(.system(size: 40))
                 .foregroundStyle(.white)
         }
     }
 
+    // MARK: 行
+
+    private func infoRow(_ k: String, _ v: String) -> some View {
+        HStack(spacing: 10) {
+            Text(k).font(.system(size: 14)).foregroundStyle(AE.textSecondary)
+            Spacer(minLength: 8)
+            Text(v)
+                .font(.system(size: 13.5))
+                .foregroundStyle(AE.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(AE.textSecondary.opacity(0.12))
+            .frame(height: 0.7)
+            .padding(.leading, 14)
+    }
+
+    // MARK: 校验
+
+    private var trimmedNickname: String {
+        nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var nicknameTooLong: Bool {
+        trimmedNickname.count > 24
+    }
+    private var nicknameChanged: Bool {
+        !trimmedNickname.isEmpty && trimmedNickname != initialNickname
+    }
+    private var canSave: Bool {
+        !saving && !uploading && !trimmedNickname.isEmpty && !nicknameTooLong && nicknameChanged
+    }
+
+    // MARK: 上传 / 保存
+
+    /// 头像单独上传、立刻落库（不等「保存」）：用户换完头像就该看到新头像。
     @MainActor
     private func upload(_ item: PhotosPickerItem) async {
         guard let token = session.token, !token.isEmpty else {
@@ -937,8 +981,9 @@ struct AvatarEditView: View {
             pickerItem = nil
             return
         }
-        busy = true
-        defer { busy = false; pickerItem = nil }
+        uploading = true
+        tip = ""
+        defer { uploading = false; pickerItem = nil }
         do {
             guard let data = try await item.loadTransferable(type: Data.self),
                   let raw = UIImage(data: data) else {
@@ -950,13 +995,45 @@ struct AvatarEditView: View {
                 throw NSError(domain: "aevis.avatar", code: 2, userInfo: [
                     NSLocalizedDescriptionKey: "图片压缩失败，换一张试试。"])
             }
+            // 后端只认 JSON base64（`ext` + `data`），文件名只用来取后缀
             let path = try await APIClient.uploadImage(
                 token: token, data: jpg, filename: "avatar.jpg")
             _ = try await APIClient.updateProfile(token: token, avatar: path)
-            session.applyAvatar(Self.cacheBusted(path))
-            onUpdated()
+            let busted = Self.cacheBusted(path)
+            avatarPath = busted
+            session.applyAvatar(busted)
+            AppGate.shared.toast = "头像已更新"
+            onSaved()
         } catch {
             tip = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func save() async {
+        guard let token = session.token, !token.isEmpty else {
+            tip = APIError.userFacingMessage(code: 4401)
+            return
+        }
+        // 本地先拦：空 / 超 24 字直接给提示，不发请求
+        if trimmedNickname.isEmpty {
+            tip = "昵称不能为空"
+            return
+        }
+        if nicknameTooLong {
+            tip = "昵称最多 24 个字（现在 \(trimmedNickname.count) 个）"
+            return
+        }
+        saving = true
+        tip = ""
+        defer { saving = false }
+        do {
+            _ = try await APIClient.updateProfile(token: token, nickname: trimmedNickname)
+            AppGate.shared.toast = "资料已保存"
+            onSaved()
+            dismiss()
+        } catch {
+            tip = "保存失败：\(error.localizedDescription)"
         }
     }
 
@@ -1055,7 +1132,8 @@ struct ChangePasswordView: View {
             }
             .padding(20)
         }
-        .background(Color.paper.ignoresSafeArea())
+        // 整页不能铺不透明底：全局背景在 `AppBackground` 那层，铺一层就把图盖死了（层级）。
+        .background(Color.clear)
         .navigationTitle("修改密码")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -1125,8 +1203,16 @@ struct ChangePasswordView: View {
 /// 联系方式（官网 / 客服 QQ）。
 ///
 /// 所有「本机」字段都是**真读**，读不到就显示「—」，不写死。
+///
+/// 2026-12-11：设置页的「关于」改成**整页全屏**（用户：「关于也是全屏，它不是二级页面」），
+/// 所以这里加了 `showsCloseButton`：全屏呈现时左上角给一个 `xmark`，否则全屏后出不去。
+/// 退出登录也随之搬进来 —— 设置首页的「关于」原来 push 的那个二级页已经不再使用。
 struct AboutView: View {
     @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
+
+    /// 全屏呈现时左上角需要明确的关闭按钮；从账号中心 push 进来时用系统返回，不用重复加。
+    var showsCloseButton: Bool = false
 
     @State private var memberDays: Int? = nil
     @State private var doc: AgreementContentStore.Name? = nil
@@ -1216,15 +1302,51 @@ struct AboutView: View {
                     divider
                     infoRow("客服 QQ", "3951214172")
                 }
+
+                // 全屏「关于」里必须能退出登录（设置首页原来那个 push 的关于页已经不走了）
+                if showsCloseButton {
+                    card("其他") {
+                        Button {
+                            session.signOut()
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "power")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Color.hex(0xE5484D))
+                                    .frame(width: 24)
+                                Text("退出登录")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Color.hex(0xE5484D))
+                                Spacer(minLength: 8)
+                            }
+                            .padding(.horizontal, 14).frame(height: 46)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 40)
         }
-        .background(Color.paper)
+        .background(Color.clear)
         .hidesCapsuleDock()
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showsCloseButton {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(AE.textPrimary)
+                    }
+                    .accessibilityLabel("关闭")
+                }
+            }
+        }
         .task {
             if let d = try? await APIClient.membershipDays(token: session.token ?? "") {
                 memberDays = d
@@ -1247,7 +1369,8 @@ struct AboutView: View {
                     Text("使用到的系统框架")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(AE.textSecondary)
-                    ForEach(["WebKit（协议与隐私政策渲染）",
+                    ForEach(["SwiftUI / UIKit（界面与协议正文排版）",
+                             "PhotosUI（选头像）",
                              "AVFoundation / Speech（语音输入）",
                              "CoreImage（生成二维码）",
                              "CoreLocation（天气定位，可拒绝）",

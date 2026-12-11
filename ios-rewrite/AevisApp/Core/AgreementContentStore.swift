@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// 用户协议和隐私政策的内容存储 —— 本地硬缓存 + 云端热更新。
 ///
@@ -12,6 +13,14 @@ import Foundation
 /// - 硬编码兜底：Bundle 里打包一份 fallback HTML（app 发布时内置）
 /// - 云端热更新：`https://aevis.lingyan.cyou/terms.html` 和 `https://aevis.lingyan.cyou/privacy.html`
 ///   （或走后端 API `/v1/app/agreements` 返回版本号和内容）
+///
+/// ## 2026-12-11：对外一律是**纯文本**
+/// 用户：「它的这个用户协议它属于一个 HTML 知道吗？它没有去拉取纯文本，我们是要搞纯文本的呀」。
+/// 服务端下发的确实是 HTML；以前直接把 HTML 塞进 WKWebView 渲染，字体、行高、配色全归
+/// 网页自己管，和 App 正文完全两张皮。现在入口统一走 `plainText(_:)`：
+/// 云端/磁盘缓存仍以原始 HTML 落盘（版本比对、增量更新都按原文），**读出来先转纯文本**，
+/// 界面用 SwiftUI `Text` 排版。转换见 `htmlToPlainText(_:)`（Foundation attrs 优先、
+/// 正则兜底），不引第三方库。
 ///
 /// ## 版本号格式
 /// 云端返回 `version: "2026-11-25"` 这种日期字符串，本地存 `version_<name>` 键对比。
@@ -54,7 +63,7 @@ final class AgreementContentStore: ObservableObject {
     
     // MARK: - 状态
     
-    /// 各协议的当前内容（HTML 字符串）
+    /// 各协议的当前内容（**纯文本**，已从 HTML 转过；磁盘缓存里仍是原始 HTML）
     @Published private(set) var contents: [Name: String] = [:]
     
     /// 各协议的当前版本（日期字符串）
@@ -96,8 +105,9 @@ final class AgreementContentStore: ObservableObject {
     
     // MARK: - 读取
     
-    /// 获取协议内容（优先返回缓存，无缓存返回空字符串）
-    func content(_ name: Name) -> String {
+    /// 获取协议**纯文本**（优先返回缓存，无缓存返回空字符串）。
+    /// 界面只用这个（`ScrollView + Text`），不要再拿原始 HTML 去开 WebView。
+    func plainText(_ name: Name) -> String {
         contents[name] ?? ""
     }
     
@@ -112,10 +122,10 @@ final class AgreementContentStore: ObservableObject {
     private func loadFromCache(_ name: Name) {
         let fileURL = cacheFileURL(name)
         
-        // 1. 尝试读取磁盘缓存
+        // 1. 尝试读取磁盘缓存（文件里是 HTML，读出来转纯文本）
         if let data = try? Data(contentsOf: fileURL),
            let html = String(data: data, encoding: .utf8), !html.isEmpty {
-            contents[name] = html
+            contents[name] = Self.htmlToPlainText(html)
             // 读取版本号
             versions[name] = UserDefaults.standard.string(forKey: versionKey(name)) ?? ""
             return
@@ -125,7 +135,7 @@ final class AgreementContentStore: ObservableObject {
         if let url = Bundle.main.url(forResource: name.bundleResource, withExtension: "html"),
            let data = try? Data(contentsOf: url),
            let html = String(data: data, encoding: .utf8) {
-            contents[name] = html
+            contents[name] = Self.htmlToPlainText(html)
             // 内置版本号
             versions[name] = "builtin"
             return
@@ -136,17 +146,98 @@ final class AgreementContentStore: ObservableObject {
         versions[name] = ""
     }
     
-    /// 保存到磁盘缓存
-    private func saveToCache(_ name: Name, content: String, version: String) {
+    /// 保存到磁盘缓存（`html` 是云端原文，落盘存原文；内存里的 `contents` 存纯文本）
+    private func saveToCache(_ name: Name, html: String, version: String) {
         let fileURL = cacheFileURL(name)
         do {
-            try content.write(to: fileURL, atomically: true, encoding: .utf8)
+            try html.write(to: fileURL, atomically: true, encoding: .utf8)
             UserDefaults.standard.set(version, forKey: versionKey(name))
-            contents[name] = content
+            contents[name] = Self.htmlToPlainText(html)
             versions[name] = version
         } catch {
             NSLog("AgreementContentStore: 保存缓存失败 \(name.rawValue): \(error)")
         }
+    }
+
+    // MARK: - HTML → 纯文本（2026-12-11）
+
+    /// 把服务端下发的 HTML 转成可以放心丢给 `Text` 的纯文本。
+    ///
+    /// 两层：
+    /// 1. **Foundation**：`NSAttributedString(documentType: .html)` 让系统解析，语义最准；
+    /// 2. **正则兜底**：Foundation 偶发解析失败（缺 charset、标签畸形），就自己剥
+    ///    `<script>/<style>`、块级标签换行、去余标签、解实体、压空行。
+    ///
+    /// 只用 Foundation，不引第三方库。
+    static func htmlToPlainText(_ html: String) -> String {
+        let raw = html.replacingOccurrences(of: "\r\n", with: "\n")
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+
+        // 1. 系统解析
+        if let data = raw.data(using: .utf8),
+           let attr = try? NSAttributedString(
+                data: data,
+                options: [
+                    .documentType: NSAttributedString.DocumentType.html,
+                    .characterEncoding: String.Encoding.utf8.rawValue
+                ],
+                documentAttributes: nil) {
+            let s = tidy(attr.string)
+            // 解析出来只剩空白（例如整页都被 CSS 藏了）也走兜底
+            if !s.isEmpty { return s }
+        }
+
+        // 2. 正则兜底
+        return tidy(stripTags(raw))
+    }
+
+    /// 正则兜底：剥标签 + 解实体。
+    private static func stripTags(_ html: String) -> String {
+        var s = html
+        // `<script>` / `<style>` 连同内容一起扔掉（旧实现漏了这步，CSS 被当正文打出来）
+        for tag in ["script", "style"] {
+            let pattern = "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)\\s*>"
+            if let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                s = re.stringByReplacingMatches(
+                    in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "")
+            }
+        }
+        // 块级标签 → 换行（先于「去掉其余标签」，否则段落会粘成一行）
+        let blocks = "(?i)<\\s*(br|/p|/div|/h[1-6]|/li|/tr|/section|/article)\\s*/?>"
+        if let re = try? NSRegularExpression(pattern: blocks) {
+            s = re.stringByReplacingMatches(
+                in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "\n")
+        }
+        // 其余标签
+        if let re = try? NSRegularExpression(pattern: "<[^>]+>") {
+            s = re.stringByReplacingMatches(
+                in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "")
+        }
+        // 实体：常用几个直接换（`&nbsp;` 换成空格，不要换行）
+        let entities: [(String, String)] = [
+            ("&nbsp;", " "), ("&emsp;", " "), ("&ensp;", " "),
+            ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
+            ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"),
+            ("&ldquo;", "“"), ("&rdquo;", "”"), ("&mdash;", "—"), ("&hellip;", "…")
+        ]
+        for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
+        return s
+    }
+
+    /// 收尾：逐行去首尾空白、连续空行压成一个、整体去首尾空行。
+    private static func tidy(_ text: String) -> String {
+        let lines = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var out: [String] = []
+        for line in lines {
+            if line.isEmpty && (out.isEmpty || out.last?.isEmpty == true) { continue }
+            out.append(line)
+        }
+        while out.last?.isEmpty == true { out.removeLast() }
+        return out.joined(separator: "\n")
     }
     
     // MARK: - 云端更新
@@ -213,7 +304,7 @@ final class AgreementContentStore: ObservableObject {
                 ?? ISO8601DateFormatter().string(from: Date())
             
             // 保存到缓存
-            saveToCache(name, content: html, version: serverVersion)
+            saveToCache(name, html: html, version: serverVersion)
             NSLog("AgreementContentStore: \(name.rawValue) 已更新至 \(serverVersion)")
             
         } catch {

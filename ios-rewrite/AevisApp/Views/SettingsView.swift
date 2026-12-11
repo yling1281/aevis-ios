@@ -42,8 +42,10 @@ struct SettingsView: View {
     @AppStorage("aevisBgStyle") private var bgStyle = 0
     @AppStorage("aevisBgImagePath") private var bgImagePath = ""
 
-    /// 账号中心：点顶部用户卡片打开（sheet）。
+    /// 账号中心：点顶部用户卡片打开（**全屏**，2026-12-11 用户要求）。
     @State private var showAccount = false
+    /// 关于：整页全屏（用户：「关于也是全屏，它不是一个这种二级页面」）。
+    @State private var showAbout = false
 
     // 2.71：手动云端恢复已移除，聊天记录不再从云端回灌。
 
@@ -98,9 +100,18 @@ struct SettingsView: View {
                 // 关掉开关立刻停静音音频；下次进后台就不会再保活。
                 if !on { BackgroundKeepAlive.shared.stop() }
             }
-            .sheet(isPresented: $showAccount) {
+            // 2026-12-11 用户：「我们这个账号它其实要全屏，它不是一个二级页面」。
+            // sheet 是半屏卡片（带圆角和下拉把手），fullScreenCover 才是整页盖住。
+            .fullScreenCover(isPresented: $showAccount) {
                 AccountCenterView()
                     .environmentObject(session)
+            }
+            // 「关于」同样整页全屏；页面自带左上角关闭，不再走 push（二级页）。
+            .fullScreenCover(isPresented: $showAbout) {
+                NavigationStack {
+                    AboutView(showsCloseButton: true)
+                }
+                .environmentObject(session)
             }
             // 导出 → 系统分享面板（与会话列表同一套 ActivityView）
             .sheet(isPresented: Binding(
@@ -169,32 +180,42 @@ struct SettingsView: View {
     private var settingsNavList: some View {
         sectionCard(title: "设置", icon: "slider.horizontal.3") {
             ForEach(SettingsSection.allCases) { sec in
-                NavigationLink(value: sec) {
-                    HStack(spacing: 12) {
-                        Image(systemName: sec.icon)
-                            .font(.system(size: 16))
-                            .foregroundStyle(AE.accent)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(sec.title)
-                                .font(.system(size: 15))
-                                .foregroundStyle(AE.textPrimary)
-                            Text(sec.subtitle)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(AE.textSecondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(AE.textSecondary.opacity(0.55))
-                    }
-                    .padding(.vertical, 5)
-                    .contentShape(Rectangle())
+                // 2026-12-11：「关于」改成整页全屏（`fullScreenCover`），不再 push 二级页；
+                // 其余 7 项保持 push。两者的行样式完全一致，用户看不出差别。
+                if sec == .about {
+                    Button { showAbout = true } label: { settingsRowLabel(sec) }
+                        .buttonStyle(.plain)
+                } else {
+                    NavigationLink(value: sec) { settingsRowLabel(sec) }
+                        .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
                 if sec != SettingsSection.allCases.last { innerDivider }
             }
         }
+    }
+
+    /// 设置列表的单行外观（push 与全屏两条通道共用，保证样式一致）。
+    private func settingsRowLabel(_ sec: SettingsSection) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: sec.icon)
+                .font(.system(size: 16))
+                .foregroundStyle(AE.accent)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sec.title)
+                    .font(.system(size: 15))
+                    .foregroundStyle(AE.textPrimary)
+                Text(sec.subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AE.textSecondary.opacity(0.55))
+        }
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder
@@ -404,6 +425,8 @@ struct SettingsView: View {
 
 
                 case .about:
+                    // 2026-12-11：「关于」已改成 `fullScreenCover`（`AboutView(showsCloseButton:)`），
+                    // 这里只剩兜底（正常路径不会走到）。退出登录已随 AboutView 一起搬过去。
                     groupTitle("其他")
                     logoutCard
                     versionFooter

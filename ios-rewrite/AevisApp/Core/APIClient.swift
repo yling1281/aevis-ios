@@ -2334,30 +2334,32 @@ struct APIClient {
     }
 
     /// 上传图片，返回服务端相对路径（安卓同接口、同字段）。
+    ///
+    /// ★ 2026-12-11 用户报「换头像提示格式不对」（安卓正常）：
+    /// 后端 `POST /v1/media`（`srv_edit/aevis_media.py:83`）**只认 JSON**
+    /// `{"ext":"jpg","data":"<base64>"}`，拿不到就用 `ext=""` 直接回
+    /// `4002 不支持的格式：`。这里以前发的是 `multipart/form-data`，
+    /// 后端 `request.get_json()` 拿到空 → ext 为空 → 就是那句「格式不对」。
+    /// 现在照安卓的口径改成 JSON base64（字段名 ext / data 一个都不能差）。
     static func uploadImage(token: String, data: Data, filename: String) async throws -> String {
         guard let url = URL(string: base + "/v1/media") else { throw APIError.decode("bad url") }
-        let boundary = "Boundary-" + UUID().uuidString
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        // 上传走的是独立 URLSession（multipart），不经过 `request(...)` 那条公共头兜底，
-        // 所以这里必须自己补 `X-Account` —— 否则后端按 account 分组找不到人，
-        // 前端看到的就是「缺少 X-Account」。
-        if let acc = storedAccountEmail {
-            req.setValue(acc, forHTTPHeaderField: "X-Account")
+        // 这条请求不走 `request(...)` 那条公共头兜底，必须自己补 `X-Account`；
+        // 但 `/v1/me` 的 email 是打码的（`a***@qq.com`），带上后端反而查不到人，
+        // 所以和 `request(...)` 一样：含 `*` 的一律不发，让后端用 Bearer 反查。
+        if let raw = Self.storedAccountEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty, !raw.contains("*") {
+            req.setValue(raw, forHTTPHeaderField: "X-Account")
         }
-        req.setValue("multipart/form-data; boundary=" + boundary,
-                     forHTTPHeaderField: "Content-Type")
-
-        let crlf = "\r\n"
-        var body = Data()
-        body.append(("--" + boundary + crlf).data(using: .utf8)!)
-        body.append(("Content-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"" + crlf).data(using: .utf8)!)
-        body.append(("Content-Type: image/jpeg" + crlf + crlf).data(using: .utf8)!)
-        body.append(data)
-        body.append((crlf + "--" + boundary + "--" + crlf).data(using: .utf8)!)
-        req.httpBody = body
+        // ext 取文件名后缀，落不到白名单就按 jpg（后端 ALLOWED 里 jpg/jpeg/png/webp/gif）。
+        let ext = (filename as NSString).pathExtension.lowercased()
+        let safeExt = ["jpg", "jpeg", "png", "gif", "webp"].contains(ext) ? ext : "jpg"
+        req.httpBody = try JSONSerialization.data(
+            withJSONObject: ["ext": safeExt, "data": data.base64EncodedString()])
 
         let (respData, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? -1

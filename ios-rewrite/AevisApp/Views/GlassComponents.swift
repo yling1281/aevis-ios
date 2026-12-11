@@ -32,14 +32,14 @@ enum AEGlass {
     static let bubbleFillOpacity: Double = 0.70
     static let bubbleDarkFillOpacity: Double = 0.62
 
-    /// 背景白色蒙版：首页。
-    /// 2026-12-11：0.86 → 0.62 —— 用户要「比较透透的一张图」，首页不再被压成一片暖白。
-    static let veilHome: Double = 0.62
-    /// 背景白色蒙版：聊天页（背景图看得最清，文字靠气泡承载）。
-    /// 2026-12-11：0.60 → 0.28。
-    static let veilChat: Double = 0.28
-    /// 背景白色蒙版：其余页面取中间值。2026-12-11：0.74 → 0.48。
-    static let veilDefault: Double = 0.48
+    /// 背景薄膜：首页。
+    /// 2026-12-11（用户第 2 次纠正）：「透透的一张图就相当于原图」→ 默认 **0（不盖膜，原图直出）**。
+    /// 可读性靠卡片 / 气泡自己的半透明底承担，不靠给背景盖膜。
+    static let veilHome: Double = 0.0
+    /// 背景薄膜：聊天页。同上，默认 0 = 原图。
+    static let veilChat: Double = 0.0
+    /// 背景薄膜：其余页面。同上，默认 0 = 原图。
+    static let veilDefault: Double = 0.0
 }
 
 // MARK: - 磨砂玻璃通用组件
