@@ -54,7 +54,6 @@
 		A1000000000000000000002B /* BrandMarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002B /* BrandMarks.swift */; };
 		A10000000000000000000030 /* HardCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000030 /* HardCache.swift */; };
 		A10000000000000000000060 /* HotConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000060 /* HotConfig.swift */; };
-		A10000000000000000000071 /* SilentPrefetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000071 /* SilentPrefetch.swift */; };
 		A10000000000000000000070 /* AppBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000070 /* AppBootstrap.swift */; };
 		A10000000000000000000061 /* PlazaDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000061 /* PlazaDetailViews.swift */; };
 		A10000000000000000000040 /* PersonaStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000040 /* PersonaStore.swift */; };
@@ -143,7 +142,6 @@
 		B1000000000000000000002B /* BrandMarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandMarks.swift; sourceTree = "<group>"; };
 		B10000000000000000000030 /* HardCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardCache.swift; sourceTree = "<group>"; };
 		B10000000000000000000060 /* HotConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotConfig.swift; sourceTree = "<group>"; };
-		B10000000000000000000071 /* SilentPrefetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentPrefetch.swift; sourceTree = "<group>"; };
 		B10000000000000000000070 /* AppBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrap.swift; sourceTree = "<group>"; };
 		B10000000000000000000061 /* PlazaDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlazaDetailViews.swift; sourceTree = "<group>"; };
 		B10000000000000000000040 /* PersonaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaStore.swift; sourceTree = "<group>"; };
@@ -226,7 +224,6 @@
 				B1000000000000000000002E /* AevisHosts.swift */,
 				B10000000000000000000030 /* HardCache.swift */,
 				B10000000000000000000060 /* HotConfig.swift */,
-				B10000000000000000000071 /* SilentPrefetch.swift */,
 				B10000000000000000000070 /* AppBootstrap.swift */,
 				B10000000000000000000031 /* GrowthAPI.swift */,
 				B10000000000000000000036 /* AppGate.swift */,
@@ -480,7 +477,6 @@
 				A1000000000000000000002B /* BrandMarks.swift in Sources */,
 				A10000000000000000000030 /* HardCache.swift in Sources */,
 				A10000000000000000000060 /* HotConfig.swift in Sources */,
-				A10000000000000000000071 /* SilentPrefetch.swift in Sources */,
 				A10000000000000000000070 /* AppBootstrap.swift in Sources */,
 				A10000000000000000000040 /* PersonaStore.swift in Sources */,
 				A10000000000000000000041 /* PersonaAvatar.swift in Sources */,
