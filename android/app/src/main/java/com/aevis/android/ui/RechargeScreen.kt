@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aevis.android.R
 import com.aevis.android.core.I18n.tr
+import com.aevis.android.core.SdkConsent
 import com.aevis.android.data.Api
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -45,11 +46,13 @@ import kotlinx.coroutines.withContext
  * 版式按 iOS ShopView 重做：顶部标题 + 余额卡 + 页内 tab 固定，商品区 2 列网格、
  * 选中描边、底部贴底购买栏（按钮高 50、不跟着滚）。
  *
- * 支付链路**一行没动**：墨点沿用 Api.rechargeQr、会员沿用 Api.shopOrder，
- * 下单后抬起本文件原有的 PayDialog（**2026-12-10 起只做外跳 + 订单状态轮询**，
- * 不再渲染二维码）。
- * PaySheetHost / 聚合短链 / 3 秒快照轮询 / 会员快照等全局支付半窗原样保留，
- * 供商城页、会员页继续复用。
+ * 支付链路（2026-12-11 统一）：墨点走 `Api.rechargeOrder`（`POST /v1/points/recharge`），
+ * 会员 / 额度 / 按次走 `Api.shopOrder`（`POST /v1/shop/order`）—— 后者与 iOS 同源。
+ * 下单后抬起 `PayDialog`（2026-12-10 起只做外跳 + 订单状态轮询，不渲染二维码）：
+ * `channel == "alipay"` 外跳支付宝 H5，`wxpay` 打开聚合短链。
+ *
+ * 老的 `Api.rechargeQr`（先打 `/points/recharge/qr` 再回退）和 `PaySheetHost`
+ * 那套 `paySession` 收银台半窗已下线，见本文件末尾的说明。
  */
 @Composable
 fun RechargeScreen(onBack: () -> Unit) {
@@ -108,14 +111,16 @@ fun RechargeScreen(onBack: () -> Unit) {
         )
     }
 
-    // 底部购买栏触发：沿用本页原有的下单接口，不动接口/数据结构
+    // 底部购买栏触发：墨点走 /v1/points/recharge，会员走 /v1/shop/order（与 iOS 同源）
     fun checkout(ch: String = PAY_CH_WX) {
         if (paying) return
         if (tab == 0) {
             val p = selectedPack ?: return
             paying = true
             scope.launch(Dispatchers.IO) {
-                val o = runCatching { Api.rechargeQr(p.code, ch) }.getOrNull()
+                // 2026-12-11：不再打老端点 `/points/recharge/qr`（后端已下线，每次都先吃一发
+                // 404 再回退），直接走按 pay_type 分流的新契约。
+                val o = runCatching { Api.rechargeOrder(p.code, ch) }.getOrNull()
                 withContext(Dispatchers.Main) {
                     paying = false
                     if (o != null) {
@@ -181,14 +186,21 @@ fun RechargeScreen(onBack: () -> Unit) {
                     Text(tr("当前余额"), fontSize = 12.sp, color = ink.copy(alpha = 0.45f))
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.Bottom) {
+                        // 2026-12-11：「小鱼干」改「墨点」，数字左边挂小墨点标识
+                        InkDot(20.dp)
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             if (points >= 0) "$points" else "—",
                             fontSize = 26.sp, fontWeight = FontWeight.Bold,
                             color = ink, letterSpacing = (-1).sp
                         )
                         Spacer(Modifier.width(5.dp))
-                        Text(tr("墨点"), fontSize = 12.sp, color = ink.copy(alpha = 0.42f),
-                            modifier = Modifier.padding(bottom = 5.dp))
+                        Text(
+                            com.aevis.android.core.HotConfig.shopUi()?.currency?.name
+                                ?.takeIf { it.isNotBlank() } ?: tr("墨点"),
+                            fontSize = 12.sp, color = ink.copy(alpha = 0.42f),
+                            modifier = Modifier.padding(bottom = 5.dp)
+                        )
                     }
                 }
                 Text(tr("1 元 = 100 墨点"), fontSize = 11.sp, color = ink.copy(alpha = 0.35f))
@@ -404,26 +416,6 @@ private fun TierLineSmall(label: String, value: String) {
 }
 
 /**
- * 统一下单 → 拉起收银台（2026-11-16 从充值页抽出来）。
- *
- * 为什么抽：商城页的「会员」和「墨点」两段都要能真买，跟充值页是同一个链路。
- * 复制一份的话，以后改下单接口（比如加签名）得改两处。
- *
- * 链路：先打**我们服务端** `Api.paySession(sku)` 拿一次性 URL（只有 token、
- * 不含用户名/商品），再 `ACTION_VIEW` 丢给浏览器/收银台。
- */
-internal fun payOrder(
-    ctx: android.content.Context,
-    scope: kotlinx.coroutines.CoroutineScope,
-    sku: String
-) {
-    // 2026-11-16（100）：不再直接开浏览器 —— 交给半窗（PaySheetHost）。
-    // 用户原话：「点微信不是跳微信，而是把要在微信里打开的链接直接在当前浏览器打开了，付不了」。
-    // 收银台那边会把微信改成 Native 二维码、支付宝改 H5，客户端这边先把半窗做好。
-    PayState.request(sku)
-}
-
-/**
  * 支付宝（`channel == "alipay"`）专用：`ACTION_VIEW` 直接交给支付宝 App / 系统浏览器。
  *
  * ⚠️ 硬要求（2026-12-09）：支付宝的 `https://openapi.alipay.com/gateway.do?...`
@@ -476,6 +468,11 @@ internal const val PAY_CH_ALI = "alipay"
 @Composable
 internal fun PayChannelPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
+    // 2026-12-11：SDK 清单里关掉的渠道**不出现在这里**（关闭微信支付 → 没有微信那一行）。
+    // 两个都关掉时只剩「取消」，用户回上一页就是 —— 不假装还能付。
+    val ctx = LocalContext.current
+    val wxOn = remember { SdkConsent.allowed(ctx, SdkConsent.WXPAY, "wechatpay") }
+    val aliOn = remember { SdkConsent.allowed(ctx, SdkConsent.ALIPAY_PAY) }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         V2Card(Modifier.fillMaxWidth().padding(horizontal = 26.dp), pad = 18.dp) {
             Column(Modifier.fillMaxWidth()) {
@@ -486,16 +483,28 @@ internal fun PayChannelPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
                     fontSize = 11.sp, color = ink.copy(alpha = 0.45f)
                 )
                 Spacer(Modifier.height(14.dp))
-                ChannelRow(
-                    name = tr("微信支付"), desc = tr("打开付款页，再用微信付"),
-                    bg = Color(0xFF4AB85C), mark = "微"
-                ) { onPick(PAY_CH_WX) }
-                Spacer(Modifier.height(8.dp))
-                ChannelRow(
-                    name = tr("支付宝"), desc = tr("直接打开支付宝付款"),
-                    bg = Color(0xFF1677FF), mark = "支"
-                ) { onPick(PAY_CH_ALI) }
-                Spacer(Modifier.height(12.dp))
+                if (wxOn) {
+                    ChannelRow(
+                        name = tr("微信支付"), desc = tr("打开付款页，再用微信付"),
+                        bg = Color(0xFF4AB85C), mark = "微"
+                    ) { onPick(PAY_CH_WX) }
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (aliOn) {
+                    ChannelRow(
+                        name = tr("支付宝"), desc = tr("直接打开支付宝付款"),
+                        bg = Color(0xFF1677FF), mark = "支"
+                    ) { onPick(PAY_CH_ALI) }
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (!wxOn && !aliOn) {
+                    Text(
+                        tr("支付渠道已在「第三方 SDK 清单」里全部关闭，打开后才能付款。"),
+                        fontSize = 11.sp, lineHeight = 16.sp, color = ink.copy(alpha = 0.45f)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                Spacer(Modifier.height(4.dp))
                 Box(
                     Modifier.fillMaxWidth().heightIn(min = 40.dp)
                         .clip(squircle(12.dp))
@@ -536,483 +545,26 @@ private fun ChannelRow(
     }
 }
 
-/** 支付半窗的全局状态（从非 Composable 的 `payOrder` 里也能触发）。*/
-internal object PayState {
-    var sku by mutableStateOf<String?>(null)
-    /**
-     * 2026-12-02：跳浏览器之后的「正在确认到账」态。
-     * 以前跳浏览器就 `clear()`，用户切回来对着一个什么都没变的主界面发愣 ——
-     * 现在半窗留着，切成确认态，查到到账才进成功态。
-     */
-    var checking by mutableStateOf(false)
-    /** 60 秒没确认到时的提示文案（非 null 就显示「重新检测」）。 */
-    var failed by mutableStateOf<String?>(null)
-
-    fun request(s: String) {
-        sku = s
-        checking = false
-        failed = null
-    }
-
-    /** 跳浏览器成功后调用：进入确认态，半窗不关。 */
-    fun beginChecking() {
-        checking = true
-        failed = null
-    }
-
-    /** 确认超时：留在半窗里给「重新检测」，不要假装成功也不要一直转。 */
-    fun failConfirm(msg: String) {
-        checking = false
-        failed = msg
-    }
-
-    fun clear() {
-        sku = null
-        checking = false
-        failed = null
-    }
-}
 
 /**
- * 支付半窗（2026-11-16，100；2026-12-10 全渠道外跳）。
+ * 全局支付半窗 —— **2026-12-11 下线，函数只留一个空壳**。
  *
- * 流程：点「立即支付」→ 抬起半窗「正在创建订单…」→ 拿到链接**直接外跳**
- * （`Intent.ACTION_VIEW`）→ 半窗切成「正在确认到账…」等轮询结果。
- * **不再渲染二维码**：聚合短链画成码，微信扫完还得再跳一次浏览器，
- * 支付宝扫只会提示「用浏览器打开」，不如直接交出去。
- * 失败显示服务端 msg（`Api.lastPayError`），不是一句"失败"。
+ * 它服务的 `PayState` → `POST /v1/pay/session`（老收银台 `https://aevis.cn/pay/`）
+ * 那条链路已经整条废弃：
+ *   · 收银台只认写死的 `member_15 / member_29 / member_7d…`，按次商品
+ *     （`ds_use_100`）根本报不出价；
+ *   · 它从不返回 `pay_link` / `code_url`，客户端既没码可扫、也无可确认的订单号；
+ *   · 支付宝在 `PAY_ALIPAY_ENABLED` 关闭时被 `4205` 直接拒掉。
+ * 现在所有支付统一走 `PayDialog`（`shopOrder` / `rechargeOrder` + 外跳 + 查单轮询）。
+ *
+ * 保留空实现是因为调用点在 `ui/Screens.kt` 的 Shell 里（那一行暂时不动，
+ * 免得和同一分支上正在改 Screens.kt 的同学打架）；它不再有任何可渲染的内容。
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun PaySheetHost() {
-    val sku = PayState.sku ?: return
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val scope = rememberCoroutineScope()
-    val ink = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-    // 0 创建中 / 1 就绪(等外跳) / 2 失败 / 3 确认到账中 / 4 未确认
-    var phase by remember { mutableStateOf(0) }
-    var payUrl by remember { mutableStateOf("") }
-    // 2026-11-25 聚合短链：微信 / 支付宝扫同一张码自动分流（2026-12-10 起只用于外跳）
-    var payLink by remember { mutableStateOf("") }
-    // 2026-12-09：服务端下发的通道（`alipay` 时 payUrl 就是支付宝官方 H5）
-    var channel by remember { mutableStateOf("") }
-    var err by remember { mutableStateOf("") }
-
-    // 2026-11-28 到账检测：收银台只给跳转地址、拿不到订单号，所以用
-    // 「下单前的余额 / 会员到期」做快照，付款后每 3 秒比一次 —— 变了就是到账了。
-    // 这是唯一不依赖服务端新增订单查询接口、又能给用户确定反馈的办法。
-    var beforeSnap by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    var paid by remember { mutableStateOf(false) }
-    var checking by remember { mutableStateOf(false) }
-    // 失败后重试：加一个计数当 LaunchedEffect 的 key，不用重开半窗
-    var retry by remember { mutableIntStateOf(0) }
-    // 2026-12-02：「重新检测」的计数，同样是 LaunchedEffect 的 key
-    var confirmRetry by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(sku, retry) {
-        phase = 0
-        paid = false
-        beforeSnap = withContext(Dispatchers.IO) {
-            runCatching {
-                val w = Api.wallet()
-                Pair(w?.points ?: -1, w?.member?.planEnd.orEmpty())
-            }.getOrNull()
-        }
-        val r = withContext(Dispatchers.IO) { runCatching { Api.paySessionInfoV2(sku) }.getOrNull() }
-        if (r == null) {
-            phase = 2
-            err = Api.lastPayError.ifBlank { "下单失败" }
-        } else {
-            payUrl = r.url
-            payLink = r.payLink
-            channel = r.channel
-            phase = 1
-            // 2026-12-10：**所有支付一律外跳**（用户在网页/微信/支付宝里自己付）。
-            // 支付宝单必须跳官方 H5（`r.url`），不能跳聚合短链 —— 短链只按 UA 出微信码，
-            // 支付宝打开只会提示「请用浏览器打开」。
-            val alipay = r.isAlipay
-            val link = if (alipay) r.url else r.payLink.ifBlank { r.url }
-            if (link.startsWith("http")) {
-                // 打不开浏览器：复制链接，别让用户对着一个死链
-                payJumpExternal(ctx, link)
-                // 2026-12-02：**不 clear()**。半窗留着切成「正在确认到账…」，
-                // 用户从浏览器切回来看到的就是一个明确在等他付款的界面，
-                // 而不是一个什么都没变的主界面。
-                PayState.beginChecking()
-                phase = 3
-                confirmRetry += 1
-                return@LaunchedEffect
-            }
-        }
-    }
-
-    // 到账轮询：外跳没触发（链接异常）停留在 phase 1 时也继续比快照，成功后停。
-    LaunchedEffect(phase, sku) {
-        if (phase != 1) return@LaunchedEffect
-        val base = beforeSnap
-        repeat(200) {                    // 最长约 10 分钟
-            delay(3000)
-            if (paid) return@LaunchedEffect
-            val now = withContext(Dispatchers.IO) {
-                runCatching {
-                    val w = Api.wallet()
-                    Pair(w?.points ?: -1, w?.member?.planEnd.orEmpty())
-                }.getOrNull()
-            } ?: return@repeat
-            if (base != null) {
-                val gotPoints = base.first >= 0 && now.first > base.first
-                val gotMember = now.second.isNotBlank() && now.second != base.second
-                if (gotPoints || gotMember) {
-                    paid = true
-                    return@LaunchedEffect
-                }
-            }
-        }
-    }
-
-    // 2026-12-02：跳浏览器后的**确认到账**轮询。
-    // 每 3 秒比一次余额 / 会员到期快照（和「我已完成支付」同一套对比逻辑），
-    // 变了就进成功态；60 秒没变就老实说没确认到，给「重新检测」。
-    LaunchedEffect(phase, sku, confirmRetry) {
-        if (phase != 3) return@LaunchedEffect
-        val base = beforeSnap
-        val deadline = System.currentTimeMillis() + 60_000L
-        while (System.currentTimeMillis() < deadline) {
-            delay(3000)
-            if (paid) return@LaunchedEffect
-            val now = withContext(Dispatchers.IO) {
-                runCatching {
-                    val w = Api.wallet()
-                    Pair(w?.points ?: -1, w?.member?.planEnd.orEmpty())
-                }.getOrNull()
-            } ?: continue
-            if (base != null) {
-                val gotPoints = base.first >= 0 && now.first > base.first
-                val gotMember = now.second.isNotBlank() && now.second != base.second
-                if (gotPoints || gotMember) {
-                    PayState.checking = false
-                    PayState.failed = null
-                    // 回 phase 1 才能复用下面那段「支付成功」卡片
-                    phase = 1
-                    paid = true
-                    return@LaunchedEffect
-                }
-            }
-        }
-        if (!paid) {
-            phase = 4
-            PayState.failConfirm("还没收到到账确认。若已完成付款，请点「重新检测」。")
-        }
-    }
-
-    // 成功后停 1.2 秒自动关半窗，让用户看到「支付成功」
-    LaunchedEffect(paid) {
-        if (!paid) return@LaunchedEffect
-        delay(1400)
-        PayState.clear()
-    }
-
-    // 2026-12-03 用户：「它不是这种弹窗，它要跟我们那个强制更新的弹窗一样，还要留一个取消键」。
-    // Phase 3/4（跳浏览器后的确认态）不再用底部抽屉，改成 `AlertDialog` ——
-    // 这就是本 App 里「更新 / 确认」这类弹窗同一族的样式，并且**一定有「取消」**。
-    if (phase == 3 || phase == 4) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { PayState.clear() },   // 点外面 / 返回键 = 取消
-            containerColor = frostedSheetColor(),
-            title = {
-                Text(
-                    if (phase == 4) "还没确认到账" else "正在确认到账",
-                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold
-                )
-            },
-            text = {
-                Column {
-                    if (phase == 3) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
-                            color = V2.accent, strokeWidth = 2.5.dp
-                        )
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    Text(
-                        if (phase == 4) {
-                            PayState.failed ?: "还没收到到账确认"
-                        } else {
-                            "正在向服务器确认这笔订单，通常几秒内完成。付款完成后会自动关闭。"
-                        },
-                        fontSize = 13.sp, color = ink.copy(alpha = 0.7f), lineHeight = 20.sp
-                    )
-                }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    PayState.failed = null
-                    phase = 3
-                    confirmRetry += 1
-                }) {
-                    Text(
-                        if (phase == 4) "重新检测" else "我已完成付款",
-                        color = V2.accent, fontWeight = FontWeight.Medium
-                    )
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { PayState.clear() }) {
-                    Text("取消", color = ink.copy(alpha = 0.6f))
-                }
-            }
-        )
-        return
-    }
-
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = { PayState.clear() },
-        // 2026-11-24：支付半窗背后磨砂（用户点名"支付宝/微信那个"要磨砂不要透明）
-        containerColor = frostedSheetColor(),
-        scrimColor = frostedScrimColor()
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = V2.gutter)
-                .navigationBarsPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                when {
-                    paid -> "支付成功"
-                    phase == 0 -> "正在创建订单…"
-                    phase == 1 -> "扫码支付"
-                    phase == 3 -> "正在确认到账…"
-                    phase == 4 -> "还没确认到账"
-                    else -> "下单失败"
-                },
-                fontSize = 16.sp, fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(14.dp))
-
-            when (phase) {
-                0 -> {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(28.dp),
-                        color = V2.accent, strokeWidth = 2.5.dp
-                    )
-                    Spacer(Modifier.height(18.dp))
-                }
-                1 -> {
-                    if (paid) {
-                        // 2026-11-28：付款成功后给一个确定的结束态，别让用户对着
-                        // 已经付过钱的等待页发呆（之前付完钱 App 里毫无反馈）。
-                        // 2026-12-02：改成**弹跳进场**（用户原话「弹跳动效你也没有给我」）：
-                        // scaleIn 0.82 → 1 + spring(0.62f)，尾部一次很轻的过冲。
-                        AnimatedVisibility(
-                            visible = paid,
-                            enter = fadeIn() + scaleIn(
-                                initialScale = 0.82f,
-                                animationSpec = spring(dampingRatio = 0.62f)
-                            )
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    Modifier.size(66.dp).clip(squircle(33.dp))
-                                        .background(androidx.compose.ui.graphics.Color(0xFF34C759)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("✓", fontSize = 34.sp,
-                                        color = androidx.compose.ui.graphics.Color.White,
-                                        fontWeight = FontWeight.Bold)
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                Text("支付成功", fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(4.dp))
-                                Text("已到账，余额已更新", fontSize = 12.sp,
-                                    color = ink.copy(alpha = 0.5f))
-                                Spacer(Modifier.height(14.dp))
-                            }
-                        }
-                    } else {
-                    // 2026-12-10 用户口径改了：**所有支付一律外跳**，客户端不再渲染任何二维码。
-                    // 聚合短链画成码 → 微信扫完还要再跳一次浏览器，支付宝扫只会提示
-                    // 「请用浏览器打开」，不如在下单成功后直接把链接交出去。
-                    val alipay = channel.equals("alipay", ignoreCase = true)
-                    val link = if (alipay) payUrl else payLink.ifBlank { payUrl }
-                    Text(
-                        if (alipay) "已在支付宝中打开" else "已打开浏览器付款",
-                        fontSize = 15.sp, fontWeight = FontWeight.Medium
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        "付款完成后会自动到账；没跳过去就点下面的按钮",
-                        fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f), lineHeight = 17.sp
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    // 打开微信（兜底：只认 microsoft 的包名，装了就直达）
-                    Box(
-                        Modifier.fillMaxWidth().clip(squircle(14.dp))
-                            .background(androidx.compose.ui.graphics.Color(0xFF4AB85C))
-                            .tapable {
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(link))
-                                            .setPackage("com.tencent.mm")
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                }.onFailure {
-                                    // 没装微信 / 链接是异常 → 退化到浏览器，再不行复制
-                                    if (!payJumpExternal(ctx, link)) {
-                                        Toast.makeText(ctx, "没装微信？链接已复制",
-                                            Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                            .padding(vertical = 13.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "打开微信", fontSize = V2.body,
-                            fontWeight = FontWeight.Medium,
-                            color = androidx.compose.ui.graphics.Color.White
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            Modifier.weight(1f).clip(squircle(14.dp))
-                                .background(ink.copy(alpha = 0.06f))
-                                .tapable { payJumpExternal(ctx, link) }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("用浏览器打开", fontSize = V2.sub, color = ink.copy(alpha = 0.65f))
-                        }
-                        Box(
-                            Modifier.weight(1f).clip(squircle(14.dp))
-                                .background(ink.copy(alpha = 0.06f))
-                                .tapable { copyToClipboard(ctx, link) }
-                                .padding(vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("复制链接", fontSize = V2.sub, color = ink.copy(alpha = 0.65f))
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    // 「我已完成支付」：立即比对一次余额/会员，没变就老实说还没到账，
-                    // 别让用户以为按钮能催单。到账了就直接进成功态。
-                    Box(
-                        Modifier.fillMaxWidth().clip(squircle(14.dp))
-                            .background(V2.accent.copy(alpha = 0.12f))
-                            .tapable {
-                                if (checking) return@tapable
-                                checking = true
-                                scope.launch {
-                                    val base = beforeSnap
-                                    val now = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            val w = Api.wallet()
-                                            Pair(w?.points ?: -1, w?.member?.planEnd.orEmpty())
-                                        }.getOrNull()
-                                    }
-                                    if (base != null && now != null) {
-                                        val got = (base.first >= 0 && now.first > base.first) ||
-                                                (now.second.isNotBlank() && now.second != base.second)
-                                        if (got) paid = true
-                                        else Toast.makeText(ctx, "还没到账，再等几秒",
-                                            Toast.LENGTH_SHORT).show()
-                                    }
-                                    checking = false
-                                }
-                            }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(if (checking) "正在确认…" else "我已完成支付",
-                            fontSize = V2.sub, color = V2.accent,
-                            fontWeight = FontWeight.Medium)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    }
-                }
-                // 2026-12-02：跳浏览器后的等待态。半窗**不关**，转圈等付款结果 ——
-                // 用户切回来看到的是「正在确认到账…」，而不是一片没反应的主界面。
-                3 -> {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(28.dp),
-                        color = V2.accent, strokeWidth = 2.5.dp
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text("正在确认到账…", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text("付款完成后会自动关闭", fontSize = 12.sp,
-                        color = ink.copy(alpha = 0.5f))
-                    Spacer(Modifier.height(16.dp))
-                }
-                // 60 秒没确认到：老实说没查到，给「重新检测」
-                4 -> {
-                    Text(
-                        PayState.failed ?: "还没收到到账确认",
-                        fontSize = 13.sp, color = ink.copy(alpha = 0.65f), lineHeight = 20.sp
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Box(
-                        Modifier.fillMaxWidth().clip(squircle(14.dp))
-                            .background(V2.accent)
-                            .tapable {
-                                PayState.failed = null
-                                phase = 3
-                                confirmRetry += 1
-                            }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("重新检测", fontSize = V2.sub,
-                            color = androidx.compose.ui.graphics.Color.White,
-                            fontWeight = FontWeight.Medium)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Box(
-                        Modifier.fillMaxWidth().clip(squircle(14.dp))
-                            .background(ink.copy(alpha = 0.06f))
-                            .tapable { PayState.clear() }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text("关闭", fontSize = V2.sub, color = ink.copy(alpha = 0.65f)) }
-                    Spacer(Modifier.height(10.dp))
-                }
-                else -> {
-                    Text(
-                        err, fontSize = 13.sp, color = V2.alert, lineHeight = 20.sp
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Box(
-                        Modifier.fillMaxWidth().clip(squircle(14.dp))
-                            .background(V2.accent)
-                            .tapable {
-                                // 重新下单：回到「创建中」，失败原因清掉
-                                err = ""
-                                phase = 0
-                                retry += 1
-                            }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("重试", fontSize = V2.sub,
-                            color = androidx.compose.ui.graphics.Color.White,
-                            fontWeight = FontWeight.Medium)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Box(
-                        Modifier.fillMaxWidth().clip(squircle(14.dp))
-                            .background(ink.copy(alpha = 0.06f))
-                            .tapable { PayState.clear() }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text("关闭", fontSize = V2.sub, color = ink.copy(alpha = 0.65f)) }
-                    Spacer(Modifier.height(10.dp))
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-        }
-    }
+    // 空：老收银台半窗已下线，见上面的说明。
 }
+
 
 // 2026-12-10：`payQrBitmap`（本地画支付二维码）已删除 —— 用户口径改成
 // 「所有支付一律外跳系统浏览器/微信/支付宝」，支付链路里不再有任何二维码渲染。
@@ -1061,7 +613,8 @@ internal fun PointPacks() {
         if (paying) return
         paying = true
         scope.launch(Dispatchers.IO) {
-            val o = runCatching { Api.rechargeQr(pack.code, ch) }.getOrNull()
+            // 2026-12-11：同 `checkout` —— 直接打新契约，不再先试 `/points/recharge/qr`
+            val o = runCatching { Api.rechargeOrder(pack.code, ch) }.getOrNull()
             withContext(Dispatchers.Main) {
                 paying = false
                 if (o != null) {
@@ -1080,7 +633,7 @@ internal fun PointPacks() {
     }
 
     // 2026-11-29：按 iOS ShopView 的 2 列网格商品卡重做（原来是单列 list 行）。
-    // 点卡片 = 选中 + 直接下单，下单链路 Api.rechargeQr → PayDialog 原样保留。
+    // 点卡片 = 选支付方式 → Api.rechargeOrder → PayDialog（外跳 + 查单轮询）。
     Column(
         Modifier.padding(horizontal = V2.gutter),
         verticalArrangement = Arrangement.spacedBy(10.dp)

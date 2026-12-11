@@ -72,6 +72,22 @@ object AppBootstrap {
         val body: String = ""
     )
 
+    /**
+     * 附加订阅者（2026-12-11）。
+     *
+     * [onChanged] 只有一个槽位，MainActivity 已经占了；[SilentSync] 这类「配置变了就后台预拉」
+     * 的消费者用这个登记，互不抢占。回调在轮询线程上执行，实现方自己负责切线程 / 别阻塞。
+     */
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    fun addListener(l: () -> Unit) {
+        if (!listeners.contains(l)) listeners.add(l)
+    }
+
+    fun removeListener(l: () -> Unit) {
+        listeners.remove(l)
+    }
+
     // ---------------- 生命周期（MainActivity onStart / onStop）----------------
 
     fun start() {
@@ -160,6 +176,11 @@ object AppBootstrap {
             data.optJSONObject("features")?.toString()
         if (!sameHot || !sameFeatures) {
             runCatching { onChanged?.invoke() }
+        }
+        // 2026-12-11：任何一份新快照（指纹变了）都通知订阅者 —— `SilentSync` 靠这个在
+        // 后台把广场 / 表情包预拉一遍，**不用等用户点开那个页面**。
+        if (listeners.isNotEmpty()) {
+            for (l in listeners) runCatching { l() }
         }
         return true
     }

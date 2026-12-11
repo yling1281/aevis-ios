@@ -58,7 +58,13 @@ object ChatArchive {
         val convs: Int,
         val msgs: Int,
         val images: Int,
-        val note: String = ""
+        val note: String = "",
+        /**
+         * 包的世代（2026-12-11）：
+         * `1` = 117 那版 `chats.json` + `images/pN_MMM.ext`；
+         * `2` = **三端统一包**（`chat.json` + `images/index.json` + `personas.json` + `settings.json`）。
+         */
+        val schema: Int = 1
     )
 
     data class ImportResult(
@@ -70,7 +76,13 @@ object ChatArchive {
 
     private const val MANIFEST = "manifest.json"
     private const val CHATS = "chats.json"
+
+    /** 三端统一包（2026-12-11，schema 2）的条目名 —— iOS / 安卓 / 小程序导出的都是这一套。*/
+    private const val CHAT_V2 = "chat.json"
     private const val IMG_DIR = "images/"
+    private const val IMG_INDEX = "images/index.json"
+    private const val PERSONAS = "personas.json"
+    private const val SETTINGS = "settings.json"
 
     // ---------------------------------------------------------------- 导出
 
@@ -227,21 +239,46 @@ object ChatArchive {
             }
 
             var chats: String? = null
+            var chatV2: String? = null
+            var idxCount = -1
             var images = 0
             ZipInputStream(dst.inputStream().buffered()).use { zis ->
                 var e = zis.nextEntry
                 while (e != null) {
                     val name = e.name
                     if (!e.isDirectory) {
-                        if (name == CHATS || name.endsWith("/" + CHATS) || name == "chats.json") {
-                            chats = zis.readBytes().toString(Charsets.UTF_8)
-                        } else if (name.startsWith(IMG_DIR) || name.contains("/images/")) {
-                            images++
+                        when {
+                            name == CHATS || name.endsWith("/" + CHATS) ->
+                                chats = zis.readBytes().toString(Charsets.UTF_8)
+                            name == CHAT_V2 || name.endsWith("/" + CHAT_V2) ->
+                                chatV2 = zis.readBytes().toString(Charsets.UTF_8)
+                            // 三端包：图片数量以 index.json 的条目数为准（<sha256>.img 一图一条）
+                            name == IMG_INDEX || name.endsWith("/" + IMG_INDEX) ->
+                                runCatching {
+                                    idxCount = JSONObject(
+                                        zis.readBytes().toString(Charsets.UTF_8)
+                                    ).length()
+                                }
+                            name.startsWith(IMG_DIR) || name.contains("/images/") ->
+                                images++
                         }
                     }
                     zis.closeEntry()
                     e = zis.nextEntry
                 }
+            }
+            // 三端统一包优先（有 chat.json 就是它）
+            if (chatV2 != null) {
+                val convs = convsOf(JSONObject(chatV2)) ?: return null
+                var msgs = 0
+                convs.keys().forEach { pid ->
+                    msgs += convs.optJSONArray(pid)?.length() ?: 0
+                }
+                return Plan(
+                    dst, true, convs.length(), msgs,
+                    if (idxCount >= 0) idxCount else maxOf(0, images - 1),
+                    "三端备份包（聊天 + 图片 + 人设 + 设置）", schema = 2
+                )
             }
             val convs = chats?.let { convsOf(JSONObject(it)) } ?: return null
             var msgs = 0
@@ -263,6 +300,7 @@ object ChatArchive {
      * 而不是判据里写的「会话id, 时间, 内容hash」—— 时间根本不存在，硬凑会误伤。
      */
     fun apply(ctx: Context, plan: Plan, merge: Boolean = true): ImportResult {
+        if (plan.schema == 2) return applyV2(ctx, plan, merge)
         return try {
             val imgDir = File(ctx.filesDir, "chatimg")
             if (!imgDir.exists()) imgDir.mkdirs()
@@ -312,6 +350,214 @@ object ChatArchive {
     }
 
     /**
+     * **三端统一包**（2026-12-11，schema 2）的导入。
+     *
+     * ```
+     * aevis-chat-yyyyMMdd-HHmm.zip
+     * ├─ manifest.json      {app,schema:2,exportedAt,platform,version,convCount,msgCount,imageCount}
+     * ├─ chat.json          {app,schema,exportedAt,convs:{pid:[{role,content,who,img,ts}]},aliases,pins}
+     * ├─ images/index.json  {"<原始URL>":"<sha256(url)>.img"}
+     * ├─ images/<sha256>.img  ← 原始字节（不是 base64），文件名**原样**落到本地图片目录
+     * ├─ personas.json      [{id,name,avatar,desc,prompt}]（老包可能没有）
+     * └─ settings.json      {aevisBubbleTheme,…}（老包可能没有）
+     * ```
+     *
+     * 三条硬要求：
+     *   1. 缺 `personas.json` / `settings.json` / `images/` 都不能崩（老包）；
+     *   2. **只补不覆盖** —— 消息走 [applyJson]，人设「本地已有同 id 就跳过」；
+     *   3. **绝不导入 token / 账号 / 密钥** —— 设置只收白名单里的外观键。
+     */
+    private fun applyV2(ctx: Context, plan: Plan, merge: Boolean): ImportResult {
+        return try {
+            val imgDir = File(ctx.filesDir, "chatimg")
+            if (!imgDir.exists()) imgDir.mkdirs()
+
+            var chatText: String? = null
+            var index: JSONObject? = null
+            var personas: JSONArray? = null
+            var settings: JSONObject? = null
+            var nImg = 0
+            val written = HashMap<String, File>()   // index.json 里的文件名 → 本地文件
+
+            ZipInputStream(plan.src.inputStream().buffered()).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    if (!e.isDirectory) {
+                        val name = e.name
+                        when {
+                            name == CHAT_V2 || name.endsWith("/" + CHAT_V2) ->
+                                chatText = zis.readBytes().toString(Charsets.UTF_8)
+                            name == IMG_INDEX || name.endsWith("/" + IMG_INDEX) ->
+                                index = runCatching {
+                                    JSONObject(zis.readBytes().toString(Charsets.UTF_8))
+                                }.getOrNull()
+                            name == PERSONAS || name.endsWith("/" + PERSONAS) ->
+                                personas = runCatching {
+                                    JSONArray(zis.readBytes().toString(Charsets.UTF_8))
+                                }.getOrNull()
+                            name == SETTINGS || name.endsWith("/" + SETTINGS) ->
+                                settings = runCatching {
+                                    JSONObject(zis.readBytes().toString(Charsets.UTF_8))
+                                }.getOrNull()
+                            // 图片：文件名保持原样（<sha256>.img），直接写进 chatimg
+                            name.startsWith(IMG_DIR) && !name.endsWith("/") -> {
+                                val base = name.removePrefix(IMG_DIR)
+                                if (base.isNotBlank() && !base.contains('/')) {
+                                    val f = File(imgDir, base)
+                                    val ok = runCatching {
+                                        f.outputStream().use { o -> zis.copyTo(o) }
+                                        f.length() > 0
+                                    }.getOrDefault(false)
+                                    if (ok) { written[base] = f; nImg++ }
+                                }
+                            }
+                        }
+                    }
+                    zis.closeEntry()
+                    e = zis.nextEntry
+                }
+            }
+
+            val chatJson = chatText ?: return ImportResult(err = "压缩包里没有 chat.json")
+            val root = runCatching { JSONObject(chatJson) }
+                .getOrElse { return ImportResult(err = "chat.json 解析失败") }
+
+            // 原始 URL → 本机绝对路径（拿 index 反查，图片在包里才算命中）
+            val urlToLocal = HashMap<String, String>()
+            index?.keys()?.forEach { url ->
+                val base = index.optString(url)
+                written[base]?.let { urlToLocal[url] = it.absolutePath }
+            }
+
+            // ---------- 人设：本地已有同 id 就跳过 ----------
+            var nRole = 0
+            val fromPack = HashSet<String>()
+            personas?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val pid = o.optString("id")
+                    if (pid.isBlank()) continue
+                    fromPack.add(pid)
+                    if (LocalPersonaStore.find(pid) != null) continue
+                    LocalPersonaStore.save(
+                        LocalPersonaStore.Item(
+                            id = pid,
+                            name = o.optString("name").ifBlank { o.optString("desc").take(12) }
+                                .ifBlank { "恢复的角色" },
+                            // 头像可能是**别的机器上的绝对路径**，落地后必然失效 → 只收网络地址
+                            avatar = o.optString("avatar").let { av ->
+                                if (av.startsWith("http")) av else ""
+                            },
+                            persona = o.optString("prompt").ifEmpty { o.optString("persona") },
+                            style = o.optString("style"),
+                            origin = "restore",
+                            updatedAt = 0L
+                        )
+                    )
+                    nRole++
+                }
+            }
+            // aliases：会话 id → 名字。只给「包里没带人设、本地也没有」的会话补个能看的名字
+            root.optJSONObject("aliases")?.let { al ->
+                al.keys().forEach { pid ->
+                    if (pid.isBlank() || pid in fromPack) return@forEach
+                    if (LocalPersonaStore.find(pid) != null) return@forEach
+                    val name = al.optString(pid).trim()
+                    if (name.isBlank()) return@forEach
+                    LocalPersonaStore.save(
+                        LocalPersonaStore.Item(
+                            id = pid, name = name, avatar = "", persona = "",
+                            style = "", origin = "restore", updatedAt = 0L
+                        )
+                    )
+                    nRole++
+                }
+            }
+
+            // ---------- 聊天：字段改写成 Android 的形状，再交给 applyJson ----------
+            val convs = convsOf(root) ?: return ImportResult(err = "chat.json 里没有会话")
+            val shaped = JSONObject()
+            var missingImg = 0
+            convs.keys().forEach { pid ->
+                val arr = convs.optJSONArray(pid) ?: return@forEach
+                val out = JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val role = when (val r = o.optString("role").lowercase()) {
+                        "ai", "assistant", "model" -> "assistant"
+                        "human" -> "user"
+                        else -> r
+                    }
+                    val who = o.optString("who").ifEmpty { o.optString("w") }
+                    val img = o.optString("img").ifEmpty { o.optString("i") }
+                    val local = urlToLocal[img]
+                    if (img.isNotBlank() && local == null) missingImg++
+                    val n = JSONObject()
+                        .put("role", role.ifEmpty { "user" })
+                        .put("content", o.optString("content").ifEmpty { o.optString("body") })
+                    if (who.isNotBlank()) n.put("w", who)
+                    // 包里有图用本地文件；没有就保留原地址（网络图照样能显示）
+                    if (img.isNotBlank()) n.put("i", local ?: img)
+                    if (o.optString("skip") == "1" || o.optString("x") == "1") n.put("x", "1")
+                    val quote = o.optString("quote").ifEmpty { o.optString("q") }
+                    if (quote.isNotBlank()) n.put("q", quote)
+                    out.put(n)
+                }
+                if (out.length() > 0) shaped.put(pid, out)
+            }
+            // 三端包导出的就是**完整记录**，不再按 (role,content) 去重（否则同一句话
+            // 在不同时间说过两次会被吞掉一条）；会话本身仍按「首条 + 条数」去重。
+            val res = applyJson(
+                ctx, JSONObject().put("convs", shaped).toString(), merge, imgDir, noDedup = true
+            )
+            if (res.err.isNotBlank()) return res
+
+            // ---------- 置顶（`pins`）----------
+            // 安卓端还没有「会话置顶」这个功能（聊天列表长按里没有这一项），
+            // 包里的 `pins` 先记日志，等本地真有了置顶存储再落地 —— 不假装备份能还原它。
+            root.optJSONArray("pins")?.let { pins ->
+                if (pins.length() > 0) android.util.Log.i(
+                    "AevisArchive", "三端包里有 ${pins.length()} 个置顶会话，安卓端暂无置顶功能，已忽略"
+                )
+            }
+
+            // ---------- 设置：只收外观白名单，绝不碰账号/密钥 ----------
+            settings?.let { applySettingsV2(ctx, it) }
+
+            if (missingImg > 0) android.util.Log.i(
+                "AevisArchive", "三端包里有 $missingImg 条消息的图片没随包带过来，保留原地址"
+            )
+            ImportResult(res.convs, res.msgs, nImg)
+        } catch (e: Exception) {
+            ImportResult(err = e.message ?: "导入失败")
+        } finally {
+            runCatching { plan.src.delete() }
+        }
+    }
+
+    /**
+     * 三端包的 `settings.json`（2026-12-11）。
+     *
+     * 只认 4 个键，而且**只写本地为空的** —— 用户在这台手机上已经调过的外观不该被
+     * 另一台手机的旧备份改回去。其余键（哪怕包里带了 token / uid / 邮箱）一律不落地。
+     */
+    private fun applySettingsV2(ctx: Context, o: JSONObject) {
+        val ok = listOf("aevisBubbleTheme", "aevisAvatarFrame", "aevisUserStatus", "aevisUserStatusExp")
+        val sp = ctx.getSharedPreferences("aevis_import_settings", Context.MODE_PRIVATE)
+        ok.forEach { k ->
+            if (!o.has(k)) return@forEach
+            if (sp.contains(k)) return@forEach
+            val v = o.opt(k)
+            val text = when (v) {
+                null, JSONObject.NULL -> ""
+                is String -> v
+                else -> v.toString()
+            }
+            if (text.isNotBlank()) sp.edit().putString(k, text).apply()
+        }
+    }
+
+    /**
      * 把一段备份 JSON 写回本地（2026-11-16，119；123 起兼容三种形状）。
      *
      * 恢复码（`/v1/chat/recover`）拿到的 `payload` 是**扁平 map**（会话 id 直接在顶层，
@@ -345,7 +591,9 @@ object ChatArchive {
                 val incoming = ArrayList<Api.Msg>(arr.length())
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    var img = o.optString("i")
+                    // 2026-12-11：三端包（iOS/小程序）用的是 `img` / `who` 长字段名，
+                    // 安卓自己的是 `i` / `w`。两个都认 —— 用户直接选一个裸 chat.json 也能进。
+                    var img = o.optString("i").ifEmpty { o.optString("img") }
                     // 相对路径 → 这台机器上的绝对路径（图片已在上一步还原）
                     val base = when {
                         img.startsWith(IMG_DIR) -> img.removePrefix(IMG_DIR)
@@ -368,11 +616,12 @@ object ChatArchive {
                     }
                     val content = o.optString("content")
                         .ifEmpty { o.optString("body") }
+                    val who = o.optString("w").ifEmpty { o.optString("who") }
                     incoming.add(
                         Api.Msg(
                             role = role.ifEmpty { "user" },
                             content = content,
-                            who = o.optString("w"),
+                            who = who,
                             img = img,
                             skip = o.optString("x") == "1",
                             quote = o.optString("q")

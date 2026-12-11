@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aevis.android.R
 import com.aevis.android.core.I18n.tr
+import com.aevis.android.core.SdkConsent
 import com.aevis.android.data.Api
 import com.aevis.android.data.AuthResult
 import kotlinx.coroutines.Dispatchers
@@ -443,32 +444,39 @@ fun LoginScreen(onDone: () -> Unit) {
         // —— 底部：微信 / QQ / 扫码 / 找回账号 ——
         // 2026-11-28：微信/QQ 换成官方彩色图标（带底色、不再被 tint 染成单色），
         // 扫码这类线性图标继续用矢量 + tint。
+        // 2026-12-11：SDK 清单里关掉「微信 / QQ」→ 对应入口**直接不显示**（不是点了才提示）。
+        val wxAllowed = remember { SdkConsent.allowed(ctx, SdkConsent.WECHAT_LOGIN) }
+        val qqAllowed = remember { SdkConsent.allowed(ctx, SdkConsent.QQ_LOGIN) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CircleEntry("微信", R.drawable.brand_wechat,
-                Color(0xFF4AB85C), !working, brand = true) {
-                // 2026-12-10：**走聚合中转** —— 拿 url → Custom Tabs 开 → 微信授权 →
-                // 后端 302 回 aevis://login?src=wx，MainActivity 接完直接登录态。
-                // 老的小程序码弹窗只在「中转拿不到 url」时兜底拉起（见 wxStart）。
-                wxStart()
+            if (wxAllowed) {
+                CircleEntry("微信", R.drawable.brand_wechat,
+                    Color(0xFF4AB85C), !working, brand = true) {
+                    // 2026-12-10：**走聚合中转** —— 拿 url → Custom Tabs 开 → 微信授权 →
+                    // 后端 302 回 aevis://login?src=wx，MainActivity 接完直接登录态。
+                    // 老的小程序码弹窗只在「中转拿不到 url」时兜底拉起（见 wxStart）。
+                    wxStart()
+                }
+                Spacer(Modifier.width(14.dp))
             }
-            Spacer(Modifier.width(14.dp))
-            CircleEntry("QQ", R.drawable.brand_qq,
-                Color(0xFF428CF0), !working, brand = true) {
-                // 2026-11-16（103）：SDK 那条路放弃（点一次崩一次），
-                // 回退成服务端拼好的 authorize 地址 → 系统浏览器 → 服务端 302 回 aevis://login。
-                if (working) return@CircleEntry
-                working = true
-                scope.launch {
-                    val (url, e) = withContext(Dispatchers.IO) { Api.qqAuthUrl() }
-                    working = false
-                    if (url.isEmpty()) {
-                        note = e; noteBad = true
-                    } else {
-                        open(url)
+            if (qqAllowed) {
+                CircleEntry("QQ", R.drawable.brand_qq,
+                    Color(0xFF428CF0), !working, brand = true) {
+                    // 2026-11-16（103）：SDK 那条路放弃（点一次崩一次），
+                    // 回退成服务端拼好的 authorize 地址 → 系统浏览器 → 服务端 302 回 aevis://login。
+                    if (working) return@CircleEntry
+                    working = true
+                    scope.launch {
+                        val (url, e) = withContext(Dispatchers.IO) { Api.qqAuthUrl() }
+                        working = false
+                        if (url.isEmpty()) {
+                            note = e; noteBad = true
+                        } else {
+                            open(url)
+                        }
                     }
                 }
+                Spacer(Modifier.width(14.dp))
             }
-            Spacer(Modifier.width(14.dp))
             CircleEntry("扫码", R.drawable.ic_login_qr,
                 Color(0xFF6B708C), !working) {
                 tip = "扫一扫是登录之后用的：「我 → 扫一扫」扫电脑上的登录码，给网页授权。"

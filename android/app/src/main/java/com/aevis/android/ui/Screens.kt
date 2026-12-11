@@ -1420,7 +1420,10 @@ private fun SubPageHost(
         route == "models" -> FeatureGate("modelStatus", back) { ModelScreen(onBack = back) }
         route == "wxbind" -> WxBindScreen(onBack = back)
         // 2026-11-28：QQ 接入（扫码出六位码 → QQ 会话内发码确认 → 自动变已绑定）
-        route == "qqbind" -> QQBindScreen(onBack = back)
+        // 2026-12-11：页内「可用工具」那行跳全局工具页（工具不分机器人）
+        route == "qqbind" -> QQBindScreen(onBack = back, onOpenTools = { go("tools") })
+        // 2026-12-11：全局「工具」（所有角色 + QQ 回复统一生效）
+        route == "tools" -> ToolsScreen(onBack = back)
         route == "checkin" -> FeatureGate("growth", back) { CheckinScreen(onBack = back) }
         route == "recharge" -> FeatureGate("member", back) { RechargeScreen(onBack = back) }
         route.startsWith("chat:") -> FeatureGate("chat", back) {
@@ -1476,6 +1479,13 @@ private fun SubPageHost(
             )
         }
         route == "group" -> ComingSoonScreen(tr("群聊"), onBack = back)
+        // 2026-12-11：主页「服务」宫格新增的四个入口（用户：「有些功能可以在主页
+        // 那个服务那里去加」）。落地页都是占位页（只有图标 + 「正在接入，稍后开放」），
+        // 门禁 flag 与入口那格用的是同一个，后台关掉就进不来。
+        route == "emojipack" -> FeatureGate("stickers", back) { EmojiPackScreen(onBack = back) }
+        route == "invite" -> FeatureGate("invite", back) { InviteScreen(onBack = back) }
+        route == "promotion" -> FeatureGate("growth", back) { PromotionScreen(onBack = back) }
+        route == "importdeepseek" -> FeatureGate("chat", back) { ImportDeepSeekScreen(onBack = back) }
         // 2026-11-16：表情包不再是「即将上线」，接的是能看的那一版
         route == "emoji" -> FeatureGate("stickers", back) { EmojiScreen(onBack = back) }
         // 资源库（2026-11-16，129）：本地消息里的照片 / 视频 / 文档
@@ -2023,6 +2033,9 @@ private fun HomeTab(
                         tr("墨点余额"), fontSize = V2.tiny, color = ink.copy(alpha = 0.55f)
                     )
                     Spacer(Modifier.weight(1f))
+                    // 2026-12-11：「小鱼干」改「墨点」，数字旁边统一挂那颗小墨点
+                    InkDot(16.dp)
+                    Spacer(Modifier.width(5.dp))
                     Text(
                         if (points >= 0) "$points" else "—",
                         fontSize = V2.sub, fontWeight = FontWeight.SemiBold,
@@ -2056,10 +2069,23 @@ private fun HomeTab(
             if (Api.featureEnabled("modelStatus"))
                 serviceItems.add(Triple(tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
             serviceItems.add(Triple(tr("云空间"), R.drawable.ic_row_layers) { onOpenPage("cloud") })
+            // 2026-12-11：用户「在我们主页就是单独做一个工具，这个东西它是所有全局的」
+            serviceItems.add(Triple(tr("工具"), R.drawable.ic_set_sliders) { onOpenPage("tools") })
             // 「会员」跟「商城」进同一个页面（商城第一段就是会员）
             if (Api.featureEnabled("member"))
                 serviceItems.add(Triple(tr("会员"), R.drawable.ic_row_persona) { onOpenPage("mall") })
             serviceItems.add(Triple(tr("字体"), R.drawable.ic_row_emoji) { onOpenPage("font") })
+            // 2026-12-11 用户：「有些功能可以在主页那个服务那里去加，知道吗？」
+            // 四项都放在原有项**之后**，不打乱上面已经习惯了的位置；
+            // 每项各挂自己的开关，后台关掉就自动补位（HomeIconGrid 会重排）。
+            if (Api.featureEnabled("stickers"))
+                serviceItems.add(Triple(tr("表情包"), R.drawable.ic_row_emoji) { onOpenPage("emojipack") })
+            if (Api.featureEnabled("invite"))
+                serviceItems.add(Triple(tr("邀请好友"), R.drawable.ic_row_addfriend) { onOpenPage("invite") })
+            if (Api.featureEnabled("growth"))
+                serviceItems.add(Triple(tr("宣传活动"), R.drawable.ic_row_bolt) { onOpenPage("promotion") })
+            if (Api.featureEnabled("chat"))
+                serviceItems.add(Triple(tr("导入 DeepSeek"), R.drawable.ic_import) { onOpenPage("importdeepseek") })
             // 「更多」是基础设置入口，保持可达（里面有线路状态）
             serviceItems.add(Triple(tr("更多"), R.drawable.ic_row_status) { onOpenPage("settingsmore") })
             HomeIconGrid(serviceItems)
@@ -2210,6 +2236,9 @@ private fun HomeIconGrid(items: List<Triple<String, Int, () -> Unit>>) {
             row.forEach { (label, icon, onClick) ->
                 HomeIcon(label, icon, Modifier.weight(1f), onClick)
             }
+            // 2026-12-11：不足 4 个的末行补**等宽空位**。以前末行只有 1 项时
+            // 它会撑满整行（图标孤零零居中），加了四个服务入口后正好碰到这种情况。
+            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
         Spacer(Modifier.height(6.dp))
     }
@@ -3319,8 +3348,12 @@ private fun MeTab(
             MeRow(R.drawable.ic_import, "导入聊天记录", tr("支持 zip（含图片）与旧版 JSON")) {
                 runCatching {
                     // 117：zip 优先；老用户手里的 .json 也还能选
+                    // 2026-12-11：三端统一包是 zip；某些 ROM 把 .zip 报成 octet-stream，一并放进来
                     importLauncher.launch(
-                        arrayOf("application/zip", "application/json", "text/plain", "*/*")
+                        arrayOf(
+                            "application/zip", "application/json",
+                            "application/octet-stream", "text/plain", "*/*"
+                        )
                     )
                 }
             }

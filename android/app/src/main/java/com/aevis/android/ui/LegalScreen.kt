@@ -85,6 +85,13 @@ fun LegalScreen(
         }
     }
 
+    // SDK 清单（2026-12-11）：解析得出结构化条目就渲染成「逐项可勾选」的卡片；
+    // 解析不出来（后端还没上线这一版）→ 退回下面的纯文本 WebView。
+    // ⚠️ 隐私政策 / 用户协议**永远**走 WebView 纯文本，这里只对 `sdk` 生效。
+    val sdkEntries = remember(key, html) {
+        if (key == "sdk") parseSdkEntries(html) else emptyList()
+    }
+
     Column(
         Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -99,6 +106,7 @@ fun LegalScreen(
                 ) {
                     Text(tr("正在加载…"), fontSize = V2.tiny, color = ink.copy(alpha = 0.45f))
                 }
+                sdkEntries.isNotEmpty() -> SdkListBody(sdkEntries)
                 doc != null -> AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { c ->

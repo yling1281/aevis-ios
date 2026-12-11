@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -67,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.aevis.android.R
+import com.aevis.android.core.AvatarStore
 import com.aevis.android.core.BackgroundStore
 import com.aevis.android.core.ChatPrefs
 import com.aevis.android.core.LocalPersonaStore
@@ -75,7 +75,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.Locale
 
 /**
@@ -126,6 +125,54 @@ internal fun loadMemes(ctx: android.content.Context): List<String> = emptyList()
 internal fun appendMemes(list: List<String>): String = ""
 internal fun statusOf(pid: Long, kind: Int): String = ""
 
+/**
+ * 聊天页统一用的模型 / 上下文口径（2026-12-11）。
+ *
+ * `MIN_CTX_MSGS = 20`：跟 iOS `ChatView.performSend` 的 `msgs.dropLast().suffix(20)` 对齐。
+ * 以前这里是 `ChatPrefs.ctxWindow`（默认 12），而微信模式会把一条回复拆成 3-8 条气泡
+ * 分别落盘，12 条只够 1 轮半 —— 模型自然「记不住上面聊了什么」。
+ */
+private const val CHAT_MODEL = "deepseek-flash"
+private const val MIN_CTX_MSGS = 20
+
+/** 进程内只补拉一次 `/v1/me`（本地缓存里没有头像时）。*/
+private var meAvatarFetched = false
+
+internal fun ctxLimitOf(): Int = maxOf(ChatPrefs.ctxWindow, MIN_CTX_MSGS)
+
+/** 「星期五」这种中文星期，拿不到就空串。*/
+internal fun weekdayCn(): String = runCatching {
+    java.text.SimpleDateFormat("EEEE", Locale.CHINA).format(java.util.Date())
+}.getOrDefault("")
+
+/**
+ * **实时**拼上下文（2026-12-11，修「上下文不是动态的」）。
+ *
+ * · 优先读盘（[Api.loadConv]）—— 悬浮窗 / 主动消息刚写进去的也算数，不用等页面重组；
+ * · 连续多条 assistant（微信模式把一条回复拆成 3-8 个气泡落盘）**合并成一条**，
+ *   否则窗口里大部分槽位被同一轮回复吃掉，模型跨轮记忆几乎为零；
+ * · `skip = true`（用户「从上下文移除」）照旧不发；
+ * · 刚发的那条用户消息由 `fallback` 保证在末尾 —— 不重复追加、也不会漏。
+ */
+internal fun liveChatHistory(pid: String, fallback: List<Api.Msg>): List<Api.Msg> {
+    val disk = runCatching { Api.loadConv(pid) }.getOrDefault(emptyList())
+    // 盘上还没写进最新一条（理论上不会，sent 前已 saveConv）时用内存的那份。
+    val src = if (disk.size >= fallback.size) disk else fallback
+    val merged = ArrayList<Api.Msg>(src.size)
+    for (m in src) {
+        if (m.skip) continue
+        val prev = merged.lastOrNull()
+        if (m.role == "assistant" && prev != null && prev.role == "assistant" &&
+            m.img.isEmpty() && prev.img.isEmpty()
+        ) {
+            merged[merged.size - 1] = prev.copy(content = (prev.content + "\n" + m.content).trim())
+        } else {
+            merged.add(m)
+        }
+    }
+    return merged.takeLast(ctxLimitOf())
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
@@ -161,7 +208,6 @@ fun ChatScreen(
     var err by remember(pid) { mutableStateOf("") }
     var loaded by remember(pid) { mutableStateOf(false) }
     var scrollTick by remember(pid) { mutableIntStateOf(0) }
-    var moreOpen by remember(pid) { mutableStateOf(false) }
     var stickerOpen by remember(pid) { mutableStateOf(false) }
     var packs by remember(pid) { mutableStateOf<List<Api.EmojiPack>>(emptyList()) }
     var speechHint by remember(pid) { mutableStateOf("") }
@@ -230,18 +276,36 @@ fun ChatScreen(
     }
     DisposableEffect(Unit) { onDispose { speech.destroy() } }
 
-    // 1.1.120：头像统一从 PersonaAvatar.personaAvatarUrl 解析（本地文件 → 本地头像库 → 远程），
-    // 不再各写一套「startsWith("/") 就当本地文件」。远程图这里只留空（气泡用首字兜底），
-    // 跟以前的行为一致，但本地/头像库两张一定能显示。
+    // ── 头像（2026-12-11 重做：两侧都要真头像）──────────────────────────────
+    // 用户投诉「两边的头像都显示成文字，真头像出不来」，根因两条：
+    //  ① 对方：`persona.avatar` 里存的是**服务端相对路径**，线上实际取值样例
+    //     `/v1/media/f736dd57c861eb9523fae8afec1bfdf355409c97.jpg`（不是本地文件、
+    //     也不是 http(s)）。上一版 `remember(charAvatarUrl)` 只 `decodeFile` 本地路径，
+    //     远程一律不下载 → 永远 null → 永远回退首字。
+    //  ② 我方：只读 `AvatarStore`（用户手动换过的 `me.jpg`），从没读过 `/v1/me` 的
+    //     `avatar` → 没手动换过头像的用户永远是「我」字。
+    // 现在统一交给 BubbleAvatar：本地覆盖 → 本地路径 → 远程下载落盘 → 首字兜底。
     val charAvatarUrl = remember(pid, personaVer) {
         personaAvatarUrl(pid, charAvatar)
     }
-    val avatarBmp = remember(charAvatarUrl) {
-        runCatching {
-            if (charAvatarUrl.isNotBlank() && isLocalFile(charAvatarUrl))
-                BitmapFactory.decodeFile(File(localImagePath(charAvatarUrl)).absolutePath)
-            else null
-        }.getOrNull()
+
+    // 我方头像：先吃 `/v1/me` 的落盘缓存（同步、不发请求）；没缓存才后台补拉一次。
+    var meAvatarUrl by remember {
+        mutableStateOf(runCatching { Api.cachedMe()?.avatar }.getOrNull().orEmpty())
+    }
+    LaunchedEffect(Unit) {
+        if (meAvatarUrl.isBlank() && !meAvatarFetched) {
+            meAvatarFetched = true
+            val info = withContext(Dispatchers.IO) { runCatching { Api.me() }.getOrNull() }
+            if (info != null) {
+                runCatching { Api.saveMe(info) }
+                meAvatarUrl = info.avatar
+            }
+        }
+    }
+    // 头像文件版本戳（两个文件的 mtime）：换完头像立刻重新解码，不用重进页面。
+    val avatarStamp = remember(pid, personaVer, meAvatarUrl, ChatPrefs.uiVersion) {
+        runCatching { AvatarStore.stamp(pid) * 31 + AvatarStore.stamp("me") }.getOrDefault(0L)
     }
 
     // 悬浮窗（2026-12-05）：记住「最近打开的会话」，浮窗点开就接着这个聊。
@@ -328,14 +392,32 @@ fun ChatScreen(
         Api.saveConv(pid, withUser)
         scrollTick++
         sending = true
+        // 天气/城市是缓存，过期了就在后台悄悄刷一次（≤2s，不挡发送）；下一轮就用到新的。
+        scope.launch(Dispatchers.IO) {
+            runCatching { com.aevis.android.core.RealityEnv.refreshIfStale() }
+        }
         scope.launch {
             val isOs = ChatPrefs.chatMode == 1
+            // 2026-12-11「上下文不是动态的」：以前 sys 里的人设是**进页面那一刻**的
+            // `remember(personaVer)` 快照；真正的杀手是上下文窗口 —— `Api.chat` 里按
+            // `ChatPrefs.ctxWindow`（默认 12）截，而微信模式下一条回复会被拆成 3-8 条
+            // assistant 消息落盘，12 条只够 1.5 轮，模型看起来就是「记不住刚才说啥」。
+            // 现在每轮都现读人设、现算时间/星期，历史先合并成「轮」再截，窗口最小 20。
+            val livePersona = withContext(Dispatchers.IO) {
+                runCatching { LocalPersonaStore.find(pid) }.getOrNull()
+            }
+            val liveName = livePersona?.name?.takeIf { it.isNotBlank() } ?: charName
+            val liveText = livePersona?.persona?.takeIf { it.isNotBlank() }
+                ?: persona?.persona.orEmpty()
             val sys = buildString {
-                if (charName.isNotBlank()) appendLine("你叫$charName。")
-                val pText = persona?.persona.orEmpty()
-                if (pText.isNotBlank()) appendLine("你的人设：" + pText.take(2000))
-                // 1.1.120：城市/天气/时间注入。人设**在后面接**，别覆盖人设；
-                // RealityEnv 只读缓存（后台线程预热），这一行不会发请求、不会拖慢发送。
+                if (liveName.isNotBlank()) appendLine("你叫$liveName。")
+                if (liveText.isNotBlank()) appendLine("你的人设：" + liveText.take(2000))
+                // 时间 / 星期：发请求这一刻现算（对齐 iOS 每轮 EnvContext.snapshot 一次的取法）。
+                // 以前只有 realityAware 打开时 envText 里才带时间，关掉就完全没有「现在几点」。
+                val now = com.aevis.android.core.RealityEnv.nowText()
+                if (now.isNotBlank()) appendLine("当前时间：" + now + "（" + weekdayCn() + "）。")
+                // 1.1.120：城市/天气注入。人设**在前面**，这里不覆盖人设；
+                // RealityEnv 只读缓存，这一行不会发请求、不会拖慢发送。
                 val env = com.aevis.android.core.RealityEnv.envText()
                 if (env.isNotBlank()) appendLine(env)
                 if (isOs) {
@@ -345,10 +427,15 @@ fun ChatScreen(
                 }
                 appendLine("【状态标记】回复最后单独一行输出 [[状态]]两到六个字，用户看不到。")
             }
+            // 上下文**现拼**（读本地库 + 把拆条的 assistant 合并成一轮），刚发的这条用户在末尾。
+            val history = withContext(Dispatchers.IO) { liveChatHistory(pid, withUser) }
             // 2026-12-05：聊天页是**唯一**允许带 tools 的入口（AI 操控手机）。
             // 开关没开 / 无障碍没连时，Api.chat 内部会自己忽略这个参数。
             val reply = withContext(Dispatchers.IO) {
-                Api.chat("deepseek-flash", withUser.takeLast(20), sys, allowTools = true)
+                Api.chat(
+                    CHAT_MODEL, history, sys,
+                    allowTools = true, ctxLimit = ctxLimitOf()
+                )
             }
             if (reply.isNullOrBlank()) {
                 err = Api.lastChatError.ifBlank { "发送失败，可点右侧重发" }
@@ -429,7 +516,7 @@ fun ChatScreen(
                     )
                     if (showStatus) {
                         Text(
-                            if (sending) "正在输入…" else "在线 · 上下文 ${ChatPrefs.ctxWindow} 条",
+                            if (sending) "正在输入…" else "在线 · 上下文 ${ctxLimitOf()} 条",
                             fontSize = V2.micro, color = if (sending) accent else dimInk, maxLines = 1
                         )
                     }
@@ -440,7 +527,7 @@ fun ChatScreen(
                 ) {
                     CircleIcon(R.drawable.ic_diary, accent) { onOpenDiary(pid) }
                     Spacer(Modifier.width(4.dp))
-                    CircleIcon(R.drawable.ic_menu, accent) { moreOpen = true }
+                    CircleIcon(R.drawable.ic_menu, accent) { onOpenRoleSet(pid) }   // 直接进角色设置整页
                 }
             }
 
@@ -541,7 +628,7 @@ fun ChatScreen(
                         verticalAlignment = Alignment.Top
                     ) {
                         if (!mine && showAvatar) {
-                            Avatar(avatarBmp, charName, avatarSize)
+                            BubbleAvatar(charAvatarUrl, charName, avatarSize, pid, avatarStamp)
                             Spacer(Modifier.width(bubbleGap))
                         }
                         if (mine) Spacer(Modifier.weight(1f, fill = false).widthIn(min = 24.dp))
@@ -574,7 +661,7 @@ fun ChatScreen(
                         }
                         if (mine) {
                             Spacer(Modifier.width(bubbleGap))
-                            if (showAvatar) MeBubbleAvatar(avatarSize)
+                            if (showAvatar) MeBubbleAvatar(avatarSize, meAvatarUrl, avatarStamp)
                         } else {
                             Spacer(Modifier.weight(1f, fill = false).widthIn(min = 24.dp))
                         }
@@ -703,32 +790,9 @@ fun ChatScreen(
         }
     }
 
-    // ── 三点半窗（iOS ConvMenuSheet） ─────────────────────────────────────
-    if (moreOpen) {
-        ModalBottomSheet(
-            onDismissRequest = { moreOpen = false },
-            containerColor = frostedSheetColor()
-        ) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-                Text(
-                    charName.ifBlank { "聊天" }, fontSize = V2.title,
-                    fontWeight = FontWeight.SemiBold, color = ink,
-                    modifier = Modifier.padding(horizontal = V2.gutter, vertical = 10.dp)
-                )
-                ChatMenuRow("角色设置") { moreOpen = false; onOpenRoleSet(pid) }
-                ChatMenuRow("编辑人设") { moreOpen = false; onOpenPersona(pid) }
-                ChatMenuRow("模型设置") { moreOpen = false; onOpenModels(pid) }
-                ChatMenuRow("聊天外观") { moreOpen = false; onOpenLook(pid) }
-                ChatMenuRow("聊天日记") { moreOpen = false; onOpenDiary(pid) }
-                ChatMenuRow("清空本会话", enabled = msgs.isNotEmpty(), danger = true) {
-                    moreOpen = false
-                    msgs = emptyList()
-                    runCatching { Api.saveConv(pid, emptyList()) }
-                }
-                ChatMenuRow("取消") { moreOpen = false }
-            }
-        }
-    }
+    // 2026-12-11 用户口径：三点直接进角色设置整页，半屏二级菜单整块删除。
+    // 清空会话 / 置顶 / 重命名 / 导出仍在聊天列表长按里；聊天内只留「角色设置」一条主路径。
+
 
     // ── 表情包半窗（iOS stickerSheet） ────────────────────────────────────
     if (stickerOpen) {
@@ -801,16 +865,63 @@ private fun Avatar(bmp: android.graphics.Bitmap?, name: String, size: Dp) {
 }
 
 @Composable
-private fun MeBubbleAvatar(size: Dp) {
-    // 1.1.107：旧版在组合阶段直接 `AvatarStore.file("me")` + `f.length()`，
-    // AvatarStore 未初始化时 `ctxRef!!` 空指针 → 聊天页一渲染我方消息就闪退。
-    // 现在统一走带兜底的 load()（永不抛异常），并订阅 uiVersion 保留「换头像立即生效」
-    // （Pages.kt 里 import 完会 bumpUi()）；128 采样沿用原来的聊天头像尺寸。
-    val tick = com.aevis.android.core.ChatPrefs.uiVersion
-    val bmp = remember(tick) {
-        runCatching { com.aevis.android.core.AvatarStore.load("me", 128) }.getOrNull()
+private fun MeBubbleAvatar(size: Dp, url: String, stamp: Long) {
+    // 1.1.107 的 `ctxRef!!` 空指针早修了（MainActivity 掉了 init 那次；AvatarStore 自己
+    // 现在也不再抛异常）。但那版之后我方头像**只**读 `AvatarStore.file("me")`，
+    // 没手动换过头像的用户永远看到「我」字 —— 用户这次投诉的一半就是这个。
+    // 现在统一走 BubbleAvatar：`me.jpg`（用户换的）→ `/v1/me` 的 avatar → 「我」。
+    BubbleAvatar(url, "我", size, "me", stamp)
+}
+
+/**
+ * 聊天页头像（2026-12-11 重做，两侧共用）。
+ *
+ * 来源按顺序试，全都没有才回退首字：
+ *   1. `AvatarStore.file(pid)` —— 用户自己在设置里换的头像（`<pid>.jpg` / `me.jpg`）；
+ *   2. `url` 是本地绝对路径（编辑页刚选的那张）→ 直接解码；
+ *   3. `url` 是远程（`/v1/media/xxx.jpg` 或 http(s)）→ 上次下载的副本（URL 变了自动重下）
+ *      → 再没有才真下载一次，落盘到 `AvatarStore.remoteFile(pid)`。
+ *
+ * 解码一律 `decodeSampled(…, px, px)`（`inSampleSize` 缩放），整张大图不进内存；
+ * `stamp` 是头像文件的 mtime 版本戳，换头像后 `remember` / `LaunchedEffect` 立刻重跑。
+ * 所有文件 / 网络 IO 都在 `LaunchedEffect` 的 IO 线程里，**组合阶段不碰 IO**。
+ */
+@Composable
+private fun BubbleAvatar(url: String, name: String, size: Dp, cachePid: String, stamp: Long) {
+    val px = (size.value * 3).toInt().coerceIn(96, 384)
+    var bmp by remember(url, cachePid, stamp, px) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
     }
-    Avatar(bmp, "我", size)
+    LaunchedEffect(url, cachePid, stamp, px) {
+        bmp = withContext(Dispatchers.IO) { loadBubbleAvatar(url, cachePid, px) }
+    }
+    Avatar(bmp, name, size)
+}
+
+/** 头像加载本体（**只在 IO 线程调**）：本地覆盖 → 本地路径 → 远程缓存 → 下载。*/
+private fun loadBubbleAvatar(url: String, pid: String, px: Int): android.graphics.Bitmap? {
+    // 1. 用户手动换过的头像，优先级最高
+    if (pid.isNotBlank()) {
+        val f = runCatching { AvatarStore.file(pid) }.getOrNull()
+        if (f != null && f.exists() && f.length() > 64) {
+            val b = com.aevis.android.data.decodeSampledFile(f.absolutePath, px, px)
+            if (b != null) return b
+            runCatching { f.delete() }   // 坏文件清掉，别每次组合都白解一遍
+        }
+    }
+    val u = url.trim()
+    if (u.isBlank()) return null
+    // 2. 本地绝对路径（`file:` / `/data/` / `/storage/`）
+    if (isLocalFile(u)) return com.aevis.android.data.decodeSampledFile(localImagePath(u), px, px)
+    // 3. 远程：先看上次下载的副本（来源 URL 没变才算命中），没有再下
+    if (pid.isNotBlank()) AvatarStore.loadRemote(pid, u, px)?.let { return it }
+    val bytes = runCatching { Api.fetchImageRaw(u) }.getOrNull() ?: return null
+    if (pid.isNotBlank()) runCatching { AvatarStore.storeRemote(pid, u, bytes) }
+    return runCatching {
+        java.io.ByteArrayInputStream(bytes).use {
+            com.aevis.android.data.decodeSampled(it, px, px)
+        }
+    }.getOrNull()
 }
 
 @Composable
@@ -877,29 +988,6 @@ private fun SheetAction(label: String, onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(label, fontSize = V2.tiny, color = V2.accent)
-    }
-}
-
-@Composable
-private fun ChatMenuRow(
-    text: String,
-    enabled: Boolean = true,
-    danger: Boolean = false,
-    onClick: () -> Unit
-) {
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).tapable { if (enabled) onClick() }
-            .padding(horizontal = V2.gutter, vertical = 12.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Text(
-            text, fontSize = V2.body,
-            color = when {
-                danger -> V2.alert
-                !enabled -> dimColor()
-                else -> inkColor()
-            }
-        )
     }
 }
 

@@ -139,6 +139,9 @@ class MainActivity : ComponentActivity() {
         com.aevis.android.core.AppBootstrap.onChanged = {
             runOnUiThread { applyBootstrap() }
         }
+        // 2026-12-11：静默预拉挂到「配置变了」上 —— 指纹一变就在后台重拉广场/表情并写缓存，
+        // 不用等用户点开那个页面（README：App 是空壳，内容随时由服务端下发）。
+        runCatching { com.aevis.android.core.SilentSync.install() }
         applyBootstrap()
 
         setContent {
@@ -490,6 +493,9 @@ class MainActivity : ComponentActivity() {
             com.aevis.android.core.AppBootstrap.refreshNow()
             com.aevis.android.core.AppBootstrap.start()
         }
+        // 2026-12-11：回前台顺手静默预拉一次重内容（广场/表情，节流 5 分钟；缓存空则立刻拉）。
+        // 只是后台写缓存，不弹任何 UI。
+        runCatching { com.aevis.android.core.SilentSync.warmStart() }
     }
 
     /**

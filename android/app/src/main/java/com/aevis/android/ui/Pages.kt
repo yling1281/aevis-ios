@@ -155,8 +155,18 @@ fun MallScreen(
     // 商城多两段（2026-11-27）：会员 / 额度 彻底分开（用户：「会员是签到+赠送+充值卡，
     // 额度是聊天额度，两个不一样的东西」）。index 保持向后兼容：
     //   0 会员 / 1 额度 / 2 墨点（mallpt startTab=2 不受影响）/ 3 按次（startTab=3）/ 4 音色包
+    // 2026-12-11 用户：「商城那些名称也是可以热更新的」。
+    // 商城这五段的**名称**改成从热更配置 `hotcfg.shopUi.tabs` 按 key 读，
+    // 读不到就回落 `HotConfig.shopTabFallback`（会员/额度/墨点/按次/音色包）。
+    // ⚠️ 顺序与索引绑定（0 会员 / 1 额度 / 2 墨点 / 3 按次 / 4 音色包），
+    //    `startTab`（mallpt=2、mallcall=3）和下面的 `when (seg)` 都按这个索引，
+    //    所以这里只换**文案**，不改顺序、不增删段。
+    val shopUiCfg = com.aevis.android.core.HotConfig.shopUi()
     val tabNames = if (isPlaza) listOf(tr("人设"), tr("表情包"))
-    else listOf(tr("会员"), tr("额度"), tr("墨点"), tr("按次"), tr("音色包"))
+    else listOf("member", "quota", "points", "uses", "voice").map { key ->
+        shopUiCfg?.label(key)
+            ?: tr(com.aevis.android.core.HotConfig.shopTabFallback[key] ?: key)
+    }
 
     var tab by remember { mutableIntStateOf(startTab.coerceIn(0, tabNames.size - 1)) }
     // 2026-11-24 硬缓存：冷启动先同步读本地缓存 → 立刻显示；云端有更新才覆盖。
@@ -423,6 +433,10 @@ fun MallScreen(
                         Text(tr("当前余额"), fontSize = 12.sp, color = ink.copy(alpha = 0.45f))
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.Bottom) {
+                            // 2026-12-11：「小鱼干」改成「墨点」，配一个自绘的小墨点标识
+                            //（`ic_inkdot`，正式图后面替换，先占位）。
+                            InkDot(20.dp)
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 if (points >= 0) "$points" else "—",
                                 fontSize = 26.sp, fontWeight = FontWeight.Bold,
@@ -431,14 +445,19 @@ fun MallScreen(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                tr("墨点"), fontSize = 12.sp,
+                                // 币种名也走热更（`shopUi.currency.name`），读不到回落「墨点」
+                                shopUiCfg?.currency?.name?.takeIf { it.isNotBlank() } ?: tr("墨点"),
+                                fontSize = 12.sp,
                                 color = ink.copy(alpha = 0.42f),
                                 modifier = Modifier.padding(bottom = 5.dp)
                             )
                         }
                     }
                     Text(
-                        tr("1 元 = 100 墨点"), fontSize = 11.sp,
+                        // 换算说明同样热更（`shopUi.currency.rateText`）
+                        shopUiCfg?.currency?.rateText?.takeIf { it.isNotBlank() }
+                            ?: tr("1 元 = 100 墨点"),
+                        fontSize = 11.sp,
                         color = ink.copy(alpha = 0.35f)
                     )
                 }
@@ -680,7 +699,12 @@ fun MallScreen(
                     2 -> PointPacks()
 
                     // ---------- 商城 · 按次（2026-11-24，对标 iOS ShopView）----------
-                    3 -> PerCallSection(products.filter { it.kind == "uses" })
+                    // 2026-12-11：跟 iOS ShopView 的 usesTab 对齐 —— 点卡片先选支付方式，
+                    // 再走 POST /v1/shop/order（与会员/额度同一条链路）。
+                    3 -> PerCallSection(
+                        serverProducts = products.filter { it.kind == "uses" },
+                        onBuy = { p -> askChannel = { ch -> buyShopProduct(p, ch) } }
+                    )
 
                     // ---------- 商城 · 音色包（还没接，禁用）----------
                     else -> {
@@ -1400,31 +1424,27 @@ private fun QuotaCard(p: Api.ShopProduct, bestValue: Boolean, onBuy: () -> Unit)
 /**
  * 按次套餐（2026-11-24，对标 iOS ShopView tab「按次」）。
  *
- * 产品口径：DeepSeek 按次 1 元 = 50 次、2 元 = 100 次、**100 次起卖**；
- * 所有价格明面展示（原价 + 现价都写），另附 token 限量说明。
- * ⚠️ 后端目前没有按次商品 / 下单接口 —— 本段只做明示价格的 UI，
- *    购买入口灰着并写清"待后端补齐"，不假装能下单（等后端-shop 确认后再接）。
+ * 产品口径：DeepSeek 按次 1 元 = 50 次、2 元 = 100 次、**100 次起卖**。
+ *
+ * 2026-12-11 修正（用户：「按次购买那些屎山代码还是用不了，点击就应该跟 iOS 那样」）：
+ * 以前这里点一行是 `payOrder(ctx, scope, sku)` → 全局 `PayState` → 老收银台
+ * `POST /v1/pay/session`。那条链路只认 `member_15/member_29/member_*d` 四个写死的
+ * 商品键（后端 `MEMBER_PLANS`），按次商品 `ds_use_100` 不在里面 —— 收银台报不出价，
+ * 且只给一个 `https://aevis.cn/pay/?t=…` 收银台地址、**没有码也没有 pay_link**，
+ * 点下去等于扔进一个死页面。现在与会员 / 额度完全同一条链路：
+ * 点卡片 → 选支付方式 → `Api.shopOrder(p.id, ch)`（`POST /v1/shop/order`）→
+ * `channel == "alipay"` 外跳支付宝 H5、`wxpay` 打开聚合短链 → `shopOrderStatus` 轮询到账。
+ * 这跟 iOS `ShopView.startPay`（kind == .uses → `memberOrder`）是同一个口径。
+ *
+ * 商品 id 一律用服务端 `/v1/shop/products` 下发的 `kind == "uses"` 项，
+ * 不再拿硬编码 sku 兜底下单（拉不到就明确写「暂不可用」，不假装能买）。
  */
 @Composable
-internal fun PerCallSection(serverProducts: List<Api.ShopProduct> = emptyList()) {
+internal fun PerCallSection(
+    serverProducts: List<Api.ShopProduct>,
+    onBuy: (Api.ShopProduct) -> Unit
+) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // 服务端下发优先（kind=uses：1 元=50 次 / 2 元=100 次，100 次起卖）；
-    // 服务端没给时用产品口径兜底，价格仍明面展示，不写死购买。
-    val packs = if (serverProducts.isNotEmpty()) {
-        serverProducts.map { p ->
-            val cents = p.priceCents / 100.0
-            val usesLabel = if (p.uses > 0) "${p.uses} 次"
-                            else if (p.usesPerYuan > 0) "${p.usesPerYuan} 次 / 元" else p.title
-            Triple(p.id, "¥%.1f".format(java.util.Locale.US, cents), usesLabel)
-        }
-    } else {
-        listOf(
-            Triple("ds_use_100", "¥1.0", "100 次"),
-            Triple("ds_use_200", "¥2.0", "200 次")
-        )
-    }
     Column(Modifier.padding(horizontal = V2.gutter)) {
         Text(tr("DeepSeek 按次"), fontSize = V2.sub, fontWeight = FontWeight.SemiBold, color = ink)
         Spacer(Modifier.height(4.dp))
@@ -1434,30 +1454,55 @@ internal fun PerCallSection(serverProducts: List<Api.ShopProduct> = emptyList())
         )
         Spacer(Modifier.height(10.dp))
 
-        V2Card(pad = 0.dp) {
-            packs.forEachIndexed { i, (sku, price, times) ->
-                if (i > 0) HorizontalDivider(
-                    Modifier.padding(start = 78.dp), thickness = 0.5.dp,
-                    color = ink.copy(alpha = 0.07f)
+        if (serverProducts.isEmpty()) {
+            // 拉不到商品就说清楚，不放"假卡片"（假卡片点了必然下不了单）
+            V2Card {
+                Text(
+                    tr("按次商品拉取中，稍后重试"),
+                    fontSize = V2.tiny, color = ink.copy(alpha = 0.55f)
                 )
-                Row(
-                    Modifier.fillMaxWidth()
-                        .tapable { payOrder(ctx, scope, sku) }
-                        .padding(horizontal = V2.gutter, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(times, fontSize = V2.body, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.height(2.dp))
+            }
+        } else {
+            V2Card(pad = 0.dp) {
+                serverProducts.forEachIndexed { i, p ->
+                    if (i > 0) HorizontalDivider(
+                        Modifier.padding(start = 78.dp), thickness = 0.5.dp,
+                        color = ink.copy(alpha = 0.07f)
+                    )
+                    val times = if (p.uses > 0) "${p.uses} 次"
+                                else if (p.usesPerYuan > 0) "${p.usesPerYuan} 次 / 元"
+                                else p.title
+                    Row(
+                        Modifier.fillMaxWidth()
+                            // 2026-12-11：点整行 = 下单（先选支付方式），跟会员卡一致
+                            .tapable { onBuy(p) }
+                            .padding(horizontal = V2.gutter, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(times, fontSize = V2.body, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                tr("即用即扣 · 100 次起卖"),
+                                fontSize = V2.micro, color = ink.copy(alpha = 0.4f)
+                            )
+                        }
                         Text(
-                            tr("即用即扣 · 100 次起卖"),
-                            fontSize = V2.micro, color = ink.copy(alpha = 0.4f)
+                            "¥%.2f".format(java.util.Locale.US, p.priceCents / 100.0),
+                            fontSize = V2.sub, fontWeight = FontWeight.SemiBold,
+                            color = pointAccentColor()
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        // 明确的购买键：以前整行只有一个隐形 tapable，用户以为「点了没反应」
+                        Text(
+                            tr("购买"),
+                            fontSize = V2.tiny, fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            modifier = Modifier.clip(squircle(9.dp))
+                                .background(V2.accent)
+                                .padding(horizontal = 12.dp, vertical = 5.dp)
                         )
                     }
-                    Text(
-                        price, fontSize = V2.sub, fontWeight = FontWeight.SemiBold,
-                        color = pointAccentColor()
-                    )
                 }
             }
         }
@@ -1469,16 +1514,6 @@ internal fun PerCallSection(serverProducts: List<Api.ShopProduct> = emptyList())
             Text(
                 tr("每一轮对话最多计入 2000 token，超出部分按服务端实际口径另计；设置上限是为了防止次数包被少量高消耗对话吃穿。具体上限以服务端配置为准。"),
                 fontSize = V2.micro, color = ink.copy(alpha = 0.6f), lineHeight = 17.sp
-            )
-        }
-        if (serverProducts.isEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                tr("按次商品正从服务端拉取；暂时按产品口径明价展示，下单以服务端返回为准。"),
-                fontSize = V2.micro, color = ink.copy(alpha = 0.45f),
-                modifier = Modifier.clip(squircle(9.dp))
-                    .background(ink.copy(alpha = 0.05f))
-                    .padding(horizontal = 11.dp, vertical = 7.dp)
             )
         }
     }

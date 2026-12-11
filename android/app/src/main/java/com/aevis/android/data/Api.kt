@@ -1407,7 +1407,16 @@ object Api {
          * **默认 false** —— 只有聊天页主动传 true。日记 / 主动消息 / 群聊这些
          * 「后台自己发起」的请求一律不带，免得模型在没人看着的时候动手。
          */
-        allowTools: Boolean = false
+        allowTools: Boolean = false,
+        /**
+         * 2026-12-11：调用方已经按「轮」拼好、并且要原样发给模型的上下文条数。
+         * `0` = 沿用 `ChatPrefs.ctxWindow`（老调用点行为不变）。
+         *
+         * 聊天页传 `ctxLimitOf()`（= max(ctxWindow, 20)）：微信模式下一条 AI 回复会被
+         * 拆成 3-8 条独立消息落盘，12 条窗口只够 1 轮半 —— 这就是用户说的
+         * 「上下文不是动态的 / 记不住」。调用方合并过同角色连发，窗口才代表「轮」。
+         */
+        ctxLimit: Int = 0
     ): String? {
         lastChatError = ""
         lastChatPoints = 0.0
@@ -1421,7 +1430,7 @@ object Api {
         // 注意：表情包/图片消息本来就转成占位文本，skip 判断放在转文本**之前**。
         // 上下文条数（2026-11-16）：只把最近 N 条发给模型，避免上下文越来越长、越来越贵。
         // 默认 12，跟改之前的行为一致（3–24 可调）。
-        val win = com.aevis.android.core.ChatPrefs.ctxWindow
+        val win = if (ctxLimit > 0) ctxLimit else com.aevis.android.core.ChatPrefs.ctxWindow
         history.filter { !it.skip }.takeLast(win).forEach {
             arr.put(
                 JSONObject().put("role", it.role).put(
@@ -2608,9 +2617,16 @@ object Api {
     /** 广场数据带"是否联网成功"的返回：失败时 ok=false，list 保留旧值由调用方决定。*/
     data class ListResult<T>(val items: List<T>, val ok: Boolean)
 
-    fun personasChecked(): ListResult<Persona> {
+    /**
+     * 广场人设列表。
+     *
+     * 2026-12-11：加了 [sort] / [limit]（默认空 = 老行为，页面调用点不用改）。
+     * `SilentSync` 后台预拉时用 `sort=hot` / `sort=new` 各拿一页，合成一份缓存。
+     * 老后端不认这两个参数也没关系，会当成「不带排序」全量返回。
+     */
+    fun personasChecked(sort: String = "", limit: Int = 0): ListResult<Persona> {
         val (code, json) = getWith(
-            "/v1/psquare/list", mapOf("X-Account" to email()), token()
+            queryPath("/v1/psquare/list", sort, limit), mapOf("X-Account" to email()), token()
         )
         if (code !in 200..299) return ListResult(emptyList(), false)
         val d = json.optJSONObject("data") ?: return ListResult(emptyList(), false)
@@ -2624,8 +2640,8 @@ object Api {
         return ListResult(out, true)
     }
 
-    fun emojiPacksChecked(): ListResult<EmojiPack> {
-        val (code, json) = getWith("/v1/emoji/list", emptyMap(), token())
+    fun emojiPacksChecked(sort: String = "", limit: Int = 0): ListResult<EmojiPack> {
+        val (code, json) = getWith(queryPath("/v1/emoji/list", sort, limit), emptyMap(), token())
         if (code !in 200..299) return ListResult(emptyList(), false)
         val d = json.optJSONObject("data") ?: return ListResult(emptyList(), false)
         val arr = d.optJSONArray("rows") ?: return ListResult(emptyList(), true)
@@ -2635,6 +2651,16 @@ object Api {
             out.add(emojiPackRow(o))
         }
         return ListResult(out, true)
+    }
+
+    /** 拼 `?sort=&limit=`；两个都空就原样返回（老调用点行为完全不变）。*/
+    private fun queryPath(path: String, sort: String, limit: Int): String {
+        val q = ArrayList<String>(2)
+        if (sort.isNotBlank()) {
+            q.add("sort=" + runCatching { URLEncoder.encode(sort, "UTF-8") }.getOrDefault(sort))
+        }
+        if (limit > 0) q.add("limit=$limit")
+        return if (q.isEmpty()) path else path + "?" + q.joinToString("&")
     }
 
     // ---------------- 广场「我的」+ 表情包下载（2026-12-11 广场重做）----------------
@@ -2947,7 +2973,13 @@ object Api {
         val botName: String = "", val state: String = "", val err: String = "",
         val boundMine: Boolean = false,
         /** 2026-12-04：QQ 机器人回复用的模型（空 = 默认）。和聊天页互不影响。*/
-        val model: String = ""
+        val model: String = "",
+        /** 2026-12-11 发言方式：`split` = 分段发（一句一条），`single` = 整段发。*/
+        val speak: String = "",
+        /** 2026-12-11 选了哪几套表情包（空 = 服务端没配过）。*/
+        val stickerPacks: List<String> = emptyList(),
+        /** 2026-12-11 全局工具开关（空 = 没配过，语义是**全开**）。*/
+        val tools: Map<String, Boolean> = emptyMap()
     )
 
     /** 最近一次 QQ 接口失败原因（界面直接显示服务端原话）。*/
@@ -2961,6 +2993,15 @@ object Api {
             return null
         }
         val d = j.optJSONObject("data") ?: run { lastQqError = "返回格式不对"; return null }
+        // 表情包：后端给的是 id 数组；工具是「键 → 开关」的小对象
+        val packIds = ArrayList<String>()
+        d.optJSONArray("sticker_packs")?.let { a ->
+            for (i in 0 until a.length()) a.optString(i).ifBlank { null }?.let { packIds.add(it) }
+        }
+        val toolMap = LinkedHashMap<String, Boolean>()
+        d.optJSONObject("tools")?.let { o ->
+            o.keys().forEach { k -> toolMap[k] = o.optBoolean(k, true) }
+        }
         return QqStatus(
             enabled = d.optBoolean("enabled"),
             configured = d.optBoolean("configured", true),
@@ -2977,7 +3018,10 @@ object Api {
             err = d.optString("err"),
             boundMine = d.optBoolean("bound_mine"),
             // 2026-12-04：QQ 机器人自己用的模型（空 = 默认，跟随聊天页）
-            model = d.optString("model")
+            model = d.optString("model"),
+            speak = d.optString("speak"),
+            stickerPacks = packIds,
+            tools = toolMap
         )
     }
 
@@ -3080,6 +3124,102 @@ object Api {
     fun qqSetPersona(persona: String): Boolean {
         lastQqError = ""
         val (c, j) = post("/v1/qqbot/persona", JSONObject().put("persona", persona), token())
+        if (c !in 200..299) {
+            lastQqError = friendlyError(c, j.optString("msg"))
+            return false
+        }
+        val code = j.optInt("code", 0)
+        if (code != 200 && code != 0) {
+            lastQqError = j.optString("msg").ifBlank { "保存失败" }
+            return false
+        }
+        return true
+    }
+
+    // ---------------- QQ 发言方式 / 表情包 / 全局工具（2026-12-11）----------------
+    //
+    // 用户原话：「发言方式和模型这些都是可以调的，表情包也是可以……就是那个可用工具它是
+    // 所有的……你要单独做一个叫工具这个东西」。所以：
+    //   · 发言方式 = `split` 分段 / `single` 整段，按 QQ 侧单独存；
+    //   · 表情包 = 挑具体哪几套（不是总开关）；
+    //   · 工具 = **全局一份**，不分机器人（见 `ui/ToolsScreen.kt`）。
+
+    /** 表情包选项（`GET /v1/qqbot/sticker/options` → `[{id,name,cover,count}]`）。*/
+    data class QqStickerPack(val id: String, val name: String, val cover: String, val count: Int)
+
+    /** 发言方式：`POST /v1/qqbot/speak`，body `{"mode":"split"|"single"}`。*/
+    fun qqSetSpeak(mode: String): Boolean {
+        lastQqError = ""
+        val (c, j) = post("/v1/qqbot/speak", JSONObject().put("mode", mode), token())
+        if (c !in 200..299) {
+            lastQqError = friendlyError(c, j.optString("msg"))
+            return false
+        }
+        val code = j.optInt("code", 0)
+        if (code != 200 && code != 0) {
+            lastQqError = j.optString("msg").ifBlank { "保存失败" }
+            return false
+        }
+        return true
+    }
+
+    /** 可选的表情包（拿不到就是空列表，界面显示「云端还没有表情包」）。*/
+    fun qqStickerOptions(): List<QqStickerPack> {
+        lastQqError = ""
+        val (c, j) = get("/v1/qqbot/sticker/options", token())
+        if (c !in 200..299) {
+            lastQqError = friendlyError(c, j.optString("msg"))
+            return emptyList()
+        }
+        // 信封是 `{code,data,msg}`；data 既可能是数组，也可能被包一层 `rows` / `packs`
+        val arr = j.optJSONArray("data")
+            ?: j.optJSONObject("data")?.optJSONArray("rows")
+            ?: j.optJSONObject("data")?.optJSONArray("packs")
+            ?: return emptyList()
+        val out = ArrayList<QqStickerPack>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            if (id.isBlank()) continue
+            out.add(
+                QqStickerPack(
+                    id = id,
+                    name = o.optString("name").ifBlank { id },
+                    cover = o.optString("cover"),
+                    count = o.optInt("count", 0)
+                )
+            )
+        }
+        return out
+    }
+
+    /** 保存选中的表情包：`POST /v1/qqbot/sticker`，body `{"packs":["id",…]}`。*/
+    fun qqSetStickers(packs: List<String>): Boolean {
+        lastQqError = ""
+        val arr = org.json.JSONArray()
+        packs.forEach { arr.put(it) }
+        val (c, j) = post("/v1/qqbot/sticker", JSONObject().put("packs", arr), token())
+        if (c !in 200..299) {
+            lastQqError = friendlyError(c, j.optString("msg"))
+            return false
+        }
+        val code = j.optInt("code", 0)
+        if (code != 200 && code != 0) {
+            lastQqError = j.optString("msg").ifBlank { "保存失败" }
+            return false
+        }
+        return true
+    }
+
+    /**
+     * 保存**全局**工具开关：`POST /v1/qqbot/tools`，body `{"tools":{...}}`。
+     * 整份提交（不是逐项），服务端存的就是这一份，对所有角色 / QQ 回复统一生效。
+     */
+    fun qqSetTools(tools: Map<String, Boolean>): Boolean {
+        lastQqError = ""
+        val o = JSONObject()
+        tools.forEach { (k, v) -> o.put(k, v) }
+        val (c, j) = post("/v1/qqbot/tools", JSONObject().put("tools", o), token())
         if (c !in 200..299) {
             lastQqError = friendlyError(c, j.optString("msg"))
             return false
@@ -4671,6 +4811,9 @@ object Api {
     fun save(token: String, email: String, uid: String) {
         prefs().edit().putString("token", token).putString("email", email)
             .putString("uid", uid).apply()
+        // 2026-12-11：登录成功是**唯一**能拿到 token 的时刻 —— 让静默预拉补一次
+        // 「我的上传 / 我的表情包」（异步、不阻塞登录，失败无感）。
+        runCatching { com.aevis.android.core.SilentSync.afterLogin() }
     }
 
     /**

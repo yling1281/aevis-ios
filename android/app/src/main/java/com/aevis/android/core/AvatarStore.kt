@@ -60,6 +60,59 @@ object AvatarStore {
 
     fun file(pid: String): File = File(dir(), pid + ".jpg")
 
+    /**
+     * **远程头像的本地副本**（2026-12-11）。
+     *
+     * 为什么跟 [file] 分开存：`<pid>.jpg` 是「用户自己在设置里换的那张」，优先级最高、
+     * 不该被服务端图冲掉；而 `/v1/media/<sha1>.jpg` 这种服务端头像是要下载缓存一份的。
+     * 两者混用会出现「用户换完头像，下次进聊天被重新下载的旧图覆盖」。
+     */
+    fun remoteFile(pid: String): File = File(dir(), pid + ".remote.jpg")
+
+    private fun srcPrefs(): android.content.SharedPreferences? = runCatching {
+        ctxRef?.getSharedPreferences("aevis_avatar_src", Context.MODE_PRIVATE)
+    }.getOrNull()
+
+    /**
+     * 读远程头像副本：**只有「下载时的来源 URL == 当前 URL」才算命中**。
+     * 服务端换了 avatar_url 会自己重新下，不会永远显示一张过期图。
+     */
+    fun loadRemote(pid: String, url: String, maxSide: Int = 256): Bitmap? = runCatching {
+        if (pid.isBlank() || url.isBlank()) return null
+        val f = remoteFile(pid)
+        if (!f.exists() || f.length() < 64) return null
+        if (srcPrefs()?.getString(pid, "").orEmpty() != url) return null
+        com.aevis.android.data.decodeSampledFile(f.absolutePath, maxSide, maxSide)
+    }.getOrNull()
+
+    /** 落盘远程头像副本（先写 tmp 再改名，写一半失败不会把旧缓存弄坏）。*/
+    fun storeRemote(pid: String, url: String, bytes: ByteArray): Boolean = runCatching {
+        if (pid.isBlank() || url.isBlank()) return false
+        // 服务端头像一般几十 KB；超过 2MB 的一律不缓存（别把用户存储塞满）
+        if (bytes.size < 64 || bytes.size > 2 * 1024 * 1024) return false
+        val tmp = File(dir(), pid + ".remote.tmp")
+        tmp.outputStream().use { it.write(bytes) }
+        val dst = remoteFile(pid)
+        if (dst.exists()) dst.delete()
+        if (!tmp.renameTo(dst)) {
+            tmp.copyTo(dst, overwrite = true)
+            tmp.delete()
+        }
+        srcPrefs()?.edit()?.putString(pid, url)?.apply()
+        true
+    }.getOrDefault(false)
+
+    /**
+     * 头像「版本戳」（两个文件 mtime 混一起）。
+     * 聊天页把它当 `remember` / `LaunchedEffect` 的 key —— 换了头像立刻重新解码，
+     * 不用退出重进页面。
+     */
+    fun stamp(pid: String): Long = runCatching {
+        val a = file(pid)
+        val b = remoteFile(pid)
+        (if (a.exists()) a.lastModified() else 0L) * 31 + (if (b.exists()) b.lastModified() else 0L)
+    }.getOrDefault(0L)
+
     fun has(pid: String): Boolean =
         pid.isNotBlank() && runCatching { file(pid).exists() }.getOrDefault(false)
 

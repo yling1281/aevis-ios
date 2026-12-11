@@ -36,7 +36,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * QQ 接入（2026-12-11 重做：官方扫码即绑，删掉手工填 AppID / AppSecret）。
@@ -49,53 +48,13 @@ import org.json.JSONObject
  * 二维码**不由客户端画**：`qr` 指向服务器现出的图，`Api.fetchQrBitmap` 只负责下载 + 解码。
  * 未绑定态的机器人 QQ 号取自 `bind/start` 的 `bot_uin`（此时 `/status` 里可能还没有）。
  *
- * 已绑定态的「可用工具」目前**只有本地开关**（SharedPreferences 按机器人分账号存 JSON），
- * 服务端工具接口还没上线，界面不做「已生效」的假承诺。
+ * 已绑定态的「发言方式 / 表情包 / 模型 / 人设」都是**真的能改**（各自走自己的接口）；
+ * 「可用工具」**不归这一页管** —— 用户 2026-12-11 明确：「工具是所有的、全局的」，
+ * 所以那行只是跳到 `ToolsScreen`（全局一份，见 `ui/ToolsScreen.kt`）。
  */
 
-/** QQ 工具开关的本地存储（`aevis_qq_tools`，键 `tools_<bot_uin 或 default>`，值是 JSON）。*/
-private const val QQ_TOOLS_PREFS = "aevis_qq_tools"
-
-/** 可用工具一项。[id] 即本地 JSON 的键，[on] 是首次安装时的默认值。*/
-private class QqTool(val id: String, val name: String, val desc: String, val on: Boolean)
-
-/** 用户 2026-12-11 明确保留的 10 项（画图 / 看图 / 语音 / 资源库 / 动态 / 红包 / 礼物已砍）。*/
-private fun qqToolList(): List<QqTool> = listOf(
-    QqTool("sticker", "表情包", "聊天时发表情包", true),
-    QqTool("memory", "记忆检索", "想起你们以前聊过的事", true),
-    QqTool("notebook", "笔记本", "把你说过的事记下来", true),
-    QqTool("wake", "唤醒器", "该说话的时候主动找你", true),
-    QqTool("quiet", "适时不回", "不方便的时候就先不说话", true),
-    QqTool("persona_edit", "修改设定", "按你的要求改自己的设定", false),
-    QqTool("emotion", "情绪控制", "更明确地表达情绪", true),
-    QqTool("profile", "资料卡", "看你的资料和偏好", true),
-    QqTool("diary", "日记与周记", "写日记、整理这一周", false),
-    QqTool("web", "联网搜索", "查新闻、时事和网页", true)
-)
-
-private fun toolsSp(ctx: Context) =
-    ctx.getSharedPreferences(QQ_TOOLS_PREFS, Context.MODE_PRIVATE)
-
-private fun toolsKey(account: String) = "tools_" + account.ifBlank { "default" }
-
-/** 读某个机器人（空 = default）的开关；JSON 里缺的键走默认值。`emoji` 是表情包总开关。*/
-private fun loadTools(ctx: Context, account: String): Map<String, Boolean> {
-    val raw = toolsSp(ctx).getString(toolsKey(account), "").orEmpty()
-    val o = runCatching { if (raw.isBlank()) null else JSONObject(raw) }.getOrNull()
-    val m = LinkedHashMap<String, Boolean>()
-    qqToolList().forEach { t -> m[t.id] = o?.optBoolean(t.id, t.on) ?: t.on }
-    m["emoji"] = o?.optBoolean("emoji", true) ?: true
-    return m
-}
-
-private fun saveTools(ctx: Context, account: String, m: Map<String, Boolean>) {
-    val o = JSONObject()
-    m.forEach { (k, v) -> o.put(k, v) }
-    toolsSp(ctx).edit().putString(toolsKey(account), o.toString()).apply()
-}
-
 @Composable
-fun QQBindScreen(onBack: () -> Unit) {
+fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
     val dark = isDarkTheme()
     val ink = MaterialTheme.colorScheme.onSurface
     val ctx = LocalContext.current
@@ -126,8 +85,17 @@ fun QQBindScreen(onBack: () -> Unit) {
     var modelSaving by remember { mutableStateOf(false) }
     var personaSaving by remember { mutableStateOf(false) }
 
-    // ---- 本地工具开关 ----
-    var tools by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    // ---- 发言方式 / 表情包（2026-12-11：都能真改，真值在服务端）----
+    var speak by remember { mutableStateOf("split") }
+    var speakSaving by remember { mutableStateOf(false) }
+    // 表情包：null = 还没去取；空列表 = 云端确实没有
+    var stickerPacks by remember { mutableStateOf<List<Api.QqStickerPack>?>(null) }
+    var stickerLoading by remember { mutableStateOf(false) }
+    var pickedPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var stickerSaving by remember { mutableStateOf(false) }
+
+    // ---- 全局工具（这一页只读个数，开关全在 ToolsScreen）----
+    var toolCount by remember { mutableIntStateOf(globalToolsOnCount(ctx)) }
 
     // ---- 面板 ----
     var panel by remember { mutableStateOf<String?>(null) }
@@ -154,6 +122,16 @@ fun QQBindScreen(onBack: () -> Unit) {
         linkState = st.state
         if (st.persona.isNotBlank()) persona = st.persona
         model = st.model
+        // 发言方式：服务端没说就按分段（老行为）
+        speak = st.speak.ifBlank { "split" }
+        pickedPacks = st.stickerPacks.toSet()
+        // 全局工具：服务端那份顺手写成本地缓存（工具页/未登录也能对得上）
+        if (st.tools.isNotEmpty()) {
+            val merged = LinkedHashMap<String, Boolean>()
+            aevisTools().forEach { t -> merged[t.id] = st.tools[t.id] ?: true }
+            saveGlobalTools(ctx, merged)
+            toolCount = merged.count { it.value }
+        }
     }
 
     suspend fun startScan() {
@@ -187,9 +165,14 @@ fun QQBindScreen(onBack: () -> Unit) {
         ready = true
     }
 
-    // 工具开关：跟着机器人账号走（未绑定态用 default）
-    LaunchedEffect(bound, botUin) {
-        tools = withContext(Dispatchers.IO) { loadTools(ctx, botUin) }
+    // 表情包选项：只在真的打开那个面板时才去取（首屏不多打一次请求）
+    LaunchedEffect(panel) {
+        if (panel != "emoji" || stickerPacks != null) return@LaunchedEffect
+        stickerLoading = true
+        stickerPacks = withContext(Dispatchers.IO) {
+            runCatching { Api.qqStickerOptions() }.getOrElse { emptyList() }
+        }
+        stickerLoading = false
     }
 
     // 出码：进页面 / 点了「重新获取」/ 解绑后回到扫码态
@@ -278,7 +261,7 @@ fun QQBindScreen(onBack: () -> Unit) {
                         Column(Modifier.fillMaxWidth()) {
                             QqRow(
                                 title = tr("发言方式"),
-                                value = tr("分段回复")
+                                value = if (speak == "single") tr("整段回复") else tr("分段回复")
                             ) { panel = "speak" }
                             QqRow(
                                 title = tr("模型"),
@@ -286,16 +269,15 @@ fun QQBindScreen(onBack: () -> Unit) {
                                 else Api.shortLabel(model)
                             ) { panel = "model" }
                             QqRow(
-                                title = tr("表情包与语音"),
-                                value = if (tools["emoji"] != false) tr("表情包") else tr("关闭")
+                                title = tr("表情包"),
+                                value = if (pickedPacks.isEmpty()) tr("未选")
+                                else tr("已选 %d 套", pickedPacks.size)
                             ) { panel = "emoji" }
+                            // 2026-12-11：工具是**全局一份**，这行只跳转，不在这里存
                             QqRow(
                                 title = tr("可用工具"),
-                                value = tr(
-                                    "%d 项",
-                                    qqToolList().count { tools[it.id] != false }
-                                )
-                            ) { panel = "tools" }
+                                value = tr("全局 · %d 项", toolCount)
+                            ) { onOpenTools() }
                             QqRow(
                                 title = tr("人设"),
                                 value = persons.firstOrNull { it.id == persona }?.name
@@ -552,9 +534,34 @@ fun QQBindScreen(onBack: () -> Unit) {
 
         // ---------------- 面板 ----------------
         when (panel) {
-            "speak" -> QqPanel(dark, tr("发言方式"), { panel = null }) {
-                QqPanelLine(tr("QQ 里的回复按分段发：一句一条，像真人聊天。"), ink)
-                QqPanelLine(tr("这条和聊天页共用同一个设置，暂时不能在 QQ 侧单独改。"), ink)
+            "speak" -> QqPanel(
+                dark, tr("发言方式"), { panel = null },
+                sub = tr("只影响 QQ 里的回复")
+            ) {
+                listOf(
+                    Triple("split", tr("分段回复"), tr("一句一条，像真人聊天")),
+                    Triple("single", tr("整段回复"), tr("一次说完，不分条"))
+                ).forEach { (id, name, desc) ->
+                    QqPickRow(name = name, desc = desc, on = id == speak) {
+                        if (speakSaving || id == speak) return@QqPickRow
+                        val prev = speak
+                        speak = id
+                        speakSaving = true
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                runCatching { Api.qqSetSpeak(id) }.getOrDefault(false)
+                            }
+                            speakSaving = false
+                            if (ok) {
+                                toast(tr("已切换发言方式"))
+                                panel = null
+                            } else {
+                                speak = prev
+                                toast(Api.lastQqError.ifBlank { tr("保存失败") })
+                            }
+                        }
+                    }
+                }
             }
 
             "model" -> QqPanel(dark, tr("QQ 里用哪个模型回复"), { panel = null }) {
@@ -592,33 +599,71 @@ fun QQBindScreen(onBack: () -> Unit) {
                 }
             }
 
-            "emoji" -> QqPanel(dark, tr("表情包与语音"), { panel = null }) {
-                QqSwitchRow(
-                    name = tr("表情包"),
-                    desc = tr("让 TA 在 QQ 里发发表情"),
-                    on = tools["emoji"] != false
-                ) { v ->
-                    tools = tools + ("emoji" to v)
-                    saveTools(ctx, botUin, tools)
-                }
-                QqPanelLine(tr("QQ 里还不能发语音（没有 TTS），所以这里只有表情包。"), ink)
-            }
-
-            "tools" -> QqPanel(
-                dark, tr("可用工具"), { panel = null },
-                sub = tr("开关只记在这台手机上，服务端工具接口上线后才会真正生效")
+            // 2026-12-11：从「一个总开关」改成**挑具体哪几套**（用户：「表情包也是可以…」）
+            "emoji" -> QqPanel(
+                dark, tr("表情包"), { panel = null },
+                sub = tr("挑几套给 TA 用，可多选")
             ) {
-                qqToolList().forEach { t ->
-                    QqSwitchRow(
-                        name = tr(t.name), desc = tr(t.desc),
-                        on = tools[t.id] != false
-                    ) { v ->
-                        tools = tools + (t.id to v)
-                        saveTools(ctx, botUin, tools)
+                val packs = stickerPacks
+                when {
+                    stickerLoading && packs == null ->
+                        QqPanelLine(tr("读取中…"), ink)
+                    packs == null || packs.isEmpty() ->
+                        QqPanelLine(tr("云端还没有表情包"), ink)
+                    else -> {
+                        packs.forEach { p ->
+                            QqStickerPickRow(
+                                pack = p,
+                                on = pickedPacks.contains(p.id)
+                            ) {
+                                pickedPacks = if (pickedPacks.contains(p.id))
+                                    pickedPacks - p.id else pickedPacks + p.id
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                .clip(squircle(14.dp))
+                                .background(V2.accentDeep)
+                                .tapable(enabled = !stickerSaving) {
+                                    if (stickerSaving) return@tapable
+                                    val want = pickedPacks.toList()
+                                    stickerSaving = true
+                                    scope.launch {
+                                        val ok = withContext(Dispatchers.IO) {
+                                            runCatching { Api.qqSetStickers(want) }
+                                                .getOrDefault(false)
+                                        }
+                                        stickerSaving = false
+                                        if (ok) {
+                                            toast(
+                                                if (want.isEmpty()) tr("已关闭表情包")
+                                                else tr("已保存表情包")
+                                            )
+                                            panel = null
+                                        } else {
+                                            toast(
+                                                Api.lastQqError.ifBlank { tr("保存失败") }
+                                            )
+                                        }
+                                    }
+                                }
+                                .padding(vertical = 13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (stickerSaving) tr("保存中…") else tr("保存"),
+                                fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        QqPanelLine(tr("一套都不选 = 不发图片表情。"), ink)
                     }
                 }
             }
 
+            // 工具不在这里改：全局一份，跳到 ToolsScreen
             "persona" -> QqPanel(dark, tr("用哪个人设"), { panel = null }) {
                 val cur = persona
                 persons.forEach { p ->
@@ -890,64 +935,106 @@ private fun QqPanelLine(text: String, ink: Color) {
     )
 }
 
-/** 面板里可选中的一行（人设 / 模型）。*/
+/** 面板里可选中的一行（人设 / 模型 / 发言方式）。[desc] 为空就只显示一行名字。*/
 @Composable
-private fun QqPickRow(name: String, on: Boolean, onClick: () -> Unit) {
+private fun QqPickRow(name: String, on: Boolean, desc: String = "", onClick: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     Row(
         Modifier.fillMaxWidth().tapable { onClick() }
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            name, fontSize = V2.body,
-            fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-            color = if (on) V2.accent else ink, maxLines = 1
-        )
-        Spacer(Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(
+                name, fontSize = V2.body,
+                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                color = if (on) V2.accent else ink, maxLines = 1
+            )
+            if (desc.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    desc, fontSize = 10.5.sp, lineHeight = 15.sp,
+                    color = ink.copy(alpha = 0.42f)
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
         if (on) {
             Text("✓", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = V2.accent)
         }
     }
 }
 
-/** 面板里带开关的一行（工具 / 表情包）。*/
+/**
+ * 面板里的表情包一行：封面 + 名字 + 张数 + 勾选（2026-12-11）。
+ *
+ * 封面是远端图（`cover`），走 [QqRemoteImage] 下载；下不到就留灰底，
+ * 不阻塞整行 —— 名字和张数永远看得见。
+ */
 @Composable
-private fun QqSwitchRow(name: String, desc: String, on: Boolean, onChange: (Boolean) -> Unit) {
+private fun QqStickerPickRow(pack: Api.QqStickerPack, on: Boolean, onClick: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     Row(
-        Modifier.fillMaxWidth().tapable { onChange(!on) }
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+        Modifier.fillMaxWidth().tapable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        QqRemoteImage(pack.cover, 42.dp)
+        Spacer(Modifier.width(11.dp))
         Column(Modifier.weight(1f)) {
-            Text(name, fontSize = V2.body, color = ink, maxLines = 1)
+            Text(
+                pack.name, fontSize = V2.body,
+                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                color = if (on) V2.accent else ink, maxLines = 1
+            )
             Spacer(Modifier.height(2.dp))
             Text(
-                desc, fontSize = 10.5.sp, lineHeight = 15.sp,
-                color = ink.copy(alpha = 0.42f)
+                if (pack.count > 0) tr("%d 张", pack.count) else tr("表情包"),
+                fontSize = 10.5.sp, color = ink.copy(alpha = 0.42f)
             )
         }
         Spacer(Modifier.width(10.dp))
-        QqSwitch(on = on, onChange = onChange)
+        // 勾选框：选中实底 + ✓，未选只描一圈淡边
+        Box(
+            Modifier.size(20.dp).clip(CircleShape)
+                .background(if (on) V2.accent else ink.copy(alpha = 0.06f)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (on) {
+                Text("✓", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
     }
 }
 
-/** 小开关（38×22，跟设置页同尺寸）。*/
+/** 远端小图（表情包封面 / 二维码都能用）：下不到就留个灰块，不留空、不报错。*/
 @Composable
-private fun QqSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+private fun QqRemoteImage(url: String, size: androidx.compose.ui.unit.Dp) {
     val ink = MaterialTheme.colorScheme.onSurface
+    var bmp by remember(url) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(url) {
+        if (url.isBlank()) return@LaunchedEffect
+        bmp = withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = Api.fetchImageRaw(url) ?: return@runCatching null
+                if (bytes.isEmpty()) return@runCatching null
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+    }
     Box(
-        Modifier.size(width = 38.dp, height = 22.dp)
-            .clip(CircleShape)
-            .background(if (on) V2.accent else ink.copy(alpha = 0.15f))
-            .tapable { onChange(!on) },
-        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart
+        Modifier.size(size).clip(squircle(10.dp)).background(ink.copy(alpha = 0.07f)),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.padding(horizontal = 2.dp).size(18.dp)
-                .clip(CircleShape).background(Color.White)
-        )
+        val b = bmp
+        if (b != null) {
+            Image(
+                bitmap = b.asImageBitmap(),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 
