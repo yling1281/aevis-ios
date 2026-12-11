@@ -665,10 +665,15 @@ struct CharacterSettingsView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(cornerRadius: 14, material: .thin,
-                       tintOpacity: isOn ? 0.22 : 0.08,
-                       strokeColor: isOn ? AE.brandPurple : .white,
-                       strokeOpacity: isOn ? 0.9 : 0.18)
+            // 2026-12-11：这一块在 ScrollView 里一次铺十几个模型。
+            // 每行都用 `.thin` 材质会让系统对整行做实时背景模糊，滚动时是主要掉帧来源。
+            // 状态胶囊和整卡底色已经足够区分选中态，这里换成纯色填充 + 描边。
+            .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isOn ? AE.brandPurple : AE.textSecondary.opacity(0.18),
+                            lineWidth: isOn ? 1.6 : 0.8)
+            }
         }
         .buttonStyle(.plain)
     }
@@ -678,13 +683,16 @@ struct CharacterSettingsView: View {
     /// 12pt 高竖条：绿=通过、红=失败，宽度按可用宽度自适应铺满。
     /// 用 GeometryReader 而不是固定宽度，卡片在 iPad / 分屏下也能铺满。
     private func historyBars(_ bars: [Bool]) -> some View {
+        // 2026-12-11：最多画 48 根。更密的桶肉眼分辨不出来，却要多画上百个圆角矩形，
+        // 在滚动列表里是实打实的掉帧来源。
+        let shown = Array(bars.prefix(48))
         GeometryReader { geo in
             let usable = max(geo.size.width, 1)
-            let count = max(bars.count, 1)
-            let gap: CGFloat = bars.count > 32 ? 1 : 2
+            let count = max(shown.count, 1)
+            let gap: CGFloat = shown.count > 32 ? 1 : 2
             let width = max(1, (usable - gap * CGFloat(count - 1)) / CGFloat(count))
             HStack(spacing: gap) {
-                ForEach(Array(bars.enumerated()), id: \.offset) { pair in
+                ForEach(Array(shown.enumerated()), id: \.offset) { pair in
                     RoundedRectangle(cornerRadius: 1, style: .continuous)
                         .fill(pair.element
                               ? Color.adaptive(dark: Color.hex(0x6FCF97), light: Color.hex(0x1E7A4E))
@@ -731,16 +739,30 @@ struct CharacterSettingsView: View {
     // MARK: - 数据
 
     @MainActor
-    private func loadModels() async {
+    private func loadModels(force: Bool = false) async {
+        // 2026-12-11：模型清单 5 分钟内直接用缓存，选择列表第一帧就有内容，
+        // 不再每次打开 sheet 都同步等网络；过期缓存先画出来，后台再刷新。
+        if !force, let cached = ModelStatusCache.cachedModels() {
+            modelDefaultID = cached.defaultID
+            modelList = cached.models
+            modelLoading = false
+            return
+        }
+        if let stale = ModelStatusCache.staleModels() {
+            modelDefaultID = stale.defaultID
+            modelList = stale.models
+        }
         modelLoading = true
         modelError = ""
         do {
             let list = try await APIClient.llmModels()
             modelDefaultID = list.defaultID
             modelList = list.models
+            ModelStatusCache.saveModels(list)
             if modelList.isEmpty { modelError = "服务端暂未下发可用模型" }
         } catch {
-            modelError = "模型列表获取失败：\(error.localizedDescription)"
+            modelError = modelList.isEmpty
+                ? "模型列表获取失败：\(error.localizedDescription)" : ""
         }
         modelLoading = false
     }
@@ -751,17 +773,38 @@ struct CharacterSettingsView: View {
     /// 时间序列降级顺序：recent（近 30 分钟逐点）→ history（30 分钟一桶，近 24 小时）
     /// → 都没有就空 bars，界面写「暂无探测数据」，绝不画假绿。
     @MainActor
-    private func loadModelStatus() async {
+    private func loadModelStatus(force: Bool = false) async {
+        // 状态 60 秒一探，TTL 内直接复用；每行只读内存字典，**不发网络请求**。
+        if !force, let cached = ModelStatusCache.cachedStatusJSON() {
+            statusByModel = Self.statusMap(from: cached, normalize: self.normalizedModel(_:),
+                                           parse: self.parseModelHealth(_:))
+            return
+        }
+        if let stale = ModelStatusCache.staleStatusJSON() {
+            statusByModel = Self.statusMap(from: stale, normalize: self.normalizedModel(_:),
+                                           parse: self.parseModelHealth(_:))
+        }
         guard let json = try? await APIClient.request("/v1/models/status") else { return }
         if let code = (json["code"] as? NSNumber)?.intValue, code != 0 && code != 200 { return }
+        ModelStatusCache.saveStatusJSON(json)
+        statusByModel = Self.statusMap(from: json, normalize: self.normalizedModel(_:),
+                                       parse: self.parseModelHealth(_:))
+    }
+
+    /// 纯函数：状态 JSON → 以模型 id 为键的健康表。抽出来自缓存和网络共用同一套解析。
+    private static func statusMap(
+        from json: [String: Any],
+        normalize: (String) -> String,
+        parse: ([String: Any]) -> ModelHealth
+    ) -> [String: ModelHealth] {
         let d = (json["data"] as? [String: Any]) ?? json
         let rows = (d["rows"] as? [[String: Any]]) ?? []
         var map: [String: ModelHealth] = [:]
         for row in rows {
             guard let model = row["model"] as? String, !model.isEmpty else { continue }
-            map[normalizedModel(model)] = parseModelHealth(row)
+            map[normalize(model)] = parse(row)
         }
-        statusByModel = map
+        return map
     }
 
     /// 一行 status 数据 → ModelHealth。所有数字都走 NSNumber，兼容 Int / Double / NSNumber。

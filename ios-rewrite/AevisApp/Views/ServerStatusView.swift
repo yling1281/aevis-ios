@@ -188,7 +188,7 @@ struct ServerStatusView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
-                    Task { await refreshAll() }
+                    Task { await refreshAll(forceModels: true) }
                 } label: {
                     if probing || modelsLoading {
                         ProgressView().controlSize(.small)
@@ -201,6 +201,11 @@ struct ServerStatusView: View {
             }
         }
         .task { await refreshAll() }
+        // 周期测速 / 登录页半窗改线后，顶部卡与「使用中」标记立即跟上（UserDefaults 本身不触发重绘）。
+        .onReceive(NotificationCenter.default.publisher(for: APIClient.lineDidChange)) { _ in
+            activeID = APIClient.activeLine.id
+            autoLine = APIClient.autoLineEnabled
+        }
         // 模型详情（2026-12-03）：点某一行打开
         .sheet(item: $detailModel) { m in
             ModelDetailSheet(model: m, coverageEnd: probeCoverageEnd, rangeLabel: seriesRangeLabel)
@@ -849,20 +854,24 @@ struct ServerStatusView: View {
     // MARK: - 切换线路
 
     private func selectAuto() {
+        // 2026-12-11：原来这里只是 `setActiveLine(lines[0].id)` ——
+        // 自动模式下 `orderedLines` 根本不看 apiLineId，等于「点了自动选择什么都没发生」。
+        // 正确做法：开自动模式 + 清旧的最快记录 + 清失败标记，然后**当场测速**选出最快线路。
+        APIClient.setAutoLineEnabled(true)
         autoLine = true
-        // 自动 = 清掉所有失败标记，从回落顺序第一条重新开始试
         for l in APIClient.lines { APIClient.clearLineFailed(l.id) }
-        APIClient.setActiveLine(APIClient.lines[0].id)
         activeID = APIClient.activeLine.id
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        // 换线路后**测速与模型状态一起重拉**（2026-12-01 卡顿修复）。
-        // 原来这里只 `Task { await loadModels() }`：`latencies` 还停留在旧线路的实测值，
-        // 顶部卡写着"使用中 北京"、右侧延迟却是刚才那条福建的数字，自相矛盾。
-        Task { await refreshAll() }
+        Task {
+            await APIClient.reevaluateLines(reason: "用户点自动选择")
+            await refreshAll()
+        }
     }
 
     private func select(_ line: APIClient.Line) {
         autoLine = false
+        // `setActiveLine` 现在会同时关掉自动模式并清掉旧的自动最快值，
+        // 登录页线路半窗与这里共用同一口径，手动选线不会再被自动排序悄悄覆盖。
         APIClient.setActiveLine(line.id)
         activeID = APIClient.activeLine.id
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -871,7 +880,7 @@ struct ServerStatusView: View {
 
     // MARK: - 网络
 
-    private func refreshAll() async {
+    private func refreshAll(forceModels: Bool = false) async {
         // 先把「当前生效线路」对齐一次：APIClient.activeLine 现算 UserDefaults，
         // 别处（登录页线路半窗 / request 自动回落）改过 apiLineId 后 SwiftUI 不会自动重绘，
         // 所以每次进页 / 点刷新都重新读一遍，避免顶部卡还停在旧线路上。
@@ -893,7 +902,7 @@ struct ServerStatusView: View {
         // 直接调用同样的方法，两边互不读取对方的状态，没有竞态。
         // 两个函数都不抛错，所以 await 处不需要 try（自检第 3 项也按这个口径检查）。
         async let probeDone: Void = probeAll()
-        async let modelsDone: Void = loadModels()
+        async let modelsDone: Void = loadModels(force: forceModels)
         _ = await (probeDone, modelsDone)
     }
 
@@ -946,55 +955,46 @@ struct ServerStatusView: View {
         }
     }
 
-    private func loadModels() async {
-        await MainActor.run { modelsLoading = true; modelsFailed = false }
+    private func loadModels(force: Bool = false) async {
+        // 2026-12-11「模型列表卡」修复：
+        // 1) 先把缓存画出来（同步读 UserDefaults，零网络），第一帧就有内容；
+        // 2) 网络在后台跑，回来覆盖；失败时保留旧缓存，不白屏、不标红。
+        // 每行**不发任何请求**——状态只在进页 / 点刷新 / 切线路时拉一次。
+        if !force, let cached = ModelStatusCache.staleStatusJSON() {
+            await MainActor.run { applyModelRows(cached) }
+        } else {
+            await MainActor.run { modelsLoading = true; modelsFailed = false }
+        }
         do {
             let json = try await fetchModelStatus()
-            let parsed = parseModels(json)
-            let data = (json["data"] as? [String: Any]) ?? json
-            // 真实数据覆盖时刻：所有非空 history 桶的 t + bucket_sec 取最大
-            // （接口的 data.at 是请求时刻，永远是「刚刚」，不能用来判断滞后）
-            let coverage = latestProbeCoverageEnd(data)
-            await MainActor.run {
-                groups = parsed
-                probeCoverageEnd = coverage
-                modelsLoading = false
-            }
+            ModelStatusCache.saveStatusJSON(json)
+            await MainActor.run { applyModelRows(json) }
         } catch {
+            let hasCached = ModelStatusCache.staleStatusJSON() != nil
             await MainActor.run {
-                modelsFailed = true
+                modelsFailed = !hasCached
                 modelsLoading = false
             }
         }
     }
 
-    /// 轻量 GET /v1/models/status。不改 APIClient（别人在用），但复用它的 session，
-    /// 这样直连那条的自签证书 pinning 仍然生效。
-    private func fetchModelStatus() async throws -> [String: Any] {
-        let line = APIClient.activeLine
-        guard !line.base.isEmpty, let url = URL(string: line.base + "/v1/models/status") else {
-            throw APIError.http(0, "线路暂不可用")
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "GET"
-        req.timeoutInterval = 8
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token = session.token, !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
+    /// 解析模型 JSON 并落到界面状态。只在 MainActor 上调用。
+    private func applyModelRows(_ json: [String: Any]) {
+        let parsed = parseModels(json)
+        let data = (json["data"] as? [String: Any]) ?? json
+        // 真实数据覆盖时刻：非空 history 桶的 t + bucket_sec 取最大
+        // （接口的 data.at 是请求时刻，永远是「刚刚」，不能用来判断滞后）
+        groups = parsed
+        probeCoverageEnd = latestProbeCoverageEnd(data)
+        modelsFailed = false
+        modelsLoading = false
+    }
 
-        let (data, resp) = try await APIClient.session.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
-        guard (200..<300).contains(code) else {
-            throw APIError.http(code, "状态接口返回 \(code)")
-        }
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw APIError.decode("models/status 不是 JSON")
-        }
-        if let biz = (root["code"] as? NSNumber)?.intValue, biz != 200 && biz != 0 {
-            throw APIError.http(biz, (root["msg"] as? String) ?? "状态接口失败")
-        }
-        return root
+    /// GET /v1/models/status。走 `APIClient.request` 的线路回落：
+    /// 原来自己拼 `activeLine + 8s 超时`，用户手动选到一条慢/挂的线路时，
+    /// 整个模型区转圈 8 秒还拿不到数据；现在坏线路会被自动跳过。
+    private func fetchModelStatus() async throws -> [String: Any] {
+        try await APIClient.request("/v1/models/status")
     }
 
     /// 探测数据覆盖到的最后时刻（epoch 秒）：所有「非空」history 桶的 `t + bucket_sec` 取最大。
@@ -1279,10 +1279,16 @@ extension ServerStatusView {
     /// 「检测于 HH:mm」——用**探测数据覆盖时刻**而不是请求时刻（接口的 `at` 永远显示“刚刚”）。
     private var coverageLabel: String {
         guard let e = probeCoverageEnd else { return "暂无检测时间" }
+        // 2026-12-11：DateFormatter 构造很贵，原来每行渲染都 new 一个，
+        // ScrollView 滚动时反复创建是列表卡顿的一个直接来源。改成静态单例。
+        return "检测于 " + Self.coverageFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
+    }
+
+    private static let coverageFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        return "检测于 " + f.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
-    }
+        return f
+    }()
 }
 
 /// 模型详情页。

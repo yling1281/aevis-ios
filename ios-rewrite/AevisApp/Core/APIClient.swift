@@ -350,6 +350,7 @@ struct APIClient {
         let d = UserDefaults.standard
         if d.string(forKey: autoFastestKey) != id {
             d.set(id, forKey: autoFastestKey)
+            notifyLineChanged()
         }
     }
 
@@ -357,11 +358,52 @@ struct APIClient {
         UserDefaults.standard.string(forKey: autoFastestKey)
     }
 
+    /// 清掉上次自动选线记下的「最快线路」。用户点「自动选择」时调用，
+    /// 让本次测速从零开始，而不是沿用上一次的结果。
+    static func clearAutoFastestLine() {
+        UserDefaults.standard.removeObject(forKey: autoFastestKey)
+    }
+
+    /// 线路变化通知。`ServerStatusView` / `LoginView` 的顶部胶囊靠它刷新，
+    /// 因为 `apiLineId` 存在 UserDefaults，本身不会触发 SwiftUI 重绘。
+    static let lineDidChange = Notification.Name("aevisLineDidChange")
+
+    private static func notifyLineChanged() {
+        NotificationCenter.default.post(name: lineDidChange, object: nil)
+    }
+
+    /// 用户手动选线：**必须同时关掉自动模式**。
+    ///
+    /// 2026-12-11 用户报「不能切换路线」的真实根因：登录页线路半窗调
+    /// `setActiveLine(id)` 只写了 `apiLineId`，而 `apiAutoLine` 默认 true，
+    /// `orderedLines` 在自动模式下完全忽略 `apiLineId`（按实测 RTT 排序），
+    /// 于是用户点了线路却毫无变化 —— 看起来就是「切换不了」。
     static func setActiveLine(_ id: String) {
-        UserDefaults.standard.set(id, forKey: activeKey)
+        let d = UserDefaults.standard
+        d.set(false, forKey: "apiAutoLine")
+        d.removeObject(forKey: autoFastestKey)
+        d.set(id, forKey: activeKey)
         // 用户主动选择 = 信任它，清掉失败标记
         clearLineFailed(id)
         trialLineID = nil            // 真实切换，取消回落试用态
+        notifyLineChanged()
+    }
+
+    /// 用户点「自动选择」：开自动模式并清掉旧的实测最快值。
+    /// 真正的最快线由紧接着的 `reevaluateLines` 测出来。
+    static func setAutoLineEnabled(_ enabled: Bool) {
+        let d = UserDefaults.standard
+        d.set(enabled, forKey: "apiAutoLine")
+        if enabled { d.removeObject(forKey: autoFastestKey) }
+        notifyLineChanged()
+    }
+
+    /// 自动逻辑内部改线：只写生效线路，**不碰 `apiAutoLine`**（否则自动切一次就把自动模式关了）。
+    private static func applyAutoLine(_ id: String) {
+        UserDefaults.standard.set(id, forKey: activeKey)
+        clearLineFailed(id)
+        trialLineID = nil
+        notifyLineChanged()
     }
 
     /// 请求真正使用的线路：回落试用中（trialLineID）优先，否则用 activeLine。
@@ -627,7 +669,8 @@ struct APIClient {
         guard let best = AevisHosts.bestCandidate(excluding: current.id) else { return }
         guard Double(best.rtt) <= Double(currentRTT) * minRTTImprovement else { return }
 
-        setActiveLine(best.line.id)
+        applyAutoLine(best.line.id)
+        promoteAutoLine(best.line.id)
         lastAutoSwitchAt = Date()
         slowStreak = 0
         lastSwitchNote = "已自动切换到 \(best.line.name)"
@@ -676,7 +719,8 @@ struct APIClient {
         guard let best = AevisHosts.bestCandidate(excluding: current.id) else { return }
         guard Double(best.rtt) <= Double(curRTT) * 0.75, curRTT - best.rtt >= 15 else { return }
 
-        setActiveLine(best.line.id)
+        applyAutoLine(best.line.id)
+        promoteAutoLine(best.line.id)
         lastAutoSwitchAt = Date()
         slowStreak = 0
         lastSwitchNote = "已自动切换到 \(best.line.name)"

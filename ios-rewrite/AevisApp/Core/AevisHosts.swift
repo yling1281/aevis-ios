@@ -206,7 +206,14 @@ enum AevisHosts {
             configJSON = parsed
             break
         }
-        guard let json = configJSON else { return }   // 调度入口全不可达：保留旧缓存，下次启动再拉
+        guard let json = configJSON else {
+            // 2026-12-11：配置拉取失败也要把周期测速拉起来 ——
+            // 原来 `startAutoProbe()` 只在成功分支调用，用户断网重连 / 服务端临时 5xx 后，
+            // 自动选线就一直停着，表现正是「自动切换不会弄」。
+            // 有旧缓存线路就先用旧缓存跑自动选线，等下次 refresh 成功再换成云端表。
+            if !cloudLines.isEmpty { startAutoProbe() }
+            return
+        }
 
         // 签名校验（key 未配置时恒 true；后端上线后自动强校验）。
         // 不过就整包丢弃 —— 不能拿一份被改过的配置去改线路和开关。
@@ -353,11 +360,29 @@ enum AevisHosts {
         autoProbeTimer = timer
         lock.unlock()
 
-        // 退到后台就停，回前台由下次 refresh() 重新拉起（省电、省流量）。
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-        ) { _ in stopAutoProbe() }
+        // 退到后台就停（省电、省流量）；回前台**立刻重启**。
+        // 原实现只在退后台时停，注释说「回前台由下次 refresh() 重新拉起」，
+        // 但 refresh() 并不是每次回前台都跑 —— 用户从后台回来后自动选线一直停着，
+        // 这就是「自动切换不会弄」的第二个根因。
+        if !autoProbeObserversInstalled {
+            autoProbeObserversInstalled = true
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+            ) { _ in stopAutoProbe() }
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+            ) { _ in
+                // 回前台再补一次即时重评：30 秒的周期还没到，但网络路径可能已经换了。
+                Task {
+                    await APIClient.reevaluateLinesIfStale(reason: "回前台(周期测速)")
+                    startAutoProbe()
+                }
+            }
+        }
     }
+
+    /// 前后台观察者只装一次；每次 start 都装会让 stop 通知重复堆积。
+    private static var autoProbeObserversInstalled = false
 
     static func stopAutoProbe() {
         lock.lock()
@@ -544,5 +569,115 @@ enum AevisHosts {
         if let n = any as? NSNumber { return n.doubleValue }
         if let s = any as? String { return Double(s.trimmingCharacters(in: .whitespaces)) }
         return nil
+    }
+}
+
+/// 模型列表 / 模型状态的轻量本地缓存（2026-12-11）。
+///
+/// 背景：用户反馈「模型列表啥的比较卡」。根因是每次进角色设置 / 服务器状态页都要
+/// 同步等两轮网络（`/v1/llm/models` + `/v1/models/status`），状态接口在慢线路上要等
+/// 8 秒；滚动时每行还会重复解析状态。这两个接口都是**公开只读**数据，
+/// 没有账号资产语义，不需要走 `HardCache` 的签名 / 门禁那套重机制。
+///
+/// 设计：
+/// - `UserDefaults` 存 JSON + 时间戳，读永远同步、不抛错；
+/// - 缓存只负责「第一帧立刻有内容」，网络回来后覆盖；失败时保留旧值，不白屏；
+/// - TTL 只用于判定「能不能跳过网络」：模型清单 5 分钟（很少变）、状态 60 秒（监控 60s 一探）。
+///   过期缓存依然可以拿来先渲染（stale-while-revalidate），只是不能复用它当最终结论。
+enum ModelStatusCache {
+
+    private static let modelsKey = "aevisModelListCacheV1"
+    private static let modelsAtKey = "aevisModelListCacheAtV1"
+    private static let statusKey = "aevisModelStatusCacheV1"
+    private static let statusAtKey = "aevisModelStatusCacheAtV1"
+
+    static let modelsTTL: TimeInterval = 300
+    static let statusTTL: TimeInterval = 60
+
+    // MARK: - 模型清单
+
+    /// 只返回 TTL 内的清单；过期一律 nil（调用方仍可以先读 `staleModels()`）。
+    static func cachedModels() -> APIClient.LLMModelList? {
+        guard fresh(modelsAtKey, ttl: modelsTTL),
+              let json = readJSON(modelsKey) else { return nil }
+        return decodeModels(json)
+    }
+
+    /// 不看时间的旧清单：只用于「先画出来，网络后台再刷」，绝不作为最终结论。
+    static func staleModels() -> APIClient.LLMModelList? {
+        guard let json = readJSON(modelsKey) else { return nil }
+        return decodeModels(json)
+    }
+
+    static func saveModels(_ list: APIClient.LLMModelList) {
+        let rows: [[String: Any]] = list.models.map {
+            ["id": $0.id, "label": $0.label, "note": $0.note, "billing": $0.billing,
+             "isDefault": $0.isDefault, "estPointsPerMsg": $0.estPointsPerMsg]
+        }
+        saveJSON(["defaultID": list.defaultID, "models": rows], key: modelsKey, at: modelsAtKey)
+    }
+
+    // MARK: - 模型状态（/v1/models/status 原始 JSON）
+
+    static func cachedStatusJSON(maxAge: TimeInterval = statusTTL) -> [String: Any]? {
+        guard fresh(statusAtKey, ttl: maxAge) else { return nil }
+        return readJSON(statusKey)
+    }
+
+    /// 过期也读：用于第一帧渲染，网络回来后立刻覆盖。
+    static func staleStatusJSON() -> [String: Any]? { readJSON(statusKey) }
+
+    static func saveStatusJSON(_ json: [String: Any]) {
+        saveJSON(json, key: statusKey, at: statusAtKey)
+    }
+
+    static func clear() {
+        let d = UserDefaults.standard
+        d.removeObject(forKey: modelsKey); d.removeObject(forKey: modelsAtKey)
+        d.removeObject(forKey: statusKey); d.removeObject(forKey: statusAtKey)
+    }
+
+    // MARK: - 内部
+
+    private static func fresh(_ atKey: String, ttl: TimeInterval) -> Bool {
+        let at = UserDefaults.standard.double(forKey: atKey)
+        guard at > 0 else { return false }
+        return Date().timeIntervalSince1970 - at <= ttl
+    }
+
+    private static func readJSON(_ key: String) -> [String: Any]? {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return nil }
+        return json
+    }
+
+    private static func saveJSON(_ json: [String: Any], key: String, at atKey: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: json) else { return }
+        let d = UserDefaults.standard
+        d.set(data, forKey: key)
+        d.set(Date().timeIntervalSince1970, forKey: atKey)
+    }
+
+    private static func decodeModels(_ json: [String: Any]) -> APIClient.LLMModelList? {
+        let rows = json["models"] as? [[String: Any]]
+        guard let rows else { return nil }
+        let models: [APIClient.LLMModel] = rows.compactMap { r in
+            guard let id = r["id"] as? String, !id.isEmpty else { return nil }
+            return APIClient.LLMModel(
+                id: id,
+                label: (r["label"] as? String) ?? id,
+                note: (r["note"] as? String) ?? "",
+                billing: (r["billing"] as? String) ?? "",
+                isDefault: (r["isDefault"] as? Bool) ?? false,
+                estPointsPerMsg: (r["estPointsPerMsg"] as? NSNumber)?.doubleValue ?? 0
+            )
+        }
+        guard !models.isEmpty else { return nil }
+        let declared = (json["defaultID"] as? String) ?? ""
+        let defaultID = declared.isEmpty
+            ? (models.first(where: { $0.isDefault })?.id ?? models[0].id)
+            : declared
+        return APIClient.LLMModelList(defaultID: defaultID, models: models)
     }
 }
