@@ -16,8 +16,9 @@ struct AevisApp: App {
     /// 「回到 Aevis App」回跳（2026-12-02）：网页结果页按钮打开 `aevis://pay?order=…`。
     /// 本 App 此前**完全没接管**这个 scheme，点了没反应，用户以为没付成功。
     @ObservedObject private var payReturn = PayReturnCenter.shared
-    /// 维护公告（2026-12-04）
-    @ObservedObject private var maint = MaintenanceCenter.shared
+    /// 全量配置快照（2026-12-11）：功能开关 / 维护 / 更新 / 热配置全部来自 `/v1/app/bootstrap`。
+    /// 前台 2 秒一次（维护期 1 秒），由 `scenePhase` 启停，进后台必须停。
+    @ObservedObject private var boot = AppBootstrap.shared
 
     /// 冷启动上飘动效：进程启动时 false → onAppear 弹到 true，只飘一次。
     /// 切后台回来 root 不重建，所以不会再飘。
@@ -117,33 +118,27 @@ struct AevisApp: App {
         }
     }
 
-    /// 维护层：`info != nil && !dismissed` 时全屏盖住；关掉后缩成一个悬浮按钮。
+    /// 维护层（2026-12-11 重做）：数据源统一到 `/v1/app/bootstrap` 的全量快照。
+    ///
+    /// 规则（用户原话：「服务器维修阶段」要专门搞一个）：
+    /// - `maintenance == true` → 整页覆盖，吞掉所有触摸，底层完全不可交互；
+    /// - 文案可滚（`MaintenanceOverlay` 里的 ScrollView），`maintenance_ends_at` 空则不显示该行；
+    /// - 变回 false → 自动收起，不等用户点；
+    /// - 用户点「我知道了」后**同一轮**维护不再反复弹（`maintenanceDismissed`），
+    ///   恢复后再次进入维护会重新弹（`AppBootstrap.apply` 里清零这个标记）。
     @ViewBuilder
-    private var maintenanceLayer: some View {
-        if let info = maint.info {
-            if !maint.dismissed {
-                MaintenanceOverlay(info: info) { maint.dismissed = true }
-                    .transition(.opacity)
-                    .zIndex(10)
-            } else {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Button { maint.dismissed = false } label: {
-                            Image(systemName: "wrench.and.screwdriver.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
-                                .background(AE.accentDeep, in: Circle())
-                                .shadow(color: AE.shadowColor, radius: 8, y: 3)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 90)
-                    }
-                }
+    private var bootstrapMaintenanceLayer: some View {
+        if boot.maintenanceVisible {
+            MaintenanceOverlay(info: MaintenanceCenter.Info(
+                title: boot.maintenanceTitle.isEmpty ? "服务器正在维修" : boot.maintenanceTitle,
+                body: boot.maintenanceText,
+                eta: boot.maintenanceEndsAt,
+                contact: ""
+            )) {
+                boot.dismissMaintenance()
             }
+            .transition(.opacity)
+            .zIndex(20)
         }
     }
 
@@ -255,10 +250,11 @@ struct AevisApp: App {
             // 用 `Color.clear` 子视图承载，避免和上面两个 `.sheet` 抢同一个 presenter；
             // 全屏页（商城/会员）会各自再挂一份，因为 cover 会盖住根视图这一层。
             .background(PayWaitingSheetHost(who: "root"))
-            // 2026-12-06 用户：维护页出现了两个（gate 硬拦截 + 这层可关闭遮罩）。
-            // 统一由 AppGate 的 GateBlockerView 负责，这层旧遮罩不再挂载。
-            // .overlay { maintenanceLayer }
-            .task { if !isDemo { await maint.loadIfNeeded() } }
+            // 2026-12-11 用户：维护页要真的生效，且只认一份数据（`/v1/app/bootstrap`）。
+            // 之前这行是注释掉的（2026-12-06 为了避开「两个维护页」），现在旧的那套
+            // `/v1/app/maintenance` 遮罩已下线，这里就是唯一的维护层。
+            .overlay { bootstrapMaintenanceLayer }
+            .animation(.easeInOut(duration: 0.2), value: boot.maintenanceVisible)
             .task {
                 guard !isDemo else { return }        // CI 截图模式不发网络请求
                 // 恢复直连的一次性迁移：老用户 apiLineId=bj / apiFailedLines 含 direct 时，
@@ -270,6 +266,10 @@ struct AevisApp: App {
                 // 2026-11-27：整表清空线路失败标记（老版本把 "direct" 钉死成失败，
                 // 而那条地址是已停监听的 103:54319）→ 装完这版第一次启动就重新试主线。
                 APIClient.resetLineFailuresOnce()
+                // **全量配置轮询先起**（2026-12-11）：`/v1/app/bootstrap` 2 秒一次，
+                // 冷启动先读磁盘快照顶上第一帧，再发请求。放在门禁之前 ——
+                // 维护 / 更新这些强阻断信息越早拿到越好，而且这个接口本身不被门禁拦。
+                AppBootstrap.shared.start()
                 // **先过门禁**（2026-12-01）。没拿到 `allow == true` 就停在占位页，
                 // 下面所有请求都不会发生 —— 因为主界面根本没渲染出来。
                 // 门禁本身只依赖 bootstrap 线路，不吃 `/v1/app/config`，所以不会成环。
@@ -299,9 +299,9 @@ struct AevisApp: App {
                 if phase == .active {
                     BackgroundKeepAlive.shared.stop()
                     ProactiveCenter.shared.start(background: false)
-                    // 热更新配置：回前台立刻拉一次并开始秒级轮询（版本变了才拉全量）。
-                    HotConfig.startPolling()
-                    Task { await HotConfig.refreshNow() }
+                    // 全量配置：回前台立刻拉一次，并重新起 2 秒轮询（维护期自动降到 1 秒）。
+                    AppBootstrap.shared.start()
+                    Task { await AppBootstrap.shared.refreshNow() }
                     Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
                     Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }
@@ -310,8 +310,8 @@ struct AevisApp: App {
                     // 这条才是真能兜住的路（2026-12-02）。
                     PayReturnCenter.shared.checkPendingIfNeeded()
                 } else if phase == .background {
-                    // 退后台停热配置轮询，省电（回前台 .active 分支会重新拉起）。
-                    HotConfig.stopPolling()
+                    // 退后台**必须停**全量配置轮询：2 秒一次的 JSON 不能在后台跑（省电 / 省流量）。
+                    AppBootstrap.shared.stop()
                     // BGTask 兜底：即使静音音频被系统杀掉，也能隔一段时间被唤醒一次。
                     BackgroundRefresh.schedule()
                     if BackgroundKeepAlive.isEnabled {

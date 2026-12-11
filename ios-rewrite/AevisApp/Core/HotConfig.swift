@@ -1,24 +1,22 @@
 import Foundation
 
-/// 统一热更新配置中心（2026-12-11）
+/// 热更新配置的**读取门面**（2026-12-11 第二次改造）。
 ///
-/// 服务端 `/v1/app/hotcfg/version` 是极轻量的版本号端点，客户端前台每 8 秒轮询一次；
-/// 版本变了才拉 `/v1/app/hotcfg` 全量（四类支付模板 + 开关），落 HardCache。
+/// 原来的实现是「前台每 8 秒查 `/v1/app/hotcfg/version`，版本变了才拉 `/v1/app/hotcfg` 全量」。
+/// 用户改口径了：「一到两秒、两到三秒就去云端拉取一次 JSON，拉取一次就是所有配置」——
+/// 所以**轮询已经搬到 `AppBootstrap`（`/v1/app/bootstrap`，2 秒 / 维护期 1 秒）**，
+/// 热配置只是那份全量 payload 里的一个字段（`hotcfg` + `hotcfg_ver`）。
 ///
-/// 设计要点：
-/// - **fail-open**：拉不到就沿用上次缓存；从没有缓存时各模板返回空，UI 走原有接口数据。
-/// - 轮询只在**前台**跑（AppGate 场景切换时启停），后台不耗电。
-/// - 版本号相同 = 不发第二个请求（省流量）。
-/// - 拉到新配置发 `.hotConfigDidChange` 通知，页面监听即可刷新。
+/// 这里不再有任何定时器、不再发任何请求（**不要**再写回两套轮询），
+/// 只负责把 `BootstrapStore` 里的快照读成一个方便调用的形状：
+/// - **fail-open**：没有快照 / 没有 `hotcfg` 字段时各模板返回空，UI 走原有接口数据；
+/// - 数据源唯一：`AppBootstrap.snapshot.hotcfg`。
+///
+/// 保留全部对外方法（签名不变），调用方一行都不用改。
 enum HotConfig {
 
-    /// 配置变化通知（UI 监听它重绘）
-    static let didChangeNotification = Notification.Name("aevis.hotConfigDidChange")
-
-    private static let versionKey = "aevis.hotcfg.ver"
-    private static let lock = NSLock()
-    private static var pollTimer: DispatchSourceTimer?
-    private static var lastVer: Int = UserDefaults.standard.integer(forKey: versionKey)
+    /// 配置变化通知（UI 监听它重绘）。别名到 bootstrap 的通知，语义已经统一。
+    static let didChangeNotification = BootstrapStore.didChangeNotification
 
     // MARK: - 对外读取（同步，走内存/缓存，永不阻塞）
 
@@ -51,84 +49,32 @@ enum HotConfig {
         return true
     }
 
+    /// 热配置版本号（服务端 `hotcfg_ver`）。没拿到 = 0。
     static func currentVersion() -> Int {
-        lock.lock(); defer { lock.unlock() }
-        return lastVer
+        BootstrapStore.snapshot?.hotcfgVer ?? 0
     }
 
+    /// 热配置四件套原样（`goods` / `channels` / `payPlan` / `payStyle`）。
     private static func payload() -> [String: Any] {
-        HardCache.cachedJSON(.hotcfg) ?? [:]
+        BootstrapStore.snapshot?.hotcfg ?? [:]
     }
 
-    // MARK: - 轮询
+    // MARK: - 轮询（已并入 AppBootstrap，这里只做转发，保持老调用点可用）
 
-    /// App 进入前台时调用：立刻拉一次，然后每 `interval` 秒查版本号。
-    static func startPolling(interval: TimeInterval = 8) {
-        lock.lock()
-        if pollTimer != nil { lock.unlock(); return }
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timer.schedule(deadline: .now() + 1, repeating: interval)
-        timer.setEventHandler { Task { await tick() } }
-        pollTimer = timer
-        timer.resume()
-        lock.unlock()
+    /// 老调用点：开始轮询。现在等于「启动全量配置轮询」，周期由 `AppBootstrap` 决定
+    /// （正常 2 秒 / 维护期 1 秒），`interval` 参数**不再生效**，仅为签名兼容保留。
+    static func startPolling(interval: TimeInterval = 2) {
+        _ = interval
+        Task { @MainActor in AppBootstrap.shared.start() }
     }
 
-    /// App 退后台时调用，停止轮询。
+    /// 老调用点：停止轮询（进后台必须停）。
     static func stopPolling() {
-        lock.lock()
-        let t = pollTimer
-        pollTimer = nil
-        lock.unlock()
-        t?.cancel()
+        Task { @MainActor in AppBootstrap.shared.stop() }
     }
 
-    /// 立即拉一次（冷启动 / 手动刷新用）。
+    /// 老调用点：立刻拉一次全量配置。
     static func refreshNow() async {
-        await tick(force: true)
-    }
-
-    private static func tick(force: Bool = false) async {
-        // 1) 查版本号（极轻）
-        var ver = 0
-        for line in APIClient.bootstrapLines {
-            guard let r = await APIClient.rawGet("/v1/app/hotcfg/version", line: line, timeout: 3),
-                  (200..<400).contains(r.status),
-                  let obj = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any],
-                  let data = obj["data"] as? [String: Any],
-                  let v = data["ver"] as? Int
-            else { continue }
-            ver = v
-            break
-        }
-        if ver <= 0 { return }
-
-        lock.lock()
-        let same = (ver == lastVer)
-        lock.unlock()
-        if same && !force { return }
-
-        // 2) 版本变了，拉全量
-        for line in APIClient.bootstrapLines {
-            guard let r = await APIClient.rawGet("/v1/app/hotcfg?ver=\(lastVer)", line: line, timeout: 4),
-                  (200..<400).contains(r.status),
-                  let obj = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any],
-                  let data = obj["data"] as? [String: Any]
-            else { continue }
-            // changed=false 说明服务端认为版本一致，无需更新
-            if let changed = data["changed"] as? Bool, changed == false {
-                lock.lock(); lastVer = ver; lock.unlock()
-                UserDefaults.standard.set(ver, forKey: versionKey)
-                return
-            }
-            // 落缓存（整包 data：含 ver/goods/channels/payPlan/payStyle）
-            HardCache.saveJSON(.hotcfg, data)
-            lock.lock(); lastVer = ver; lock.unlock()
-            UserDefaults.standard.set(ver, forKey: versionKey)
-            await MainActor.run {
-                NotificationCenter.default.post(name: didChangeNotification, object: nil)
-            }
-            return
-        }
+        await AppBootstrap.shared.refreshNow()
     }
 }

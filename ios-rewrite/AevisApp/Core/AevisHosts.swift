@@ -58,7 +58,11 @@ enum AevisHosts {
     private static let lock = NSLock()
 
     /// 公告文案。门禁页与本机主界面顶部共用。
+    ///
+    /// 2026-12-11：以 `/v1/app/bootstrap` 全量快照的 `maintenance_text` 为准（2 秒刷新，
+    /// 后台改完 2 秒内就能看到），快照里没有才退回 `/v1/app/config` 时期的旧存储。
     static var maintenanceText: String {
+        if let t = BootstrapStore.snapshot?.maintenanceText, !t.isEmpty { return t }
         lock.lock()
         defer { lock.unlock() }
         return maintenanceStorage
@@ -83,7 +87,17 @@ enum AevisHosts {
 
     /// 统一读取口：**键不存在 = false**（服务端未配置 / 读不到 = 不下命令 = 默认关闭）。
     /// SwiftUI 视图直接调它决定入口显示与否；已打开页面下次启动按新值生效。
+    ///
+    /// 2026-12-11：**以 `/v1/app/bootstrap` 全量快照为准**（前台 2 秒一次，后台改完 2 秒内生效）。
+    /// 语义逐条对齐后端契约，别自己发挥：
+    /// - 有快照、`features` 键**整个不存在** → 后台没配过 → **全部按开**（不是全关！）；
+    /// - 有快照、`features` 存在但没这个 name → 关；
+    /// - 没有快照（首启还没拉到 / 后端没部署）→ 退回下面 `/v1/app/config` 的老逻辑兜底。
     static func featureEnabled(_ name: String) -> Bool {
+        if let snap = BootstrapStore.snapshot {
+            guard let flags = snap.features else { return true }
+            return flags[name] ?? false
+        }
         lock.lock()
         defer { lock.unlock() }
         // 服务端从没下发过 features（后端未部署 / 新装用户还没拉到配置）：

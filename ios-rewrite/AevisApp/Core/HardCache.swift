@@ -58,6 +58,12 @@ enum HardCache {
         case appChangelog
         /// 热更新配置中心（2026-12-11）：四类支付模板 + 版本号
         case hotcfg
+        /// 全量配置快照（2026-12-11）：`/v1/app/bootstrap` 的整份 payload
+        /// —— 功能开关 / 维护 / 更新 / 热配置 / 线路全在里面。
+        ///
+        /// **必须加在枚举末尾**：`stem()` 用 `key.rawValue` 参与散列，
+        /// 插在中间会让后面所有 key 的 rawValue 位移，老用户的缓存整批读错。
+        case bootstrap
     }
 
     // MARK: - 任意 JSON 的 Codable 容器
