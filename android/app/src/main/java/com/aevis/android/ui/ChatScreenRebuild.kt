@@ -179,6 +179,10 @@ fun ChatScreen(
     val avatarSize = ChatPrefs.avatarSize.dp.coerceIn(28.dp, 48.dp)
     val bubbleGap = ChatPrefs.gap.dp
     val widthPct = ChatPrefs.bubbleWidthPct / 100f
+    // 逐字气泡（2026-12-11）：设置页的「逐字显示 / 逐字速度」以前没有任何消费者，
+    // 现役聊天页必须订阅 uiVersion 才能改完返回立刻生效（setter 已补 ++）。
+    val typewriterOn = remember(uiVer) { ChatPrefs.typewriter }
+    val typeStepMs = remember(uiVer) { ChatPrefs.typeSpeedMs().coerceAtLeast(1L) }
 
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val ink = if (dark) Color(0xFFF2F1EC) else Color(0xFF1C2231)
@@ -503,6 +507,30 @@ fun ChatScreen(
                     // 滚动把它们移出再移回（重新 compose）时同样返回 false。
                     val absIndex = renderOffset + index
                     val isNew = remember(absIndex) { poppedIds.add(absIndex) }
+                    // 逐字气泡：只对「新到的 AI 回复」生效，历史消息一次性画全。
+                    // visibleLen = -1 表示不截断（chatAnnotated 的既有语义）。
+                    val animateTyping = isNew && !mine && m.img.isBlank() &&
+                        typewriterOn && m.content.isNotBlank()
+                    var visibleLen by remember(absIndex) {
+                        mutableIntStateOf(if (animateTyping) 0 else -1)
+                    }
+                    LaunchedEffect(absIndex, animateTyping, typeStepMs, m.content) {
+                        if (!animateTyping) {
+                            visibleLen = -1
+                            return@LaunchedEffect
+                        }
+                        var n = 0
+                        while (n < m.content.length) {
+                            delay(typeStepMs)
+                            n++
+                            visibleLen = n
+                            // 气泡长高时继续贴底，否则逐字会把最后一条顶出屏幕。
+                            if (stickBottom) {
+                                val last = listState.layoutInfo.totalItemsCount - 1
+                                if (last >= 0) runCatching { listState.scrollToItem(last) }
+                            }
+                        }
+                    }
                     val showAvatar = when {
                         mine -> avatarMode == 0
                         else -> avatarMode != 2
@@ -534,7 +562,11 @@ fun ChatScreen(
                                     )
                                 } else {
                                     Text(
-                                        text = chatAnnotated(m.content, bubbleText, dimInk, dimEnabled = annotDim),
+                                        text = chatAnnotated(
+                                            m.content, bubbleText, dimInk,
+                                            visibleLen = visibleLen,
+                                            dimEnabled = annotDim
+                                        ),
                                         fontSize = fontSp.sp, lineHeight = lineSp.sp
                                     )
                                 }

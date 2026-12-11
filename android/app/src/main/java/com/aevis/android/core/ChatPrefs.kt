@@ -82,16 +82,12 @@ object ChatPrefs {
 
     // ---- 背景 ----
 
-    // ---- 显示方式（2026-11-16）----
-    //
-    // 用户：「输入方式有两个，一个是内心 OS，一大串那种；一个是一个字一个字蹦出来气泡」。
-    //   0 = 内心 OS（默认，现状）：整段一起出，括号描写照常显示（浅色）
-    //   1 = 逐字气泡：AI 回复一个字一个字蹦出来，只有新消息才播
+    // ---- 显示方式（历史字段，2026-12-11 澄清）----
+    // 这个字段已经**不参与渲染**：2026-11-16 之后「内心 OS / 多条气泡」由 chatMode 决定，
+    // 「逐字气泡」由 typewriter 单独决定。保留 displayMode 只为兼容老包读取。
+    // 原注释里的 `displayMode == 2` 分支属于旧实现，现役 ChatScreenRebuild 已经不用它。
     /**
-     * 显示方式：`0` 内心 OS / `1` 逐字气泡 / `2` 微信式（拆成多条）。
-     *
-     * 🔴 2026-11-16 修真 bug：原来两端都是 `coerceIn(0, 1)`，**2 永远存不进去**，
-     * 所以 `ChatScreen` 里 `if (displayMode == 2) splitReply(...)` 从来没成立过。
+     * 历史显示方式（0/1/2 都能存，但当前没有消费者）。别再用它切模式。
      */
     var displayMode: Int
         get() = getInt("displayMode", 0).coerceIn(0, 2)
@@ -115,6 +111,8 @@ object ChatPrefs {
         set(v) {
             migrateModeOnce()
             put("chatMode", v.coerceIn(0, 1))
+            // RoleSetScreen / 聊天页都订阅 uiVersion；不 ++ 的话半窗里切完模式副标题和气泡不刷新。
+            uiVersion++
         }
 
     /** 逐字显示（两种模式都能开）。默认关。*/
@@ -136,6 +134,8 @@ object ChatPrefs {
         set(v) {
             migrateModeOnce()
             prefs().edit().putBoolean("typewriter", v).apply()
+            // 聊天页靠 uiVersion 重组；不 ++ 的话开关改完返回聊天页仍是旧值。
+            uiVersion++
         }
 
     /** 把老的 `displayMode` 迁到 `chatMode + typewriter`，只迁一次。*/
@@ -208,7 +208,10 @@ object ChatPrefs {
      */
     var typeSpeed: Int
         get() = getInt("typeSpeed", 1).coerceIn(0, 3)
-        set(v) = put("typeSpeed", v.coerceIn(0, 3))
+        set(v) {
+            put("typeSpeed", v.coerceIn(0, 3))
+            uiVersion++
+        }
 
     fun typeSpeedMs(): Long = when (typeSpeed) {
         0 -> 45L
