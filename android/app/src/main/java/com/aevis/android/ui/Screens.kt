@@ -2044,31 +2044,25 @@ private fun HomeTab(
         EnterOnce("home-service", 2) {
         SectionTitle(tr("服务"))
         V2Card(Modifier.padding(horizontal = V2.gutter)) {
-            // 7 格 = 4 + 3（「表情」2026-11-16 撤掉，表情包入口收进「广场」里了）。
-            // 用 weight(1f) 保证**四列等宽**：第一行 4 个，第二行 3 个 + 1 个空位。
-            // 8 格 = 4 + 4（2026-11-16 加「云空间」，用户：「服务这里加一个云服务」）。
-            Row(Modifier.fillMaxWidth()) {
-                // 路由口径：`mall` = 商城、`plaza` = 广场、`mallpt` = 商城·墨点那一段、
-                // `cloud` = 云空间。判断"该跳哪个"看用户点的那颗按钮叫什么。
-                // 2026-11-25：每个宫格按对应 flag 隐藏（默认全关是预期）
-                if (Api.featureEnabled("shop"))
-                    HomeIcon(tr("商城"), R.drawable.ic_tab_contacts, Modifier.weight(1f)) { onOpenPage("mall") }
-                if (Api.featureEnabled("stickers"))
-                    HomeIcon(tr("装扮"), R.drawable.ic_row_emoji, Modifier.weight(1f)) { onOpenPage("chatlook") }
-                HomeIcon(tr("日记"), R.drawable.ic_row_diary, Modifier.weight(1f)) { onOpenPage("diary") }
-                if (Api.featureEnabled("modelStatus"))
-                    HomeIcon(tr("模型"), R.drawable.ic_row_chart, Modifier.weight(1f)) { onOpenPage("models") }
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth()) {
-                HomeIcon(tr("云空间"), R.drawable.ic_row_layers, Modifier.weight(1f)) { onOpenPage("cloud") }
-                // 「会员」跟「商城」进同一个页面（商城第一段就是会员），标题都是「商城」
-                if (Api.featureEnabled("member"))
-                    HomeIcon(tr("会员"), R.drawable.ic_row_persona, Modifier.weight(1f)) { onOpenPage("mall") }
-                HomeIcon(tr("字体"), R.drawable.ic_row_emoji, Modifier.weight(1f)) { onOpenPage("font") }
-                // 「更多」是基础设置入口，保持可达（里面有线路状态）
-                HomeIcon(tr("更多"), R.drawable.ic_row_status, Modifier.weight(1f)) { onOpenPage("settingsmore") }
-            }
+            // 2026-12-11：先按功能开关过滤出可见项，再交给 HomeIconGrid 自动重排。
+            // 关闭任意项后剩余项自动前移补位、均分整行，不留空洞。
+            // 路由口径：`mall` = 商城、`plaza` = 广场、`cloud` = 云空间。
+            val serviceItems = mutableListOf<Triple<String, Int, () -> Unit>>()
+            if (Api.featureEnabled("shop"))
+                serviceItems.add(Triple(tr("商城"), R.drawable.ic_tab_contacts) { onOpenPage("mall") })
+            if (Api.featureEnabled("stickers"))
+                serviceItems.add(Triple(tr("装扮"), R.drawable.ic_row_emoji) { onOpenPage("chatlook") })
+            serviceItems.add(Triple(tr("日记"), R.drawable.ic_row_diary) { onOpenPage("diary") })
+            if (Api.featureEnabled("modelStatus"))
+                serviceItems.add(Triple(tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
+            serviceItems.add(Triple(tr("云空间"), R.drawable.ic_row_layers) { onOpenPage("cloud") })
+            // 「会员」跟「商城」进同一个页面（商城第一段就是会员）
+            if (Api.featureEnabled("member"))
+                serviceItems.add(Triple(tr("会员"), R.drawable.ic_row_persona) { onOpenPage("mall") })
+            serviceItems.add(Triple(tr("字体"), R.drawable.ic_row_emoji) { onOpenPage("font") })
+            // 「更多」是基础设置入口，保持可达（里面有线路状态）
+            serviceItems.add(Triple(tr("更多"), R.drawable.ic_row_status) { onOpenPage("settingsmore") })
+            HomeIconGrid(serviceItems)
         }
         }
 
@@ -2077,39 +2071,40 @@ private fun HomeTab(
         // ---------- 发现 ----------
         SectionTitle(tr("发现"))
         V2Card(Modifier.padding(horizontal = V2.gutter)) {
-            Row(Modifier.fillMaxWidth()) {
-                if (Api.featureEnabled("plaza"))
-                    HomeIcon(tr("广场"), R.drawable.ic_tab_contacts, Modifier.weight(1f)) { onOpenPage("plaza") }
-                HomeIcon(tr("朋友圈"), R.drawable.ic_tab_chat, Modifier.weight(1f)) { onOpenPage("moments") }
-                if (Api.featureEnabled("growth"))
-                    HomeIcon(tr("签到"), R.drawable.ic_row_bell, Modifier.weight(1f)) { onOpenPage("checkin") }
-                // 群聊：2026-11-28 接上后台配置的官方群（群号 → mqqapi，链接 → 浏览器）
-                HomeIcon(tr("群聊"), R.drawable.ic_tab_chat, Modifier.weight(1f)) {
-                    qqScope.launch {
-                        val g = withContext(Dispatchers.IO) {
-                            runCatching { Api.qqStatus()?.qqGroup }.getOrNull().orEmpty()
-                        }
-                        if (g.isBlank()) {
-                            qqGroupAsk = true
-                            return@launch
-                        }
-                        val uri = if (g.startsWith("http")) Uri.parse(g)
-                        else Uri.parse(
-                            "mqqapi://card/show_pslcard?src_type=internal&version=1" +
-                                "&uin=" + g + "&card_type=group")
-                        val ok = runCatching {
-                            homeCtx.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        }.isSuccess
-                        if (!ok) {
-                            // 没装 QQ / 深链被拦：退化成浏览器打开
-                            val web = if (g.startsWith("http")) g
-                            else "https://qun.qq.com/m/qun/qunmanage/index.html?gc=" + g
-                            runCatching { homeCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web))) }
-                                .onFailure { qqGroupAsk = true }
-                        }
+            // 2026-12-11：同样按开关过滤后自动重排，关闭项不留空缺。
+            val discoverItems = mutableListOf<Triple<String, Int, () -> Unit>>()
+            if (Api.featureEnabled("plaza"))
+                discoverItems.add(Triple(tr("广场"), R.drawable.ic_tab_contacts) { onOpenPage("plaza") })
+            discoverItems.add(Triple(tr("朋友圈"), R.drawable.ic_tab_chat) { onOpenPage("moments") })
+            if (Api.featureEnabled("growth"))
+                discoverItems.add(Triple(tr("签到"), R.drawable.ic_row_bell) { onOpenPage("checkin") })
+            // 群聊：2026-11-28 接上后台配置的官方群（群号 → mqqapi，链接 → 浏览器）
+            discoverItems.add(Triple(tr("群聊"), R.drawable.ic_tab_chat) {
+                qqScope.launch {
+                    val g = withContext(Dispatchers.IO) {
+                        runCatching { Api.qqStatus()?.qqGroup }.getOrNull().orEmpty()
+                    }
+                    if (g.isBlank()) {
+                        qqGroupAsk = true
+                        return@launch
+                    }
+                    val uri = if (g.startsWith("http")) Uri.parse(g)
+                    else Uri.parse(
+                        "mqqapi://card/show_pslcard?src_type=internal&version=1" +
+                            "&uin=" + g + "&card_type=group")
+                    val ok = runCatching {
+                        homeCtx.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    }.isSuccess
+                    if (!ok) {
+                        // 没装 QQ / 深链被拦：退化成浏览器打开
+                        val web = if (g.startsWith("http")) g
+                        else "https://qun.qq.com/m/qun/qunmanage/index.html?gc=" + g
+                        runCatching { homeCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web))) }
+                            .onFailure { qqGroupAsk = true }
                     }
                 }
-            }
+            })
+            HomeIconGrid(discoverItems)
         }
 
         Spacer(Modifier.height(16.dp))
@@ -2202,6 +2197,24 @@ private fun HomeTab(
  *   · 颜色用 `onSurface@0.82` —— 深色自动白、浅色自动黑，跟着主题走；
  *   · 整格 56dp 高、由外层 Row 用 `weight(1f)` 保证四列等宽。
  */
+/**
+ * 首页宫格自动重排（2026-12-11）：先按功能开关过滤出可见项，再每 4 个一行、
+ * 每行用 weight(1f) 均分。关闭任意项后剩余项自动前移补位、填满整行，
+ * 不留中间空洞或边缘空缺。用户原话：「藏入口后自动优化当前页面，别显得怪」。
+ */
+@Composable
+private fun HomeIconGrid(items: List<Triple<String, Int, () -> Unit>>) {
+    if (items.isEmpty()) return
+    items.chunked(4).forEach { row ->
+        Row(Modifier.fillMaxWidth()) {
+            row.forEach { (label, icon, onClick) ->
+                HomeIcon(label, icon, Modifier.weight(1f), onClick)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+    }
+}
+
 @Composable
 private fun HomeIcon(
     label: String,
