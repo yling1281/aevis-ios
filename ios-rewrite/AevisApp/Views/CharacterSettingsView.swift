@@ -673,7 +673,7 @@ struct CharacterSettingsView: View {
         // 2026-12-11：最多画 48 根。更密的桶肉眼分辨不出来，却要多画上百个圆角矩形，
         // 在滚动列表里是实打实的掉帧来源。
         let shown = Array(bars.prefix(48))
-        GeometryReader { geo in
+        return GeometryReader { geo in
             let usable = max(geo.size.width, 1)
             let count = max(shown.count, 1)
             let gap: CGFloat = shown.count > 32 ? 1 : 2
