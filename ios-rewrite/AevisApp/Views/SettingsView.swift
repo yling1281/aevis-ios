@@ -389,7 +389,7 @@ struct SettingsView: View {
                     }
                     innerDivider
                     }
-                    navRow(icon: "doc.text.magnifyingglass", title: "对话日志", value: "") {
+                    navRow(icon: "doc.text.magnifyingglass", title: "日志", value: "") {
                     ChatLogsView()
                     }
                     }
