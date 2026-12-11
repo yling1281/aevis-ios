@@ -12,6 +12,7 @@
 		A10000000000000000000003 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* Session.swift */; };
 		A10000000000000000000004 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* Models.swift */; };
 		A10000000000000000000005 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000005 /* LoginView.swift */; };
+		A1000000000000000000004B /* PairLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000004B /* PairLoginView.swift */; };
 		A10000000000000000000006 /* ChatListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000006 /* ChatListView.swift */; };
 		A10000000000000000000007 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000007 /* ChatView.swift */; };
 		A10000000000000000000008 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000008 /* SettingsView.swift */; };
@@ -87,6 +88,7 @@
 		B10000000000000000000003 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		B10000000000000000000004 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		B10000000000000000000005 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		B1000000000000000000004B /* PairLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairLoginView.swift; sourceTree = "<group>"; };
 		B10000000000000000000006 /* ChatListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatListView.swift; sourceTree = "<group>"; };
 		B10000000000000000000007 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		B10000000000000000000008 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -226,6 +228,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000000000000000000005 /* LoginView.swift */,
+				B1000000000000000000004B /* PairLoginView.swift */,
 				B10000000000000000000006 /* ChatListView.swift */,
 				B10000000000000000000007 /* ChatView.swift */,
 				B10000000000000000000008 /* SettingsView.swift */,
@@ -401,6 +404,7 @@
 				A10000000000000000000003 /* Session.swift in Sources */,
 				A10000000000000000000004 /* Models.swift in Sources */,
 				A10000000000000000000005 /* LoginView.swift in Sources */,
+				A1000000000000000000004B /* PairLoginView.swift in Sources */,
 				A10000000000000000000006 /* ChatListView.swift in Sources */,
 				A10000000000000000000007 /* ChatView.swift in Sources */,
 				A10000000000000000000008 /* SettingsView.swift in Sources */,

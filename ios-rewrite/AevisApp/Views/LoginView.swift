@@ -220,6 +220,9 @@ struct LoginView: View {
                 Task { await finishWeChat(token: token, needEmail: needEmail) }
             }
         }
+        // 双端配对码登录（App ↔ 小程序）：和 QQ / 微信扫码一样用 sheet 半窗，
+        // PairLoginView 内部自带返回栏，退出时 onDisappear 会停轮询并通知后端作废。
+        .sheet(isPresented: $showPair) { PairLoginView() }
         // 线路可能被两处改掉：本页的半窗、以及「设置 → 服务器状态」。
         // apiLineId 在 UserDefaults 里，变了不会自动触发重绘，所以这两处手动对齐胶囊。
         .onAppear { syncLineID() }
