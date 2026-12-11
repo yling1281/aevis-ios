@@ -34,6 +34,11 @@ struct HomeView: View {
     @State private var serviceExpanded = true
     /// 「工具」二级页（2026-12-11 用户要求：工具是全局的，主页单独一个入口）
     @State private var showTools = false
+    /// 服务宫格新增的四个二级页（2026-12-11）：本轮都是占位页，但必须真能 push / 返回
+    @State private var showEmojiPack = false
+    @State private var showInvite = false
+    @State private var showPromotion = false
+    @State private var showImportDeepSeek = false
 
     /// 真实用量（2026-11-24）：本周额度百分比 + 墨点余额 / 可聊条数。
     /// 取不到就是 nil，卡片显示「—」—— **不写死 92%、不按 /35 估算**。
@@ -107,6 +112,18 @@ struct HomeView: View {
             }
             .navigationDestination(isPresented: $showTools) {
                 ToolsView().environmentObject(session)
+            }
+            .navigationDestination(isPresented: $showEmojiPack) {
+                EmojiPackView()
+            }
+            .navigationDestination(isPresented: $showInvite) {
+                InviteView()
+            }
+            .navigationDestination(isPresented: $showPromotion) {
+                PromotionView()
+            }
+            .navigationDestination(isPresented: $showImportDeepSeek) {
+                ImportDeepSeekView()
             }
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -547,6 +564,7 @@ struct HomeView: View {
     private var balanceRow: some View {
         if let points, points.points > 0 {
             HStack(spacing: 4) {
+                InkIcon(size: 11)
                 Text("墨点余额")
                 AnimatedNumber(
                     value: points.points,
@@ -759,6 +777,20 @@ struct HomeView: View {
         // 工具（2026-12-11 用户要求）：**全局**开关（对所有角色 + QQ 回复统一生效），
         // 所以单独一个主页入口、push 进二级页。服务端没有对应功能开关，就固定显示。
         items.append(HomeEntry(label: "工具", symbol: "wrench.and.screwdriver.fill", color: Color.hex(0x8C7BC4)))
+        // 2026-12-11 第三批（用户原话：「有些功能可以在主页那个服务那里去加」）：
+        // 这四个都是**后台开关可关**的入口，页面本轮先给占位页（能进能返回、不写假数据）。
+        if AevisHosts.featureEnabled("stickers") {
+            items.append(HomeEntry(label: "表情包", symbol: "face.smiling", color: Color.hex(0xE8913F)))
+        }
+        if AevisHosts.featureEnabled("invite") {
+            items.append(HomeEntry(label: "邀请好友", symbol: "person.2.badge.plus", color: Color.hex(0x2C9FD8)))
+        }
+        if AevisHosts.featureEnabled("growth") {
+            items.append(HomeEntry(label: "宣传活动", symbol: "sparkles", color: Color.hex(0xE5484D)))
+        }
+        if AevisHosts.featureEnabled("chat") {
+            items.append(HomeEntry(label: "导入 DeepSeek", symbol: "square.and.arrow.down", color: Color.hex(0x6C7BC4)))
+        }
         return items
     }
 
@@ -798,6 +830,14 @@ struct HomeView: View {
             case "工具":
                 // 全局工具页：push 进二级页（不是弹窗），改完返回主页
                 showTools = true
+            case "表情包":
+                showEmojiPack = true
+            case "邀请好友":
+                showInvite = true
+            case "宣传活动":
+                showPromotion = true
+            case "导入 DeepSeek":
+                showImportDeepSeek = true
             default:
                 showTip("「\(item.label)」即将上线")
             }

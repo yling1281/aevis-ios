@@ -21,6 +21,11 @@ struct SegmentedTabs: View {
     var height: CGFloat = 38
     /// 文字字号。
     var fontSize: CGFloat = 13
+    /// 未选中态字重（2026-12-11 用户要求「上面那个变粗一点」）。
+    /// **默认 `.regular` = 改造前的观感**（老调用点不传参 = 外观零变化）：
+    /// 改造前是「选中 `.semibold` / 未选中 `.regular`」，这里的 `selectedWeight` 正好推出 `.semibold`。
+    /// 商城要整体更粗，传 `.semibold` → 未选中 `.semibold`、选中 `.bold`。
+    var fontWeight: Font.Weight = .regular
     /// 底槽透明度（`Color.primary.opacity(...)`）。
     var trackOpacity: Double = 0.055
 
@@ -29,6 +34,21 @@ struct SegmentedTabs: View {
     /// 文字层 / 滑块的圆角：跟着高度走，不留死数。
     private var trackRadius: CGFloat { height / 2 }
     private var pillRadius: CGFloat { height / 2 - pad }
+
+    /// 选中态字重：在 `fontWeight` 上再加重一档（`.regular`→`.semibold`…）。
+    /// 只加一档而不是跳到 `.bold`，是为了让「默认值」和改造前的「选中 `.semibold`」完全一致。
+    private var selectedWeight: Font.Weight {
+        switch fontWeight {
+        case .ultraLight: return .thin
+        case .thin: return .light
+        case .light: return .regular
+        case .regular: return .semibold
+        case .medium: return .semibold
+        case .semibold: return .bold
+        case .bold: return .heavy
+        default: return fontWeight
+        }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -53,7 +73,7 @@ struct SegmentedTabs: View {
                         ForEach(Array(tabs.enumerated()), id: \.offset) { i, name in
                             Text(name)
                                 .font(.system(size: fontSize,
-                                              weight: selected == i ? .semibold : .regular))
+                                              weight: selected == i ? selectedWeight : fontWeight))
                                 .foregroundStyle(selected == i ? .white : Color.primary.opacity(0.5))
                                 .lineLimit(1)
                                 .frame(width: itemW, height: height - pad * 2)

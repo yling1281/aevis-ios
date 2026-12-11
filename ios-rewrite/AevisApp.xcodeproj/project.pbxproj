@@ -71,6 +71,10 @@
 		A10000000000000000000050 /* ContextMemoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000050 /* ContextMemoryView.swift */; };
 		A10000000000000000000051 /* ContextLastSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000051 /* ContextLastSheet.swift */; };
 		A10000000000000000000072 /* ToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000072 /* ToolsView.swift */; };
+		A100000000000000000000EA /* EmojiPackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000EA /* EmojiPackView.swift */; };
+		A100000000000000000000EB /* InviteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000EB /* InviteView.swift */; };
+		A100000000000000000000EC /* PromotionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000EC /* PromotionView.swift */; };
+		A100000000000000000000ED /* ImportDeepSeekView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000ED /* ImportDeepSeekView.swift */; };
 		A20000000000000000000001 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* AppIcon60x60@2x.png */; };
 		A20000000000000000000002 /* AppIcon60x60@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* AppIcon60x60@3x.png */; };
 		A20000000000000000000003 /* AppIcon1024.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* AppIcon1024.png */; };
@@ -155,6 +159,10 @@
 		B10000000000000000000050 /* ContextMemoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextMemoryView.swift; sourceTree = "<group>"; };
 		B10000000000000000000051 /* ContextLastSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextLastSheet.swift; sourceTree = "<group>"; };
 		B10000000000000000000072 /* ToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolsView.swift; sourceTree = "<group>"; };
+		B100000000000000000000EA /* EmojiPackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiPackView.swift; sourceTree = "<group>"; };
+		B100000000000000000000EB /* InviteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InviteView.swift; sourceTree = "<group>"; };
+		B100000000000000000000EC /* PromotionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromotionView.swift; sourceTree = "<group>"; };
+		B100000000000000000000ED /* ImportDeepSeekView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportDeepSeekView.swift; sourceTree = "<group>"; };
 		B10000000000000000000039 /* NetPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPathMonitor.swift; sourceTree = "<group>"; };
 		B20000000000000000000011 /* brand-qq.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-qq.png"; sourceTree = "<group>"; };
 		B20000000000000000000012 /* brand-wechat.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-wechat.png"; sourceTree = "<group>"; };
@@ -284,6 +292,10 @@
 				B10000000000000000000050 /* ContextMemoryView.swift */,
 				B10000000000000000000051 /* ContextLastSheet.swift */,
 				B10000000000000000000072 /* ToolsView.swift */,
+				B100000000000000000000EA /* EmojiPackView.swift */,
+				B100000000000000000000EB /* InviteView.swift */,
+				B100000000000000000000EC /* PromotionView.swift */,
+				B100000000000000000000ED /* ImportDeepSeekView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -484,6 +496,10 @@
 				A10000000000000000000050 /* ContextMemoryView.swift in Sources */,
 				A10000000000000000000051 /* ContextLastSheet.swift in Sources */,
 				A10000000000000000000072 /* ToolsView.swift in Sources */,
+				A100000000000000000000EA /* EmojiPackView.swift in Sources */,
+				A100000000000000000000EB /* InviteView.swift in Sources */,
+				A100000000000000000000EC /* PromotionView.swift in Sources */,
+				A100000000000000000000ED /* ImportDeepSeekView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

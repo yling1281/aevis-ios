@@ -201,3 +201,18 @@ extension View {
         }
     }
 }
+
+// MARK: - 墨点图标
+
+/// 墨点小图标（2026-12-11 用户要求：「小鱼干改成墨点，自己画一个很可爱的小标识」）。
+///
+/// 图由设计侧产出，放 `Resources/inkdot.png`（本视图只负责按尺寸渲染）：
+/// - 统一「余额 / 墨点数字」旁的标识都用它，别再各页用 emoji 或 `fish`/`drop` 这类 SF Symbol；
+/// - 图没打包进工程时 `Image` 会渲染成空白，不会崩 —— 但**上线前必须确认资源在 bundle 里**。
+struct InkIcon: View {
+    var size: CGFloat = 18
+    var body: some View {
+        Image("inkdot").resizable().scaledToFit().frame(width: size, height: size)
+            .accessibilityLabel("墨点")
+    }
+}

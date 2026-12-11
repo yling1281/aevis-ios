@@ -79,6 +79,18 @@ struct ShopView: View {
 
     private var forward: Bool { tab >= prevTab }
 
+    /// tab 文案的本地兜底（「重置卡」按用户要求缩短成「重置」）。
+    private static let fallbackTabLabels = ["墨点", "重置", "按次", "额度"]
+
+    /// tab 文案：热更新优先（`hotcfg.shopUi.tabs[].label`），读不到 / 数量对不上回落本地四项。
+    ///
+    /// 序号本身是写死的业务路由（0 墨点 / 1 重置 / 2 按次 / 3 额度），后台只换文案不换顺序；
+    /// 数量不一致就**整体**回落 —— 宁可文案没生效，也不能让「额度」点出「按次」的内容。
+    private var tabLabels: [String] {
+        let hot = HotConfig.shopUiTabs()
+        return hot.count == Self.fallbackTabLabels.count ? hot : Self.fallbackTabLabels
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // 顶部标题 + 返回
@@ -99,6 +111,7 @@ struct ShopView: View {
 
             // 墨点余额（数字滚动）—— 只出现在墨点相关处，不冒充额度
             HStack(spacing: 6) {
+                InkIcon(size: 14)
                 Text("墨点余额")
                     .font(.system(size: 12))
                     .foregroundStyle(AE.textSecondary)
@@ -114,10 +127,11 @@ struct ShopView: View {
 
             // 2026-12-03 用户：「我要的还是以前那个」—— 2.30 的 2×2 四卡片入口**已回退**，
             // 恢复成原来的分段 tab。价格与下单逻辑一行没动。
-            SegmentedTabs(tabs: ["墨点", "重置卡", "按次", "额度"], selected: Binding(
+            // 2026-12-11 用户：tab 名称也要能热更新 + 字变粗 + 文案变短（「重置卡」→「重置」）。
+            SegmentedTabs(tabs: tabLabels, selected: Binding(
                 get: { tab },
                 set: { new in if new != tab { prevTab = tab; tab = new } }
-            ))
+            ), fontWeight: .semibold)
                 .frame(height: 38)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
@@ -321,14 +335,22 @@ struct ShopView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("当前墨点")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AE.textSecondary)
+                    HStack(spacing: 5) {
+                        InkIcon(size: 15)
+                        Text("当前墨点")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AE.textSecondary)
+                    }
                     if let b = balance {
                         AnimatedNumber(value: b, font: .system(size: 26, weight: .bold, design: .rounded))
                     } else {
                         Text("—").font(.system(size: 26, weight: .bold, design: .rounded))
                     }
+                    // 换算口径统一（用户 2026-12-11）：热更新给了就用它的，没有就是「1 元 = 100 墨点」，
+                    // 不再各页各写一个比例。
+                    Text(HotConfig.shopCurrencyRateText())
+                        .font(.system(size: 11))
+                        .foregroundStyle(AE.textSecondary)
                     // R2.5：到账数字随档位切换滚动（不是硬切 Text）
                     if let sel = selectedPackage {
                         HStack(spacing: 0) {

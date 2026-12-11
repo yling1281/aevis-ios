@@ -54,6 +54,94 @@ enum HotConfig {
         BootstrapStore.snapshot?.hotcfgVer ?? 0
     }
 
+    // MARK: - 商城 UI 模板（2026-12-11 用户要求：商城 tab 名称也要热更新）
+
+    /// 一个商城 tab。`key` 是业务标识（`points`/`reset`/`peruse`/`quota`），`label` 是显示名，`icon` 可空。
+    /// 三个字段都做了容错解码：后台只写了一半时也不会让整段 `shopUi` 解析失败。
+    struct ShopUITab: Decodable {
+        let key: String
+        let label: String
+        let icon: String
+
+        private enum CodingKeys: String, CodingKey { case key, label, icon }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = (try? c.decode(String.self, forKey: .key)) ?? ""
+            label = (try? c.decode(String.self, forKey: .label)) ?? ""
+            icon = (try? c.decode(String.self, forKey: .icon)) ?? ""
+        }
+    }
+
+    /// 商城 UI 模板：`hotcfg.shopUi:{ tabs, currency, banners, sort }`。
+    /// 契约里 `currency` 是一个对象（`{name, rateText, icon}`）；平铺写 `currencyName` 之类的也认，
+    /// 两种形状都解码到同一组属性上，调用方不用关心后台怎么写的。
+    struct ShopUI: Decodable {
+        let tabs: [ShopUITab]
+        /// 货币名（「墨点」）
+        let currencyName: String
+        /// 换算说明（「1 元 = 100 墨点」）
+        let currencyRateText: String
+        /// 货币图标名（`inkdot` = 墨点图；空串 = 用 SF Symbol 兜底）
+        let currencyIcon: String
+
+        private enum CodingKeys: String, CodingKey {
+            case tabs, currency, banners, sort
+            case currencyName, currencyRateText, currencyIcon
+        }
+
+        private struct Currency: Decodable {
+            let name: String?
+            let rateText: String?
+            let icon: String?
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            tabs = (try? c.decode([ShopUITab].self, forKey: .tabs)) ?? []
+            let cur = try? c.decode(Currency.self, forKey: .currency)
+            let flatName = (try? c.decode(String.self, forKey: .currencyName)) ?? ""
+            let flatRate = (try? c.decode(String.self, forKey: .currencyRateText)) ?? ""
+            let flatIcon = (try? c.decode(String.self, forKey: .currencyIcon)) ?? ""
+            currencyName = flatName.isEmpty ? (cur?.name ?? "") : flatName
+            currencyRateText = flatRate.isEmpty ? (cur?.rateText ?? "") : flatRate
+            currencyIcon = flatIcon.isEmpty ? (cur?.icon ?? "") : flatIcon
+        }
+    }
+
+    /// 商城 UI 模板。读不到 / 解析失败 → `nil`，调用方走本地兜底文案（不崩、不显示空白）。
+    ///
+    /// 数据源顺序：① bootstrap 全量快照的 `hotcfg`（2 秒一次，后台改完 2 秒生效）；
+    /// ② `/v1/app/hotcfg` 落盘的硬缓存（冷启动第一帧快照还没到，但上次的值还在）。
+    static func shopUi() -> ShopUI? {
+        let section: [String: Any]? = {
+            if let live = payload()["shopUi"] as? [String: Any] { return live }
+            guard let cached = HardCache.cachedJSON(.hotcfg) else { return nil }
+            let data = (cached["data"] as? [String: Any]) ?? cached
+            if let hot = data["hotcfg"] as? [String: Any],
+               let s = hot["shopUi"] as? [String: Any] { return s }
+            return data["shopUi"] as? [String: Any]
+        }()
+        guard let section,
+              JSONSerialization.isValidJSONObject(section),
+              let raw = try? JSONSerialization.data(withJSONObject: section),
+              let ui = try? JSONDecoder().decode(ShopUI.self, from: raw) else { return nil }
+        // 全空（后台只发了个 `{}`）等于没配：返回 nil 让 UI 用兜底，而不是显示 0 个 tab。
+        if ui.tabs.isEmpty && ui.currencyName.isEmpty && ui.currencyRateText.isEmpty { return nil }
+        return ui
+    }
+
+    /// 商城 tab 文案（热更新）。读不到 = 空数组，由调用方回落本地四项。
+    static func shopUiTabs() -> [String] {
+        (shopUi()?.tabs ?? []).map { $0.label }.filter { !$0.isEmpty }
+    }
+
+    /// 墨点换算说明（「1 元 = 100 墨点」）。读不到回落这句**本地口径**，绝不显示空白。
+    static func shopCurrencyRateText() -> String {
+        let t = shopUi()?.currencyRateText ?? ""
+        return t.isEmpty ? "1 元 = 100 墨点" : t
+    }
+
     /// 热配置四件套原样（`goods` / `channels` / `payPlan` / `payStyle`）。
     private static func payload() -> [String: Any] {
         BootstrapStore.snapshot?.hotcfg ?? [:]
