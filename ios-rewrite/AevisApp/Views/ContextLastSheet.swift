@@ -143,7 +143,7 @@ extension Dictionary where Key == String, Value == Any {
         if let s = self[k] as? String, let v = Double(s) { return v }
         return fallback
     }
-    func ctxBool(_ k: String, default fallback: Bool) -> Bool {
+    func ctxBool(_ k: String, default fallback: Bool = false) -> Bool {
         if let n = self[k] as? NSNumber { return n.boolValue }
         if let s = self[k] as? String { return s == "1" || s.lowercased() == "true" }
         return fallback
@@ -218,7 +218,8 @@ struct ContextLastSheet: View {
                             Text("记忆索引")
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(AE.accent)
-                                .frame(maxWidth: .infinity, height: 42)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 42)
                                 .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)
@@ -232,7 +233,8 @@ struct ContextLastSheet: View {
                             Text("上下文设置")
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity, height: 42)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 42)
                                 .background(AE.accentDeep, in: RoundedRectangle(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)

@@ -493,7 +493,7 @@ struct ChatLogsView: View {
     }
 
     private func placeholder(_ text: String,
-                             retry: (@escaping () -> Void)? = nil) -> some View {
+                             retry: (() -> Void)? = nil) -> some View {
         VStack(spacing: 8) {
             Image(systemName: "doc.text.magnifyingglass")
                 .font(.system(size: 28))
