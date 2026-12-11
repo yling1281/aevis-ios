@@ -430,6 +430,8 @@ class MainActivity : ComponentActivity() {
      * 用户离开时是最该落云的时刻，不能再等 30 秒节流窗口。
      */
     override fun onStop() {
+        // 退后台停热配置轮询，省电。
+        runCatching { com.aevis.android.core.HotConfig.stop() }
         runCatching {
             if (com.aevis.android.data.Api.tokenIsThere()) {
                 Thread { runCatching { com.aevis.android.data.Api.backupPushNow() } }.start()
@@ -451,6 +453,11 @@ class MainActivity : ComponentActivity() {
         // 2026-11-30：回前台也重新竞速一次（可能在后台换了网络，回调没收到）。
         // 内部 25 秒节流 + 手动选线时直接不动作。
         runCatching { com.aevis.android.data.Api.reevaluateLines("回前台") }
+        // 2026-12-11：热更新配置中心 —— 回前台立刻拉一次并开始秒级轮询（版本变了才拉全量）。
+        runCatching {
+            com.aevis.android.core.HotConfig.refreshNow()
+            com.aevis.android.core.HotConfig.start()
+        }
     }
 
     /**

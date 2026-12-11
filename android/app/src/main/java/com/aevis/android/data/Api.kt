@@ -181,6 +181,38 @@ object Api {
         return prefs().getBoolean(FEATURE_SYNCED, false)
     }
 
+    // ---------------- 热更新配置中心（2026-12-11）----------------
+    // 极轻量版本号端点 + 全量拉取。UI 读本地缓存，这里只负责拉。
+    /** 拉 `/v1/app/hotcfg/version` 拿版本号；失败返回 0。*/
+    fun hotcfgVersion(): Int {
+        return try {
+            val (code, j) = get("/v1/app/hotcfg/version", null)
+            if (code in 200..299) j.optJSONObject("data")?.optInt("ver", 0) ?: 0 else 0
+        } catch (e: Exception) {
+            0
+        }
+    }
+
+    /** 拉 `/v1/app/hotcfg?ver=N` 全量；返回 data 对象（含 ver/goods/channels/payPlan/payStyle/changed）。*/
+    fun hotcfg(ver: Int): JSONObject? {
+        return try {
+            val (code, j) = get("/v1/app/hotcfg?ver=$ver", null)
+            if (code in 200..299) j.optJSONObject("data") else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun hotcfgCacheGet(): JSONObject? =
+        runCatching { JSONObject(prefs().getString("aevis_hotcfg", "") ?: "") }.getOrNull()
+
+    fun hotcfgCacheSave(data: JSONObject, ver: Int) {
+        prefs().edit().putString("aevis_hotcfg", data.toString())
+            .putInt("aevis_hotcfg_ver", ver).apply()
+    }
+
+    fun hotcfgCachedVer(): Int = prefs().getInt("aevis_hotcfg_ver", 0)
+
     /** 把一份开关表灌进内存 + 落盘，并通知 Compose 重组。*/
     private fun applyFeatures(map: Map<String, Boolean>) {
         featureMap = HashMap(map)
