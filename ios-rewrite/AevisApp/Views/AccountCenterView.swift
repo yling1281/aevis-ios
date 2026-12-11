@@ -750,36 +750,45 @@ struct AccountCenterView: View {
     }
 }
 
-// MARK: - 个人资料（2026-12-11：头像 + 昵称一页改完）
+// MARK: - 个人资料（2026-12-11 重做：照竞品「个人资料」整页）
 
 /// 个人资料整页（从账号中心 push 进来）。
 ///
-/// 用户原话：「个人资料的话，我希望就是不只是修改头像」。
-/// 以前是「修改头像」「个人资料（只改昵称）」两行两个页面，现在合成一页：
-/// 上面大头像 + 从相册换（`POST /v1/media` 上传 → `POST /v1/me/profile` 写 `avatar`），
-/// 下面昵称输入框（同一个接口写 `nickname`），最下面只读展示账号信息。
+/// 用户给了竞品的「个人资料」页截图，原话：「人家这是编辑他的一个整的一个界面，我们也可以整一个」，
+/// 所以这一页按截图 1:1 排：大头像 + 换头像相机按钮 + 头像下的小标签、`我的装扮`（气泡 / 头像框）、
+/// `名称`（0/16）、`我的人设`（50/800 + 五个胶囊插入键）、`我的形象图`（虚线加号）、
+/// `用户状态`（6 小时失效）、底部悬浮 `保存`。
 ///
-/// ## 为什么没有「简介」输入框
-/// 后端**真的没有这个字段**：`srv_edit/aevis_auth.py:2890` 的 `POST /v1/me/profile`
-/// 只取 `b.get("nickname")` 和 `b.get("avatar")` 两个键，落库是
-/// `store.update_profile(uid, nickname, avatar)`（同文件 1064 行，只 UPDATE nickname/avatar），
-/// 表里也没有 bio/intro 列。按「不做假功能」的口径，这里不摆一个存不住的输入框。
+/// ## 哪些是真接口，哪些只能存本地（别假装上传成功）
+/// 后端真的只有两个可写字段：`POST /v1/me/profile` 的实现是
+/// `srv_edit/aevis_auth.py:2911 _profile_set` → `store.update_profile(u, b.get("nickname"), b.get("avatar"))`，
+/// 落库走 `aevis_auth.py:1084 update_profile`，只 `UPDATE auth_identity SET nickname=?/avatar=?`；
+/// 表里没有 bio / intro / status / frame 这些列。所以：
+/// - `名称` + 头像 → **真接口**（`APIClient.updateProfile`），成功 toast「已保存」。
+/// - `我的人设`、`我的装扮`、`我的形象图`、`用户状态` → **本地存**（AppStorage / 沙盒文件），
+///   界面文案也照实写「保存在本机」，不做假的「已上传」。
 ///
-/// ## 校验（本地先拦，不发请求）
-/// 昵称去空白后 1…24 字；超了直接给红字提示。服务端只做非空校验，长度这条是我们自己加的。
+/// ## `我的人设` 要生效还差一步
+/// 这段文字存 `aevisUserProfileNote`。用户说「下面那个是喂给 AI 的他的人设」，
+/// 但要让 AI 真的读到，得由 `ChatView` 拼 system prompt 时读这个键 —— **本轮没接 ChatView**
+/// （那个文件有别人在做），所以现在只是「存下来了」。
+///
+/// ## AppStorage 键（全部在本页）
+/// `aevisBubbleTheme` / `aevisAvatarFrame` / `aevisUserProfileNote` / `aevisProfileImages` /
+/// `aevisUserStatus` / `aevisUserStatusExp`。
 struct ProfileEditView: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
 
+    /// 以下来自账号中心的 `/v1/me`（昵称初值 / 脱敏账号 / uid / 会员徽章文案 / 当前头像路径）
     let initialNickname: String
-    /// 以下三项只读展示，来自账号中心的 `/v1/me`（脱敏邮箱 / uid / 会员徽章文案）
     let accountText: String
     let uidText: String
     let memberText: String
-    /// 当前头像路径（`Session.avatar`），换完头像由 `session.applyAvatar` 更新
     let currentAvatarPath: String
     let onSaved: () -> Void
 
+    // MARK: 真接口字段（nickname / avatar）
     @State private var nickname = ""
     @State private var pickerItem: PhotosPickerItem?
     @State private var uploading = false
@@ -787,79 +796,115 @@ struct ProfileEditView: View {
     @State private var tip = ""
     @State private var avatarPath = ""
 
+    // MARK: 本地字段（后端无列，只存本机）
+    /// 气泡预设 id（4 选 1）
+    @AppStorage("aevisBubbleTheme") private var bubbleTheme = "cat_blue"
+    /// 头像框预设 id（4 选 1）
+    @AppStorage("aevisAvatarFrame") private var avatarFrame = "demon"
+    /// 我的人设长文本（喂给 AI 用，需 ChatView 侧拼 prompt）
+    @AppStorage("aevisUserProfileNote") private var personaNote = ""
+    /// 我的形象图：沙盒文件名数组的 JSON 串（图片本体在 Documents/AevisProfileImages）
+    @AppStorage("aevisProfileImages") private var galleryRaw = "[]"
+    /// 用户状态文案 + 失效时间戳（秒）
+    @AppStorage("aevisUserStatus") private var statusText = ""
+    @AppStorage("aevisUserStatusExp") private var statusExp: Double = 0
+
+    @State private var galleryItems: [PhotosPickerItem] = []
+    @State private var importing = false
+    @State private var showStatusSheet = false
+    @State private var statusDraft = ""
+    @State private var decor: DecorKind?
+
     private let dangerRed = Color.hex(0xE5484D)
+
+    /// 名称上限（截图里是 0/16）
+    private static let nameLimit = 16
+    /// 人设上限（截图里是 50/800）
+    private static let personaLimit = 800
+    /// 用户状态有效期：6 小时
+    private static let statusTTL: TimeInterval = 6 * 3600
+
+    // MARK: - 预设
+
+    /// 气泡 / 头像框预设。后端没有这两个字段，纯本地偏好。
+    private struct Decor: Identifiable {
+        let id: String
+        let name: String
+        let color: Color
+    }
+
+    private enum DecorKind { case bubble, frame }
+
+    private static let bubblePresets: [Decor] = [
+        Decor(id: "cat_blue", name: "猫猫趴（蓝）", color: Color.hex(0x6C8FD8)),
+        Decor(id: "cat_pink", name: "猫猫趴（粉）", color: Color.hex(0xE089A8)),
+        Decor(id: "ink",      name: "墨色",         color: Color.hex(0x2F3A56)),
+        Decor(id: "fog",      name: "雾灰",         color: Color.hex(0x9EA2AE)),
+    ]
+
+    private static let framePresets: [Decor] = [
+        Decor(id: "none",  name: "无边框",   color: .clear),
+        Decor(id: "demon", name: "恶魔用户", color: Color.hex(0x9B8AF0)),
+        Decor(id: "angel", name: "天使用户", color: Color.hex(0x6C8FD8)),
+        Decor(id: "halo",  name: "星环",     color: Color.hex(0xE0A94B)),
+    ]
+
+    /// 人设的五个插入键：点了往文本框尾部补一个模板前缀。
+    private struct PersonaChip: Identifiable {
+        let id: String
+        let label: String
+        let prefix: String
+    }
+
+    private static let personaChips: [PersonaChip] = [
+        PersonaChip(id: "call",    label: "+ 称呼",   prefix: "希望你叫我："),
+        PersonaChip(id: "about",   label: "+ 关于我", prefix: "我是："),
+        PersonaChip(id: "like",    label: "+ 喜欢",   prefix: "我喜欢："),
+        PersonaChip(id: "trigger", label: "+ 雷区",   prefix: "别对我："),
+        PersonaChip(id: "sleep",   label: "+ 作息",   prefix: "我的作息："),
+    ]
+
+    private var bubbleName: String {
+        Self.bubblePresets.first { $0.id == bubbleTheme }?.name ?? Self.bubblePresets[0].name
+    }
+    private var frameName: String {
+        Self.framePresets.first { $0.id == avatarFrame }?.name ?? Self.framePresets[0].name
+    }
+    private var frameColor: Color {
+        Self.framePresets.first { $0.id == avatarFrame }?.color ?? .clear
+    }
+
+    // MARK: - 布局
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 avatarBlock
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("昵称")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AE.textSecondary)
-                    TextField("给自己起个名字", text: $nickname)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 15))
-                        .foregroundStyle(AE.textPrimary)
-                        .padding(.horizontal, 14)
-                        .frame(height: 46)
-                        .background(AE.accentSoft,
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    HStack {
-                        Text("1…24 个字，会显示在聊天和账号中心。")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AE.textSecondary)
-                        Spacer(minLength: 6)
-                        Text("\(nickname.trimmingCharacters(in: .whitespacesAndNewlines).count)/24")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(nicknameTooLong ? dangerRed : AE.textSecondary)
-                            .monospacedDigit()
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("账号信息")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(AE.textSecondary)
-                    VStack(spacing: 0) {
-                        infoRow("账号", accountText)
-                        divider
-                        infoRow("UID", uidText.isEmpty ? "—" : uidText)
-                        divider
-                        infoRow("会员", memberText)
-                    }
-                    .glassCard(cornerRadius: 16, material: .regular, tintOpacity: 0.16)
-                }
-
+                dressupBlock
+                nameBlock
+                personaBlock
+                galleryBlock
+                statusTimeline
+                accountFooter
                 if !tip.isEmpty {
                     Text(tip)
                         .font(.system(size: 12))
                         .foregroundStyle(dangerRed)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-
-                Button {
-                    Task { await save() }
-                } label: {
-                    Text(saving ? "保存中…" : "保存")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(canSave ? Color.white : AE.textSecondary)
-                        .frame(maxWidth: .infinity).frame(height: 46)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(canSave ? AE.accentDeep : AE.accentSoft)
-                        )
-                }
-                .buttonStyle(AevisPressStyle(scale: 0.98))
-                .disabled(!canSave)
+                // 给底部悬浮保存键让位（safeAreaInset 已顶住，这里只留一点呼吸）
+                Color.clear.frame(height: 4)
             }
-            .padding(20)
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
         }
-        // 整页透明：背景由 AppBackground（本例已在本文件根部垫了一层）提供
+        // 整页透明：背景由 AppBackground 提供，铺一层就把全局背景盖死了
         .background(Color.clear)
         .navigationTitle("个人资料")
         .navigationBarTitleDisplayMode(.inline)
+        // 底部悬浮「保存」：不随内容滚走，也不铺整条实底（只一条很淡的渐隐）
+        .safeAreaInset(edge: .bottom, spacing: 0) { saveBar }
         .onAppear {
             if nickname.isEmpty { nickname = initialNickname }
             if avatarPath.isEmpty { avatarPath = currentAvatarPath }
@@ -868,14 +913,45 @@ struct ProfileEditView: View {
             guard let item else { return }
             Task { await upload(item) }
         }
+        .onChange(of: galleryItems) { items in
+            guard !items.isEmpty else { return }
+            Task { await importImages(items) }
+        }
+        .onChange(of: nickname) { value in
+            let clipped = String(value.prefix(Self.nameLimit))
+            if clipped != value { nickname = clipped }
+        }
+        .onChange(of: personaNote) { value in
+            let clipped = String(value.prefix(Self.personaLimit))
+            if clipped != value { personaNote = clipped }
+        }
+        .confirmationDialog(
+            decor == .frame ? "选择头像框" : "选择气泡样式",
+            isPresented: Binding(
+                get: { decor != nil },
+                set: { if !$0 { decor = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if decor == .bubble {
+                ForEach(Self.bubblePresets) { p in
+                    Button(p.name) { bubbleTheme = p.id; decor = nil }
+                }
+            } else if decor == .frame {
+                ForEach(Self.framePresets) { p in
+                    Button(p.name) { avatarFrame = p.id; decor = nil }
+                }
+            }
+            Button("取消", role: .cancel) { decor = nil }
+        }
+        .sheet(isPresented: $showStatusSheet) { statusSheet }
     }
 
-    // MARK: 头像
+    // MARK: - 顶部头像 + 小标签
 
     private var avatarBlock: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Spacer(minLength: 0)
+        VStack(spacing: 9) {
+            ZStack(alignment: .bottomTrailing) {
                 Group {
                     if let url = avatarURL {
                         CachedRemoteImage(url: url, scope: "user:\(session.email)") {
@@ -885,34 +961,43 @@ struct ProfileEditView: View {
                         avatarPlaceholder
                     }
                 }
-                .frame(width: 108, height: 108)
-                .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-                Spacer(minLength: 0)
-            }
+                .frame(width: 120, height: 120)
+                .clipShape(Circle())
+                .overlay(
+                    Circle().strokeBorder(frameColor, lineWidth: avatarFrame == "none" ? 0 : 3)
+                )
 
-            PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
-                HStack(spacing: 7) {
-                    if uploading { ProgressView().controlSize(.small) }
-                    Image(systemName: "photo")
-                    Text(uploading ? "上传中…" : "更换头像")
+                // 右下角相机 = 换头像（头像能真写库，所以这里走上传 + 落库）
+                PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
+                    ZStack {
+                        Circle().fill(AE.card)
+                        Circle().strokeBorder(AE.textSecondary.opacity(0.16), lineWidth: 1)
+                        if uploading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(AE.accent)
+                        }
+                    }
+                    .frame(width: 34, height: 34)
                 }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(uploading ? AE.textSecondary : AE.accentDeep)
-                .padding(.horizontal, 16)
-                .frame(height: 38)
-                .background(AE.accentSoft,
-                            in: Capsule())
+                .buttonStyle(.plain)
+                .disabled(uploading || saving)
+                .accessibilityLabel("更换头像")
+                .offset(x: -2, y: -3)
             }
-            .buttonStyle(AevisPressStyle(scale: 0.97))
-            .disabled(uploading || saving)
 
-            Text("从相册选一张正面照，会自动压缩到长边 512 像素再上传。")
-                .font(.system(size: 11.5))
+            // 头像正下方居中小标签：当前头像框名（截图里是「恶魔用户」）
+            Text(frameName)
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(AE.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(AE.accentSoft, in: Capsule())
         }
         .frame(maxWidth: .infinity)
+        .padding(.top, 4)
     }
 
     private var avatarURL: URL? {
@@ -927,53 +1012,487 @@ struct ProfileEditView: View {
         ZStack {
             LinearGradient(colors: [AE.accentLift, AE.accentDeep],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: "person.fill")
-                .font(.system(size: 40))
+            Text(initialChar)
+                .font(.system(size: 44, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
         }
     }
 
-    // MARK: 行
-
-    private func infoRow(_ k: String, _ v: String) -> some View {
-        HStack(spacing: 10) {
-            Text(k).font(.system(size: 14)).foregroundStyle(AE.textSecondary)
-            Spacer(minLength: 8)
-            Text(v)
-                .font(.system(size: 13.5))
-                .foregroundStyle(AE.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
+    private var initialChar: String {
+        let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let c = name.first else { return "A" }
+        return String(c)
     }
 
-    private var divider: some View {
+    // MARK: - 我的装扮
+
+    private var dressupBlock: some View {
+        cardBlock("我的装扮") {
+            decorRow(title: "气泡", value: bubbleName, icon: "bubble.left.and.bubble.right") {
+                decor = .bubble
+            }
+            rowLine
+            decorRow(title: "头像框", value: frameName, icon: "person.crop.circle.badge.plus") {
+                decor = .frame
+            }
+            rowLine
+            // 照实写：这两项后端没有字段，只在手机上记着
+            Text("气泡与头像框保存在本机（后端没有这两个字段），聊天里的渲染还没接。")
+                .font(.system(size: 11))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+        }
+    }
+
+    private func decorRow(
+        title: String, value: String, icon: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 24, alignment: .center)
+                Text(title)
+                    .font(.system(size: 15.5))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 8)
+                Text(value)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.45))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title)，当前\(value)")
+    }
+
+    // MARK: - 名称（真接口，0/16）
+
+    private var nameBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("名称")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(AE.textSecondary)
+                Spacer(minLength: 8)
+                Text("\(nickname.count)/\(Self.nameLimit)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(nameFull ? dangerRed : AE.textSecondary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 4)
+
+            TextField("给自己起个名字", text: $nickname)
+                .textFieldStyle(.plain)
+                .font(.system(size: 15))
+                .foregroundStyle(AE.textPrimary)
+                .submitLabel(.done)
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
+                )
+        }
+    }
+
+    private var nameFull: Bool { nickname.count >= Self.nameLimit }
+
+    // MARK: - 我的人设（本地存，50/800）
+
+    private var personaBlock: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Text("我的人设")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(AE.textSecondary)
+                Spacer(minLength: 8)
+                Text("\(personaNote.count)/\(Self.personaLimit)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(personaFull ? dangerRed : AE.textSecondary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 4)
+
+            // 五个胶囊：点一下往文本里插一个模板前缀，不用手打
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Self.personaChips) { chip in
+                        Button {
+                            insertPersona(chip.prefix)
+                        } label: {
+                            Text(chip.label)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(AE.accent)
+                                .padding(.horizontal, 12)
+                                .frame(height: 30)
+                                .background(AE.card, in: Capsule())
+                                .overlay(
+                                    Capsule().stroke(AE.accent.opacity(0.22), lineWidth: 0.8)
+                                )
+                        }
+                        .buttonStyle(AevisPressStyle(scale: 0.96))
+                        .accessibilityLabel("插入\(chip.label)")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .padding(.horizontal, 1)
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $personaNote)
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.textPrimary)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(height: 178)   // ≈ 8 行
+                    .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
+                    )
+                if personaNote.isEmpty {
+                    Text("希望你叫我：宝宝，砚砚\n我是：男生\n我的作息：美国作息，中国地区\n身高：167\n别对我：说我胖，骂我")
+                        .font(.system(size: 14))
+                        .foregroundStyle(AE.textSecondary.opacity(0.5))
+                        .lineSpacing(3)
+                        .padding(.horizontal, 15)
+                        .padding(.top, 16)
+                        .allowsHitTesting(false)
+                }
+            }
+
+            Text("这段文字只存在这台手机上，发给 AI 前还需要聊天页读取它。")
+                .font(.system(size: 11))
+                .foregroundStyle(AE.textSecondary)
+                .padding(.horizontal, 4)
+        }
+    }
+
+    private var personaFull: Bool { personaNote.count >= Self.personaLimit }
+
+    private func insertPersona(_ prefix: String) {
+        if personaNote.isEmpty {
+            personaNote = prefix
+        } else if personaNote.hasSuffix("\n") {
+            personaNote += prefix
+        } else {
+            personaNote += "\n" + prefix
+        }
+        if personaNote.count > Self.personaLimit {
+            personaNote = String(personaNote.prefix(Self.personaLimit))
+        }
+    }
+
+    // MARK: - 我的形象图（本地文件，不上传）
+
+    private var galleryBlock: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("我的形象图")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+                .padding(.leading, 4)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    PhotosPicker(
+                        selection: $galleryItems,
+                        maxSelectionCount: 9,
+                        matching: .images,
+                        photoLibrary: .shared()
+                    ) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(
+                                    AE.textSecondary.opacity(0.42),
+                                    style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
+                                )
+                            if importing {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundStyle(AE.textSecondary)
+                            }
+                        }
+                        .frame(width: 66, height: 66)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(importing)
+                    .accessibilityLabel("添加形象图")
+
+                    if galleryNames.isEmpty {
+                        Text("我的形象图")
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(AE.textSecondary)
+                        Spacer(minLength: 0)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 9) {
+                                ForEach(galleryNames, id: \.self) { name in
+                                    galleryThumb(name)
+                                }
+                            }
+                            .padding(.trailing, 4)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+
+                Text("从相册多选，只存在这台手机上，不会上传服务器。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+            }
+            .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
+            )
+        }
+    }
+
+    private func galleryThumb(_ name: String) -> some View {
+        ZStack(alignment: .topTrailing) {
+            LocalFileImage(url: Self.galleryDir().appendingPathComponent(name))
+                .frame(width: 66, height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+            Button {
+                removeImage(name)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white, Color.black.opacity(0.45))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("删除这张形象图")
+            .offset(x: 6, y: -6)
+        }
+        .padding(.top, 6)
+        .padding(.trailing, 6)
+    }
+
+    // MARK: - 用户状态（6 小时失效，本地）
+
+    private var statusTimeline: some View {
+        TimelineView(.periodic(from: Date(), by: 60)) { context in
+            statusBlock(now: context.date)
+        }
+    }
+
+    private func statusBlock(now: Date) -> some View {
+        let active = isStatusActive(now)
+        return cardBlock("用户状态") {
+            Button {
+                statusDraft = active ? statusText : ""
+                showStatusSheet = true
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("用户状态")
+                            .font(.system(size: 15.5))
+                            .foregroundStyle(AE.textPrimary)
+                        Text("角色们一起记下的你此刻的心情或在做的事，6 小时后自动失效")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(AE.textSecondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Text(active ? "\(statusText) · \(remainingText(now))" : "现在没有")
+                        .font(.system(size: 13))
+                        .foregroundStyle(active ? AE.textPrimary : AE.textSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary.opacity(0.45))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 15)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("编辑用户状态")
+        }
+    }
+
+    private var statusSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("用户状态")
+                    .font(.system(size: 16.5, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 8)
+                Button("关闭") { showStatusSheet = false }
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.textSecondary)
+            }
+
+            Text("写一句你现在的心情或正在做的事，6 小时后自动失效。")
+                .font(.system(size: 12))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextField("比如：在赶稿，晚点回", text: $statusDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 15))
+                .foregroundStyle(AE.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .onChange(of: statusDraft) { value in
+                    if value.count > 30 { statusDraft = String(value.prefix(30)) }
+                }
+
+            HStack(spacing: 10) {
+                Button {
+                    statusText = ""
+                    statusExp = 0
+                    showStatusSheet = false
+                } label: {
+                    Text("清空")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(AE.textSecondary)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(AE.accentSoft, in: Capsule())
+                }
+                .buttonStyle(AevisPressStyle(scale: 0.98))
+
+                Button {
+                    let text = statusDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    statusText = text
+                    statusExp = text.isEmpty ? 0 : Date().timeIntervalSince1970 + Self.statusTTL
+                    showStatusSheet = false
+                    AppGate.shared.toast = text.isEmpty ? "状态已清空" : "状态已更新"
+                } label: {
+                    Text("保存")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .background(AE.accentDeep, in: Capsule())
+                }
+                .buttonStyle(AevisPressStyle(scale: 0.98))
+                .disabled(statusDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .presentationDetents([.height(280)])
+    }
+
+    private func isStatusActive(_ now: Date) -> Bool {
+        !statusText.isEmpty && statusExp > now.timeIntervalSince1970
+    }
+
+    /// 「剩 5 小时」/「剩 42 分」——不显示秒，省得每分钟跳。
+    private func remainingText(_ now: Date) -> String {
+        let left = Int(max(0, statusExp - now.timeIntervalSince1970))
+        if left >= 3600 { return "剩 \(left / 3600) 小时" }
+        return "剩 \(max(1, left / 60)) 分"
+    }
+
+    // MARK: - 底部账号尾注（UID / 会员只读，不占主视觉）
+
+    private var accountFooter: some View {
+        Text(accountFooterText)
+            .font(.system(size: 11.5))
+            .foregroundStyle(AE.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.top, 2)
+    }
+
+    private var accountFooterText: String {
+        var parts = [accountText]
+        if !uidText.isEmpty { parts.append("UID \(uidText)") }
+        if !memberText.isEmpty { parts.append(memberText) }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: - 底部悬浮保存
+
+    private var saveBar: some View {
+        Button {
+            Task { await save() }
+        } label: {
+            Text(saving ? "保存中…" : "保存")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(canSave ? Color.white : Color.white.opacity(0.75))
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(canSave ? AE.accentDeep : AE.accentDeep.opacity(0.55), in: Capsule())
+        }
+        .buttonStyle(AevisPressStyle(scale: 0.98))
+        .disabled(!canSave)
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
+        .background(
+            LinearGradient(
+                colors: [Color.clear, AE.card.opacity(0.92)],
+                startPoint: .top, endPoint: .bottom
+            )
+        )
+    }
+
+    private var trimmedName: String {
+        nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSave: Bool {
+        !saving && !uploading && !trimmedName.isEmpty
+    }
+
+    // MARK: - 卡片
+
+    /// 白底（深色模式 #1E2028）圆角 16 的卡片块 + 小灰字分组标题。
+    private func cardBlock<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+                .padding(.leading, 4)
+            VStack(spacing: 0) { content() }
+                .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
+    private var rowLine: some View {
         Rectangle()
             .fill(AE.textSecondary.opacity(0.12))
             .frame(height: 0.7)
-            .padding(.leading, 14)
+            .padding(.leading, 52)
     }
 
-    // MARK: 校验
+    // MARK: - 头像上传 / 保存
 
-    private var trimmedNickname: String {
-        nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    private var nicknameTooLong: Bool {
-        trimmedNickname.count > 24
-    }
-    private var nicknameChanged: Bool {
-        !trimmedNickname.isEmpty && trimmedNickname != initialNickname
-    }
-    private var canSave: Bool {
-        !saving && !uploading && !trimmedNickname.isEmpty && !nicknameTooLong && nicknameChanged
-    }
-
-    // MARK: 上传 / 保存
-
-    /// 头像单独上传、立刻落库（不等「保存」）：用户换完头像就该看到新头像。
+    /// 头像单独上传、立刻落库（不等「保存」）：换完就该看到新头像。这条是**真接口**。
     @MainActor
     private func upload(_ item: PhotosPickerItem) async {
         guard let token = session.token, !token.isEmpty else {
@@ -1009,31 +1528,32 @@ struct ProfileEditView: View {
         }
     }
 
+    /// 只有 `名称` 走接口（`POST /v1/me/profile` 的 nickname）。本地那几项是绑定在 AppStorage 上
+    /// 的，改的时候就已经落在本机了，这里不假装把它们「上传」了。
     @MainActor
     private func save() async {
+        let name = trimmedName
+        guard !name.isEmpty else {
+            tip = "名称不能为空"
+            return
+        }
+        guard name.count <= Self.nameLimit else {
+            tip = "名称最多 \(Self.nameLimit) 个字"
+            return
+        }
         guard let token = session.token, !token.isEmpty else {
             tip = APIError.userFacingMessage(code: 4401)
-            return
-        }
-        // 本地先拦：空 / 超 24 字直接给提示，不发请求
-        if trimmedNickname.isEmpty {
-            tip = "昵称不能为空"
-            return
-        }
-        if nicknameTooLong {
-            tip = "昵称最多 24 个字（现在 \(trimmedNickname.count) 个）"
             return
         }
         saving = true
         tip = ""
         defer { saving = false }
         do {
-            _ = try await APIClient.updateProfile(token: token, nickname: trimmedNickname)
-            AppGate.shared.toast = "资料已保存"
+            _ = try await APIClient.updateProfile(token: token, nickname: name)
             onSaved()
-            dismiss()
+            AppGate.shared.toast = "已保存"
         } catch {
-            tip = "保存失败：\(error.localizedDescription)"
+            tip = "名称保存失败：\(error.localizedDescription)"
         }
     }
 
@@ -1054,6 +1574,79 @@ struct ProfileEditView: View {
         fmt.opaque = true
         return UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
             img.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    // MARK: - 我的形象图：沙盒文件
+
+    /// 形象图目录：`Documents/AevisProfileImages`（App 沙盒内，卸载即清）。
+    private static func galleryDir() -> URL {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("AevisProfileImages", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    /// 文件名数组（AppStorage 里是 JSON 串，坏数据当空数组，不崩）。
+    private var galleryNames: [String] {
+        guard let data = galleryRaw.data(using: .utf8),
+              let names = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return names
+    }
+
+    private func setGalleryNames(_ names: [String]) {
+        guard let data = try? JSONEncoder().encode(names),
+              let raw = String(data: data, encoding: .utf8) else { return }
+        galleryRaw = raw
+    }
+
+    @MainActor
+    private func importImages(_ items: [PhotosPickerItem]) async {
+        importing = true
+        defer { importing = false; galleryItems = [] }
+        var names = galleryNames
+        let dir = Self.galleryDir()
+        for item in items {
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  let raw = UIImage(data: data),
+                  let jpg = Self.downscaled(raw, maxSide: 1024)
+                    .jpegData(compressionQuality: 0.85) else { continue }
+            let file = "img_\(Int(Date().timeIntervalSince1970))_\(names.count).jpg"
+            try? jpg.write(to: dir.appendingPathComponent(file), options: .atomic)
+            names.append(file)
+        }
+        if names.count > 9 { names = Array(names.suffix(9)) }
+        setGalleryNames(names)
+    }
+
+    private func removeImage(_ name: String) {
+        try? FileManager.default.removeItem(at: Self.galleryDir().appendingPathComponent(name))
+        setGalleryNames(galleryNames.filter { $0 != name })
+    }
+}
+
+/// 沙盒里的一张本地图片（形象图用）。文件不在就显示一块浅底，不留白洞。
+private struct LocalFileImage: View {
+    let url: URL?
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                AE.accentSoft
+            }
+        }
+        .task(id: url?.path ?? "") {
+            guard let url else { image = nil; return }
+            image = UIImage(contentsOfFile: url.path)
         }
     }
 }
