@@ -3011,3 +3011,69 @@ struct APIClient {
     /// 最近一次自动切换提示（列表/登录页顶部条用；读过即清）。
     static var lastSwitchNote: String = ""
 }
+
+// MARK: - 上下文与记忆（后端 aevis_context.py）
+//
+// 全部走 `request()` 的自动线路回落；token 省略时取 Session 当前登录态。
+// 响应还是那套 ok() 信封：request() 已把 data 的键补到顶层，这里原样返回 json，
+// 由 View 层的解析器兼容 `json["data"]` 与顶层两种形状。
+extension APIClient {
+    private static func ctxToken(_ token: String?) -> String? {
+        token ?? Session.shared.token
+    }
+
+    static func contextConfig(token: String? = nil) async throws -> [String: Any] {
+        try await request("/v1/context/config", token: ctxToken(token))
+    }
+
+    static func contextSaveConfig(token: String? = nil, scope: String,
+                                  body: [String: Any]) async throws -> [String: Any] {
+        var payload = body
+        payload["scope"] = scope
+        return try await request("/v1/context/config", method: "POST",
+                                 body: payload, token: ctxToken(token))
+    }
+
+    static func contextPremise(token: String? = nil) async throws -> [String: Any] {
+        try await request("/v1/context/premise", token: ctxToken(token))
+    }
+
+    static func contextPremiseRebuild(token: String? = nil) async throws -> [String: Any] {
+        try await request("/v1/context/premise/rebuild", method: "POST",
+                          body: [:], token: ctxToken(token))
+    }
+
+    static func contextPremiseHistory(token: String? = nil) async throws -> [String: Any] {
+        try await request("/v1/context/premise/history", token: ctxToken(token))
+    }
+
+    static func contextPremiseUndo(token: String? = nil) async throws -> [String: Any] {
+        try await request("/v1/context/premise/undo", method: "POST",
+                          body: [:], token: ctxToken(token))
+    }
+
+    static func contextCompress(token: String? = nil) async throws -> [String: Any] {
+        try await request("/v1/context/compress", method: "POST",
+                          body: [:], token: ctxToken(token))
+    }
+
+    static func contextLast(token: String? = nil) async throws -> [String: Any] {
+        try await request("/v1/context/last", token: ctxToken(token))
+    }
+
+    /// 长按气泡「记忆」：标记这条消息为重要记忆。
+    @discardableResult
+    static func contextMark(token: String? = nil, msg: String,
+                            personaID: String? = nil) async throws -> [String: Any] {
+        var body: [String: Any] = ["msg": msg]
+        if let pid = personaID, !pid.isEmpty { body["persona_id"] = pid }
+        return try await request("/v1/context/mark", method: "POST",
+                                 body: body, token: ctxToken(token))
+    }
+
+    /// 长按气泡「回溯」：还原这条消息当时的上下文。
+    static func contextRecall(token: String? = nil, msg: String) async throws -> [String: Any] {
+        let enc = msg.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? msg
+        return try await request("/v1/context/recall?msg=\(enc)", token: ctxToken(token))
+    }
+}

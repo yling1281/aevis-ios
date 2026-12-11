@@ -126,7 +126,7 @@ struct SettingsView: View {
     // MARK: - 二级页（2026-12-07 收纳：主列表只留导航行）
 
     private enum SettingsSection: String, CaseIterable, Identifiable {
-        case security, appearance, notify, chat, data, benefit, about
+        case security, appearance, notify, chat, contextMemory, data, benefit, about
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -134,6 +134,7 @@ struct SettingsView: View {
             case .appearance: return "外观与显示"
             case .notify:     return "通知与推送"
             case .chat:       return "聊天与服务器"
+            case .contextMemory: return "上下文与记忆"
             case .data:       return "数据与备份"
             case .benefit:    return "福利与记录"
             case .about:      return "关于"
@@ -145,6 +146,7 @@ struct SettingsView: View {
             case .appearance: return "paintbrush"
             case .notify:     return "bell"
             case .chat:       return "slider.horizontal.3"
+            case .contextMemory: return "brain"
             case .data:       return "icloud"
             case .benefit:    return "gift"
             case .about:      return "info.circle"
@@ -156,6 +158,7 @@ struct SettingsView: View {
             case .appearance: return "主题、字号、背景"
             case .notify:     return "系统通知、Bark、后台在线"
             case .chat:       return "线路、服务器状态、主题配置"
+            case .contextMemory: return "记忆方式、档位、前提摘要"
             case .data:       return "同步、导入导出"
             case .benefit:    return "QQ 接入、活动、日志"
             case .about:      return "版本、退出登录"
@@ -346,6 +349,11 @@ struct SettingsView: View {
                     hint("服务器状态会实测各条线路延迟，并展示 DeepSeek / 双子星 / Claude 的模型可用率；主题配置可换相册背景图、调位置和模糊。")
                     }
 
+
+                case .contextMemory:
+                    // 2026-12-11 新增：上下文与记忆（配置 / 摘要 / 压缩 / 这次带了什么）
+                    ContextMemoryView()
+                        .environmentObject(session)
 
                 case .data:
                     sectionCard(title: "数据", icon: "icloud") {

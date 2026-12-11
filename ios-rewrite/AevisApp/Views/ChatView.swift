@@ -91,6 +91,15 @@ struct ChatView: View {
     @State private var chatToast = ""
     @State private var shareURL: URL?
 
+    // MARK: - 长按气泡菜单（2026-12-11：新增「记忆」「回溯」两个动作）
+    /// 多选态：点其它气泡只切选中，不再走输入框；顶部浮条给「完成 / 删除所选」。
+    @State private var multiSelect = false
+    @State private var selectedIDs: Set<UUID> = []
+    @State private var showRecall = false
+    @State private var recallMsg = ""
+    @AppStorage("aevisBubbleCompact") private var bubbleCompact = false
+    @AppStorage("aevisAutoTranslate") private var autoTranslate = false
+
     // MARK: - 语音输入（本地 ASR，2026-11-24；替代原来的 TTS）
     /// 录音/识别/权限全在这里，视图只读它的状态。
     @StateObject private var speech = SpeechInput()
@@ -166,6 +175,11 @@ struct ChatView: View {
                                 if !Self.isPendingAssistant(pair.element) {
                                     row(pair.element, popSlot: msgs.count - 1 - pair.offset)
                                         .id(pair.element.id)
+                                        // 长按气泡：上排 引用/复制/编辑/翻译/关闭自动翻译，
+                                        // 下排 气泡/记忆/多选/回溯/删除（与截图顺序一致）。
+                                        .contextMenu {
+                                            bubbleActionMenu(for: pair.element)
+                                        }
                                 }
                             }
                             .animation(.spring(response: 0.42, dampingFraction: 0.72),
@@ -419,6 +433,33 @@ struct ChatView: View {
         } message: {
             Text("只改本机显示名，不影响角色本身。")
         }
+        // 多选浮条：只在长按「多选」后出现，不占用输入栏空间。
+        .overlay(alignment: .top) {
+            if multiSelect {
+                HStack(spacing: 10) {
+                    Button("完成") {
+                        multiSelect = false
+                        selectedIDs.removeAll()
+                    }
+                    .foregroundStyle(AE.accent)
+                    Text("已选 \(selectedIDs.count) 条")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(AE.textSecondary)
+                    Spacer(minLength: 6)
+                    Button("删除所选") { deleteSelected() }
+                        .foregroundStyle(.red)
+                }
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(
+                    Capsule().fill(Color.adaptive(
+                        dark: Color.hex(0x262C3A), light: .white).opacity(0.94))
+                )
+                .shadow(color: AE.shadowColor, radius: 8, y: 3)
+                .padding(.horizontal, 16)
+                .padding(.top, 56)
+            }
+        }
         .overlay(alignment: .bottom) {
             if !chatToast.isEmpty {
                 Text(chatToast)
@@ -438,6 +479,11 @@ struct ChatView: View {
         // 面板「聊天背景」→ 主题配置（push 进导航栈，不改全局设置页）
         .navigationDestination(isPresented: $showThemeSettings) {
             ThemeSettingsView()
+        }
+        // 长按「回溯」：调 /v1/context/recall 展示当时的几句原话 + 当时摘要/配置
+        .sheet(isPresented: $showRecall) {
+            ContextRecallSheet(msg: recallMsg)
+                .environmentObject(session)
         }
         .onReceive(NotificationCenter.default.publisher(for: PersonaStore.changed)) { _ in
             // 角色设置在别处改了名字/头像/人设：把标题拉回最新，头像走 livePersona 自动刷新。
@@ -867,6 +913,122 @@ struct ChatView: View {
             }
         }
         .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(multiSelect && selectedIDs.contains(m.id)
+                      ? AE.accent.opacity(0.20) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard multiSelect else { return }
+            if selectedIDs.contains(m.id) { selectedIDs.remove(m.id) }
+            else { selectedIDs.insert(m.id) }
+        }
+    }
+
+    // MARK: - 长按气泡菜单（截图：上排 5 个 / 下排 5 个）
+    @ViewBuilder
+    private func bubbleActionMenu(for m: Msg) -> some View {
+        let text = m.content
+        VStack(spacing: 6) {
+            HStack(spacing: 2) {
+                bubbleMenuButton("quote.bubble", "引用") { quoteMessage(text) }
+                bubbleMenuButton("doc.on.doc", "复制") { copyMessage(text) }
+                bubbleMenuButton("pencil", "编辑") { editMessage(text) }
+                bubbleMenuButton("character.bubble", "翻译") { toggleTranslate() }
+                bubbleMenuButton("translate", "关闭自动翻译") { toggleTranslate(forceOff: true) }
+            }
+            HStack(spacing: 2) {
+                bubbleMenuButton("bubble.left.and.bubble.right", "气泡") {
+                    bubbleCompact.toggle()
+                    chatToast = bubbleCompact ? "已切换紧凑气泡" : "已恢复标准气泡"
+                }
+                bubbleMenuButton("brain", "记忆") { markMessage(text) }
+                bubbleMenuButton("checkmark.rectangle.stack", "多选") {
+                    multiSelect = true
+                    selectedIDs = [m.id]
+                }
+                bubbleMenuButton("clock.arrow.circlepath", "回溯") { recallMessage(text) }
+                bubbleMenuButton("trash", "删除") { deleteMessage(m) }
+            }
+        }
+    }
+
+    private func bubbleMenuButton(_ icon: String, _ title: String,
+                                  action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 17))
+                    .foregroundStyle(AE.accent)
+                Text(title)
+                    .font(.system(size: 10))
+                    .foregroundStyle(AE.textPrimary)
+            }
+            .frame(width: 54, height: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func quoteMessage(_ text: String) {
+        let quoted = String(text.prefix(120))
+        input = "> \(quoted)\n" + input
+        chatToast = "已引用"
+    }
+
+    private func copyMessage(_ text: String) {
+        UIPasteboard.general.string = text
+        chatToast = "已复制"
+    }
+
+    private func editMessage(_ text: String) {
+        input = text
+        chatToast = "已放入输入框，可改完再发"
+    }
+
+    /// 翻译 / 关闭自动翻译：后端暂无翻译端点，先做本地开关，不造假译文。
+    private func toggleTranslate(forceOff: Bool = false) {
+        autoTranslate = forceOff ? false : !autoTranslate
+        chatToast = autoTranslate ? "已开启自动翻译" : "已关闭自动翻译"
+    }
+
+    /// 长按「记忆」：POST /v1/context/mark，把这条消息标成重要记忆。
+    private func markMessage(_ text: String) {
+        Task {
+            do {
+                _ = try await APIClient.contextMark(token: session.token,
+                                                    msg: text, personaID: persona.id)
+                await MainActor.run { chatToast = "已记为重要记忆" }
+            } catch {
+                await MainActor.run { chatToast = "标记失败：\(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private func recallMessage(_ text: String) {
+        recallMsg = text
+        showRecall = true
+    }
+
+    private func deleteMessage(_ m: Msg) {
+        guard let i = msgs.firstIndex(where: { $0.id == m.id }) else { return }
+        msgs.remove(at: i)
+        LocalStore.save(pid: persona.id, msgs: msgs)
+        selectedIDs.remove(m.id)
+        chatToast = "已删除"
+    }
+
+    private func deleteSelected() {
+        guard !selectedIDs.isEmpty else {
+            multiSelect = false
+            return
+        }
+        msgs.removeAll { selectedIDs.contains($0.id) }
+        LocalStore.save(pid: persona.id, msgs: msgs)
+        selectedIDs.removeAll()
+        multiSelect = false
+        chatToast = "已删除所选消息"
     }
 
     /// chat 模式 assistant 按行拆气泡的文本列表。
@@ -903,7 +1065,9 @@ struct ChatView: View {
             Text(annotated(text))
                 .font(.system(size: fontSize))
                 .lineSpacing(fontSize * 0.45)
-                .padding(.horizontal, 12).padding(.vertical, 9)
+                // 长按「气泡」切换紧凑/标准：只改内边距，不动字体和颜色。
+                .padding(.horizontal, bubbleCompact ? 9 : 12)
+                .padding(.vertical, bubbleCompact ? 6 : 9)
                 // 气泡（2026-11-25 二次校准，按用户参考图定妆）：
                 // 底 white.opacity(0.70)（暗色 0.62 深灰），圆角 20 连续圆角，**无描边**。
                 // 参考图的气泡上没有高光框 —— 之前那圈白描边撤掉了（`AEGlass.strokeOpacity` 统一控制）。
