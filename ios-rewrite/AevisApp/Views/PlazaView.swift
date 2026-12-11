@@ -310,7 +310,12 @@ struct PlazaView: View {
 
     private var personaEmptyText: String {
         if personaSort == 2 {
-            if session.token == nil || session.email.isEmpty { return "登录后可以查看自己上传的人设" }
+            // 2026-12-11 用户报「我的上传被当成未登录」：原来连 `session.email` 一起判，
+            // 但 email 只有邮箱登录才写，微信/QQ 登录（及配对码登录）拿不到 email → 客户端自己误判未登录、
+            // 压根不发请求。安卓取的是 token，所以它正常。这里统一只看 token。
+            guard session.token?.isEmpty == false else {
+                return "登录后可以查看自己上传的人设"
+            }
             if mineLoading { return "正在读取我的上传…" }
             if !mineError.isEmpty { return mineError }
             return "还没有上传过人设"
@@ -401,7 +406,10 @@ struct PlazaView: View {
 
     private var packEmptyText: String {
         if packSort == 2 {
-            if session.token == nil || session.email.isEmpty { return "登录后可以查看自己分享的表情包" }
+            // 同 personaEmptyText：只看 token，不看 email（微信/QQ 登录没有 email）。
+            guard session.token?.isEmpty == false else {
+                return "登录后可以查看自己分享的表情包"
+            }
             if mineLoading { return "正在读取我的分享…" }
             if !mineError.isEmpty { return mineError }
             return "还没有分享过表情包"
@@ -555,20 +563,25 @@ struct PlazaView: View {
 
     /// 「我的上传 / 我的分享」。未登录直接给空，不发请求。
     private func loadMine(persona: Bool) async {
-        guard session.token != nil, !session.email.isEmpty else {
+        // ★ 只判 token：第三方登录（微信/QQ/配对码）拿不到邮箱，
+        // 原来「token 非空 且 邮箱非空」两个条件一起判，会把已登录用户挡成未登录。
+        guard let token = session.token, !token.isEmpty else {
             await MainActor.run {
                 if persona { myPersonas = [] } else { myPacks = [] }
                 mineError = ""
             }
             return
         }
+        // account 只是老接口的兼容参数，没有邮箱就传 nil，别传空串（后端会当成无效账号）。
+        // `APIClient.performRequest` 里 account 为 nil 时会退回 `storedAccountEmail` 并过滤打码值。
+        let account: String? = session.email.count > 0 ? session.email : nil
         await MainActor.run { mineLoading = true; mineError = "" }
         do {
             if persona {
-                let rows = try await APIClient.squareMine(account: session.email, token: session.token)
+                let rows = try await APIClient.squareMine(account: account, token: token)
                 await MainActor.run { myPersonas = rows; mineLoading = false }
             } else {
-                let rows = try await APIClient.emojiMine(account: session.email, token: session.token)
+                let rows = try await APIClient.emojiMine(account: account, token: token)
                 await MainActor.run { myPacks = rows; mineLoading = false }
             }
         } catch {
