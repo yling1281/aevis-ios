@@ -239,10 +239,33 @@ object AppBootstrap {
 
     fun announcement(): String = snapshot?.optString("announcement").orEmpty()
 
-    /** 服务端下发的可用线路（可能是空数组）。*/
+    /**
+     * 服务端下发的可用线路（纯地址）。
+     *
+     * 契约（2026-12-11 实测）：`lines` 是**对象数组** `{"name","base"}`（和 `/v1/app/config` 一致），
+     * 另有 `line_urls` 是纯地址数组。取值顺序：
+     * 1. `line_urls` 非空字符串数组 → 直接用；
+     * 2. 否则读 `lines`：字符串元素直接取，对象元素取 `base`（空的跳过），混着也能取；
+     * 3. 都没有 → 空列表（调用方按「没有云端线路」处理，绝不抛）。
+     */
     fun lines(): List<String> {
-        val arr = snapshot?.optJSONArray("lines") ?: return emptyList()
-        return strings(arr)
+        val j = snapshot ?: return emptyList()
+        j.optJSONArray("line_urls")?.let { arr ->
+            val urls = strings(arr)
+            if (urls.isNotEmpty()) return urls
+        }
+        val arr = j.optJSONArray("lines") ?: return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val v = arr.opt(i)
+            val s = when (v) {
+                is String -> v
+                is JSONObject -> v.optString("base")
+                else -> ""
+            }.trim()
+            if (s.isNotEmpty()) out.add(s)
+        }
+        return out
     }
 
     /** 热配置子对象（goods / channels / payPlan / payStyle）。*/
@@ -256,11 +279,12 @@ object AppBootstrap {
     // 说明：`maintenance == true` 时把节拍压到 1 秒，是为了「维护一结束、遮罩立刻收起」；
     // 更新（update/force/latest/url）这块**只提供数据**，弹窗由调用方决定怎么弹。
 
+    /** 只收字符串元素的数组（对象/数字一律跳过，免得把 `{"name":…}` 的 toString 当地址用）。*/
     private fun strings(arr: JSONArray): List<String> {
         val out = ArrayList<String>(arr.length())
         for (i in 0 until arr.length()) {
-            val s = arr.optString(i)
-            if (s.isNotBlank()) out.add(s)
+            val s = (arr.opt(i) as? String)?.trim().orEmpty()
+            if (s.isNotEmpty()) out.add(s)
         }
         return out
     }
