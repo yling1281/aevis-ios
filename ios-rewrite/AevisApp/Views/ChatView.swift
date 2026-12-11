@@ -1512,7 +1512,9 @@ struct ChatView: View {
         }
         // 2.70：发送前取一次环境（城市 / 天气 / 时间）。最多等 1.5 秒：
         // 有缓存立即返回，超时就退回旧缓存 / nil —— **绝不能因为天气把消息卡住**。
-        let env = await EnvContext.shared.snapshot(maxWait: 1.5)
+        // 2026-12-11：角色设置里的「时间感知」关掉后，这一轮就不带环境段。
+        let env = APIClient.timeAwareEnabled(for: chatPersona)
+            ? await EnvContext.shared.snapshot(maxWait: 1.5) : nil
         return try await APIClient.sendChatStream(
             token: token, model: model, messages: payload,
             temperature: temperature,

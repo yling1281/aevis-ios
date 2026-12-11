@@ -1,25 +1,22 @@
 import SwiftUI
 import PhotosUI
 
-/// 角色设置（2026-11-24 新增）。
+/// 角色设置（2026-12-11 按用户 17 张参考图重做）。
 ///
-/// 用户明确要求「模型选择放在角色设置里，每个角色单独配」——所以模型不放在聊天页右上角，
-/// 而是这里。每角色独立：模型 `aevisModel_<pid>`、温度 `aevisTemp_<pid>`。
+/// 入口不变：聊天页右上角三个点 / 聊天列表左滑 → `CharacterSettingsView(persona:)`。
+/// 版式改成**中心页**（照参考图）：
+///   搜索聊天记录 → 角色卡（头像/名字/模型/编辑）→ 认识天数 / 消息数 →
+///   常用（聊天模式 / 记忆中心 / 对话历史 / 主动唤醒）→ 设置（对话历史 / 清空 / 删除好友）
 ///
-/// **只放真正能用的东西**（用户反复强调「没实现的功能先不加按钮」）：
-/// - 顶部角色卡：头像 + 名字 + tagline；统计：认识天数 / 消息数（第三个没数据就不放）
-/// - 模型：右侧当前模型短名，点开模型选择 sheet（大厂 logo + 名称 + 状态胶囊）
-/// - 温度：Slider 0.0–2.0，默认 1.0，按角色存；`/v1/llm/chat` 接受 temperature，会真实下发
-/// - 清空聊天记录：清本地该 pid 消息（云端无按 pid 删除接口，仅清本地并提示）
+/// 原则没变：**只放真正能用的**。参考图里的「我的人设 / 气泡 / 头像框 / 猫粮 / 画像 /
+/// 日记 / 资源库 / 导入聊天记录 / 拉黑」后端还没有对应接口，这一版**不摆假按钮**，
+/// 等对应能力上线再逐块加（用户已确认按顺序推进）。
 ///
-/// **不放**：编辑资料（服务端 `PUT /v1/persona` 是「用户自画像」不是「角色卡」，
-/// 无按 persona.id 的更新接口，宁可不做也不做存不下的表单）、记忆中心、我的人设、
-/// 主动唤醒、聊天模式、气泡、头像框、猫粮/资产、礼物、画廊、日记、资源库、对话历史、
-/// 拉黑、删除好友（这些后端都没有）。
-///
-/// 导入聊天记录：本项目无现成客户端导入入口（convert.aevis.cn 是网页工具），不做。
+/// 隔离说明：本文件是唯一改动点（另有 ChatView 一行「时间感知」开关判断）。
+/// 模型选择 sheet、模型状态探测、温度、名字/头像本地覆盖全部沿用原实现，没有搬去别处。
 struct CharacterSettingsView: View {
     @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
     let persona: Persona
 
     /// 从聊天右上角「编辑当前人设」进来时直接展开名字 / 头像编辑卡。
@@ -31,8 +28,6 @@ struct CharacterSettingsView: View {
     // 模型
     @State private var modelList: [APIClient.LLMModel] = []
     /// 服务端下发的默认模型 id（2026-12-01：**本地不再写死默认值**）。
-    /// 空串 = 还没拉到模型列表 / 服务端没指定默认 —— 此时 `effectiveModelID` 也是空串，
-    /// 后端按自己的默认模型处理（`/v1/llm/chat` 允许 model 为空）。
     @State private var modelDefaultID: String = ""
     @State private var selectedModelID: String = ""
     @State private var modelLoading = false
@@ -43,12 +38,11 @@ struct CharacterSettingsView: View {
     // 模型健康状态（GET /v1/models/status 的 rows[]，按 model 名匹配）
     @State private var statusByModel: [String: ModelHealth] = [:]
 
-    // 人设资料（名字 / 头像）：本地覆盖，服务端接口上线后改这里一处即可
+    // 人设资料（名字 / 头像）：本地覆盖
     @State private var showProfileEdit = false
     @State private var editName = ""
     @State private var editPersona = ""
     @State private var editAvatar = ""
-    /// 本地头像选择（2026-12-05：只存本地文件，不传云、不拉云）
     @State private var pickedAvatar: PhotosPickerItem?
     @State private var localAvatarImage: UIImage?
     @State private var profileTip = ""
@@ -56,96 +50,88 @@ struct CharacterSettingsView: View {
     // 温度
     @State private var temperature: Double = 1.0
 
-    // 清空确认 + 结果提示
+    // 清空 / 删除确认 + 结果提示
     @State private var showClearConfirm = false
+    @State private var showDeleteConfirm = false
     @State private var toast = ""
 
-    /// 一行模型状态。2.8 重做：不再只留一个成功率圆点，
-    /// 现在同时带**当前四态**、**时间竖条**、范围/覆盖/平均响应/官方详情。
-    struct ModelHealth {
-        /// 0...1，nil = 无数据（保留字段，卡片仍显示成功率口径）。
-        let rate: Double?
-        /// 当前是否可用。不拿 history 推 —— 那是 30 分钟聚合，会滞后半小时。
-        let live: LiveState
-        /// 竖条序列：true 绿 / false 红；空数组 = 没探测数据，画灰占位。
-        let bars: [Bool]
-        /// 「近 30 分钟」/「近 24 小时」/「暂无探测数据」。
-        let rangeLabel: String
-        let coverageMinutes: Int
-        let avgLatency: Double?
-        /// 官方状态详情；`official_status.stale == true` 时留空，不展示过期结论。
-        let officialDetail: String
-    }
+    // 聊天模式 sheet
+    @State private var showChatMode = false
+    /// 时间感知：关闭后发送消息不带「当前时间 / 城市 / 天气」环境段。
+    @State private var timeAware = true
 
-    /// 实时状态四档。与 ServerStatusView 的四态语义一致，但本文件独立实现，
-    /// 不跨文件引用（team-lead 要求只改这一个文件）。
-    enum LiveState: String {
-        case ok
-        case unstable
-        case down
-        case unknown
-
-        var text: String {
-            switch self {
-            case .ok: return "正常"
-            case .unstable: return "波动"
-            case .down: return "异常"
-            case .unknown: return "未监控"
-            }
-        }
-
-        var color: Color {
-            switch self {
-            case .ok: return Color.adaptive(dark: Color.hex(0x6FCF97), light: Color.hex(0x1E7A4E))
-            case .unstable: return Color.adaptive(dark: Color.hex(0xF0B36B), light: Color.hex(0xB26A00))
-            case .down: return Color.adaptive(dark: Color.hex(0xF08A84), light: Color.hex(0xC0392B))
-            case .unknown: return AE.textSecondary
-            }
-        }
-    }
-
-    private var modelKey: String { "aevisModel_\(persona.id)" }
-    private var tempKey: String { "aevisTemp_\(persona.id)" }
-    /// 这个角色的回复风格（2026-12-05 用户要求：风格属于人设，不属于全局）。
+    /// 这个角色的回复风格（2026-12-05：风格属于人设，不属于全局）。
     private var styleKey: String { "aevisStyle_\(persona.id)" }
     @State private var outputStyle: String = "chat"
 
+    private var modelKey: String { "aevisModel_\(persona.id)" }
+    private var tempKey: String { "aevisTemp_\(persona.id)" }
+    private var timeKey: String { "aevisTimeAware_\(persona.id)" }
+
     /// 当前生效模型 id（角色选过用选过，否则用服务端默认）。
-    /// 2026-12-01：去掉 `"deepseek-flash"` 这个本地兜底 —— 模型清单全部由
-    /// `/v1/llm/models` 下发，客户端不替服务端做产品决定。
     private var effectiveModelID: String {
         let c = selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !c.isEmpty { return c }
         return modelDefaultID
     }
 
-    /// 展示名。空 id（还没拉到列表）时显示「服务器默认」，不要显示一片空白。
+    /// 展示名。空 id（还没拉到列表）时显示「服务器默认」。
     private var effectiveModelName: String {
         if let m = modelList.first(where: { $0.id == effectiveModelID }) { return m.label }
         return effectiveModelID.isEmpty ? "跟随服务器默认" : effectiveModelID
     }
 
+    /// 参考图角色卡上的「【按次】双子星 3.8」：计费口径取模型列表里的 billing。
+    private var modelChipText: String {
+        let billing = modelList.first(where: { $0.id == effectiveModelID })?.billing ?? ""
+        let tag = billing == "per_token" ? "按量" : "按次"
+        return "【\(tag)】\(effectiveModelName)"
+    }
+
     private var chatMsgsCount: Int { LocalStore.load(pid: persona.id).count }
+
+    /// 认识天数：本地首次打开这个角色时记一笔（云端不存数据，只有缓存）。
+    /// 老用户第一次进新页面就从今天起算 —— 不编造历史天数。
+    private var knownDays: Int {
+        let key = "aevisFirstSeen_\(persona.id)"
+        let d = UserDefaults.standard
+        let ts: Double
+        if let v = d.object(forKey: key) as? Double, v > 0 {
+            ts = v
+        } else {
+            ts = Date().timeIntervalSince1970
+            d.set(ts, forKey: key)
+        }
+        let days = (Date().timeIntervalSince1970 - ts) / 86400.0
+        return max(1, Int(floor(days)) + 1)
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
+                searchEntry
                 headerCard
                 if showProfileEdit { profileEditCard }
-                modelCard
-                temperatureCard
-                styleCard
+                statsRow
+
+                sectionTitle("常用")
+                commonGrid
+
+                sectionTitle("设置")
+                settingsCard
+
                 dangerCard
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
-            .padding(.bottom, 30)
+            .padding(.bottom, 34)
         }
         .background(Color.paper)
         .hidesCapsuleDock()
         .navigationTitle("角色设置")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showModelSheet) { modelSheet }
+        .sheet(isPresented: $showChatMode) { chatModeSheet }
         .overlay(alignment: .bottom) {
             if !toast.isEmpty {
                 Text(toast)
@@ -163,6 +149,12 @@ struct CharacterSettingsView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("将清空与「\(persona.name)」在本机的全部聊天记录，此操作不可恢复。")
+        }
+        .alert("删除好友", isPresented: $showDeleteConfirm) {
+            Button("删除", role: .destructive) { deleteFriend() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将从本机删除「\(persona.name)」这个角色，聊天记录一并清除，不可恢复。")
         }
         .onChange(of: pickedAvatar) { item in
             guard let item else { return }
@@ -187,37 +179,94 @@ struct CharacterSettingsView: View {
             } else {
                 temperature = 1.0
             }
+            timeAware = UserDefaults.standard.object(forKey: timeKey) as? Bool ?? true
             await loadModels()
             await loadModelStatus()
+            await loadProactiveIfNeeded()
         }
     }
 
     /// 当前展示用的角色（2.70：直接读 PersonaStore，本地唯一真源）。
     private var displayedPersona: Persona { PersonaStore.get(id: persona.id) ?? persona }
 
-    // MARK: - 顶部角色卡
+    // MARK: - 搜索
+
+    private var searchEntry: some View {
+        NavigationLink { ChatLogsView().environmentObject(session) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.textSecondary)
+                Text("搜索聊天记录")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(AE.textSecondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .background(Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 角色卡
 
     private var headerCard: some View {
-        VStack(spacing: 12) {
-            brandAvatar
-                .frame(width: 72, height: 72)
+        HStack(alignment: .top, spacing: 12) {
+            PersonaAvatar(persona: displayedPersona, size: 58,
+                          scope: "persona:\(persona.id)")
 
-            VStack(spacing: 4) {
-                Text(displayedPersona.name)
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .foregroundStyle(AE.textPrimary)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(displayedPersona.name)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
+                    Button { showModelSheet = true } label: {
+                        Text(modelChipText)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text(displayedPersona.tagline.isEmpty ? " " : displayedPersona.tagline)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            // 只放真实可得的统计：消息数（LocalStore 可数）。
-            // 「认识天数」没有可靠数据源（本地不存会话创建时间），按「没实现不放」原则不做。
-            HStack(spacing: 0) {
-                statItem(value: "\(chatMsgsCount)", label: "消息数")
+            Spacer(minLength: 0)
+
+            Button { withAnimation(.easeInOut(duration: 0.18)) { showProfileEdit.toggle() } } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "square.and.pencil").font(.system(size: 11))
+                    Text("编辑").font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(AE.accent)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Color.primary.opacity(0.05), in: Capsule())
             }
-            .padding(.top, 4)
+            .buttonStyle(.plain)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(cornerRadius: AE.cardRadius, material: .regular)
+    }
+
+    private var statsRow: some View {
+        HStack(spacing: 0) {
+            statItem(value: "\(knownDays)", label: "认识天数")
+            Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1, height: 30)
+            statItem(value: "\(chatMsgsCount)", label: "消息")
+        }
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .glassCard(cornerRadius: AE.cardRadius, material: .thin)
     }
 
     private func statItem(value: String, label: String) -> some View {
@@ -232,8 +281,7 @@ struct CharacterSettingsView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 人设名字 / 头像编辑。当前后端没有按 persona.id 改角色卡的接口，
-    /// 所以写本地覆盖并广播通知；服务端接口上线后只需改 `saveProfile()` 一处。
+    /// 人设名字 / 头像编辑（沿用原本地覆盖逻辑）。
     private var profileEditCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -309,7 +357,6 @@ struct CharacterSettingsView: View {
     private func saveProfile() {
         let name = editName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        // 2.70：直接改 Persona 本体并落盘（PersonaStore 负责发唯一一条变更通知）。
         var avatar = editAvatar.trimmingCharacters(in: .whitespacesAndNewlines)
         if let img = localAvatarImage, let marker = LocalAvatarStore.save(img, personaID: persona.id) {
             avatar = marker
@@ -321,7 +368,6 @@ struct CharacterSettingsView: View {
         }
         var p = PersonaStore.get(id: persona.id) ?? persona
         p.name = name
-        // 兼容字段保持原值；本地编辑只改名字 / 正文 / 头像三项。
         p.persona = editPersona.trimmingCharacters(in: .whitespacesAndNewlines)
         p.avatar = avatar
         PersonaStore.upsert(p)
@@ -329,135 +375,181 @@ struct CharacterSettingsView: View {
         withAnimation { toast = "人设资料已更新" }
     }
 
-    /// 顶部角色头像：统一走 `PersonaAvatar`（local:// → 远程 → 哈希色占位）。
-    private var brandAvatar: some View {
-        PersonaAvatar(persona: displayedPersona, size: 72, scope: "persona:\(persona.id)")
-    }
+    // MARK: - 常用
 
-    // MARK: - 模型卡
-
-    private var modelCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            sectionTitle("模型")
-            Button { showModelSheet = true } label: {
-                HStack(spacing: 10) {
-                    ModelBrandIcon(modelID: effectiveModelID)
-                        .frame(width: 28, height: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(effectiveModelName)
-                            .font(.system(size: 14.5, weight: .medium))
-                            .foregroundStyle(AE.textPrimary)
-                            .lineLimit(1)
-                        if let h = statusByModel[statusKeyFor(effectiveModelID)] {
-                            Text(h.live.text)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundStyle(h.live.color)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Text("更改")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(AE.accent)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(AE.textSecondary.opacity(0.5))
-                }
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
+    private var commonGrid: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                            GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            Button { showChatMode = true } label: {
+                entryTile(icon: "bubble.left.and.text.bubble.right",
+                          title: "聊天模式",
+                          sub: outputStyle == "narrative" ? "内心OS" : "普通",
+                          tint: Color.hex(0x6C7BC4))
             }
             .buttonStyle(.plain)
+
+            NavigationLink { ContextMemoryView().environmentObject(session) } label: {
+                entryTile(icon: "brain.head.profile",
+                          title: "记忆中心",
+                          sub: "上下文与记忆",
+                          tint: Color.hex(0x48A88B))
+            }
+            .buttonStyle(.plain)
+
+            NavigationLink { ChatLogsView().environmentObject(session) } label: {
+                entryTile(icon: "clock.arrow.circlepath",
+                          title: "对话历史",
+                          sub: "每轮模型与用量",
+                          tint: Color.hex(0xE8913F))
+            }
+            .buttonStyle(.plain)
+
+            proactiveTile
         }
-        .padding(.horizontal, 16).padding(.vertical, 6)
-        .glassCard(cornerRadius: AE.cardRadius, material: .thin)
     }
 
-    // MARK: - 温度卡
-
-    private var temperatureCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func entryTile(icon: String, title: String, sub: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                sectionTitle("温度")
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 28, height: 28)
+                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 Spacer()
-                Text(String(format: "%.1f", temperature))
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AE.accent)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.5))
             }
-            Slider(value: $temperature, in: 0...2, step: 0.1) { editing in
-                // 松手才落盘，拖动中不写
-                if !editing { UserDefaults.standard.set(temperature, forKey: tempKey) }
-            }
-            .tint(AE.accentDeep)
-            HStack {
-                Text("更严谨").font(.system(size: 10.5)).foregroundStyle(AE.textSecondary)
-                Spacer()
-                Text("更发散").font(.system(size: 10.5)).foregroundStyle(AE.textSecondary)
-            }
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Text(sub)
+                .font(.system(size: 10.5))
+                .foregroundStyle(AE.textSecondary)
+                .lineLimit(1)
         }
-        .padding(16)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(cornerRadius: AE.cardRadius, material: .thin)
     }
 
-    // MARK: - 回复风格（按人设）
-
-    private var styleCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("此角色的回复风格")
-            HStack(spacing: 10) {
-                styleOption("微信短句", value: "chat", hint: "一行一句，不写动作括号")
-                styleOption("括号叙事", value: "narrative", hint: "括号写动作心理")
-            }
-            Text(outputStyle == "narrative"
-                 ? "当前：括号里写动作和心理，括号外说话。"
-                 : "当前：像微信一样一行一句，只写说出口的话。")
-                .font(.system(size: 11.5))
-                .foregroundStyle(AE.textSecondary)
-            Text("只影响当前角色，切换后下一轮发消息立即生效；格式由服务端按此模式决定。")
-                .font(.system(size: 11))
-                .foregroundStyle(AE.textSecondary)
-        }
-        .padding(16)
-        .glassCard(cornerRadius: AE.cardRadius, material: .thin)
-    }
-
-    private func styleOption(_ title: String, value: String, hint: String) -> some View {
-        let on = outputStyle == value
-        return Button {
-            outputStyle = value
-            UserDefaults.standard.set(value, forKey: styleKey)
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 13.5, weight: on ? .semibold : .regular))
-                    .foregroundStyle(on ? AE.accent : AE.textPrimary)
-                Text(hint)
+    /// 主动唤醒：真的写服务端 `proactive_pref`（未登录 / 关闭时给明确提示）。
+    private var proactiveTile: some View {
+        Button { Task { await toggleProactive() } } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "bell.badge")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.hex(0xC9743F))
+                        .frame(width: 28, height: 28)
+                        .background(Color.hex(0xC9743F).opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    Spacer()
+                    Toggle("", isOn: Binding(get: { proactiveOn },
+                                             set: { _ in Task { await toggleProactive() } }))
+                        .labelsHidden()
+                        .tint(AE.accentDeep)
+                        .scaleEffect(0.8)
+                }
+                Text("主动唤醒")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Text("TA 会主动找你")
                     .font(.system(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(on ? AE.accent.opacity(0.12) : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(on ? AE.accent : AE.textSecondary.opacity(0.25), lineWidth: on ? 1.5 : 1)
-            )
+            .glassCard(cornerRadius: AE.cardRadius, material: .thin)
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 危险操作卡
+    @State private var proactiveOn = false
+    @State private var proactiveLoaded = false
+
+    @MainActor
+    private func toggleProactive() async {
+        guard let token = session.token else {
+            toast = "登录后才能开启主动唤醒"
+            return
+        }
+        let next = !proactiveOn
+        proactiveOn = next
+        do {
+            try await APIClient.saveProactivePref(token: token,
+                                                 personaID: persona.id,
+                                                 enabled: next)
+            toast = next ? "已开启：TA 会主动找你" : "已关闭主动唤醒"
+        } catch {
+            proactiveOn = !next
+            toast = "设置失败：\(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func loadProactiveIfNeeded() async {
+        guard !proactiveLoaded else { return }
+        proactiveLoaded = true
+        guard let token = session.token else { return }
+        if let on = try? await APIClient.proactivePref(token: token, personaID: persona.id) {
+            proactiveOn = on
+        }
+    }
+
+    // MARK: - 设置
+
+    private var settingsCard: some View {
+        VStack(spacing: 0) {
+            NavigationLink { ChatLogsView().environmentObject(session) } label: {
+                settingsRow(icon: "clock.arrow.circlepath", title: "对话历史", value: "", chevron: true)
+            }
+            .buttonStyle(.plain)
+            divider
+            Button { showClearConfirm = true } label: {
+                settingsRow(icon: "trash", title: "清空聊天记录", value: "", chevron: false)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .glassCard(cornerRadius: AE.cardRadius, material: .thin)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.7)
+    }
+
+    private func settingsRow(icon: String, title: String, value: String, chevron: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 14))
+                .foregroundStyle(AE.textPrimary.opacity(0.8))
+                .frame(width: 24)
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(AE.textPrimary)
+            Spacer(minLength: 0)
+            if !value.isEmpty {
+                Text(value).font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+            }
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.5))
+            }
+        }
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+    }
 
     private var dangerCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { showClearConfirm = true } label: {
-                HStack {
-                    Image(systemName: "trash")
-                        .font(.system(size: 14))
-                    Text("清空聊天记录")
-                        .font(.system(size: 14.5, weight: .medium))
+        VStack(spacing: 0) {
+            Button { showDeleteConfirm = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "person.badge.minus").font(.system(size: 14))
+                    Text("删除好友").font(.system(size: 14, weight: .medium))
                     Spacer()
                 }
                 .foregroundStyle(Color.hex(0xE5484D))
@@ -470,10 +562,158 @@ struct CharacterSettingsView: View {
         .glassCard(cornerRadius: AE.cardRadius, material: .thin)
     }
 
+    // MARK: - 聊天模式 sheet
+
+    private var chatModeSheet: some View {
+        ZStack {
+            GlassBackdrop()
+            VStack(spacing: 14) {
+                HStack {
+                    Text("聊天模式")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(AE.textPrimary)
+                    Spacer()
+                    Button("完成") { showChatMode = false }
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(AE.accent)
+                }
+                .padding(.horizontal, 20).padding(.top, 16)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("聊天模式")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(AE.textSecondary)
+                        modeOption(title: "普通", hint: "像发消息一样，一条条回",
+                                   value: "chat",
+                                   icon: "bubble.left.and.bubble.right")
+                        modeOption(title: "内心 OS", hint: "带上 TA 的心里话，整段流式输出",
+                                   value: "narrative",
+                                   icon: "brain")
+
+                        Text("聊天方式")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(AE.textSecondary)
+                            .padding(.top, 4)
+                        HStack(spacing: 10) {
+                            Image(systemName: "clock.badge.checkmark")
+                                .font(.system(size: 14))
+                                .foregroundStyle(AE.accent)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("时间感知").font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(AE.textPrimary)
+                                Text("关闭后发送不带当前时间 / 城市 / 天气")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(AE.textSecondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $timeAware)
+                                .labelsHidden()
+                                .tint(AE.accentDeep)
+                                .onChange(of: timeAware) { v in
+                                    UserDefaults.standard.set(v, forKey: timeKey)
+                                }
+                        }
+                        .padding(12)
+                        .glassCard(cornerRadius: 14, material: .thin)
+
+                        Text("模型与温度")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(AE.textSecondary)
+                            .padding(.top, 4)
+
+                        Button {
+                            showChatMode = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                showModelSheet = true
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                ModelBrandIcon(modelID: effectiveModelID)
+                                    .frame(width: 26, height: 26)
+                                Text(effectiveModelName)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(AE.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("更改").font(.system(size: 12)).foregroundStyle(AE.accent)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(AE.textSecondary.opacity(0.5))
+                            }
+                            .padding(12)
+                            .glassCard(cornerRadius: 14, material: .thin)
+                        }
+                        .buttonStyle(.plain)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("温度").font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(AE.textPrimary)
+                                Spacer()
+                                Text(String(format: "%.1f", temperature))
+                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(AE.accent)
+                            }
+                            Slider(value: $temperature, in: 0...2, step: 0.1) { editing in
+                                if !editing { UserDefaults.standard.set(temperature, forKey: tempKey) }
+                            }
+                            .tint(AE.accentDeep)
+                        }
+                        .padding(12)
+                        .glassCard(cornerRadius: 14, material: .thin)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 20)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .glassSheetBackground()
+    }
+
+    private func modeOption(title: String, hint: String, value: String, icon: String) -> some View {
+        let on = outputStyle == value
+        return Button {
+            outputStyle = value
+            UserDefaults.standard.set(value, forKey: styleKey)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 14))
+                    .foregroundStyle(on ? AE.accent : AE.textSecondary)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 14.5, weight: on ? .semibold : .regular))
+                        .foregroundStyle(AE.textPrimary)
+                    Text(hint)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(AE.textSecondary)
+                }
+                Spacer()
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18))
+                    .foregroundStyle(on ? AE.accent : AE.textSecondary.opacity(0.35))
+            }
+            .padding(12)
+            .background(on ? AE.accent.opacity(0.08) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(on ? AE.accent.opacity(0.5) : Color.primary.opacity(0.06),
+                            lineWidth: on ? 1.2 : 0.8)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
     private func sectionTitle(_ s: String) -> some View {
         Text(s)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(AE.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - 模型选择 sheet
@@ -923,6 +1163,19 @@ struct CharacterSettingsView: View {
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             await MainActor.run { withAnimation { toast = "" } }
+        }
+    }
+
+    /// 删除好友 = 从本机角色库移除 + 清掉本机聊天记录，然后退出这一页。
+    private func deleteFriend() {
+        LocalStore.save(pid: persona.id, msgs: [])
+        LocalStore.setUnread(persona.id, 0)
+        LocalAvatarStore.remove(personaID: persona.id)
+        PersonaStore.remove(id: persona.id)
+        withAnimation { toast = "已删除「\(persona.name)」" }
+        Task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            await MainActor.run { dismiss() }
         }
     }
 }

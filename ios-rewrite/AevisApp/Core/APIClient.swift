@@ -2759,6 +2759,29 @@ struct APIClient {
         return (json["msg"] as? String) ?? "已发送，请查看手机通知"
     }
 
+    /// `GET /v1/proactive/pref?persona_id=`：这个角色的主动唤醒开关。
+    /// 后端返回 `{ok:1,item:{enabled:0/1,...}}`（不是统一 code 信封），所以直接读 item。
+    static func proactivePref(token: String, personaID: String) async throws -> Bool {
+        let json = try await request("/v1/proactive/pref?persona_id=\(personaID)", token: token)
+        let item = (json["item"] as? [String: Any])
+            ?? (json["data"] as? [String: Any]) ?? [:]
+        return (item["enabled"] as? NSNumber)?.intValue == 1
+    }
+
+    /// `POST /v1/proactive/pref`：只改开关。后端对没带的字段用默认值（30 分钟 / 每天 5 条）。
+    static func saveProactivePref(token: String, personaID: String, enabled: Bool) async throws {
+        _ = try await request("/v1/proactive/pref", method: "POST",
+                              body: ["persona_id": personaID, "enabled": enabled ? 1 : 0],
+                              token: token)
+    }
+
+    /// 「时间感知」：关掉后聊天不发环境快照（时间/城市/天气）。
+    /// 按角色存 `aevisTimeAware_<pid>`，默认开。
+    static func timeAwareEnabled(for persona: ChatPersona?) -> Bool {
+        guard let pid = persona?.id, !pid.isEmpty else { return true }
+        return UserDefaults.standard.object(forKey: "aevisTimeAware_\(pid)") as? Bool ?? true
+    }
+
     // MARK: - Web 扫码登录 / 支付（与网页版 unified_site/assets/qrlogin.js 同接口）
 
     /// 网页版扫码登录/支付的二维码信息。
