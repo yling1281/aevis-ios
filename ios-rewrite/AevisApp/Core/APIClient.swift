@@ -757,8 +757,17 @@ struct APIClient {
         // 以前只有调用方**显式传** `account:` 才会带这个头，上传图 / 改资料 / 社交那几处忘传了。
         // 现在统一兜底：没传就用登录时存下的真实邮箱（`Session` 写入 UserDefaults "email"）。
         // 注意用的是**登录返回的真实 email**，不是 `/v1/me` 里被 mask 成 `a***@qq.com` 的那个。
-        let accountHeader = account ?? Self.storedAccountEmail
-        if let accountHeader, !accountHeader.isEmpty {
+        // 2026-12-11 修「广场 → 我上传显示未登录」：`session.email` 在部分账号上是被
+        // `/v1/me` 打码过的（`a***@qq.com`），拿它当 X-Account 后端按 account 查不到人，
+        // 回 404「账号不存在」，前端就当未登录。这里统一剔除带 `*` 的值，让它回落成
+        // 「只带 Bearer」，后端用 token 反查真实账号（服务端也加了同样兜底）。
+        let accountHeader: String? = {
+            let raw = account ?? Self.storedAccountEmail
+            guard let v = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !v.isEmpty, !v.contains("*") else { return nil }
+            return v
+        }()
+        if let accountHeader {
             req.setValue(accountHeader, forHTTPHeaderField: "X-Account")
         }
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
