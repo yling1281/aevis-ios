@@ -34,8 +34,8 @@ struct SettingsView: View {
 
     @AppStorage("themeMode") private var themeMode = 0   // 0 跟随系统 / 1 浅色 / 2 深色
     @AppStorage("msgSize") private var msgSize = 1
-    // 2026-12-05: 输出风格由用户自己选（微信短句 / 括号叙事）
-    @AppStorage("chatOutputStyle") private var outputStyle = "chat"
+    // 2.71：输出风格不再有全局开关，只按角色存 `aevisStyle_<pid>`（见 CharacterSettingsView）。
+    // 旧的 chatOutputStyle 仅作为老用户没设过角色风格时的兜底，保留在 APIClient 读取，不在设置页暴露。
 
     /// 背景（第 3 轮）：预设索引与 AppBackground.Preset 的 rawValue 对齐。
     /// 详细调节都移到「主题配置」页，这里只读出来显示当前用的是哪套。

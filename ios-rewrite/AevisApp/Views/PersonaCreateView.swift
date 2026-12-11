@@ -1,11 +1,13 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 /// 自己搓一个人设（2026-11-24；2.70 改为纯本地创建）。
 ///
 /// 2.70：自家角色卡**纯本地创建**，这里**不投稿、不审核** —— 保存后只存在这台设备
 /// （`PersonaStore` → `Documents/aevis-personas.json`）。云端广场仍保留，但只是可下载目录。
-/// 最少只要求名字；标签/设定/头像 URL 都可选。头像可先填远程 URL，之后在角色设置里换本机图片。
+/// 2.71：本地人设只要三样 —— 名字、人设正文、本地头像；正文不限字数，
+/// 不填一句话标签、不填头像链接，头像走 PhotosPicker → `LocalAvatarStore`（local://）。
 struct PersonaCreateView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: Session
@@ -14,9 +16,9 @@ struct PersonaCreateView: View {
     var onCreated: ((Persona) -> Void)? = nil
 
     @State private var name = ""
-    @State private var tagline = ""
     @State private var personality = ""
-    @State private var avatarURL = ""
+    /// 本地头像：选完在 submit() 里存到 `Documents/Personas/<id>.jpg`，marker 写 local://。
+    @State private var pickedAvatar: PhotosPickerItem?
     @State private var sending = false
     @State private var tip = ""
     /// 创作者客服链接：来自 `/v1/growth/config`，不写死；没下发就不显示按钮。
@@ -34,7 +36,6 @@ struct PersonaCreateView: View {
 
     struct ParsedPersona: Equatable {
         var name: String
-        var tagline: String
         var persona: String
     }
 
@@ -80,9 +81,33 @@ struct PersonaCreateView: View {
 
                         if showAdvanced {
                             field("名字 *", text: $name, placeholder: "例：深夜电台的主持人")
-                            field("一句话标签", text: $tagline, placeholder: "温柔、慢热、爱讲冷笑话")
-                            field("人设设定", text: $personality, placeholder: "性格、身份、说话方式…", height: 90)
-                            field("头像链接（可选）", text: $avatarURL, placeholder: "https://…")
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("人设正文")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(AE.textSecondary)
+                                TextEditor(text: $personality)
+                                    .font(.system(size: 14))
+                                    .scrollContentBackground(.hidden)
+                                    .frame(minHeight: 120)
+                                    .padding(6)
+                                    .background(AE.accentSoft,
+                                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                Text("正文不限字数，也不会被截断。")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(AE.textSecondary)
+                            }
+                            PhotosPicker(selection: $pickedAvatar, matching: .images, photoLibrary: .shared()) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "photo")
+                                    Text("选择本地头像（可选）")
+                                }
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(AE.accent)
+                                .frame(maxWidth: .infinity).frame(height: 40)
+                                .background(AE.accentSoft,
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
                         }
 
                         Text("只保存到这台设备，不会上传服务器，也不会出现在任何广场。")
@@ -173,13 +198,20 @@ struct PersonaCreateView: View {
         guard !n.isEmpty else { tip = "请填写名字"; return }
         sending = true
         tip = ""
-        // 2.70：纯本地创建，不发任何网络请求。
+        // 2.70/2.71：纯本地创建，不发任何网络请求。
+        let pid = PersonaStore.newID()
+        // 头像只存本机：字符串 marker 是 local://<pid>，不会当远程 URL 请求。
+        var avatarPath = ""
+        if let item = pickedAvatar,
+           let data = try? await item.loadTransferable(type: Data.self),
+           let img = UIImage(data: data) {
+            avatarPath = LocalAvatarStore.save(img, personaID: pid) ?? ""
+        }
         let p = Persona(
-            id: PersonaStore.newID(),
+            id: pid,
             name: n,
-            tagline: tagline.trimmingCharacters(in: .whitespacesAndNewlines),
-            avatar: avatarURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            persona: personality.trimmingCharacters(in: .whitespacesAndNewlines),
+            avatar: avatarPath,
+            persona: personality,   // 正文原样保存，不截断、不设字数上限
             relation: "lover"
         )
         PersonaStore.add(p)
@@ -232,14 +264,7 @@ extension PersonaCreateView {
             .background(AE.textSecondary.opacity(0.07),
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            HStack {
-                // 超 2000 **变红但不截断**：让用户看到字数超了，由后端判断要不要拒。
-                Text("\(rawText.count) / 2000")
-                    .font(.system(size: 11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(rawText.count > 2000 ? Color.red : AE.textSecondary)
-                Spacer(minLength: 0)
-            }
+            // 2.71：正文不再显示字数上限，也不做截断；写多长都照存。
 
             Button { Task { await parse() } } label: {
                 HStack(spacing: 8) {
@@ -278,12 +303,6 @@ extension PersonaCreateView {
                     Text(p.name.isEmpty ? "（没读到名字）" : p.name)
                         .font(.system(size: 15.5, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
-                    if !p.tagline.isEmpty {
-                        Text(p.tagline)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AE.textSecondary)
-                            .lineLimit(1)
-                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -313,7 +332,6 @@ extension PersonaCreateView {
                 Button {
                     // 「就这样发」= 把解析结果灌进老表单字段，再走原来的发布流程
                     name = p.name
-                    tagline = p.tagline
                     personality = p.persona
                     showAdvanced = true
                 } label: {
@@ -390,9 +408,9 @@ extension APIClient {
 
     /// 一整段话 → 结构化人设（`POST /v1/persona/parse`，body `{"text": "…"}`）。
     ///
-    /// 响应字段后端还没最终定，这里**容错解析**：`data` 里 `name` / `tagline` /
-    /// `persona`（也接受 `personality`、`description`），拿不到名字就抛错让界面提示
-    /// 「没读懂」，绝不自己编一个人名出来。
+    /// 响应字段容错解析：`data` 里取 `name` 和 `persona`（也接受 `personality`、
+    /// `description`）；后端若回一句话标签直接忽略，本地人设不存这个字段。
+    /// 拿不到名字就抛错让界面提示「没读懂」，绝不自己编一个人名出来。
     static func personaParse(
         token: String?, text: String, mode: String = "ai"
     ) async throws -> PersonaCreateView.ParsedPersona {
@@ -401,14 +419,12 @@ extension APIClient {
             body: ["text": text, "mode": mode], token: token)
         let d = (json["data"] as? [String: Any]) ?? json
         let name = ((d["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        // 2026-12-04 后端实测字段：`tagline` 是简介、`persona` 是正文。
-        // 保留 `summary` 回退只是防后端以后改名，不是主路径。
-        let tagline = (d["tagline"] as? String) ?? (d["summary"] as? String) ?? ""
-        let persona = (d["persona"] as? String) ?? ""
+        // 2026-12-04 后端实测：`persona` 是正文；简介字段忽略，本地不用。
+        // 保留 `summary`/`personality` 回退只是防后端改名，不是主路径。
+        let persona = (d["persona"] as? String) ?? (d["personality"] as? String) ?? ""
         guard !name.isEmpty else {
             throw APIError.decode("没读懂，再具体一点或多写两句")
         }
-        return PersonaCreateView.ParsedPersona(
-            name: name, tagline: tagline, persona: persona)
+        return PersonaCreateView.ParsedPersona(name: name, persona: persona)
     }
 }

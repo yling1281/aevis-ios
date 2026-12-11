@@ -151,6 +151,13 @@ struct Persona: Identifiable, Equatable, Codable {
         self.relation = relation
     }
 
+    /// 本地创建专用：兼容字段置空，只给名字 / 头像 / 正文。
+    init(id: String, name: String, avatar: String,
+         persona: String, relation: String = "") {
+        self.init(id: id, name: name, tagline: "", avatar: avatar,
+                  persona: persona, relation: relation)
+    }
+
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, !id.isEmpty else { return nil }
         self.id = id

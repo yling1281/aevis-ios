@@ -46,7 +46,6 @@ struct CharacterSettingsView: View {
     // 人设资料（名字 / 头像）：本地覆盖，服务端接口上线后改这里一处即可
     @State private var showProfileEdit = false
     @State private var editName = ""
-    @State private var editTagline = ""
     @State private var editPersona = ""
     @State private var editAvatar = ""
     /// 本地头像选择（2026-12-05：只存本地文件，不传云、不拉云）
@@ -177,7 +176,6 @@ struct CharacterSettingsView: View {
         .task {
             let current = displayedPersona
             editName = current.name
-            editTagline = current.tagline
             editPersona = current.persona
             editAvatar = current.avatar
             showProfileEdit = startInProfileEdit
@@ -208,13 +206,6 @@ struct CharacterSettingsView: View {
                 Text(displayedPersona.name)
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(AE.textPrimary)
-                if !displayedPersona.tagline.isEmpty {
-                    Text(displayedPersona.tagline)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(AE.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                }
             }
 
             // 只放真实可得的统计：消息数（LocalStore 可数）。
@@ -258,13 +249,6 @@ struct CharacterSettingsView: View {
             }
 
             TextField("名字", text: $editName)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .foregroundStyle(AE.textPrimary)
-                .padding(.horizontal, 12).frame(height: 40)
-                .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-            TextField("一句话标签", text: $editTagline)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .foregroundStyle(AE.textPrimary)
@@ -337,7 +321,7 @@ struct CharacterSettingsView: View {
         }
         var p = PersonaStore.get(id: persona.id) ?? persona
         p.name = name
-        p.tagline = editTagline.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 兼容字段保持原值；本地编辑只改名字 / 正文 / 头像三项。
         p.persona = editPersona.trimmingCharacters(in: .whitespacesAndNewlines)
         p.avatar = avatar
         PersonaStore.upsert(p)
@@ -417,7 +401,7 @@ struct CharacterSettingsView: View {
 
     private var styleCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("回复风格")
+            sectionTitle("此角色的回复风格")
             HStack(spacing: 10) {
                 styleOption("微信短句", value: "chat", hint: "一行一句，不写动作括号")
                 styleOption("括号叙事", value: "narrative", hint: "括号写动作心理")
@@ -426,6 +410,9 @@ struct CharacterSettingsView: View {
                  ? "当前：括号里写动作和心理，括号外说话。"
                  : "当前：像微信一样一行一句，只写说出口的话。")
                 .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+            Text("只影响当前角色，切换后下一轮发消息立即生效；格式由服务端按此模式决定。")
+                .font(.system(size: 11))
                 .foregroundStyle(AE.textSecondary)
         }
         .padding(16)
