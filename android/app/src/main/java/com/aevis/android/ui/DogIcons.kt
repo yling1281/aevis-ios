@@ -37,11 +37,21 @@ import androidx.compose.ui.unit.dp
  * 不然两个端会长得不一样。
  *
  * 统一规则：
- * · 描边 `#2B3345` / 4.2 / 圆头圆角，默认**不填充**（只有指定的实心件才填色）；
+ * · 描边 4.2 / 圆头圆角，默认**不填充**（只有指定的实心件才填色）；
  * · 腮红 `#F6B8C4`；点缀色只有三个：墨紫 `#7C6BD6`、藕粉 `#E7A6C4`、薄荷 `#9FD8CE`；
  * · 皇冠 `#F5C86B`；
  * · 狗脸（耳 / 头 / 闭眼笑 / 鼻 / 「w」嘴 / 腮红）抽成 [dogFace]，十处共用一份，
  *   只靠参数微调高度（会员戴冠要下移），**不许复制十份**。
+ *
+ * ——— 深色模式（2026-12-12 返工，用户原话「你看这个吓人不」）———
+ *
+ * 第一版深色是「白脸 + 黑五官」，在深色卡片上就是一块死白配几个黑窟窿，像白色头套。
+ * 现在改成 **亮描边 + 暗脸**：
+ * · 脸底 = 白 `alpha 0.10` 叠在卡片上（≈ #35363E，只比卡片亮一点点，透出底色）；
+ * · 描边 / 眼 / 鼻 / 嘴统一 `#E9ECF5`（浅雾白，不用纯白，避免发光）；
+ * · 腮红压到 `alpha 0.55`，点缀色整体提亮一档（#A99BF0 / #F0B6D0 / #8FE0D2），皇冠 `alpha 0.90`；
+ * · Avatar 渐变换深色 `#2A2438 → #3A2C3E`，不拿浅紫粉糊在夜里。
+ * 浅色模式**一个像素都没动**：白脸 + `#2B3345` 描边。
  */
 
 /** 十个入口对应的小狗图标。名字和后端 `homeUi.services[].key` 的语义一一对齐。*/
@@ -77,22 +87,64 @@ enum class DogIcon {
     Avatar
 }
 
-// ------------------------------------------------------------------ 品牌色
+// ------------------------------------------------------------------ 调色板
 
-/** 描边墨蓝（浅色主题）。*/
-private val DogInk = Color(0xFF2B3345)
+/**
+ * 一套图标的颜色。浅色 / 深色各一份 —— **所有绘制函数只认这个对象**，
+ * 所以「深色怎么变」只写在 [DogPalette.Light] / [DogPalette.Dark] 两处，
+ * 十个图标的路径一行都不用分叉。
+ */
+private class DogPalette(
+    /** 描边，同时也是眼睛 / 鼻子 / 嘴的颜色（五官跟描边同色才不突兀）*/
+    val ink: Color,
+    /** 狗脸底色（头、气泡、袋子、信封这些"白底"件都用它）*/
+    val face: Color,
+    val blush: Color,
+    val purple: Color,
+    val lotus: Color,
+    val mint: Color,
+    val crown: Color,
+    /** Avatar 圆底渐变的色标（位置 → 颜色），左上 → 右下 */
+    val avatarStops: Array<Pair<Float, Color>>
+) {
+    companion object {
+        /** 浅色：白脸 + 墨蓝描边（品牌原始口径，勿动）。*/
+        val Light = DogPalette(
+            ink = Color(0xFF2B3345),
+            face = Color.White,
+            blush = Color(0xFFF6B8C4),
+            purple = Color(0xFF7C6BD6),
+            lotus = Color(0xFFE7A6C4),
+            mint = Color(0xFF9FD8CE),
+            crown = Color(0xFFF5C86B),
+            avatarStops = arrayOf(
+                0f to Color(0xFFEFE6FF),
+                0.55f to Color(0xFFFBE8F1),
+                1f to Color(0xFFFFF2E6)
+            )
+        )
 
-/** 描边在深色主题下提亮（和 `Theme.kt` 里 `accentDark` 同一口径，深底才看得见）。*/
-private val DogInkDark = Color(0xFFC3CEE4)
-
-/** 狗脸底色：浅色纯白（贴纸感）；深色用卡片色，不然白块在夜里刺眼、线也糊在白色里。*/
-private val DogFaceDark = Color(0xFF232A38)
-
-private val DogBlush = Color(0xFFF6B8C4)   // 腮红
-private val DogPurple = Color(0xFF7C6BD6)  // 墨紫
-private val DogLotus = Color(0xFFE7A6C4)   // 藕粉
-private val DogMint = Color(0xFF9FD8CE)    // 薄荷
-private val DogCrown = Color(0xFFF5C86B)   // 皇冠金
+        /**
+         * 深色：**亮描边 + 暗脸**。
+         * 脸底刻意用半透明白（alpha 0.10）而不是写死一个灰 —— 叠在卡片 #1E2028 上
+         * 出来 ≈ #35363E，和卡片对比约 1.35:1：看得出块面，又不抢描边。
+         * 写死色值的话，以后卡片色一改脸就跟着不对了。
+         */
+        val Dark = DogPalette(
+            ink = Color(0xFFE9ECF5),
+            face = Color.White.copy(alpha = 0.10f),
+            blush = Color(0xFFF6B8C4).copy(alpha = 0.55f),
+            purple = Color(0xFFA99BF0),
+            lotus = Color(0xFFF0B6D0),
+            mint = Color(0xFF8FE0D2),
+            crown = Color(0xFFF5C86B).copy(alpha = 0.90f),
+            avatarStops = arrayOf(
+                0f to Color(0xFF2A2438),
+                1f to Color(0xFF3A2C3E)
+            )
+        )
+    }
+}
 
 /** 统一描边：4.2 + 圆头圆角。Transform 已经缩放过，所以这里写的是 96 空间的值。*/
 private fun stroke(width: Float = 4.2f) =
@@ -106,9 +158,8 @@ private fun stroke(width: Float = 4.2f) =
  * @param icon 要画哪一个（见 [DogIcon]）。
  * @param size 边长（正方形），默认 26dp —— 首页宫格原来的 `Icon` 是 22dp，
  *   小狗有耳朵占位，视觉重心更小，所以给到 26dp 才和周围的文字/图标配平。
- * @param tint 非空时**覆盖描边色**（用于「整块单色」的场合，例如禁用态）；
- *   墨紫 / 藕粉 / 薄荷 / 腮红这些点缀色**不受影响** —— 它们是小狗的识别特征，
- *   一起 tint 掉就成了普通剪影。
+ * @param tint 非空时**覆盖描边色**（只覆盖描边，脸底色/腮红/点缀色不变），
+ *   用于「整块单色」的场合，例如禁用态。一般别传。
  */
 @Composable
 fun DogIconView(
@@ -118,54 +169,66 @@ fun DogIconView(
     tint: Color? = null
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val ink = tint ?: if (dark) DogInkDark else DogInk
-    val face = if (dark) DogFaceDark else Color.White
+    val base = if (dark) DogPalette.Dark else DogPalette.Light
+    // tint 只改描边（连带五官），其余颜色仍按主题走
+    val palette = if (tint == null) base else DogPalette(
+        ink = tint,
+        face = base.face,
+        blush = base.blush,
+        purple = base.purple,
+        lotus = base.lotus,
+        mint = base.mint,
+        crown = base.crown,
+        avatarStops = base.avatarStops
+    )
     Canvas(modifier.size(size)) {
         val s = minOf(this.size.width, this.size.height) / 96f
         // 整体等比缩放：96 空间的坐标、4.2 的线宽一起缩
         withTransform({ scale(s, s, Offset.Zero) }) {
-            drawDog(icon, ink, face)
+            drawDog(icon, palette)
         }
     }
 }
 
 // ------------------------------------------------------------------ 分发
 
-private fun DrawScope.drawDog(icon: DogIcon, ink: Color, face: Color) {
+private fun DrawScope.drawDog(icon: DogIcon, p: DogPalette) {
+    val ink = p.ink
+    val face = p.face
     when (icon) {
         // 1 音乐：狗脸 + 耳机（弧 + 两个实心耳罩）
         DogIcon.Music -> {
-            dogFace(ink, face)
+            dogFace(p)
             val band = Path().apply {
                 moveTo(30f, 32f)
                 quadraticTo(48f, 21f, 66f, 32f)
             }
-            drawPath(band, DogPurple, style = stroke())
-            drawCircle(DogPurple, 5.4f, Offset(30f, 32f))
-            drawCircle(DogPurple, 5.4f, Offset(66f, 32f))
+            drawPath(band, p.purple, style = stroke())
+            drawCircle(p.purple, 5.4f, Offset(30f, 32f))
+            drawCircle(p.purple, 5.4f, Offset(66f, 32f))
         }
 
         // 2 表情包：吐舌笑 + 左上角四角星（实心）
         DogIcon.Emoji -> {
             dogFace(
-                ink, face,
+                p,
                 eyeY = 46f, noseY = 53f, mouthY = 57f, blushY = 54f, tongue = true
             )
-            drawPath(star(14f, 29f, 9f), DogPurple, style = Fill)
+            drawPath(star(14f, 29f, 9f), p.purple, style = Fill)
         }
 
         // 3 人设广场：三颗四角星（左上墨紫 / 右上藕粉 / 右下薄荷）
         DogIcon.Plaza -> {
-            dogFace(ink, face)
-            drawPath(star(16f, 30f, 8f), DogPurple, style = Fill)
-            drawPath(star(80f, 30.2f, 6.2f), DogLotus, style = Fill)
-            drawPath(star(78f, 71f, 5f), DogMint, style = Fill)
+            dogFace(p)
+            drawPath(star(16f, 30f, 8f), p.purple, style = Fill)
+            drawPath(star(80f, 30.2f, 6.2f), p.lotus, style = Fill)
+            drawPath(star(78f, 71f, 5f), p.mint, style = Fill)
         }
 
         // 4 商城：叼着购物袋（白底 + 墨紫提手）
         DogIcon.Shop -> {
             dogFace(
-                ink, face,
+                p,
                 eyeY = 46f, noseY = 53f, mouthY = 57f, blushY = 54f
             )
             val bag = Path().apply {
@@ -184,13 +247,13 @@ private fun DrawScope.drawDog(icon: DogIcon, ink: Color, face: Color) {
                 arcTo(Rect(67f, 52f, 79f, 64f), 180f, 180f, false)
                 lineTo(79f, 62f)
             }
-            drawPath(handle, DogPurple, style = stroke())
+            drawPath(handle, p.purple, style = stroke())
         }
 
         // 5 会员：戴皇冠（狗脸下移 2，头矮 2，耳朵根跟着下移，冠才压得住）
         DogIcon.Member -> {
             dogFace(
-                ink, face,
+                p,
                 earY = 37f, earLeg = 4f, headY = 31f, headH = 36f,
                 eyeY = 48f, noseY = 55f, mouthY = 59f,
                 blushY = 56f, blushRx = 4.2f, blushRy = 2.8f
@@ -205,31 +268,36 @@ private fun DrawScope.drawDog(icon: DogIcon, ink: Color, face: Color) {
                 lineTo(34f, 38f)
                 close()
             }
-            drawPath(crown, DogCrown, style = Fill)
+            drawPath(crown, p.crown, style = Fill)
             drawPath(crown, ink, style = stroke())
         }
 
-        // 6 工具：薄荷扳手（头部是 9 半径的大弧 + 缺口，柄是一根粗线）
+        // 6 工具：薄荷扳手
+        //
+        // 2026-12-12 返工（和 iOS 同一套坐标）：r 从 9 → **6.5**，整体挪到 **(64,68)**。
+        // r=9 时弦长 16.97 和直径 18 太接近，主弧逼近 340°，26dp 下只剩「一个薄荷圆点
+        // + 一根短柄」，读不出扳手；缩到 6.5 并往左下挪，才让缺口（卡口）看得见，也避开右耳。
         DogIcon.Tools -> {
             dogFace(
-                ink, face,
+                p,
                 earY = 34f, headY = 28f,
                 eyeY = 45f, noseY = 52f, mouthY = 56f,
                 blushY = 53f, blushRx = 4.2f, blushRy = 2.8f
             )
-            // 圆心 (74.12,66.12) r=9：(66,70) → (78,58) 走 219° 的大弧（缺口留在右下）
+            // 头：圆心 (64,68) r=6.5；从 154.47° 逆时针走 218.94° 到 (66.80,62.14)，
+            // 再用一条直线收回 (58.14,70.80)，缺口刚好留在右下（卡口朝向柄）
             val head = Path().apply {
-                moveTo(66f, 70f)
-                arcTo(Rect(65.12f, 57.12f, 83.12f, 75.12f), 154.47f, -218.94f, false)
-                lineTo(71f, 65f)
-                lineTo(66f, 70f)
+                moveTo(58.14f, 70.80f)
+                arcTo(Rect(57.5f, 61.5f, 70.5f, 74.5f), 154.47f, -218.94f, false)
+                lineTo(61.47f, 67.47f)
+                lineTo(58.14f, 70.80f)
                 close()
             }
-            drawPath(head, DogMint, style = Fill)
+            drawPath(head, p.mint, style = Fill)
             drawPath(head, ink, style = stroke())
             val grip = Path().apply {
-                moveTo(60f, 76f)
-                lineTo(66f, 70f)
+                moveTo(52.5f, 76.5f)
+                lineTo(58.14f, 70.8f)
             }
             drawPath(grip, ink, style = stroke(5f))
         }
@@ -254,14 +322,14 @@ private fun DrawScope.drawDog(icon: DogIcon, ink: Color, face: Color) {
             drawPath(bubble, face, style = Fill)
             drawPath(bubble, ink, style = stroke())
             withTransform({ scale(0.72f, 0.72f, Offset(48f, 48f)) }) {
-                dogFace(ink, face)
+                dogFace(p)
             }
         }
 
         // 8 导入 DeepSeek：狗脸 + 墨紫下箭头
         DogIcon.ImportDeepSeek -> {
             dogFace(
-                ink, face,
+                p,
                 earY = 34f, headY = 28f,
                 eyeY = 45f, noseY = 52f, mouthY = 56f,
                 blushY = 53f, blushRx = 4.2f, blushRy = 2.8f
@@ -270,54 +338,53 @@ private fun DrawScope.drawDog(icon: DogIcon, ink: Color, face: Color) {
                 moveTo(48f, 68f)
                 lineTo(48f, 84f)
             }
-            drawPath(stemArrow, DogPurple, style = stroke())
+            drawPath(stemArrow, p.purple, style = stroke())
             val tip = Path().apply {
                 moveTo(41f, 78f)
                 lineTo(48f, 85f)
                 lineTo(55f, 78f)
             }
-            drawPath(tip, DogPurple, style = stroke())
+            drawPath(tip, p.purple, style = stroke())
         }
 
         // 9 邀请：狗脸 + 白底信封（墨紫信封口）
+        //
+        // 2026-12-12：信封顶边 y 62 → **64**，封口三角同步下移 2。
+        // 原来嘴的最低点 61.6 + 4.2 描边刚好压到信封顶边，26dp 下像下巴被啃掉一块。
         DogIcon.Invite -> {
             dogFace(
-                ink, face,
+                p,
                 earY = 34f, headY = 28f,
                 eyeY = 45f, noseY = 52f, mouthY = 56f,
                 blushY = 53f, blushRx = 4.2f, blushRy = 2.8f
             )
             drawRoundRect(
                 color = face,
-                topLeft = Offset(24f, 62f),
+                topLeft = Offset(24f, 64f),
                 size = Size(48f, 26f),
                 cornerRadius = CornerRadius(6f, 6f),
                 style = Fill
             )
             drawRoundRect(
                 color = ink,
-                topLeft = Offset(24f, 62f),
+                topLeft = Offset(24f, 64f),
                 size = Size(48f, 26f),
                 cornerRadius = CornerRadius(6f, 6f),
                 style = stroke()
             )
             val flap = Path().apply {
-                moveTo(24f, 66f)
-                lineTo(48f, 81f)
-                lineTo(72f, 66f)
+                moveTo(24f, 68f)
+                lineTo(48f, 83f)
+                lineTo(72f, 68f)
             }
-            drawPath(flap, DogPurple, style = stroke())
+            drawPath(flap, p.purple, style = stroke())
         }
 
-        // 10 头像占位：渐变圆底 + 狗脸缩 0.86
+        // 10 头像占位：渐变圆底 + 狗脸缩 0.86（深色下换深色渐变，见 DogPalette.Dark）
         DogIcon.Avatar -> {
             drawCircle(
                 brush = Brush.linearGradient(
-                    colorStops = arrayOf(
-                        0f to Color(0xFFEFE6FF),
-                        0.55f to Color(0xFFFBE8F1),
-                        1f to Color(0xFFFFF2E6)
-                    ),
+                    colorStops = p.avatarStops,
                     start = Offset(6f, 6f),   // 左上
                     end = Offset(90f, 90f)    // 右下
                 ),
@@ -326,7 +393,7 @@ private fun DrawScope.drawDog(icon: DogIcon, ink: Color, face: Color) {
             )
             drawCircle(ink, 42f, Offset(48f, 48f), style = stroke())
             withTransform({ scale(0.86f, 0.86f, Offset(48f, 48f)) }) {
-                dogFace(ink, face)
+                dogFace(p)
             }
         }
     }
@@ -341,10 +408,12 @@ private fun DrawScope.drawDog(icon: DogIcon, ink: Color, face: Color) {
  * 闭眼笑 y=47、鼻 y=54、嘴从 y=58 起、腮红 y=55。
  * 会员 / 工具 / 导入 / 邀请那几张要挪位置（戴冠 / 给下方元素让位），
  * 全靠这里传参微调，脸本身一笔都不重画。
+ *
+ * 颜色**全部来自 [DogPalette]**：深色下「亮描边 + 半透明暗脸 + 降饱和腮红」，
+ * 这里不出现任何写死的黑或白。
  */
 private fun DrawScope.dogFace(
-    ink: Color,
-    face: Color,
+    p: DogPalette,
     /** 耳朵根 y（垂耳从耳根往下垂 20，再接一段直线和上翘的耳尖）*/
     earY: Float = 35f,
     /** 耳垂底部那段直线长度（会员头矮，取 4，不然耳朵戳出头底）*/
@@ -361,6 +430,7 @@ private fun DrawScope.dogFace(
     /** 表情包：用一条粉色舌头替掉「w」嘴 */
     tongue: Boolean = false
 ) {
+    val ink = p.ink
     val s = stroke()
 
     // 1) 两只垂耳（先画，压在头底下）
@@ -388,9 +458,9 @@ private fun DrawScope.dogFace(
     }
     drawPath(rightEar, ink, style = s)
 
-    // 2) 头：白底圆角矩形（x=26 w=44，rx=14）
+    // 2) 头：圆角矩形（x=26 w=44，rx=14）。深色下这里是**半透明**的一层，不是死白。
     drawRoundRect(
-        color = face,
+        color = p.face,
         topLeft = Offset(26f, headY),
         size = Size(44f, headH),
         cornerRadius = CornerRadius(14f, 14f),
@@ -404,7 +474,7 @@ private fun DrawScope.dogFace(
         style = s
     )
 
-    // 3) 闭眼笑：两道上弧
+    // 3) 闭眼笑：两道上弧（跟描边同色 —— 深色下也是亮的，不再是黑窟窿）
     val leftEye = Path().apply {
         moveTo(37f, eyeY)
         quadraticTo(40.6f, eyeY - 5f, 44.2f, eyeY)
@@ -416,7 +486,7 @@ private fun DrawScope.dogFace(
     }
     drawPath(rightEye, ink, style = s)
 
-    // 4) 鼻：实心小椭圆
+    // 4) 鼻：实心小椭圆，同描边色
     drawOval(
         color = ink,
         topLeft = Offset(45f, noseY - 3.6f),
@@ -427,12 +497,12 @@ private fun DrawScope.dogFace(
     val mouthTop = mouthY
     val mouthBottom = mouthY + 2.6f
     if (tongue) {
-        // 吐舌：糖果粉舌头（实心 + 描边），形状是一个向下鼓的弧
+        // 吐舌：舌头（实心 + 描边），形状是一个向下鼓的弧
         val tonguePath = Path().apply {
             moveTo(42f, mouthBottom)
             quadraticTo(48f, mouthBottom + 7f, 54f, mouthBottom)
         }
-        drawPath(tonguePath, DogBlush, style = Fill)
+        drawPath(tonguePath, p.blush, style = Fill)
         drawPath(tonguePath, ink, style = s)
     }
     val mouth = Path().apply {
@@ -447,14 +517,14 @@ private fun DrawScope.dogFace(
     }
     drawPath(mouth, ink, style = s)
 
-    // 6) 腮红：左右各一颗实心粉椭圆
+    // 6) 腮红：左右各一颗实心粉椭圆（深色下 alpha 0.55，不发光）
     drawOval(
-        color = DogBlush,
+        color = p.blush,
         topLeft = Offset(31f - blushRx, blushY - blushRy),
         size = Size(blushRx * 2f, blushRy * 2f)
     )
     drawOval(
-        color = DogBlush,
+        color = p.blush,
         topLeft = Offset(65f - blushRx, blushY - blushRy),
         size = Size(blushRx * 2f, blushRy * 2f)
     )
