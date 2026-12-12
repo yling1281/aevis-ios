@@ -66,7 +66,10 @@ struct EmojiPackView: View {
 
             content
         }
-        .background(Color.clear)
+        // 2026-12-12：这页是 push 出来的二级页，NavigationStack 的 destination
+        // 有不透明宿主，根层 AppBackgroundHost 那张图透不上来 → 自己垫一张
+        // （用户原话：「表情包那里你也没有做，背景表情包没有」）。
+        .background(AppBackground())
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)

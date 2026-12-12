@@ -838,6 +838,9 @@ struct HomeView: View {
             let base = defaults.first(where: { $0.key == Self.normalizedServiceKey(svc.key) })
                 ?? defaults.first(where: { !svc.label.isEmpty && $0.label == svc.label })
             let key = base?.key ?? Self.normalizedServiceKey(svc.key)
+            // 底栏已有的功能（聊天 / 设置 / 我的…）不进服务宫格：
+            // 本地没有这一项、它又是 tab key，就是后台配多了，直接丢掉，不补占位格。
+            if base == nil, Self.tabOnlyKeys.contains(key) { continue }
             guard !key.isEmpty, !usedKeys.contains(key) else { continue }
             usedKeys.insert(key)
             guard let styled = base ?? Self.fallbackEntry(for: key) else { continue }
@@ -847,10 +850,40 @@ struct HomeView: View {
         return items.isEmpty ? defaults : items
     }
 
-    /// 后台 key 归一：`group` 是「群聊」的老叫法，统一成 `qq`；其余原样（小写去空格）。
+    /// 后台 key → 客户端 key 的别名表。
+    ///
+    /// 后台「支付模板 / 首页宫格」里配的 key 是手写的，跟客户端历史 key 不一定一致。
+    /// 不做别名就会掉进 `fallbackEntry`，点一下变成「即将上线」——
+    /// 2026-12-12 用户就是被后台配的 `chat` / `emoji` / `importDs` 坑到，
+    /// 原话：「什么叫聊天即将上线，我做什么聊天了」。
+    private static let serviceKeyAliases: [String: String] = [
+        "group": "qq",
+        "qqgroup": "qq",
+        "importds": "deepseekImport",
+        "deepseek": "deepseekImport",
+        "dsimport": "deepseekImport",
+        "import": "deepseekImport",
+        "emoji": "emojiPack",
+        "emojipack": "emojiPack",
+        "sticker": "emojiPack",
+        "stickers": "emojiPack",
+        "mall": "shop",
+        "vip": "member",
+        "tool": "tools",
+        "growth": "promo"
+    ]
+
+    /// 底栏 tab 专用的 key：这些功能已经在底部胶囊里，不该在「服务」宫格里再出现一遍。
+    /// 后台模板下发了也直接跳过 —— 重复一格还点不动，只会让人以为功能丢了。
+    private static let tabOnlyKeys: Set<String> = [
+        "chat", "conv", "conversation", "session", "im", "message", "messages",
+        "home", "index", "main", "settings", "setting", "me", "profile", "mine"
+    ]
+
+    /// 后台 key 归一：小写去空格，再走别名表；未收录的原样返回（按未知入口处理）。
     private static func normalizedServiceKey(_ raw: String) -> String {
         let k = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return k == "group" ? "qq" : k
+        return serviceKeyAliases[k] ?? k
     }
 
     /// 云端新增、本地还没有的入口：给个中性图标，点进去只提示「即将上线」（不写假数据）。
