@@ -90,12 +90,15 @@ struct HomeView: View {
             }
             // 铺 AppBackground：ScrollView 自身透明，卡片都是玻璃材质，背景能透上来
             //
-            // 2026-12-12 用户：「主页直接连背景都那个都被你弄了」—— 主页原来**只**依赖根视图
-            // `AppBackgroundHost` 那张图。但 `TabView` 的每一页是独立的 UIHostingController，
-            // 系统会给它垫一层不透明的 `systemBackground`，根层那张照片根本透不上来；
-            // 商城 / 会员 / 广场 / 设置 / 音乐都各自 `.background(AppBackground())`，所以它们有背景，
-            // 唯独主页没有 —— 表现就是「主页是灰白一片，背景没了」。
-            // 图片走 `BackgroundImageStore` 的进程内缓存（按 文件名#revision 命中），不会重复解码。
+            // 2026-12-12 用户：「主页直接连背景都那个都被你弄了」—— 主页原来**只**指望根视图
+            // `AppBackgroundHost` 那张图透下来，自己没有垫背景。但根层跟 TabView 页之间还隔着
+            // 一层系统宿主（NavigationStack / UIHostingController），它有自己的底，
+            // 根层那张照片经常透不上来 —— 证据就是同一个工程里 **除主页外的每一页都自己垫了一份**：
+            // ChatListView.swift:64、SettingsView.swift:119、ShopView / MemberView / PlazaView /
+            // MusicView / EmojiPackView / CheckInView 都是 `.appBackground()`。
+            // 所以「商城有背景、主页没有」，与 `AppBackground.swift:398` 记的那个
+            // 「点工具没有背景、点商城有」是同一类问题。
+            // 图片走 `BackgroundImageStore` 的进程内缓存（按 文件名#revision 命中），不重复解码。
             .background(Color.clear)
             .appBackground()
             // 首页白膜强度：`AEGlass.veilHome` 现在是 0（原图直出，不盖膜），
