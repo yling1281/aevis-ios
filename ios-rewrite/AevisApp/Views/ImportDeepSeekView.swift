@@ -676,7 +676,7 @@ struct ImportDeepSeekView: View {
         ImportedPack.save(packs)
 
         var parts: [String] = [
-            "共识别 \(refs.count) 个会话",
+            "共识别 \(refs.count + emptyCount) 个会话",
             "导入 \(rows.count) 条消息"
         ]
         if added != rows.count { parts.append("新增 \(added) 条") }
@@ -1201,7 +1201,7 @@ private struct DSSessionSheet: View {
     }
 
     private var headerText: String {
-        var text = "共识别 \(refs.count) 个会话"
+        var text = "共识别 \(refs.count + emptyCount) 个会话"
         if emptyCount > 0 { text += "，跳过 \(emptyCount) 个空会话" }
         text += "。一次最多导入 \(DSLimit.sessions) 个会话 / \(DSLimit.messages) 条消息，"
         text += "默认按最新的往后勾选（最多 \(DSLimit.defaultPick) 个）。"
