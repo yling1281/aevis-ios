@@ -925,7 +925,7 @@ private fun PlazaCreateEntry(onClick: () -> Unit) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(tr("创建我的人设"), fontSize = V2.sub, fontWeight = FontWeight.SemiBold)
+                Text(tr("介绍你自己"), fontSize = V2.sub, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(2.dp))
                 Text(
                     tr("名字、标签、头像、设定自己写，创建后本地可见"),

@@ -371,7 +371,8 @@ internal class FloatingChatPanel(
         val name = p?.name.orEmpty()
         if (name.isNotBlank()) appendLine("你叫$name。")
         val pText = p?.persona.orEmpty()
-        if (pText.isNotBlank()) appendLine("你的人设：" + pText.take(2000))
+        // 2026-12-12：人设正文**无上限**（跟聊天页同一口径），这里也不截断
+        if (pText.isNotBlank()) appendLine("你的人设：" + pText)
         if (ChatPrefs.chatMode == 1) {
             appendLine("【内心 OS 模式】这一轮只写一段内心独白，200-600 字；可以用括号写动作神态；不分条、不加小标题。")
         } else {

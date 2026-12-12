@@ -2105,8 +2105,9 @@ private fun HomeTab(
             val serviceItems = mutableListOf<HomeServiceItem>()
             if (Api.featureEnabled("shop"))
                 serviceItems.add(HomeServiceItem("shop", tr("商城"), R.drawable.ic_tab_contacts) { onOpenPage("mall") })
-            if (Api.featureEnabled("stickers"))
-                serviceItems.add(HomeServiceItem("look", tr("装扮"), R.drawable.ic_row_emoji) { onOpenPage("chatlook") })
+            // 2026-12-12：用户「头像框啥的你就先去掉，因为这个功能我们现在不上」——
+            // 首页「装扮」（`look` → chatlook）整块入口删除。气泡外观属于**聊天内**，
+            // 仍在「我 → 聊天配置」「设置 → 气泡与配色」里，不算个人资料装扮。
             serviceItems.add(HomeServiceItem("diary", tr("日记"), R.drawable.ic_row_diary) { onOpenPage("diary") })
             if (Api.featureEnabled("modelStatus"))
                 serviceItems.add(HomeServiceItem("models", tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
@@ -2276,9 +2277,10 @@ private fun HomeTab(
  *
  * `key` 与后端热配置 `hotcfg.homeUi.services[].key` **一一对应**：
  * `shop` / `member` / `plaza` / `emojiPack` / `tools` / `invite` / `promo` /
- * `deepseekImport` / `qq` / `group` 是后端默认表里已有的；`look`（装扮）、`diary`、
+ * `deepseekImport` / `qq` / `group` 是后端默认表里已有的；`diary`、
  * `models`、`cloud`、`font`、`more`、`moments`、`checkin` 是客户端本地项，
  * 后端哪天想管它们，按这些 key 下发就会生效。
+ * （`look`（装扮）已于 2026-12-12 按用户要求整块砍掉，后端再下发也不会出现。）
  */
 private data class HomeServiceItem(
     val key: String,

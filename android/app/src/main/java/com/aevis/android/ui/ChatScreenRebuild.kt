@@ -411,7 +411,9 @@ fun ChatScreen(
                 ?: persona?.persona.orEmpty()
             val sys = buildString {
                 if (liveName.isNotBlank()) appendLine("你叫$liveName。")
-                if (liveText.isNotBlank()) appendLine("你的人设：" + liveText.take(2000))
+                // 2026-12-12 用户：「人设的那个文字是无上限，不要固定就是那个 2000」——
+                // 人设正文原样拼进去，客户端不再做任何截断（计费口径在后端，见 Pages 里的说明）。
+                if (liveText.isNotBlank()) appendLine("你的人设：" + liveText)
                 // 时间 / 星期：发请求这一刻现算（对齐 iOS 每轮 EnvContext.snapshot 一次的取法）。
                 // 以前只有 realityAware 打开时 envText 里才带时间，关掉就完全没有「现在几点」。
                 val now = com.aevis.android.core.RealityEnv.nowText()
