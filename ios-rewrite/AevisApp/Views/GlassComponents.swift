@@ -44,9 +44,9 @@ enum AEGlass {
     /// 2026-12-12 用户：「你的磨砂玻璃呢？你就新的音乐做的磨砂玻璃，其他都没做磨砂玻璃」——
     /// 没有描边 + 极薄膜 = 一块灰白实板，看不出是玻璃。现在补**极细**一道白描边（0.20），
     /// 只在边缘勾一圈亮线，不构成「白框」。要彻底不要描边就再改回 0（全局生效）。
-    static let strokeOpacity: Double = 0.20
+    static let strokeOpacity: Double = 0.10
     /// 深色模式描边（仅在 strokeOpacity > 0 时有意义）
-    static let strokeDarkOpacity: Double = 0.18
+    static let strokeDarkOpacity: Double = 0.10
     /// 「厚底」阈值（2026-12-12 四修）：**只按浅色膜浓度判**，深色膜不参与。
     /// 见 `AEGlassSurface.legacy` 里的说明 —— 深色膜天生是 0.32，之前拿它当判据，
     /// 结果深色下全 App 的卡都退回了调用方的 `.regular`（厚实板），也就是用户说的「灰砖」。
@@ -56,8 +56,13 @@ enum AEGlass {
     /// 做法：形状内填一层 `白(highlightOpacity) → 透明` 的竖直渐变，只覆盖上半部分，
     /// 视觉上等价于「顶部有一道柔和的灯照过来」。这是磨砂玻璃和「半透明色块」的分水岭。
     /// 浅色 0.22 / 深色由 `highlightDarkOpacity` 压到 0.10（深色上白高光会发光）。
-    static let highlightOpacity: Double = 0.22
-    static let highlightDarkOpacity: Double = 0.10
+    /// 2026-12-13 用户：「那个玻璃的光效有点怪怪的，像很古老的那个版本，那种拟物风」——
+    /// 那层「白 22% → 透明」的竖直渐变就是拟物玻璃的标志（模拟上沿受光、玻璃有厚度）。
+    /// iOS 26 的液态玻璃不画这道高光（边缘折射由系统自己处理），所以这里**直接关掉**：
+    /// 浅色 0 / 深色 0。只留 `.ultraThinMaterial` 的真模糊 + 极细描边（0.10）。
+    /// 要恢复拟物感就把这两个值调回 0.22 / 0.10 —— 但先问用户。
+    static let highlightOpacity: Double = 0.0
+    static let highlightDarkOpacity: Double = 0.0
     /// 列表**行卡**的填充（轻量玻璃，不带 `UIVisualEffectView`，见 `glassRow()`）。
     /// 行卡数量多，逐行再挂一份系统材质会掉帧；用「半透填充 + 描边 + 内高光」模拟。
     /// 2026-12-12：0.16 → **0.22**。行卡下面是用户自己的照片，16% 白几乎等于没铺底，
@@ -260,7 +265,9 @@ struct AEGlassRow<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         let amount = fillOpacity ?? (scheme == .dark ? AEGlass.rowDarkFillOpacity : AEGlass.rowFillOpacity)
         let fill = scheme == .dark ? Color.black : Color.white
-        let highlight = scheme == .dark ? AEGlass.highlightDarkOpacity : AEGlass.highlightOpacity
+        // 行卡是「无材质的轻量玻璃」（只有半透填充），完全不画高光会变成一块平涂色；
+        // 所以这里单独留 6%（不跟全局 `highlightOpacity` 走，那个已经按液态玻璃关到 0）。
+        let highlight = scheme == .dark ? 0.05 : 0.06
         return content
             .background(shape.fill(fill.opacity(amount)))
             .overlay {

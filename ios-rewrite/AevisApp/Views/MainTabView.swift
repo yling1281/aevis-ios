@@ -264,21 +264,15 @@ struct MainTabView: View {
                             : Color.adaptive(dark: AE.textPrimary.opacity(0.78),
                                              light: AE.textPrimary.opacity(0.55)))
         .frame(width: on ? 96 : 60, height: 46)
+        // 2026-12-13 用户：「Dock 有点怪怪的，玻璃光效像很古老那个版本、拟物风」。
+        // 原来选中项是「双色渐变 + 0.7pt 白描边 + 彩色投影」三件套 —— 那是拟物塑料胶囊的做法。
+        // 现在收成**一块纯色**（品牌色），不描边、不投影：
+        // 液态玻璃时代的选中态靠颜色和字重表态，不靠高光和厚度。
+        // 未选中项保持全透明，只留图标；颜色透明度已按暗色对比度调过（0.78 / 0.55）。
         .background(
             Group {
                 if on {
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [AE.accentLift, AE.accentDeep],
-                                startPoint: .topLeading, endPoint: .bottomTrailing
-                            )
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .stroke(Color.white.opacity(0.28), lineWidth: 0.7)
-                        )
-                        .shadow(color: AE.accentDeep.opacity(0.35), radius: 8, y: 3)
+                    Capsule(style: .continuous).fill(AE.accent)
                 }
             }
         )
