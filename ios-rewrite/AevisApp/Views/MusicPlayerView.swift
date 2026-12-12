@@ -11,11 +11,13 @@ import UIKit
 //   就是你做的比例有点差，做成横屏的比例了。」
 //
 // 所以这一页只有四块，从上到下严格按截图：
-// 1. 顶栏：左＝头像胶囊（头像 + 角色名 + 向下箭头），右＝**四个** 34pt 圆形玻璃小按钮
-//    （网易云 / 我的音乐库 / 一起听 / 设置）。原来散在页面中部的「网易云 / 我的音乐库」两个大
-//    胶囊入口**已删掉**，全页只保留这一处入口，不留两套。
-// 2. ∞ 双头像：左右各一个圆头像，中间一道 ∞ 光带；右侧头像下方挂一个小标签（关系 / 「恶魔用户」）。
-// 3. 小字状态：`<角色名> 在等你按下播放，你们一共听了 X`。
+// 1. 顶栏：左＝头像胶囊（头像 + 角色名 + 向下箭头；点头像/名字打开角色选择，点箭头收起这一页），
+//    右＝**四个** 34pt 圆形玻璃小按钮。用户 2026-12-13 定死的顺序（左→右）：
+//    **我的音乐库 / 设置 / 网易云 / 一起听切换**。
+//    原来散在页面中部的「网易云 / 我的音乐库」两个大胶囊入口**已删掉**，全页只留这一处入口。
+// 2. 头像区：一起听＝∞ 双头像（左右各一个圆头像，中间一道 ∞ 光带；右头像下挂关系小标签）；
+//    个人听＝**单头像**，没有 ∞、也没有下面那行文案。第 4 个按钮在两种模式之间切换。
+// 3. 小字状态（只有一起听态才有）：`<角色名> 在等你按下播放，你们一共听了 X`。
 // 4. 歌词：大号（28pt，当前行 30pt bold）半透明歌词**直接铺在背景图上**，多行纵向排列，
 //    没有卡片、没有背景块；上下用渐变遮罩渐隐。没有歌词只有一行「暂无歌词」小字。
 // 5. 底部磨砂玻璃卡（圆角 28）：56pt 封面 + 歌名/歌手 + 3pt 进度条 + 两端时间 + 一行控制。
@@ -48,8 +50,18 @@ struct MusicPlayerView: View {
     /// 角色 id 存本机：主页入口与「悬浮迷你条」两个入口进来看到的是同一个 TA
     @AppStorage("aevisMusicPersonaID") private var personaID = ""
 
+    /// 听歌模式：true = 一起听（∞ 双头像 + 「在等你按下播放」），false = 个人听（单头像）。
+    ///
+    /// 用户原话：「一个是一起听切换，可以就是去从我个人听切换到一起听」。
+    /// 存本机（`aevisMusicTogether`），下次进来还是上次那个模式；默认 true —— 和截图 / 上一版一致。
+    @AppStorage("aevisMusicTogether") private var together = true
+
     /// 沉浸播放（点卡片进入）：藏起顶栏与 ∞ 头像，歌词独占整屏
     @State private var immersive = false
+    /// 「个人听 → 一起听」这一手是否由第 4 个按钮发起：
+    /// 是的话角色选择面板选完人就自动进双头像态（按钮点击的语义是「进一起听」），
+    /// 不是的话（左上角胶囊进的面板）只换人、不改模式。
+    @State private var pendingTogether = false
     @State private var dragging = false
     @State private var dragFraction: Double = 0
     @State private var toast = ""
@@ -117,13 +129,13 @@ struct MusicPlayerView: View {
                 let cardTop = h - cardBottomGap - cardH
 
                 ZStack(alignment: .top) {
-                    // 上半区（顶栏 / ∞ 头像 / 歌词）严格止于卡片上沿之前，歌词永远压在卡片上面而不是被盖住
+                    // 上半区（顶栏 / 头像区 / 歌词）严格止于卡片上沿之前，歌词永远压在卡片上面而不是被盖住
                     VStack(spacing: 10) {
                         if immersive {
                             collapseBar
                         } else {
                             topBar
-                            togetherHead
+                            listeningHead
                         }
                         lyricPanel
                     }
@@ -144,8 +156,14 @@ struct MusicPlayerView: View {
         .sheet(isPresented: $showSubtitle) { MusicSubtitleSheet() }
         .sheet(isPresented: $showLyricBind) { MusicLyricBindSheet(song: player.song) }
         .sheet(isPresented: $showPersona) {
+            // 左上角胶囊和「一起听切换」按钮共用这一个面板（`MusicPersonaPickerSheet` 双列卡片），
+            // 区别只在选完之后：按钮发起的（`pendingTogether`）会自动进双头像态，胶囊发起的不改模式。
             MusicPersonaPickerSheet(personas: personas, selectedID: persona?.id ?? "") { picked in
                 personaID = picked.id
+                if pendingTogether {
+                    pendingTogether = false
+                    withAnimation(.easeInOut(duration: 0.28)) { together = true }
+                }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -203,7 +221,7 @@ struct MusicPlayerView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            // 一个胶囊、两个点击区：头像+名字＝切换角色，箭头＝收起这一页
+            // 一个胶囊、两个点击区：头像+名字＝切换人物（双列卡片面板），箭头＝收起这一页
             HStack(spacing: 2) {
                 Button { showPersona = true } label: {
                     HStack(spacing: 6) {
@@ -240,11 +258,16 @@ struct MusicPlayerView: View {
 
             Spacer(minLength: 6)
 
+            // 用户 2026-12-13 定的顺序（左→右）：我的音乐库 / 设置 / 网易云 / 一起听切换
             HStack(spacing: 8) {
-                circleButton("music.note", "网易云") { showBrowser = true }
                 circleButton("music.note.list", "我的音乐库") { showLibrary = true }
-                circleButton("person.2", "一起听") { showPersona = true }
                 circleButton("gearshape", "设置") { showSubtitle = true }
+                circleButton("music.note", "网易云") { showBrowser = true }
+                circleButton(together ? "person.2.fill" : "person.fill",
+                             together ? "一起听，点一下退出回个人听" : "个人听，点一下进入一起听",
+                             active: together) {
+                    toggleTogether()
+                }
             }
         }
         .padding(.horizontal, sidePadding)
@@ -252,19 +275,40 @@ struct MusicPlayerView: View {
     }
 
     /// 34pt 圆形玻璃小按钮（截图右上角那一排）。材质走全 App 唯一实现 `glassSurface`。
-    private func circleButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+    ///
+    /// `active` = 当前状态高亮（一起听态下第 4 个按钮：底色更实 + 描边更亮），
+    /// 不做额外的选中标记，免得这一排多出一个点/勾。
+    private func circleButton(_ icon: String, _ label: String,
+                             active: Bool = false,
+                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(active ? Color.white : Color.white.opacity(0.92))
                 .frame(width: 34, height: 34)
                 .glassSurface(in: Circle(), material: .ultraThinMaterial,
-                              tint: Color.black, fillOpacity: 0.20, darkFillOpacity: 0.24,
-                              strokeOpacity: 0.18)
+                              tint: Color.black,
+                              fillOpacity: active ? 0.34 : 0.20,
+                              darkFillOpacity: active ? 0.38 : 0.24,
+                              strokeOpacity: active ? 0.55 : 0.18)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+
+    /// 第 4 个按钮：个人听 ⇄ 一起听。
+    ///
+    /// - 个人听 → 拉起角色选择，选完自动进双头像态（`pendingTogether` 负责「选完就进」）；
+    /// - 一起听 → 直接淡出回个人听（单头像）。
+    /// 两个方向都走 `withAnimation`，双头像 / ∞ 光带 / 状态文案一起淡入淡出，不硬切。
+    private func toggleTogether() {
+        if together {
+            withAnimation(.easeInOut(duration: 0.28)) { together = false }
+        } else {
+            pendingTogether = true
+            showPersona = true
+        }
     }
 
     /// 沉浸播放时的唯一控件：退出沉浸（回常态）
@@ -277,6 +321,38 @@ struct MusicPlayerView: View {
         }
         .padding(.horizontal, sidePadding)
         .padding(.top, 4)
+    }
+
+    // MARK: 头像区（一起听 = ∞ 双头像；个人听 = 单头像）
+
+    /// 两种听歌模式的头像区。切换带过渡：双头像 ↔ 单头像、∞ 光带和状态文案一起淡入淡出。
+    ///
+    /// `.animation(value: together)` 是必要的：`together` 是 `@AppStorage`，写 UserDefaults 到视图刷新
+    /// 之间隔了一拍，只靠按钮里的 `withAnimation` 有时会「硬切」；挂上 value-based 动画两个方向都稳。
+    private var listeningHead: some View {
+        Group {
+            if together {
+                togetherHead
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .center)))
+            } else {
+                soloHead
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .center)))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .animation(.easeInOut(duration: 0.28), value: together)
+    }
+
+    /// 个人听：只有一个头像（当前角色），不显示 ∞ 光带，也不显示「在等你按下播放」那行
+    private var soloHead: some View {
+        BreathingAvatar(isPlaying: player.isPlaying, delay: 0) {
+            DuoAvatar(raw: persona?.avatar ?? "",
+                      personaID: persona?.id,
+                      initial: persona?.name ?? "",
+                      size: 54)
+        }
+        .padding(.top, 2)
+        .accessibilityLabel("个人听，当前角色 \(personaName)")
     }
 
     // MARK: 一起听（∞ 双头像 + 状态文案）
