@@ -42,6 +42,35 @@ jobs:
           # 的 group，实际在 Core/，pbxproj 语法合法但构建报 input file cannot be found）
           python3 tools/_pbx_check.py
 
+      # 2026-12-13：**液态玻璃（Liquid Glass）**要 iOS 26 SDK，也就必须 Xcode 26（Swift 6.2）。
+      # 代码侧已经写成双保险（`#if compiler(>=6.2)` + `#available(iOS 26.0, *)`，
+      # 见 Views/GlassComponents.swift 的 `AEGlassSurface`）：工具链到位就自动切液态玻璃，
+      # 老工具链整段被剥掉、退回静态磨砂。所以这一步**选不到 26 也不会把包编坏**，只是没有新玻璃。
+      # 反过来说，这行日志是「玻璃到底生效没」的唯一证据 —— 出来先看它。
+      - name: Select Xcode 26 (Liquid Glass SDK)
+        run: |
+          set -eux
+          echo "--- /Applications 里的 Xcode ---"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          PICK=""
+          for p in /Applications/Xcode_26*.app; do
+            [ -d "$p" ] || continue
+            PICK="$p"          # 取字典序最后一个（26.2 > 26.1 > 26.0）
+          done
+          if [ -z "$PICK" ] && [ -d /Applications/Xcode.app ]; then
+            V=$(defaults read /Applications/Xcode.app/Contents/Info CFBundleShortVersionString 2>/dev/null || echo "")
+            case "$V" in 26.*) PICK=/Applications/Xcode.app ;; esac
+          fi
+          if [ -n "$PICK" ]; then
+            sudo xcode-select -s "$PICK/Contents/Developer"
+            echo "::notice::liquid glass: 使用 $PICK"
+          else
+            echo "::warning::没找到 Xcode 26 → 本包走静态磨砂，不含液态玻璃"
+          fi
+          xcodebuild -version
+          swift --version 2>&1 | head -2
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
       - name: Toolchain
         run: |
           xcodebuild -version
