@@ -31,7 +31,7 @@ Xcode → `File > New > Target…` → **Widget Extension**：
 - ☐ **Include Configuration Intent** —— **不要勾**（我们不用 SiriKit Intent，勾了会多一个 `IntentHandler` 文件且要求 `Intents` 框架）
 - ☐ **Include Live Activity** —— 勾不勾都行（勾了会给一份模板 `*LiveActivity.swift` + `*Attributes.swift`，**删掉模板文件**，用我们自己的）
 - **Embed in**：`AevisApp`（默认就是这个，别改）
-- **Deployment Target**：`16.1` —— **硬要求，不是建议**。`DynamicIsland` / `ActivityConfiguration` 都是 iOS 16.1 才有的类型，Widget Extension 设成 16.0 会直接编译不过（`cannot find 'DynamicIsland' in scope`）。App 主 target 保持 16.0 不受影响，扩展单独抬到 16.1 就行。
+- **Deployment Target**：`16.1` —— **硬要求，不是建议**。`DynamicIsland` / `ActivityConfiguration` 都是 iOS 16.1 才有的类型，Widget Extension 设成 16.0 会直接编译不过（`cannot find 'DynamicIsland' in scope`）。App 主 target 保持 16.0 不受影响，扩展单独抬到 16.1 就行。（另一边：App 侧 `MusicLiveActivity` 整个 enum 是 `@available(iOS 16.2, *)`，因为 request/update/end 都是 16.2 的 API —— 两边的门槛不一样是正常的，别互相拉齐。）
 - Swift Language Version / 其它设置保持默认
 
 建完立刻做两件事：
@@ -206,7 +206,7 @@ python3 tools/_ios_selfcheck.py  # 静态自检
 | 卡片能起但**没有封面**，只有音符 | 封面下载失败 / 压缩后仍 > 2KB 被丢弃（日志 `封面压缩后仍超过 2KB`）/ payload 超限被兜底丢掉（日志 `payload 超限，已丢弃封面小图`） | 看日志确认是哪一层；这属于设计内降级，歌名/歌词/进度不受影响。别去加 App Group —— 自签名下拿不到共享容器 |
 | 卡片完全不刷新 / 卡住 | `ContentState` 编码后超过 4KB payload 上限 | 已内置兜底（>3500 先丢封面、再截歌词）；若仍复现，说明是别的字段变大，检查 `lyricLine` 是否被塞了整篇歌词 |
 | `Activity.request` 抛错，日志 `[Music] Live Activity 启动失败` | 少了 `NSSupportsLiveActivities`；或系统设置里关了本 App 的「实时活动」；或卡片数超限 | 加 Info.plist key；`start` 前我们已经把旧卡片全 `end(.immediate)` 了 |
-| 灵动岛一直不出来，只有锁屏卡 | 模拟器不支持 / 设备 iOS < 16.1 / 扩展没被嵌进 ipa | 真机验证；检查 `PlugIns/AevisMusicWidget.appex` |
+| 灵动岛一直不出来，只有锁屏卡 | 设备 iOS < 16.2（App 侧代码门槛）/ 扩展没被嵌进 ipa / 系统设置里关了「实时活动」 | 真机验证；检查 `PlugIns/AevisMusicWidget.appex` |
 | 卡片停在 00:00 不动 | 用了 App 端每秒 update 的老思路，或 `startedAt` 传了错误的时间点 | 进度只用 `Text(timerInterval:)` / `ProgressView(timerInterval:)`；暂停恢复时把 `startedAt` 往前推 |
 | 卡片不消失（僵尸卡） | 结束走了 `.default` | `end` 用 `dismissalPolicy: .immediate`（已实现） |
 | Widget 里 `cannot find 'AE' in scope` | 在 Widget 文件里引了 App 的品牌色 | 不允许；用 `.white` / `.white.opacity()` |
@@ -244,8 +244,8 @@ await MusicLiveActivity.end(finalLyric: 最后一句)
 
 - **进度不要 update**。播放器里那个 0.5s 的 `timeObserver` 只用来刷 App 内 UI，**绝对不要**在里面调 `update`。
 - **封面只下一次**：切歌时 `prepareCoverData` 一次，结果存起来反复用于 `start`/`update`；不要在歌词换行时重新下载或重新压缩。
-- 全部调用都包在 `if #available(iOS 16.1, *) { }` 里（枚举本身已经带 `@available(iOS 16.1, *)`，调用点也要）。
-- 实际干活的分支内部还有一层 `guard #available(iOS 16.2, *)`：`staleDate` 属于 `ActivityContent`，是 16.2 的 API。也就是说 **iOS 16.0 / 16.1 上不会有灵动岛**，其它功能不受影响。
+- 全部调用都包在 **`if #available(iOS 16.2, *) { }`** 里（枚举本身已经是 `@available(iOS 16.2, *)`）。**不要写 16.1**。
+- 为什么是 16.2 而不是 16.1：`Activity.request(attributes:content:pushType:)` / `ActivityContent(state:staleDate:)` / `update(_:)` / `end(_:dismissalPolicy:)` 全是 16.2 的 API（16.1 只有 `DynamicIsland` 那套 UI）。所以方法内部**不再有** `guard #available`，可用性一刀切在类型上。iOS 16.0 / 16.1 上不会有灵动岛，其它功能不受影响。
 
 ### 歌词还没接（需要补）
 

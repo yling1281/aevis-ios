@@ -18,12 +18,14 @@ import UIKit
 // 改为把 48×48 JPEG 的 `Data` 直接塞进 `ContentState`。整条 payload 上限 4KB，
 // 下面 `payloadLimit` 留了余量，超了先丢封面、再截歌词，绝不让 update 整条失败。
 //
-// 版本门槛：Live Activity 本身是 iOS 16.1，但「歌播完自动变灰」要靠
-// `ActivityContent(state:staleDate:)`，那是 **iOS 16.2** 才有的 API。
-// 所以对外注解写 16.1（与工程其它地方一致），真正干活的分支再 `guard #available(iOS 16.2, *)`。
-// iOS 16.0 / 16.1 上就是没有灵动岛，其余功能不受影响 —— 这也是最省事的降级。
+// 版本门槛：**整个能力就按 iOS 16.2 起算**（不是 16.1）。
+// 原因：`Activity.request(attributes:content:pushType:)`、`ActivityContent(state:staleDate:)`、
+// `Activity.update(_:)`、`Activity.end(_:dismissalPolicy:)` 这几个我们真正在用的 API 全是 **16.2**；
+// 只有 `DynamicIsland` 那套 UI 是 16.1。为了 16.1（只存在于 iPhone 14 Pro 一小批老系统）
+// 到处写 `#available` 分支不划算，统一抬到 16.2，编译期一次干净。
+// 16.0/16.1 上就是没有灵动岛，播放本身完全不受影响 —— 调用方用 `if #available(iOS 16.2, *)` 静默跳过。
 
-@available(iOS 16.1, *)
+@available(iOS 16.2, *)
 enum MusicLiveActivity {
     /// 当前这条 Activity（进程被杀 / 系统回收后会变 nil，`update` 会回落到按属性捞）
     private static var current: Activity<MusicActivityAttributes>?
@@ -51,7 +53,6 @@ enum MusicLiveActivity {
         startedAt: Date
     ) async {
         guard isSupported else { return }
-        guard #available(iOS 16.2, *) else { return }
 
         // 同一时间只允许一条音乐卡片：先把旧的（含别的歌、含没关干净的僵尸）全部立即收掉
         await endAllImmediately()
@@ -95,7 +96,6 @@ enum MusicLiveActivity {
         duration: Double,
         startedAt: Date
     ) async {
-        guard #available(iOS 16.2, *) else { return }
 
         let state = MusicActivityAttributes.ContentState(
             title: title,
@@ -127,16 +127,13 @@ enum MusicLiveActivity {
     /// `.immediate` = 立刻收掉卡片，不留一条「永远停在 00:00」的僵尸卡片。
     /// `finalLyric` 只用于日志，`dismissalPolicy: .immediate` 下卡片不会再渲染内容。
     static func end(finalLyric: String = "") async {
-        guard #available(iOS 16.2, *) else { return }
         NSLog("[Music] Live Activity 结束（最后一行为：%@）", finalLyric.isEmpty ? "-" : finalLyric)
         await endAllImmediately()
     }
 
     private static func endAllImmediately() async {
-        // ⚠️ 这道 guard 不能省：`end(_:dismissalPolicy:)` 是 iOS 16.2 的 API，
-        // 而本函数自己不带 16.2 的可用性上下文（调用方带了不代表本函数带），
-        // 少了它编译直接报 "'end(_:dismissalPolicy:)' is only available in iOS 16.2 or newer"。
-        guard #available(iOS 16.2, *) else { return }
+        // 整个 enum 已经是 `@available(iOS 16.2, *)`，所以这里 `end(_:dismissalPolicy:)`（16.2 API）
+        // 天然在可用性上下文里 —— 不要再往方法内部加 `guard #available`，加了纯属噪音。
         for activity in Activity<MusicActivityAttributes>.activities {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
