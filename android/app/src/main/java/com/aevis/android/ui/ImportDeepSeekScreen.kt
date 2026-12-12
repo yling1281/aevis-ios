@@ -1445,10 +1445,14 @@ private fun dsDsMessages(arr: JSONArray): List<DsLine> {
                     val fa = f.optJSONArray("files")
                     if (fa != null) {
                         for (k in 0 until fa.length()) {
-                            files.add(fa.optJSONObject(k)?.optString("file_name").orEmpty().trim())
+                            val fo = fa.optJSONObject(k) ?: continue
+                            // 导出包 / 分享接口都是 `file_name`；个别形状只有 `name`，兜一下
+                            files.add(
+                                fo.optString("file_name").trim().ifBlank { fo.optString("name").trim() }
+                            )
                         }
                     } else {
-                        files.add(f.optString("file_name").trim())
+                        files.add(f.optString("file_name").trim().ifBlank { f.optString("name").trim() })
                     }
                     continue
                 }
