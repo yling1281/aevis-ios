@@ -66,6 +66,10 @@ enum NeteaseError: LocalizedError, Equatable {
     /// `message` 是网易云**原样**的提示语，界面直接显示，**不许糊成「网络错误」**
     /// （用户原话：「必须把服务端 msg 原样显示给用户」）。
     case server(code: Int, message: String)
+    /// 风控（`-460` 网络环境存在风险 / `-462` 要求行为验证 / `8821` 登录过于频繁 /
+    /// message 里带「风险」「频繁」「验证」）。**语义上和 `.server` 分开**，
+    /// 因为界面要给的下一步不一样：不是「再试一次」，而是「改用官方网页登录」。
+    case risk(code: Int, message: String)
 
     var errorDescription: String? {
         switch self {
@@ -83,6 +87,28 @@ enum NeteaseError: LocalizedError, Equatable {
             return "这里暂时没有内容"
         case .server(_, let message):
             return message.isEmpty ? "网易云拒绝了这次请求" : message
+        case .risk(let code, let message):
+            // `-2` 是本地判定的「过了验证但没拿到登录态」，文案已经写好了，别再套风控话术
+            if code == -2 { return message }
+            // 人话先说清楚「不是你的号有问题」，再给唯一有效的出路。
+            // 服务端原话（「检测到您的网络环境存在风险」）附在后面，不隐藏。
+            let tail = message.isEmpty ? "" : "（网易云原话：\(message)）"
+            return "网易云判定这次登录环境有风险，不是号码的问题。\(tail)"
+        }
+    }
+
+    /// 风控类错误：界面要换成「改用官方网页登录」这条路
+    var isRisk: Bool {
+        if case .risk = self { return true }
+        return false
+    }
+
+    /// 只有「通道本身坏了」才值得换另一套协议再试一次；
+    /// 风控 / 业务码不重试——换个通道照样被判风险，只是把风控次数刷高。
+    var allowsProtocolFallback: Bool {
+        switch self {
+        case .changed, .http, .timeout, .offline, .empty: return true
+        case .server, .risk, .noCopyright: return false
         }
     }
 }
@@ -433,6 +459,88 @@ struct NeteaseLoginProfile: Equatable {
     var isEmpty: Bool { nickname.isEmpty && uid.isEmpty }
 }
 
+// MARK: - 设备指纹 + 发码频率闸门
+
+/// 「这台设备长什么样」——两套指纹单独放，别在请求处散着写字符串。
+///
+/// ⚠️ 关于 `NMTID` / `__csrf`（2026-12-13 实测否掉的一条「常识」）：
+///   外面流传的做法是「客户端自己生成 32 位 hex 当 NMTID 塞进 cookie，`__csrf` 取同值」。
+///   在这台机器上做了 A/B 两轮（`build_user/_nc_risk_probe5.py`，同一分钟内，顺序固定）：
+///     cookie 无 NMTID                    → `{"code":503,"message":"验证码错误"}`（风控放行）
+///     cookie 有自造 NMTID + `__csrf`      → `{"code":-462,…"verifyType":40…}`（要求行为验证）
+///   两轮结果一字不差。结论：**自造 NMTID 本身就是风控特征**，比不带更糟。
+///   所以这里只用服务端真正下发过的 `__csrf`（网页登录成功后在 cookie 里），
+///   游客态一律空串——空串是实测能过闸门的那个值。
+final class NeteaseDevice: @unchecked Sendable {
+    static let shared = NeteaseDevice()
+
+    private init() {}
+
+    // MARK: 两套固定指纹
+
+    /// PC 网页指纹（weapi 用）。**不能带 App 的影子**：`os=pc` 才命中网页版协议。
+    static let pcUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    static let pcReferer = "https://music.163.com/"
+    static let pcOrigin = "https://music.163.com"
+
+    /// App 指纹（eapi 用）。实测这条路的登录**不被 `-460` 拦**，只是验验证码。
+    static let appUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+        + "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+
+    /// 网页版游客 cookie（不含 MUSIC_U，也不含自造 NMTID）
+    let pcCookieBase = "os=pc; appver=2.9.7; osver=Mac%20OS%20X"
+
+    /// App 游客 cookie（不含 MUSIC_U，也不含自造 NMTID）
+    let appCookieBase = "os=ios; appver=8.10.90"
+}
+
+/// 发码频率闸门：**同一个手机号 60 秒内只允许发一次**。
+///
+/// 为什么要在客户端拦：网易云的风控计数是「每号码每 IP」累加的，
+/// 用户连点三下「发送验证码」= 三次请求，第 3 次就已经是 `-462 需要行为验证`，
+/// 之后 24 小时这个号基本就废了。UI 上那个 60 秒倒计时只管「按钮能不能点」，
+/// 退出面板再进来就归零——所以真正的闸门必须落在这一层。
+enum NeteaseLoginGuard {
+    /// 冷却时长（秒）
+    static let cooldown: TimeInterval = 60
+
+    private static let key = "aevisNeteaseLastCodeSent"
+    private static let lock = NSLock()
+
+    /// 还能不能发。返回 `nil` 表示可以；否则是**还要等几秒**。
+    static func remainingCooldown(phone: String) -> Int? {
+        let stamp = lastSent(phone)
+        guard stamp > 0 else { return nil }
+        let left = cooldown - (Date().timeIntervalSince1970 - stamp)
+        guard left > 0 else { return nil }
+        return max(1, Int(left.rounded(.up)))
+    }
+
+    static func markSent(phone: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var map = stored()
+        map[phone] = Date().timeIntervalSince1970
+        // 只留最近 20 个号码，避免这张表无限长
+        if map.count > 20 {
+            let keep = map.sorted { $0.value > $1.value }.prefix(20)
+            map = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+        }
+        UserDefaults.standard.set(map, forKey: key)
+    }
+
+    private static func lastSent(_ phone: String) -> TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored()[phone] ?? 0
+    }
+
+    private static func stored() -> [String: TimeInterval] {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: TimeInterval]) ?? [:]
+    }
+}
+
 /// 网易云客户端直连封装。四个接口，全部 `async throws`，**View 里不碰 JSON**。
 ///
 /// ```
@@ -447,10 +555,9 @@ enum NeteaseAPI {
     /// 分隔符，也是官方客户端写死的
     private static let separator = "-36cd479b6b5-"
     private static let base = "https://music.163.com"
-    /// 游客头：iOS 端版本号。**不是账号凭据**。
-    private static let guestCookie = "os=ios; appver=8.10.90"
-    private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
-        + "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+    /// 游客 cookie：App 指纹（`os=ios; appver=8.10.90`）。**不是账号凭据**。
+    private static var guestCookie: String { NeteaseDevice.shared.appCookieBase }
+    private static var userAgent: String { NeteaseDevice.appUserAgent }
 
     // MARK: 登录态（只在本机 UserDefaults，绝不经过自家后端）
 
@@ -492,11 +599,28 @@ enum NeteaseAPI {
 
     /// 真请求用的 cookie。
     ///
-    /// 未登录 → **原样返回 `guestCookie`**（游客路径一个字节都没变）；
+    /// 未登录 → **原样返回游客 cookie**（游客路径一个字节都没变）；
     /// 已登录 → 登录态在前，末尾仍补 `os=ios; appver=8.10.90`，
     /// 因为 eapi 的服务端会按 cookie 里的 `os` 决定返回哪套数据结构。
     private static var activeCookie: String {
         sessionCookie.isEmpty ? guestCookie : sessionCookie + "; " + guestCookie
+    }
+
+    /// 服务端下发的 `__csrf`（网页登录 / 扫码成功后它就在 cookie 里）。游客态 = 空串。
+    ///
+    /// **绝对不能自己造一个填进来**：实测自造的 `NMTID` + 同值 `__csrf` 会让
+    /// eapi 登录从 `{"code":503,"message":"验证码错误"}`（风控放行）变成
+    /// `{"code":-462,…"verifyType":40…}`（要求行为验证），两轮 A/B 完全一致。
+    /// 详见 `build_user/_nc_risk_probe5.py` 与 `NeteaseDevice` 的注释。
+    private static var csrfToken: String {
+        for pair in sessionCookie.split(separator: ";") {
+            let kv = pair.split(separator: "=", maxSplits: 1)
+            guard kv.count == 2 else { continue }
+            if kv[0].trimmingCharacters(in: .whitespaces) == "__csrf" {
+                return kv[1].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return ""
     }
 
     /// 退出登录：清掉四个 key，并把 cookie 罐里 163 域的 cookie 一起扔掉，
@@ -845,6 +969,20 @@ enum NeteaseAPI {
     // MARK: - eapi 传输
     /// 打一次 eapi 端点，返回解析好的顶层 JSON。
     private static func eapi(_ path: String, _ payload: [String: Any]) async throws -> [String: Any] {
+        let (json, _) = try await eapiRaw(path, payload)
+        return json
+    }
+
+    /// 打一次 eapi 端点，额外把**响应头**带出来（登录成功时 `MUSIC_U` 只在 `Set-Cookie` 里）。
+    ///
+    /// 短信发码 / 手机号登录的**主通道就是这里**：App 指纹这条路上风控闸门是放行的
+    /// （实测 `login/cellphone` 回 `503 验证码错误`，而不是网页版的 `-460 网络环境存在风险`）。
+    ///
+    /// `businessErrorToCaller`：登录类接口要看 `code` 的**原话**（`-460` 风险 / `-462` 行为验证 /
+    /// `406` 频繁 / `503` 验证码错），所以不在这里压成 `.http(code)`，交给调用方 `throwIfFailed` 判。
+    private static func eapiRaw(_ path: String, _ payload: [String: Any],
+                                businessErrorToCaller: Bool = false)
+        async throws -> (json: [String: Any], headers: [AnyHashable: Any]) {
         var body = payload
         body["header"] = headerBlock()
 
@@ -870,7 +1008,7 @@ enum NeteaseAPI {
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(NeteaseDevice.pcReferer, forHTTPHeaderField: "Referer")
         req.setValue(activeCookie, forHTTPHeaderField: "Cookie")
         req.setValue("ios", forHTTPHeaderField: "os")
         req.setValue("8.10.90", forHTTPHeaderField: "appver")
@@ -884,7 +1022,8 @@ enum NeteaseAPI {
         } catch {
             throw mapError(error)
         }
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+        let http = response as? HTTPURLResponse
+        if let http, !(200...299).contains(http.statusCode) {
             throw NeteaseError.http(http.statusCode)
         }
         guard let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
@@ -892,10 +1031,10 @@ enum NeteaseAPI {
             throw NeteaseError.changed
         }
         // 顶层 code 不为 200 只有几种：登录态失效（这里没登录）、被限流、参数不对
-        if let code = number(dict["code"]), code != 200, code != 0 {
+        if !businessErrorToCaller, let code = number(dict["code"]), code != 200, code != 0 {
             throw NeteaseError.http(Int(code))
         }
-        return dict
+        return (dict, http?.allHeaderFields ?? [:])
     }
 
     /// 公开设备头（`_netease_spike11.py` 里那组）。`deviceId` 按安装生成一次并持久化，
@@ -908,7 +1047,7 @@ enum NeteaseAPI {
          "mobilename": "iPhone14,3",
          "buildver": "1799200000",
          "resolution": "1170x2532",
-         "__csrf": "",
+         "__csrf": csrfToken,
          "os": "ios",
          "channel": "",
          "requestId": "0_\(Int(Date().timeIntervalSince1970))"]
@@ -984,18 +1123,26 @@ enum NeteaseAPI {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    // MARK: - 登录（weapi：手机号 / 扫码；网页登录见 `NeteaseWebLoginView`）
+    // MARK: - 登录（eapi 为主 / weapi 为备；网页登录见 `NeteaseWebLoginView`）
     //
-    // 登录这套走**网页版**的 weapi（AES-128-CBC + RSA），因为短信发码 / 二维码只有网页版接口才有；
-    // 拿到 `MUSIC_U` 之后，搜索 / 播放地址那套 eapi 直接复用同一个 cookie，行为不变。
+    // 两套协议，**加密不同、指纹不同、风控也不同**：
+    //   · weapi（网页版：AES-128-CBC + RSA，`os=pc`）——二维码只有这条路有；
+    //   · eapi（App 版：AES-128-ECB，`os=ios`）——手机号发码 / 登录走这条。
     //
-    // 2026-12-12 实测（`build_user/_nc_probe2.py`，Python + openssl 复刻同一套算法）：
-    //   POST /weapi/login/qrcode/unikey       → {"code":200,"unikey":"a03aaa47-e099-4d77-b38d-7ab4e7fa734f"}
+    // ⚠️ 2026-12-13 实测（`build_user/_nc_risk_probe*.py`，真打接口，同一台机器同一个 IP）：
+    //   POST /weapi/login/cellphone  → {"code":-460,"message":"检测到您的网络环境存在风险，请稍后再试"}
+    //   POST /eapi/login/cellphone   → {"code":503,"message":"验证码错误"}   ← 风控闸门放行
+    //   POST /eapi/sms/captcha/sent  → {"code":200,"data":true}
+    //   也就是说：**手机号登录报「有风险」的根因是走了网页版 weapi 通道**，
+    //   不是号码、不是验证码、也不是缺 csrf——补 csrf / NMTID 一点用都没有（已对照过）：
+    //     POST /weapi/login/cellphone（补齐 NMTID+__csrf+Origin）→ 仍然 -460
+    //     POST /eapi/login/cellphone（cookie 里塞自造 NMTID）     → 反而变成 -462
+    //   所以发码 / 登录的主通道改成 eapi；weapi 只在 eapi 通道本身坏掉时兜底。
+    //
+    // 旧的 weapi 实测（2026-12-12，`build_user/_nc_probe2.py`，仍然有效）：
+    //   POST /weapi/login/qrcode/unikey       → {"code":200,"unikey":"a03aaa47-…"}
     //   POST /weapi/login/qrcode/client/login → {"code":801,"message":"等待扫码"}
-    //   （假 key）                            → {"code":800,"message":"二维码不存在或已过期"}
     //   POST /weapi/sms/captcha/sent（空号）  → {"code":400,"message":"手机号码不符合规范"}
-    //   POST /weapi/sms/captcha/sent（本机 IP）→ {"code":400,"message":"当天发送验证码的条数超过限制"}
-    //   POST /weapi/login/cellphone（假号）   → {"code":-460,"message":"检测到您的网络环境存在风险，请稍后再试"}
     // 加密串不对时服务端的回应是 **200 + 空 body**（实测），所以「能拿到 JSON」本身就证明加密是对的。
 
     private static let weapiPresetKey = "0CoJUm6Qyw8W8jud"
@@ -1004,10 +1151,7 @@ enum NeteaseAPI {
     /// RSA 模数（公开的，网页版 JS 里写死的同一个值）
     private static let weapiModulus = "00e0b509f6259df8642dbc35662901477df22677ec152b5ff68ace615bb7b725152b3ab17a876aea8a5aa76d2e417629ec4ee341f56135fccf695280104e0312ecbda92557c93870114af6c9d05c4f7f0c3685b7a46bee255932575cce10b424d813cfe4875d3e82047b97ddef52741d546b8e289dc6935b3ece0462db0a22b8e7"
     /// ⚠️ 必须桌面 UA：移动 UA 会被网易云导向「下载 App」页，登录表单/二维码都不出来
-    private static let weapiUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    /// weapi 的游客 cookie：`os=pc` 才会命中网页版协议。**不带 MUSIC_U**（这一步还没登录）
-    private static let weapiCookie = "os=pc; appver=2.9.7; osver=Mac%20OS%20X"
+    private static var weapiUserAgent: String { NeteaseDevice.pcUserAgent }
 
     /// 扫码状态（网易云自己的四档，数字就是接口回的业务码）
     enum QRStatus: Int {
@@ -1017,21 +1161,61 @@ enum NeteaseAPI {
         case confirmed = 803
     }
 
-    /// 发短信验证码。失败时抛出的 `.server` 里就是服务端原话（「操作频繁」「手机号码不符合规范」…）。
+    /// 发短信验证码。
+    ///
+    /// 主通道 eapi（App 指纹，实测能过风控）；eapi 通道本身坏了才回落 weapi。
+    /// 抛出的 `.risk` 是风控（`-460` / `-462` / `8821`），`.server` 是业务码（号码不规范…）。
     static func sendLoginCode(phone: String, ctcode: String = "86") async throws {
-        let (json, _) = try await weapiRaw("/sms/captcha/sent",
-                                           ["cellphone": phone, "ctcode": ctcode, "secret": "weapi"])
-        try throwIfFailed(json)
+        let trimmed = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 客户端 60 秒闸门：宁可让用户等，也别把号刷进「需要行为验证」
+        if let left = NeteaseLoginGuard.remainingCooldown(phone: trimmed) {
+            throw NeteaseError.server(code: -1, message: "同一号码 \(left) 秒内只能发一次验证码")
+        }
+        let payload: [String: Any] = ["cellphone": trimmed, "ctcode": ctcode, "secret": "weapi"]
+        do {
+            let (json, _) = try await eapiRaw("/api/sms/captcha/sent", payload,
+                                              businessErrorToCaller: true)
+            try throwIfFailed(json)
+        } catch let error as NeteaseError {
+            // 风控：记一次时间戳，客户端强制冷却 60 秒（重试只会把号刷进「行为验证」）
+            if error.isRisk {
+                NeteaseLoginGuard.markSent(phone: trimmed)
+                throw error
+            }
+            // 只有「通道坏了」才换协议
+            guard error.allowsProtocolFallback else { throw error }
+            let (json, _) = try await weapiRaw("/sms/captcha/sent", payload)
+            try throwIfFailed(json)
+        }
+        NeteaseLoginGuard.markSent(phone: trimmed)
     }
 
     /// 手机号 + 验证码登录。成功时响应头 `Set-Cookie` 里带 `MUSIC_U`。
     static func loginBySMSCode(phone: String, ctcode: String = "86",
                                captcha: String) async throws -> NeteaseLoginProfile {
-        let (json, headers) = try await weapiRaw("/login/cellphone",
-                                                 ["phone": phone, "countrycode": ctcode,
-                                                  "captcha": captcha, "rememberLogin": "true"])
-        try throwIfFailed(json)
-        return saveLogin(headers: headers, profile: json["profile"] as? [String: Any])
+        let trimmed = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload: [String: Any] = ["phone": trimmed, "countrycode": ctcode,
+                                      "captcha": captcha, "rememberLogin": "true"]
+        let result: (json: [String: Any], headers: [AnyHashable: Any])
+        do {
+            result = try await eapiRaw("/api/login/cellphone", payload,
+                                       businessErrorToCaller: true)
+        } catch let e as NeteaseError {
+            guard e.allowsProtocolFallback else { throw e }
+            result = try await weapiRaw("/login/cellphone", payload)
+        }
+        try throwIfFailed(result.json)
+        let profile = saveLogin(headers: result.headers,
+                                profile: result.json["profile"] as? [String: Any])
+        // 极端情况：接口回了 200 但 `Set-Cookie` 里没有 `MUSIC_U`（风控的软化版）。
+        // 这时不能假装登录成功——直接告诉用户走网页登录，别留一个「显示成功其实没登录」的坑。
+        guard isLoggedIn else {
+            throw NeteaseError.risk(
+                code: -2,
+                message: "登录请求已通过，但网易云没有下发登录态（cookie 缺失），请改用官方网页登录"
+            )
+        }
+        return profile
     }
 
     /// 扫码第 1 步：拿 unikey。二维码内容 = `https://music.163.com/login?codekey=<unikey>`
@@ -1047,8 +1231,8 @@ enum NeteaseAPI {
         let (json, headers) = try await weapiRaw("/login/qrcode/client/login", ["key": key, "type": 1])
         let code = Int(number(json["code"]) ?? 0)
         guard let status = QRStatus(rawValue: code) else {
-            throw NeteaseError.server(code: code,
-                                      message: (json["message"] as? String) ?? (json["msg"] as? String) ?? "")
+            throw error(code: code,
+                        message: (json["message"] as? String) ?? (json["msg"] as? String) ?? "")
         }
         if status == .confirmed {
             saveLogin(headers: headers, profile: json["profile"] as? [String: Any])
@@ -1074,8 +1258,7 @@ enum NeteaseAPI {
     static func refreshProfile() async -> NeteaseLoginProfile {
         guard !sessionCookie.isEmpty else { return NeteaseLoginProfile() }
         do {
-            let (json, _) = try await weapiRaw("/user/account", ["csrf_token": ""],
-                                               cookie: sessionCookie + "; " + weapiCookie)
+            let (json, _) = try await weapiRaw("/user/account", [:])
             try throwIfFailed(json)
             applyProfile(json["profile"] as? [String: Any])
         } catch {
@@ -1118,11 +1301,18 @@ enum NeteaseAPI {
     }
 
     /// 打一次 weapi 端点。返回值除了 JSON 还要**响应头**——登录成功后 `MUSIC_U` 只在 `Set-Cookie` 里。
-    private static func weapiRaw(_ path: String, _ payload: [String: Any],
-                                 cookie: String? = nil) async throws -> (json: [String: Any], headers: [AnyHashable: Any]) {
+    ///
+    /// 指纹按 PC 网页补齐：`Origin` + `Referer` 带尾斜杠（实测少了这两项会被降级成可疑请求）。
+    /// `csrf_token` **只在有服务端下发的 `__csrf` 时才带**——自造一个会直接换来 `-462`（见 `NeteaseDevice` 注释）。
+    private static func weapiRaw(_ path: String, _ payload: [String: Any])
+        async throws -> (json: [String: Any], headers: [AnyHashable: Any]) {
+        let csrf = csrfToken
+        var body = payload
+        if !csrf.isEmpty { body["csrf_token"] = csrf }
+
         let jsonData: Data
         do {
-            jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+            jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         } catch {
             throw NeteaseError.changed
         }
@@ -1134,13 +1324,16 @@ enum NeteaseAPI {
         guard let stage1 = aesCBCBase64(text, key: weapiPresetKey),
               let stage2 = aesCBCBase64(stage1, key: secret) else { throw NeteaseError.changed }
 
-        guard let url = URL(string: base + "/weapi" + path + "?csrf_token=") else { throw NeteaseError.changed }
+        guard let url = URL(string: base + "/weapi" + path + "?csrf_token=" + csrf) else {
+            throw NeteaseError.changed
+        }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue(weapiUserAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://music.163.com", forHTTPHeaderField: "Referer")
-        req.setValue(cookie ?? weapiCookie, forHTTPHeaderField: "Cookie")
+        req.setValue(NeteaseDevice.pcReferer, forHTTPHeaderField: "Referer")
+        req.setValue(NeteaseDevice.pcOrigin, forHTTPHeaderField: "Origin")
+        req.setValue(weapiCookie, forHTTPHeaderField: "Cookie")
         req.httpBody = Data(("params=" + formEncode(stage2)
                              + "&encSecKey=" + rsaEncSecKey(secret)).utf8)
 
@@ -1159,12 +1352,46 @@ enum NeteaseAPI {
         return (dict, http?.allHeaderFields ?? [:])
     }
 
-    /// `code != 200` 一律抛 `.server`，把服务端原话带出去（界面直接显示）。
+    /// `code != 200` 一律抛错，把服务端原话带出去（界面直接显示）。
+    ///
+    /// 风控类单独抛 `.risk`：界面要能把「再试一次」换成「改用官方网页登录」。
     private static func throwIfFailed(_ json: [String: Any]) throws {
         let code = Int(number(json["code"]) ?? 200)
         guard code != 200 else { return }
         let message = (json["message"] as? String) ?? (json["msg"] as? String) ?? ""
-        throw NeteaseError.server(code: code, message: message)
+        throw error(code: code, message: message)
+    }
+
+    /// 业务码 → 错误。风控码 `/ 文案` 命中就升级成 `.risk`。
+    ///
+    /// 实测见过风控的样子（2026-12-13）：
+    ///   `{"code":-460,"message":"检测到您的网络环境存在风险，请稍后再试"}`
+    ///   `{"code":-462,"data":{"verifyType":40,"verifyUrl":"https://st.music.163.com/encrypt-pages",…}}`
+    ///   老版本还会回 `8821`（登录过于频繁）/ `501`（系统错误，偶尔就是风控挡的）。
+    /// ⚠️ `503`（验证码错误）**不是**风控——那只是码填错了，必须原样提示用户重填。
+    static func error(code: Int, message: String) -> NeteaseError {
+        looksLikeRisk(code: code, message: message)
+            ? .risk(code: code, message: message)
+            : .server(code: code, message: message)
+    }
+
+    /// 只认确定的几种：错误码 + 中文关键词。宁可漏判（当普通业务错）也别把
+    /// 「验证码错误」误判成风控——那会让用户白去开网页。
+    static func looksLikeRisk(code: Int, message: String) -> Bool {
+        switch code {
+        case -460, -462, 8821, 509:
+            return true
+        default:
+            break
+        }
+        let keywords = ["风险", "频繁", "行为验证", "环境异常", "安全验证", "验证一下"]
+        return keywords.contains { message.contains($0) }
+    }
+
+    /// weapi 用的 cookie：`os=pc` 的游客头 + 登录态（有就带上）。
+    private static var weapiCookie: String {
+        let base = NeteaseDevice.shared.pcCookieBase
+        return sessionCookie.isEmpty ? base : sessionCookie + "; " + base
     }
 
     /// 16 位随机字母数字（每次请求都换，服务端靠它解第二层 AES）
@@ -1233,7 +1460,10 @@ enum NeteaseAPI {
         return NeteaseLoginProfile(nickname: profileNickname, avatar: profileAvatar, uid: profileUID)
     }
 
-    /// `music.163.com` 域下所有 cookie 拼成 `a=b; c=d`（同名只留一个，`MUSIC_U` 排第一）
+    /// `music.163.com` 域下所有 cookie 拼成 `a=b; c=d`（同名只留一个，`MUSIC_U` 排第一）。
+    ///
+    /// 只搬**服务端真的下发过**的 cookie；`__csrf` 若在罐里就自然带上，绝不补造一个
+    /// （自造的 `__csrf` / `NMTID` 实测会换来 `-462`）。
     private static func cookieString(musicU: String, host: URL?) -> String {
         var pairs: [String: String] = [:]
         if let host, let all = HTTPCookieStorage.shared.cookies(for: host) {

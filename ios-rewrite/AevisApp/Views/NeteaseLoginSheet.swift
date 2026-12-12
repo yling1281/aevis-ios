@@ -13,10 +13,15 @@ import CoreImage
 //     打开那个 PC 网页版，然后进行扫码；还有一个就是直接出二维码，直接拿接口。」
 //
 // 所以四个入口（全部本机直连 `music.163.com`，**一个字节都不经过我们自己的服务器**）：
-//   1. 网页登录（推荐）  —— WKWebView + 移动 UA，用户在官方手机上填手机号/验证码
-//   2. 手机号登录        —— 原生表单 + weapi（`sms/captcha/sent` + `login/cellphone`）
-//   3. 扫码 · PC 网页版  —— WKWebView + 桌面 UA，页面自己渲染二维码
-//   4. 扫码 · 直接出码    —— 原生：`qrcode/unikey` 拿 key，本地画二维码，再轮询 `client/login`
+//   1. 官方网页登录（推荐·排第一）—— WKWebView + 移动 UA，用户在官方手机上填手机号/验证码
+//   2. 手机号验证码（备选）        —— 原生表单 + eapi（App 指纹的 `sms/captcha/sent` + `login/cellphone`）
+//   3. 扫码 · PC 网页版            —— WKWebView + 桌面 UA，页面自己渲染二维码
+//   4. 扫码 · 直接出码             —— 原生：`qrcode/unikey` 拿 key，本地画二维码，再轮询 `client/login`
+//
+// ⚠️ 为什么把网页登录排第一（2026-12-13 实测）：
+//   手机号直连接口走的是客户端伪造的指纹 + 我们的网络出口，网易云一个 `-460`（网络环境有风险）
+//   就能把整条路堵死；而 WKWebView 里是**真的浏览器**，指纹是它自己的，风控基本不拦。
+//   所以风控出现时界面不再只弹「登录失败」，而是直接给一个「改用官方网页登录」的按钮。
 //
 // 两种 webview 入口共用 `NeteaseWebLoginView`（靠 `mode` 分 UA / 首址），判定成功的逻辑也一样：
 // `getAllCookies` 里出现非空 `MUSIC_U` → 整串存下来 → 关页面。
@@ -105,6 +110,8 @@ struct NeteaseLoginSheet: View {
     @State private var loggingIn = false
     @State private var phoneDone = false
     @State private var phoneMessage = ""
+    /// 上一次失败是不是风控（是 → 直接给「改用官方网页登录」按钮，而不是让用户再点一次）
+    @State private var phoneRisk = false
     @State private var timerTask: Task<Void, Never>?
 
     // 扫码登录 · 直接出码
@@ -155,27 +162,26 @@ struct NeteaseLoginSheet: View {
         }
     }
 
-    // MARK: 一、网页登录（推荐）
+    // MARK: 一、官方网页登录（推荐，排第一）
 
     private var webSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MusicSheetSection(title: "网页登录（推荐）")
+            MusicSheetSection(title: "官方网页登录（推荐）")
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("在 App 内登录网易云")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
 
-                Text("登录在手机上进行，不经过服务器出口，能绕开短信限流。登录成功后会自动同步，不会保存你的密码。")
+                Text("打开的就是网易云官方登录页，用真实浏览器指纹提交，风控认它是「真人在手机里登录」，成功率最高。登录在手机上完成，不经过服务器。")
                     .font(.system(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Button {
-                    webMode = .mobileLogin
-                    showWeb = true
+                    openWebLogin()
                 } label: {
-                    Text("打开网易登录页")
+                    Text("打开网易官方登录页")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -194,13 +200,17 @@ struct NeteaseLoginSheet: View {
         }
     }
 
-    // MARK: 二、手机号登录
+    // MARK: 二、手机号登录（备选）
 
     private var phoneSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MusicSheetSection(title: "手机号登录")
+            MusicSheetSection(title: "手机号验证码（备选）")
 
             VStack(alignment: .leading, spacing: 10) {
+                Text("直连接口，不走网页。网络出口或设备指纹被网易云盯上时会提示「环境有风险」，那就用上面的官方网页登录。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Menu {
                         ForEach(Self.codes, id: \.self) { code in
@@ -281,6 +291,7 @@ struct NeteaseLoginSheet: View {
                         successLine(phoneMessage)
                     } else {
                         noticeLine(phoneMessage)
+                        if phoneRisk { webFallbackButton }
                     }
                 }
             }
@@ -422,7 +433,36 @@ struct NeteaseLoginSheet: View {
         .background(AE.warm.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
+    /// 风控后的唯一出路：**真的能点、真的打开官方登录页**（不是死按钮）
+    private var webFallbackButton: some View {
+        Button { openWebLogin() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "safari")
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text("改用官方网页登录")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .opacity(0.8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AE.accentDeep))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: 动作
+
+    /// 打开官方网页登录（移动版登录页 = 真实浏览器指纹，风控最认这一条）
+    private func openWebLogin() {
+        webMode = .mobileLogin
+        showWeb = true
+    }
 
     private func close() {
         timerTask?.cancel()
@@ -433,8 +473,17 @@ struct NeteaseLoginSheet: View {
 
     private func sendCode() {
         guard canSend else { return }
+        // 60 秒闸门（跨面板生效）：连点只会把自己的号刷进「需要行为验证」
+        if let left = NeteaseLoginGuard.remainingCooldown(phone: phone) {
+            phoneRisk = false
+            phoneMessage = "同一号码 \(left) 秒内只能发一次验证码，等一下再发"
+            countdown = max(countdown, left)
+            startCountdown(from: max(countdown, left))
+            return
+        }
         sending = true
         phoneMessage = ""
+        phoneRisk = false
         phoneDone = false
         let phoneValue = phone
         let code = ctcode
@@ -442,17 +491,20 @@ struct NeteaseLoginSheet: View {
             do {
                 try await NeteaseAPI.sendLoginCode(phone: phoneValue, ctcode: code)
                 phoneMessage = "验证码已发送"
-                startCountdown()
+                startCountdown(from: 60)
             } catch {
+                phoneRisk = (error as? NeteaseError)?.isRisk ?? false
                 phoneMessage = Self.message(error)
+                // 风控了就先锁 60 秒，别让用户接着点
+                if phoneRisk { startCountdown(from: 60) }
             }
             sending = false
         }
     }
 
-    private func startCountdown() {
+    private func startCountdown(from seconds: Int) {
         timerTask?.cancel()
-        countdown = 60
+        countdown = max(0, seconds)
         timerTask = Task {
             while countdown > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -466,6 +518,7 @@ struct NeteaseLoginSheet: View {
         guard canSubmit else { return }
         loggingIn = true
         phoneMessage = ""
+        phoneRisk = false
         let phoneValue = phone
         let code = ctcode
         let captchaValue = captcha
@@ -485,6 +538,7 @@ struct NeteaseLoginSheet: View {
                 session.refresh()
             } catch {
                 phoneDone = false
+                phoneRisk = (error as? NeteaseError)?.isRisk ?? false
                 phoneMessage = Self.message(error)
             }
             loggingIn = false
