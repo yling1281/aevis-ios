@@ -23,6 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # ⚠️ 必须 checkout：softprops/action-gh-release 依赖工作区里的 .git 才能打 tag
+      - uses: actions/checkout@v4
+
       - name: Diag + decode
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
