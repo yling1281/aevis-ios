@@ -482,6 +482,9 @@ struct ChatView: View {
             LocalStore.setUnread(persona.id, 0)
             PushCenter.shared.setChatVisible(persona.id)
             reloadPersonaConfig()
+            // 2026-12-12：进聊天页 = 切到这个人设 → 人设正文 + 聊天记录各推一次云。
+            // QQ 机器人只认服务端的人设正文和 chat_backup，不推就永远是旧人设/旧对话。
+            PersonaCloudSync.shared.onOpenPersona(livePersona, token: session.token)
         }
         .onDisappear {
             PushCenter.shared.clearChatVisible(persona.id)
@@ -1443,7 +1446,9 @@ struct ChatView: View {
                     scrollTick += 1
                 }
                 LocalStore.save(pid: persona.id, msgs: msgs)
-                CloudBackup.shared.pushIfNeeded(token: token)
+                // 2026-12-12：改成 30 秒节流（原来 pushIfNeeded 是 2 秒去抖，等于每条都推）。
+                // 推的是同一份「本地全量 → 云端整包覆盖」，语义没变，只是少打几十次请求。
+                PersonaCloudSync.shared.onMessageSent(token: token)
                 // 最终完整回复落库后发一次本地通知（流式中不弹）。
                 notifyAssistantReply(full)
             }

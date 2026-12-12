@@ -40,6 +40,22 @@ final class CloudBackup: ObservableObject {
     }
 
     private func pushNowInternal(token: String) async {
+        do {
+            let r = try await pushConvsThrowing(token: token)
+            await MainActor.run { self.lastSyncText = "云端已同步 \(r.convs) 条会话" }
+            NSLog("[CloudBackup] pushed \(r.msgs) msgs / \(r.convs) convs")
+        } catch {
+            NSLog("[CloudBackup] push failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// 可抛错的推送核心（2026-12-12 从 `pushNowInternal` 原样抽出，**payload 与语义完全不变**）：
+    /// 整包覆盖写 `{convs:{pid:[…]}}`，本地删掉的 pid 自然不在里面，所以不会被合回来。
+    ///
+    /// 单独暴露是为了给 `PersonaCloudSync` 用：设置页要显示「已同步 N 条消息」和**真实失败原因**，
+    /// 而上面两个入口（`pushIfNeeded` / `pushNow`）历来只 NSLog、从不回话。
+    @discardableResult
+    func pushConvsThrowing(token: String) async throws -> (msgs: Int, convs: Int) {
         let convs = LocalStore.exportAll()
         var payload: [String: [[String: String]]] = [:]
         for (pid, rows) in convs {
@@ -51,14 +67,8 @@ final class CloudBackup: ObservableObject {
         }
         let total = payload.values.reduce(0) { $0 + $1.count }
         let convCount = payload.count
-
-        do {
-            try await APIClient.backupPush(token: token, convs: payload)
-            await MainActor.run { self.lastSyncText = "云端已同步 \(convCount) 条会话" }
-            NSLog("[CloudBackup] pushed \(total) msgs / \(convCount) convs")
-        } catch {
-            NSLog("[CloudBackup] push failed: \(error.localizedDescription)")
-        }
+        try await APIClient.backupPush(token: token, convs: payload)
+        return (total, convCount)
     }
 
     // MARK: - 解析工具（保留，当前不参与任何回灌路径）

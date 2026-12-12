@@ -46,6 +46,9 @@ struct HomeView: View {
     @State private var showInvite = false
     @State private var showPromotion = false
     @State private var showImportDeepSeek = false
+    /// 音乐（2026-12-12 用户要求「网易云的那个你也要做一下」）：push 进 MusicView，
+    /// 数据由客户端自己直连 music.163.com，不经过我们后端。
+    @State private var showMusic = false
 
     /// 真实用量（2026-11-24）：本周额度百分比 + 墨点余额 / 可聊条数。
     /// 取不到就是 nil，卡片显示「—」—— **不写死 92%、不按 /35 估算**。
@@ -135,6 +138,9 @@ struct HomeView: View {
             }
             .navigationDestination(isPresented: $showImportDeepSeek) {
                 ImportDeepSeekView()
+            }
+            .navigationDestination(isPresented: $showMusic) {
+                MusicView()
             }
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -794,6 +800,12 @@ struct HomeView: View {
         // 工具（2026-12-11 用户要求）：**全局**开关（对所有角色 + QQ 回复统一生效），
         // 所以单独一个主页入口、push 进二级页。服务端没有对应功能开关，就固定显示。
         items.append(HomeEntry(key: "tools", label: "工具", symbol: "wrench.and.screwdriver.fill", color: Color.hex(0x8C7BC4)))
+        // 音乐（2026-12-12 用户要求）：网易云模块，客户端直连 music.163.com。
+        // **固定显示，不吃 `featureEnabled("music")`** —— 服务端 `features` 里目前没有 music 这个键，
+        // 一旦按开关判断，后台下发的 flags 里查不到就等于 false，入口会直接消失（「和工具一样」的处理）。
+        // 想隐藏的话，后台在 `hotcfg.homeUi.services` 里不下发 music 这个 key 即可
+        // （云端下发列表时是白名单语义，没列的就不显示）。
+        items.append(HomeEntry(key: "music", label: "音乐", symbol: "music.note", color: Color.hex(0xE15C6B)))
         // 2026-12-11 第三批（用户原话：「有些功能可以在主页那个服务那里去加」）：
         // 这四个都是**后台开关可关**的入口，页面本轮先给占位页（能进能返回、不写假数据）。
         if AevisHosts.featureEnabled("stickers") {
@@ -870,7 +882,11 @@ struct HomeView: View {
         "mall": "shop",
         "vip": "member",
         "tool": "tools",
-        "growth": "promo"
+        "growth": "promo",
+        // 音乐（2026-12-12）：后台可能配成这几种写法，统一归到 music
+        "netease": "music",
+        "cloudmusic": "music",
+        "wangyiyun": "music"
     ]
 
     /// 底栏 tab 专用的 key：这些功能已经在底部胶囊里，不该在「服务」宫格里再出现一遍。
@@ -973,6 +989,9 @@ struct HomeView: View {
                 showPromotion = true
             case "deepseekImport":
                 showImportDeepSeek = true
+            case "music":
+                // 音乐：push 进二级页（自己带 AppBackground，别指望根层背景透上来）
+                showMusic = true
             default:
                 showTip("「\(item.label)」即将上线")
             }

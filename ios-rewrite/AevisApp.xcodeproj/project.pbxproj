@@ -81,6 +81,9 @@
 		A100000000000000000000EB /* InviteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000EB /* InviteView.swift */; };
 		A100000000000000000000EC /* PromotionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000EC /* PromotionView.swift */; };
 		A100000000000000000000ED /* ImportDeepSeekView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000ED /* ImportDeepSeekView.swift */; };
+		A100000000000000000000F7 /* NeteaseAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F7 /* NeteaseAPI.swift */; };
+		A100000000000000000000F8 /* MusicView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F8 /* MusicView.swift */; };
+		A100000000000000000000F9 /* PersonaCloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F9 /* PersonaCloudSync.swift */; };
 		A20000000000000000000001 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* AppIcon60x60@2x.png */; };
 		A20000000000000000000002 /* AppIcon60x60@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* AppIcon60x60@3x.png */; };
 		A20000000000000000000003 /* AppIcon1024.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* AppIcon1024.png */; };
@@ -175,6 +178,9 @@
 		B100000000000000000000EB /* InviteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InviteView.swift; sourceTree = "<group>"; };
 		B100000000000000000000EC /* PromotionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromotionView.swift; sourceTree = "<group>"; };
 		B100000000000000000000ED /* ImportDeepSeekView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportDeepSeekView.swift; sourceTree = "<group>"; };
+		B100000000000000000000F7 /* NeteaseAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseAPI.swift; sourceTree = "<group>"; };
+		B100000000000000000000F8 /* MusicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicView.swift; sourceTree = "<group>"; };
+		B100000000000000000000F9 /* PersonaCloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaCloudSync.swift; sourceTree = "<group>"; };
 		B10000000000000000000039 /* NetPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPathMonitor.swift; sourceTree = "<group>"; };
 		B20000000000000000000011 /* brand-qq.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-qq.png"; sourceTree = "<group>"; };
 		B20000000000000000000012 /* brand-wechat.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-wechat.png"; sourceTree = "<group>"; };
@@ -229,6 +235,8 @@
 			isa = PBXGroup;
 			children = (
 				B10000000000000000000002 /* APIClient.swift */,
+				B100000000000000000000F7 /* NeteaseAPI.swift */,
+				B100000000000000000000F9 /* PersonaCloudSync.swift */,
 				B10000000000000000000003 /* Session.swift */,
 				B10000000000000000000029 /* PlazaCacheStore.swift */,
 				B1000000000000000000000B /* CloudBackup.swift */,
@@ -314,6 +322,7 @@
 				B100000000000000000000EC /* PromotionView.swift */,
 				B100000000000000000000ED /* ImportDeepSeekView.swift */,
 				B100000000000000000000F6 /* FontSettingsView.swift */,
+				B100000000000000000000F8 /* MusicView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -524,6 +533,9 @@
 				A100000000000000000000EB /* InviteView.swift in Sources */,
 				A100000000000000000000EC /* PromotionView.swift in Sources */,
 				A100000000000000000000ED /* ImportDeepSeekView.swift in Sources */,
+				A100000000000000000000F7 /* NeteaseAPI.swift in Sources */,
+				A100000000000000000000F8 /* MusicView.swift in Sources */,
+				A100000000000000000000F9 /* PersonaCloudSync.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

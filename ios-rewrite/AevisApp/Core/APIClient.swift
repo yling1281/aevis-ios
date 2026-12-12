@@ -2415,6 +2415,49 @@ struct APIClient {
         )
     }
 
+    // MARK: - 本地人设上传（2026-12-12，2.82）
+
+    /// `POST /v1/persona/private`：把 App 里自建的本地人设（`local-*`）正文传给云端。
+    ///
+    /// 为什么需要：QQ 机器人跑在服务端、只认服务端的人设正文。2.70 起人设彻底本地化，
+    /// 正文从没上过云 → 机器人在 QQ 里只能用别的人设说话，用户看到的就是「人设没上传」。
+    /// 服务端落在 `persona_public` 但 `status='private'`：不进广场、不进任何列表。
+    ///
+    /// **`id` 必须传客户端的本地 id**：后端按 `(account_id, src_local_id)` 幂等 UPDATE，
+    /// 重复上传返回同一个 `PS…` id；**不传 id 会每次 INSERT 新建**，把 `persona_public`
+    /// 刷爆，机器人刚接上的记忆也会突然跟人设对不上。
+    ///
+    /// - Returns: 服务端人设 id（`PS…`），异常时为空串。
+    @discardableResult
+    static func personaPrivatePush(
+        token: String,
+        localID: String,
+        name: String,
+        prompt: String,
+        relation: String = "",
+        tagline: String = "",
+        avatar: String = ""
+    ) async throws -> String {
+        // `local://<id>` 只是本机头像占位，当 URL 存上去对机器人和后台都没意义，留空。
+        let avatarURL = avatar.hasPrefix("local://") ? "" : avatar
+        let body: [String: Any] = [
+            "prompt": prompt,
+            "name": name,
+            "id": localID,
+            "age": "",
+            "gender": "other",
+            "relation": relation.isEmpty ? "lover" : relation,
+            "identity": "",
+            "personality": "",
+            "tagline": tagline,
+            "avatar": avatarURL
+        ]
+        let json = try await request(
+            "/v1/persona/private", method: "POST", body: body, token: token
+        )
+        return (json["id"] as? String) ?? ""
+    }
+
     // MARK: - 微信扫码登录（2026-11-17，146）
 
     struct WXQR {

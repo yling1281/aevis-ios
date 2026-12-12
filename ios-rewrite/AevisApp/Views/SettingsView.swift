@@ -25,6 +25,8 @@ struct SettingsView: View {
 
     /// 云端备份状态（只展示 push 同步结果；回灌入口已移除）
     @ObservedObject private var backup = CloudBackup.shared
+    /// 人设 / 聊天记录上云状态（2026-12-12）：QQ 机器人读的就是这份，所以要能看见也能量。
+    @ObservedObject private var cloud = PersonaCloudSync.shared
     @ObservedObject private var push = PushCenter.shared
 
     /// Bark 是账号级：输入原文交给服务端 `/v1/proactive/bark` 规范化；
@@ -535,6 +537,43 @@ struct SettingsView: View {
                     .lineLimit(2)
                     Spacer(minLength: 0)
                     }
+                    // 2026-12-12：人设 / 聊天记录上云明细（QQ 机器人读的就是云端这份）。
+                    // 失败时显示服务端给的**真实**原因（`userFacingMessage` 已分层），不写「网络不太稳定」。
+                    syncRow("clock", cloud.lastAtText.isEmpty
+                            ? "上次同步：还没有同步过"
+                            : "上次同步：\(cloud.lastAtText)")
+                    syncRow("person.crop.circle", cloud.syncedPersonas > 0
+                            ? "本地人设已同步 \(cloud.syncedPersonas) 个"
+                            : "本地人设还没上传")
+                    syncRow("bubble.left.and.bubble.right", cloud.syncedMsgs > 0
+                            ? "聊天记录已同步 \(cloud.syncedMsgs) 条"
+                            : "聊天记录还没上传")
+                    if !cloud.lastError.isEmpty {
+                    syncRow("exclamationmark.triangle.fill",
+                            "上次失败：\(cloud.lastError)", tint: dangerRed)
+                    }
+                    innerDivider
+                    Button {
+                    PersonaCloudSync.shared.syncAll(token: session.token)
+                    } label: {
+                    HStack(spacing: 12) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 24, alignment: .center)
+                    Text(cloud.syncing ? "正在同步…" : "立即同步")
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(AE.textPrimary)
+                    Spacer(minLength: 8)
+                    if cloud.syncing {
+                    ProgressView().scaleEffect(0.7)
+                    }
+                    }
+                    .frame(height: 48)
+                    .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(cloud.syncing)
                     innerDivider
                     actionRow(icon: "square.and.arrow.up", title: "导出聊天记录") {
                     exportChats()
@@ -544,6 +583,7 @@ struct SettingsView: View {
                     showImporter = true
                     }
                     hint("导出为 JSON 备份；导入只补本机缺少的会话，不覆盖现有记录。")
+                    hint("人设正文与聊天记录会推送到云端，供 QQ 机器人使用；云端只读不改本机，删掉的会话不会被合回来。")
                     }
 
 
@@ -977,6 +1017,23 @@ struct SettingsView: View {
             .font(.system(size: 11.5))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 云同步状态行（「数据」卡里 时间 / 人设 / 消息 / 失败原因 四行共用）。
+    /// `tint` 传了就整行染色（失败原因用红色），不传走灰色次要文字。
+    private func syncRow(_ icon: String, _ text: String, tint: Color? = nil) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(tint ?? AE.accent)
+                .frame(width: 16, alignment: .center)
+            Text(text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(tint ?? AE.textSecondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
     }
 
     private var innerDivider: some View {

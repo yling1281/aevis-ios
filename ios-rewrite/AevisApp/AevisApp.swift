@@ -322,6 +322,9 @@ struct AevisApp: App {
                     Task { await AppBootstrap.shared.refreshNow() }
                     // 静默预拉：回前台补一次内容缓存（`SilentPrefetch` 内部 5 分钟节流）。
                     SilentPrefetch.onForeground()
+                    // 云同步：回前台补推一次「本地人设 + 聊天记录」（内部 60 秒节流），
+                    // 否则用户在 QQ 里聊天时，机器人的上下文还停在上次发消息那一刻。
+                    PersonaCloudSync.shared.onForeground(token: session.token)
                     // 重要公告：回前台复查一次（`NoticeCenter` 内部 6 秒最小间隔 + 已读去重）。
                     NoticeCenter.shared.start()
                     Task { await NoticeCenter.shared.check() }
