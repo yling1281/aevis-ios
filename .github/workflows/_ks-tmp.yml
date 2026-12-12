@@ -2,8 +2,8 @@
 # 背景：2026-12-12 本机清理时误删 keystore/aevis-release.jks 与 keystore.properties
 #       （用的是 .NET File.Delete，不进回收站），唯一副本在 Actions Secret 里。
 #
-# 取回方式：把 jks + diag.txt 挂到一个临时 Release 上（public 仓库的 release 资产可免登录下载），
-#           下载窗口 15 分钟后自动删掉 Release + tag。
+# 发布通道用 softprops/action-gh-release@v2 —— 与 build-ipa-rewrite.yml 同一条已验证可用的路径
+# （public 仓库的 release 资产可免登录下载），15 分钟后自动删掉 Release + tag。
 # diag.txt 里只有长度/退出码/指纹，**不含密钥本体**。
 #
 # ⚠️ 用完立即删除本文件，不要让私钥长期躺在 public 仓库里。
@@ -36,13 +36,11 @@ jobs:
             echo "secret_len=${#KS_B64}"
             echo "pass_len=${#KS_PASS}"
             echo "alias=${ALIAS}"
-            echo "runner_java=$(java -version 2>&1 | head -1)"
             echo "runner_keytool=$(command -v keytool || echo MISSING)"
           } > out/diag.txt
 
           printf '%s' "$KS_B64" | base64 -d > out/aevis-release.jks 2> out/b64err.txt
           echo "b64_rc=$?" >> out/diag.txt
-          echo "--- b64 stderr ---" >> out/diag.txt
           head -c 400 out/b64err.txt >> out/diag.txt
           echo "size=$(wc -c < out/aevis-release.jks)" >> out/diag.txt
           echo "md5=$(md5sum out/aevis-release.jks | cut -d' ' -f1)" >> out/diag.txt
@@ -53,24 +51,22 @@ jobs:
           grep -E "Alias name|Creation date|Valid from|Owner|Issuer|MD5:|SHA1:|SHA256:|keytool error|Exception" out/kt.txt >> out/diag.txt
           head -c 400 out/kt.txt >> out/diag.txt
 
-          # 无条件产出 properties（就算密码不对也留个底）
           printf 'storeFile=aevis-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KS_PASS" "$ALIAS" "$KS_PASS" > out/keystore.properties
-          echo "done, diag:"; cat out/diag.txt
+          echo "=== diag ==="; cat out/diag.txt
 
-      - name: Publish on temp release (15 min window)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ks-tmp-${{ github.run_id }}
-        run: |
-          set -e
-          gh release create "$TAG" \
-            "out/diag.txt#diag.txt" \
-            "out/aevis-release.jks#aevis-release.jks" \
-            "out/keystore.properties#keystore.properties" \
-            --title "keystore temp $TAG" \
-            --notes "临时密钥导出，15 分钟后自动删除。" \
-            --repo "${{ github.repository }}"
-          echo "https://github.com/${{ github.repository }}/releases/download/$TAG/diag.txt"
+      - name: Publish on temp release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ks-tmp-${{ github.run_id }}
+          name: keystore temp ${{ github.run_id }}
+          prerelease: true
+          body: |
+            临时密钥导出，15 分钟后自动删除。
+            run: `${{ github.run_id }}`
+          files: |
+            out/diag.txt
+            out/aevis-release.jks
+            out/keystore.properties
 
       - name: Wait 15 min then purge
         env:
@@ -78,5 +74,11 @@ jobs:
           TAG: ks-tmp-${{ github.run_id }}
         run: |
           sleep 900
-          gh release delete "$TAG" --yes --cleanup-tag --repo "${{ github.repository }}" || true
-          echo "已删除临时 release $TAG"
+          RID=$(curl -s -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/releases/tags/$TAG" | grep -o '"id": [0-9]*' | head -1 | grep -o '[0-9]*')
+          if [ -n "$RID" ]; then
+            curl -s -X DELETE -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/releases/$RID"
+            echo "已删除 release $RID ($TAG)"
+          else
+            echo "没找到 release $TAG"
+          fi
+          curl -s -X DELETE -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/git/refs/tags/$TAG" || true
