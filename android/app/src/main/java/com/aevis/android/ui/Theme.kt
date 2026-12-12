@@ -105,17 +105,23 @@ fun AevisTheme(content: @Composable () -> Unit) {
     // ⚠️ 这里**必须**读一次 `ThemePrefs.version`：`mode` 是普通 getter，
     //    改了不会自己触发重组 —— 把它当 `remember` 的 key 读，就同时完成了
     //    "订阅变化"和"拿到新值"两件事（不用再写一个没人用的局部变量）。
+    @Suppress("UNUSED_VARIABLE")
     val mode = remember(com.aevis.android.core.ThemePrefs.version) {
         com.aevis.android.core.ThemePrefs.mode
     }
     // 跟随系统时要读系统的值；另外两档固定。读 `isSystemInDarkTheme()` 放在外面，
     // 这样系统在后台切深/浅时，「跟随系统」这一档也会跟着变。
+    // 2026-12-12 用户拍板：暗色模式整个掐掉，App 只跑浅色。
+    // 原来的判定保留在注释里，以后要恢复直接放开：
+    //   val systemDark = isSystemInDarkTheme()
+    //   val dark = when (mode) {
+    //       ThemePrefs.LIGHT -> false
+    //       ThemePrefs.DARK -> true
+    //       else -> systemDark
+    //   }
+    @Suppress("UNUSED_VARIABLE")
     val systemDark = isSystemInDarkTheme()
-    val dark = when (mode) {
-        com.aevis.android.core.ThemePrefs.LIGHT -> false
-        com.aevis.android.core.ThemePrefs.DARK -> true
-        else -> systemDark
-    }
+    val dark = false
     val scheme0 = if (dark) {
         // 深色主色用提亮蓝（iOS AE.accent dark=#A9B7D8），否则深墨蓝在深底上看不清
         darkColorScheme(
@@ -285,8 +291,9 @@ val OnDarkBg = Color(0xFFF5F6F8)
 /** 半窗 / 底部弹窗的容器色：明色偏白、暗色偏暗。*/
 @Composable
 fun frostedSheetColor(): Color {
-    val dark = isSystemInDarkTheme() ||
-        MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    // 2026-12-12 暗色掐掉：固定走浅色分支。
+    // 原判定保留：val dark = isSystemInDarkTheme() || MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val dark = false
     return if (dark) Color(0xFF1E1D24).copy(alpha = 0.94f)
     else Color(0xFFFFFFFF).copy(alpha = 0.93f)
 }

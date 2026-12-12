@@ -32,7 +32,6 @@ import com.aevis.android.core.ThemePrefs
 @Composable
 fun AnimScreen(onBack: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
-    var themeMode by remember { mutableIntStateOf(ThemePrefs.mode) }
     var press by remember { mutableStateOf(AnimPrefs.pressPct) }
     var shift by remember { mutableStateOf(AnimPrefs.shiftDp) }
     var bounce by remember { mutableStateOf(AnimPrefs.bouncePct) }
@@ -47,74 +46,31 @@ fun AnimScreen(onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
 
             // ---------- 主题 ----------
+            // 2026-12-12 用户拍板：暗色模式整个掐掉，App 只跑浅色。
+            // 原来的「跟随系统 / 浅色 / 深色」三档选择器已摘掉 ——
+            // 留一个能选深色却没有任何效果的开关，是用户最恨的假功能。
+            // 想要恢复：把下面这段换回三档 Row，并把 Theme.kt 的 `val dark = false` 放开。
             SectionLabel(tr("主题"))
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = V2.gutter),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Modifier.fillMaxWidth().padding(horizontal = V2.gutter)
+                    .clip(squircle(14.dp))
+                    .background(ink.copy(alpha = 0.04f))
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // 三档都是"选中 = 淡主色底 + 主色描边"，跟聊天外观页那三个气泡形状一个样式
-                listOf(
-                    ThemePrefs.FOLLOW_SYSTEM to tr("跟随系统"),
-                    ThemePrefs.LIGHT to tr("浅色"),
-                    ThemePrefs.DARK to tr("深色")
-                ).forEach { (m, label) ->
-                    val on = themeMode == m
-                    Column(
-                        Modifier.weight(1f)
-                            .clip(squircle(14.dp))
-                            .background(
-                                if (on) V2.accent.copy(alpha = 0.10f) else ink.copy(alpha = 0.04f)
-                            )
-                            .then(
-                                if (on) Modifier.border(1.5.dp, V2.accent, squircle(14.dp))
-                                else Modifier
-                            )
-                            .tapable {
-                                // 写盘 + 更新本地 state；写盘会 ++version，整棵树立刻换色
-                                themeMode = m
-                                ThemePrefs.mode = m
-                            }
-                            .padding(vertical = 13.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // 主题的小缩略：半个月亮/太阳，比纯文字直观
-                        Box(
-                            Modifier.size(22.dp).clip(squircle(7.dp))
-                                .background(
-                                    when (m) {
-                                        ThemePrefs.LIGHT -> V2.bgLight
-                                        ThemePrefs.DARK -> V2.bgDark
-                                        // 跟随系统：一半深一半浅，一眼就知道"看系统"
-                                        else -> V2.bgLight
-                                    }
-                                )
-                                .then(
-                                    if (m == ThemePrefs.FOLLOW_SYSTEM) {
-                                        Modifier.background(
-                                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                listOf(V2.bgLight, V2.bgLight, V2.bgDark, V2.bgDark)
-                                            )
-                                        )
-                                    } else Modifier
-                                )
-                                .then(
-                                    Modifier.border(
-                                        0.8.dp,
-                                        ink.copy(alpha = 0.18f),
-                                        squircle(7.dp)
-                                    )
-                                )
-                        )
-                        Spacer(Modifier.height(7.dp))
-                        Text(
-                            label, fontSize = 11.5.sp,
-                            color = if (on) V2.accent else ink.copy(alpha = 0.6f)
-                        )
-                    }
-                }
+                Box(
+                    Modifier.size(22.dp).clip(squircle(7.dp)).background(V2.bgLight)
+                        .then(Modifier.border(0.8.dp, ink.copy(alpha = 0.18f), squircle(7.dp)))
+                )
+                Text(
+                    tr("浅色"), fontSize = 13.sp, color = ink,
+                    modifier = Modifier.padding(start = 10.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                Text(tr("固定"), fontSize = 11.5.sp, color = ink.copy(alpha = 0.45f))
             }
             Text(
-                tr("「跟随系统」会跟着手机的深色开关走。"),
+                tr("当前版本固定浅色显示。"),
                 fontSize = V2.micro, color = ink.copy(alpha = 0.38f),
                 modifier = Modifier.padding(horizontal = V2.gutter, vertical = 8.dp)
             )

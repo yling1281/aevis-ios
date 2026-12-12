@@ -53,7 +53,8 @@ fun LegalScreen(
     var html by remember(key) { mutableStateOf<String?>(null) }
     var loading by remember(key) { mutableStateOf(true) }
     var reload by remember(key) { mutableIntStateOf(0) }
-    val dark = isSystemInDarkTheme()
+    // 2026-12-12 暗色模式整个掐掉：固定浅色（原为 isSystemInDarkTheme()）
+    val dark = false
 
     val fallbackUrl = "https://aevis.cn/legal/$key"
 

@@ -98,5 +98,8 @@
 			</dict>
 		</dict>
 	</dict>
+	<!-- 2026-12-12 用户拍板：暗色模式整个掐掉，App 只跑浅色（系统层兜底，比只改 Swift 更彻底） -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Light</string>
 </dict>
 </plist>

@@ -242,7 +242,7 @@ struct AevisApp: App {
                 )
             }
             .environmentObject(session)
-            // 跟随设置页的「外观」三档（themeMode）——挂在根视图上，全 App 一起变
+            // 固定浅色（2026-12-12 暗色模式已掐掉）——挂在根视图上，全 App 一起定
             .modifier(ThemeModeModifier())
             // 全局轻提示（离线点了写操作之类）。挂在最外层，任何页面都能看到。
             .overlay(alignment: .top) { toastBar }
@@ -893,18 +893,20 @@ struct PayReturnInfo: Identifiable {
 }
 
 // MARK: - 全局外观
-/// 外观三档（`themeMode` 0 跟随系统 / 1 浅色 / 2 深色），与设置页共用同一个 AppStorage 键。
+/// 2026-12-12 起固定 `.light`（暗色模式整个掐掉）；历史上的三档口径见下面 2026-11-22 的记录。
 ///
 /// 2026-11-22：原来 `preferredColorScheme` 只写在 `SettingsView` 自己身上，
 /// 设置里切浅色/深色只有设置页变、别处不变，等于假开关。提到根视图（这里）才对全 App 生效：
 /// 用 ViewModifier 而不是在 `App` 上挂 @AppStorage，保证切档位时这一层会重新求值。
+///
+/// 2026-12-12 用户拍板：**暗色模式整个掐掉**，全 App 只跑浅色
+/// （原话「我们直接把暗色模式给它掐掉」）。
+/// `themeMode` 这个 AppStorage 键保留不动（`Models/LocalStoreExt.swift` 的键清单和
+/// 备份格式里有它，删了会破坏老备份兼容），但不再参与任何判定。
+/// `Info.plist` 里另有 `UIUserInterfaceStyle = Light` 兜底，两层都设才算真掐干净。
 private struct ThemeModeModifier: ViewModifier {
-    @AppStorage("themeMode") private var themeMode = 0
-
     func body(content: Content) -> some View {
-        content.preferredColorScheme(
-            themeMode == 1 ? .light : (themeMode == 2 ? .dark : nil)
-        )
+        content.preferredColorScheme(.light)
     }
 }
 
