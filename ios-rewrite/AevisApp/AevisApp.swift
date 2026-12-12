@@ -251,6 +251,9 @@ struct AevisApp: App {
             // 用 `Color.clear` 子视图承载，避免和上面两个 `.sheet` 抢同一个 presenter；
             // 全屏页（商城/会员）会各自再挂一份，因为 cover 会盖住根视图这一层。
             .background(PayWaitingSheetHost(who: "root"))
+            // 重要公告（2026-12-12）：底部升起的**真磨砂**卡片，整屏背景被真实模糊
+            // （不是黑罩）。放在维护层之前 —— 维护时维护页永远压在上面。
+            .overlay { NoticeSheetHost() }
             // 2026-12-11 用户：维护页要真的生效，且只认一份数据（`/v1/app/bootstrap`）。
             // 之前这行是注释掉的（2026-12-06 为了避开「两个维护页」），现在旧的那套
             // `/v1/app/maintenance` 遮罩已下线，这里就是唯一的维护层。
@@ -278,6 +281,11 @@ struct AevisApp: App {
                 // 门禁本身只依赖 bootstrap 线路，不吃 `/v1/app/config`，所以不会成环。
                 await gate.bootstrap()
                 guard gate.allowed else { return }
+                // 重要公告（2026-12-12）：过了门禁才起 —— 公告层是根视图 overlay，
+                // 门禁没放行时不能盖在 `GateBlockerView` 上面。
+                // 先挂配置变化监听，再立刻查一次 `/v1/app/notice`（正文为空绝不弹）。
+                NoticeCenter.shared.start()
+                await NoticeCenter.shared.check(force: true)
                 // 主动消息：前台每 60 秒拉一次 pending；进后台由 scenePhase 停掉。
                 ProactiveCenter.shared.start()
                 // 过了门禁才有必要做下面这些：bootstrap 里已经拉过 `/v1/app/config`
@@ -313,6 +321,9 @@ struct AevisApp: App {
                     Task { await AppBootstrap.shared.refreshNow() }
                     // 静默预拉：回前台补一次内容缓存（`SilentPrefetch` 内部 5 分钟节流）。
                     SilentPrefetch.onForeground()
+                    // 重要公告：回前台复查一次（`NoticeCenter` 内部 6 秒最小间隔 + 已读去重）。
+                    NoticeCenter.shared.start()
+                    Task { await NoticeCenter.shared.check() }
                     Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
                     Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }
@@ -323,6 +334,8 @@ struct AevisApp: App {
                 } else if phase == .background {
                     // 退后台**必须停**全量配置轮询：2 秒一次的 JSON 不能在后台跑（省电 / 省流量）。
                     AppBootstrap.shared.stop()
+                    // 公告在后台没有任何意义：一并停掉配置变化监听。
+                    NoticeCenter.shared.stop()
                     // BGTask 兜底：即使静音音频被系统杀掉，也能隔一段时间被唤醒一次。
                     BackgroundRefresh.schedule()
                     if BackgroundKeepAlive.isEnabled {
