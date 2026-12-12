@@ -63,6 +63,8 @@ struct PromotionView: View {
             }
         }
         .background(Color.clear)
+        // 2026-12-12：同 InviteView —— push 页拿到的是不透明宿主底，必须自己垫全局背景。
+        .appBackground()
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
@@ -147,7 +149,7 @@ struct PromotionView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(cornerRadius: 16)
     }
 
     private var canSubmit: Bool {
@@ -179,7 +181,7 @@ struct PromotionView: View {
             statRow("已获得", "\(earned) 墨点")
         }
         .padding(.horizontal, 14)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(cornerRadius: 16)
     }
 
     private var divider: some View {
@@ -230,7 +232,7 @@ struct PromotionView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-                .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .glassSurface(cornerRadius: 14)
             } else {
                 ForEach(items) { item in
                     submissionRow(item)
@@ -284,7 +286,7 @@ struct PromotionView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassSurface(cornerRadius: 14)
     }
 
     private var toastBar: some View {

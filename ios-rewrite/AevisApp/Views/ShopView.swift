@@ -409,7 +409,7 @@ struct ShopView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
-                .glassCard(cornerRadius: AE.cardRadius, material: .regular)
+                .glassCard(cornerRadius: AE.cardRadius)
 
                 Text("选择档位").font(.system(size: 13, weight: .medium)).foregroundStyle(AE.textSecondary)
 
@@ -449,7 +449,7 @@ struct ShopView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
-            .glassCard(cornerRadius: 14, material: .thin,
+            .glassCard(cornerRadius: 14,
                        tintOpacity: on ? 0.22 : 0.08,
                        strokeColor: on ? AE.brandPurple : AE.cardStroke,
                        strokeOpacity: on ? 0.9 : 0.18)
@@ -487,7 +487,7 @@ struct ShopView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
-                .glassCard(cornerRadius: AE.cardRadius, material: .regular)
+                .glassCard(cornerRadius: AE.cardRadius)
 
                 // 暂未开放：纯文字说明，不做成按钮（用户要求：没实现的不要能点的样子）
                 HStack(alignment: .top, spacing: 6) {
@@ -541,7 +541,7 @@ struct ShopView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
-                        .glassCard(cornerRadius: 14, material: .thin,
+                        .glassCard(cornerRadius: 14,
                                    tintOpacity: on ? 0.20 : 0.08,
                                    strokeColor: on ? AE.brandPurple : AE.cardStroke,
                                    strokeOpacity: on ? 0.8 : 0.18)
@@ -567,7 +567,7 @@ struct ShopView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(14)
-                .glassCard(cornerRadius: AE.cardRadius, material: .regular, tintOpacity: 0.12)
+                .glassCard(cornerRadius: AE.cardRadius, tintOpacity: 0.12)
             }
             .padding(18)
         }
@@ -633,7 +633,7 @@ struct ShopView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(15)
-                        .glassCard(cornerRadius: 16, material: .regular,
+                        .glassCard(cornerRadius: 16,
                                    tintOpacity: on ? 0.22 : 0.08,
                                    strokeColor: on ? AE.memberAccent : AE.cardStroke,
                                    strokeOpacity: on ? 0.75 : 0.18)
@@ -652,7 +652,7 @@ struct ShopView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassCard(cornerRadius: AE.cardRadius, material: .thin, tintOpacity: 0.10)
+                    .glassCard(cornerRadius: AE.cardRadius, tintOpacity: 0.10)
             }
             .padding(18)
         }
@@ -748,8 +748,10 @@ struct ShopView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(AE.card,
-                                in: RoundedRectangle(cornerRadius: AE.cardRadius, style: .continuous))
+                    // 2026-12-12：原来是 `.background(AE.card, …)` —— `AE.card` 是**实色**
+                    //（浅色纯白 / 深色 #1E2028），背景图在这四块上完全透不出来，
+                    // 就是用户说的「商城是灰白砖、只有音乐是玻璃」。改成和音乐页同一套玻璃底座。
+                    .glassSurface(cornerRadius: AE.cardRadius)
                     .overlay(
                         RoundedRectangle(cornerRadius: AE.cardRadius, style: .continuous)
                             .stroke(isActiveCategory(c) ? AE.accent.opacity(0.55) : .clear,

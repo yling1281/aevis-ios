@@ -954,9 +954,57 @@ struct HomeView: View {
     }
 
     /// 云端新增、本地还没有的入口：给个中性图标，点进去只提示「即将上线」（不写假数据）。
+    ///
+    /// 2026-12-12：原来**所有**未知 key 都发同一个 `square.grid.2x2.fill` + 同一个紫色 ——
+    /// 后台一次配两三个新入口，宫格里就又是一排「长得一样的格子」（用户投诉的第 3 件事）。
+    /// 现在先按 key 里的关键词猜语义，猜不到再按 key 的稳定哈希从池子里取一个，
+    /// 同一个 key 每次都是同一个图标 + 颜色（不会每次重绘换脸），不同 key 大概率不同。
     private static func fallbackEntry(for key: String) -> HomeEntry? {
         guard !key.isEmpty else { return nil }
-        return HomeEntry(key: key, label: key, symbol: "square.grid.2x2.fill", color: Color.hex(0x8C7BC4))
+        let (symbol, color) = fallbackStyle(for: key)
+        return HomeEntry(key: key, label: key, symbol: symbol, color: color)
+    }
+
+    /// 未知入口的图标 / 颜色：关键词优先，哈希兜底（两者都只看 key，纯函数）。
+    private static func fallbackStyle(for key: String) -> (String, Color) {
+        let k = key.lowercased()
+        let keywords: [(String, String, UInt32)] = [
+            ("voice",   "waveform",                  0x2C9FD8),
+            ("audio",   "waveform",                  0x2C9FD8),
+            ("music",   "music.note",                0xE15C6B),
+            ("image",   "photo",                     0xE8913F),
+            ("photo",   "photo",                     0xE8913F),
+            ("wall",    "photo.on.rectangle",        0xE8913F),
+            ("persona", "person.crop.circle",        0x6C7BC4),
+            ("role",    "person.crop.circle",        0x6C7BC4),
+            ("chat",    "bubble.left.and.bubble.right", 0x2C9FD8),
+            ("msg",     "bubble.left",               0x2C9FD8),
+            ("pay",     "creditcard",                0xE5484D),
+            ("wallet",  "wallet.pass",               0xE5484D),
+            ("order",   "list.bullet.rectangle",     0x8C7BC4),
+            ("stat",    "chart.bar",                 0x2C9FD8),
+            ("data",    "chart.bar",                 0x2C9FD8),
+            ("task",    "checkmark.circle",          0x43A047),
+            ("sign",    "calendar",                  0x43A047),
+            ("invite",  "person.2.badge.plus",       0x2C9FD8),
+            ("game",    "gamecontroller",            0xE15C6B),
+            ("set",     "gearshape",                 0x8C7BC4)
+        ]
+        for (needle, symbol, hex) in keywords where k.contains(needle) {
+            return (symbol, Color.hex(hex))
+        }
+        // 关键词都不中：按 key 的稳定哈希取池子里的一个（不用 hashValue —— 它每次启动都变）
+        let pool: [(String, UInt32)] = [
+            ("sparkles",          0x8C7BC4),
+            ("star.fill",         0xE8913F),
+            ("bolt.fill",         0xE5484D),
+            ("leaf.fill",         0x43A047),
+            ("paperplane.fill",   0x2C9FD8),
+            ("bookmark.fill",     0xE15C6B)
+        ]
+        let seed = k.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        let pick = pool[seed % pool.count]
+        return (pick.0, Color.hex(pick.1))
     }
 
     /// 服务宫格上方的一行公告（`hotcfg.homeUi.notice`）。关掉后本次运行不再显示；

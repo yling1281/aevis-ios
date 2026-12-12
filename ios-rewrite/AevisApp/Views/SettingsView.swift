@@ -1195,7 +1195,7 @@ struct MPBindView: View {
                     if loading { ProgressView().controlSize(.small) }
                 }
                 .padding(16)
-                .glassCard(cornerRadius: AE.cardRadius, material: .thin)
+                .glassCard(cornerRadius: AE.cardRadius)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text(bound
@@ -1230,7 +1230,7 @@ struct MPBindView: View {
                     }
                 }
                 .padding(16)
-                .glassCard(cornerRadius: AE.cardRadius, material: .thin)
+                .glassCard(cornerRadius: AE.cardRadius)
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)

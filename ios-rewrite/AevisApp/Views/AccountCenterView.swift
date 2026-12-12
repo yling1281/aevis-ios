@@ -1106,7 +1106,8 @@ struct ProfileEditView: View {
                 .submitLabel(.done)
                 .padding(.horizontal, 14)
                 .frame(height: 46)
-                .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                // 2026-12-12：实色 `AE.card` → 统一玻璃底座（背景图能透出来，不再是一块白砖）
+                .glassSurface(cornerRadius: 16)
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
@@ -1141,7 +1142,7 @@ struct ProfileEditView: View {
                                 .foregroundStyle(AE.accent)
                                 .padding(.horizontal, 12)
                                 .frame(height: 30)
-                                .background(AE.card, in: Capsule())
+                                .glassSurface(in: Capsule())
                                 .overlay(
                                     Capsule().stroke(AE.accent.opacity(0.22), lineWidth: 0.8)
                                 )
@@ -1162,7 +1163,9 @@ struct ProfileEditView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .frame(height: 178)   // ≈ 8 行
-                    .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    // 2026-12-12：实色 → 玻璃。`scrollContentBackground(.hidden)` 已经关掉
+                    // TextEditor 自带底，换底不影响输入，只是把「白砖」换成能透背景的磨砂。
+                    .glassSurface(cornerRadius: 16)
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
@@ -1258,7 +1261,7 @@ struct ProfileEditView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
             }
-            .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glassSurface(cornerRadius: 16)
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
@@ -1522,12 +1525,13 @@ struct ProfileEditView: View {
                 .foregroundStyle(AE.textSecondary)
                 .padding(.leading, 4)
             VStack(spacing: 0) { content() }
-                .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                // 2026-12-12：账号中心的「分组卡」原来全是实色 `AE.card`（整页白砖），
+                // 统一换成和音乐页同一套玻璃底座；`clipShape` 由 glassSurface 内部完成。
+                .glassSurface(cornerRadius: 16)
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 

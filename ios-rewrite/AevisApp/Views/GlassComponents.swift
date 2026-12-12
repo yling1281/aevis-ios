@@ -47,6 +47,10 @@ enum AEGlass {
     static let strokeOpacity: Double = 0.20
     /// 深色模式描边（仅在 strokeOpacity > 0 时有意义）
     static let strokeDarkOpacity: Double = 0.18
+    /// 「厚底」阈值（2026-12-12 四修）：**只按浅色膜浓度判**，深色膜不参与。
+    /// 见 `AEGlassSurface.legacy` 里的说明 —— 深色膜天生是 0.32，之前拿它当判据，
+    /// 结果深色下全 App 的卡都退回了调用方的 `.regular`（厚实板），也就是用户说的「灰砖」。
+    static let denseThreshold: Double = 0.30
     /// 卡片**内高光**不透明度（2026-12-12）：玻璃的「厚度」全靠它。
     ///
     /// 做法：形状内填一层 `白(highlightOpacity) → 透明` 的竖直渐变，只覆盖上半部分，
@@ -56,7 +60,9 @@ enum AEGlass {
     static let highlightDarkOpacity: Double = 0.10
     /// 列表**行卡**的填充（轻量玻璃，不带 `UIVisualEffectView`，见 `glassRow()`）。
     /// 行卡数量多，逐行再挂一份系统材质会掉帧；用「半透填充 + 描边 + 内高光」模拟。
-    static let rowFillOpacity: Double = 0.16
+    /// 2026-12-12：0.16 → **0.22**。行卡下面是用户自己的照片，16% 白几乎等于没铺底，
+    /// 会话列表的正文（`textSecondary`）在花照片上读不清；22% 仍然能看见图在动。
+    static let rowFillOpacity: Double = 0.22
     static let rowDarkFillOpacity: Double = 0.34
     static let rowRadius: CGFloat = 16
     /// 阴影：几乎看不见，只做分离感
@@ -108,6 +114,11 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
     var darkFillOpacity: Double? = nil
     var strokeOpacity: Double = AEGlass.strokeOpacity
     var strokeDarkOpacity: Double = AEGlass.strokeDarkOpacity
+    /// 描边色。默认白（玻璃边缘反光）；选中态可以传品牌色（商品卡的高亮圈）。
+    ///
+    /// 2026-12-12：以前这个参数在 `GlassCard` 里声明了却**从来没往下传**，
+    /// 于是「选中的商品卡描边变紫」这个交互在真机上完全看不出来（一直画白边）。
+    var strokeColor: Color = .white
     var shadowOpacity: Double = AEGlass.shadowOpacity
     @Environment(\.colorScheme) private var scheme
 
@@ -159,7 +170,13 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
         let amount = scheme == .dark ? dark : light
         let stroke = scheme == .dark ? strokeDarkOpacity : strokeOpacity
         // 厚底面板（白字压在玻璃上，例如支付二维码）保留调用方材质；其余统一走超薄磨砂。
-        let mat: Material = amount >= 0.30 ? material : .ultraThinMaterial
+        //
+        // ⚠️ 2026-12-12 四修：判据**只能看浅色膜**。以前判的是 `amount` = 当前模式的膜，
+        // 而深色膜 `cardDarkFillOpacity` 天生就是 0.32 ≥ 0.30 —— 于是**深色模式下每一张卡**
+        // 都退回调用方传的 `.regular` / `.thin`，卡面立刻变成一块厚实板（用户第三次投诉的
+        // 「其它都没做磨砂玻璃」在暗色下最明显）。现在深色也统一走 `.ultraThinMaterial`，
+        // 只有真正要压住内容的厚底面板（`fillOpacity ≥ 0.30`，如 PayQRView 的 0.42）才例外。
+        let mat: Material = light >= AEGlass.denseThreshold ? material : .ultraThinMaterial
         return content
             .background {
                 ZStack {
@@ -169,7 +186,7 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
             }
             .overlay {
                 if stroke > 0 {
-                    shape.stroke(Color.white.opacity(stroke), lineWidth: 1)
+                    shape.stroke(strokeColor.opacity(stroke), lineWidth: 1)
                         .allowsHitTesting(false)
                 }
             }
@@ -254,7 +271,8 @@ extension View {
         tint: Color? = nil,
         fillOpacity: Double? = nil,
         darkFillOpacity: Double? = nil,
-        strokeOpacity: Double = AEGlass.strokeOpacity
+        strokeOpacity: Double = AEGlass.strokeOpacity,
+        strokeColor: Color = .white
     ) -> some View {
         modifier(AEGlassSurface(
             shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
@@ -262,7 +280,8 @@ extension View {
             tint: tint,
             fillOpacity: fillOpacity,
             darkFillOpacity: darkFillOpacity,
-            strokeOpacity: strokeOpacity))
+            strokeOpacity: strokeOpacity,
+            strokeColor: strokeColor))
     }
 
     /// 任意形状的玻璃底座（胶囊、圆形都用它）。
@@ -272,7 +291,8 @@ extension View {
         tint: Color? = nil,
         fillOpacity: Double? = nil,
         darkFillOpacity: Double? = nil,
-        strokeOpacity: Double = AEGlass.strokeOpacity
+        strokeOpacity: Double = AEGlass.strokeOpacity,
+        strokeColor: Color = .white
     ) -> some View {
         modifier(AEGlassSurface(
             shape: shape,
@@ -280,7 +300,8 @@ extension View {
             tint: tint,
             fillOpacity: fillOpacity,
             darkFillOpacity: darkFillOpacity,
-            strokeOpacity: strokeOpacity))
+            strokeOpacity: strokeOpacity,
+            strokeColor: strokeColor))
     }
 }
 
@@ -337,7 +358,9 @@ struct GlassCard<Content: View>: View {
                 fillOpacity: Double(tintOpacity),
                 // 深色留 nil → 落到 `AEGlass.cardDarkFillOpacity`（黑膜 0.32）。
                 darkFillOpacity: nil,
-                strokeOpacity: Double(strokeOpacity))
+                strokeOpacity: Double(strokeOpacity),
+                // 2026-12-12：`strokeColor` 之前被吞了（选中的商品卡一直画白边，看不出选中）。
+                strokeColor: strokeColor)
     }
 }
 

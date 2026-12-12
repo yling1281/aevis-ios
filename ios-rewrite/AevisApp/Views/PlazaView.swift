@@ -373,8 +373,9 @@ struct PlazaView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 10)
             }
-            .background(AE.card)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            // 2026-12-12：`.background(AE.card)` 是实色（纯白 / #1E2028），
+            // 广场卡原来是一张张不透光的白砖；换成统一玻璃底座，照片能从卡面底下透出来。
+            .glassSurface(cornerRadius: 16)
             .overlay(alignment: .topTrailing) {
                 downloadBadge(p.adoptCount).padding(8)
             }

@@ -49,6 +49,10 @@ struct InviteView: View {
             }
         }
         .background(Color.clear)
+        // 2026-12-12：本页是 push 进来的二级页，`NavigationStack` 会给它套一层**不透明**宿主底，
+        // 根层 `AppBackgroundHost` 那张照片透不上来（用户：「点工具它的背景是没有的」）。
+        // 自己垫一份同一张全局背景（走 `BackgroundImageStore` 缓存，不重复解码）。
+        .appBackground()
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
@@ -175,7 +179,7 @@ struct InviteView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(16)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .glassSurface(cornerRadius: 18)
     }
 
     private var disabledShareLabel: some View {
@@ -201,7 +205,7 @@ struct InviteView: View {
             statRow("已获得", "\(earned) 墨点", "drop.fill")
         }
         .padding(.horizontal, 14)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glassSurface(cornerRadius: 16)
     }
 
     private var divider: some View {
