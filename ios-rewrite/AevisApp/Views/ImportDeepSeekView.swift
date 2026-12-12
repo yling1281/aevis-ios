@@ -89,21 +89,16 @@ struct ImportDeepSeekView: View {
         .hidesCapsuleDock()
         .overlay(alignment: .bottom) { toastBar }
         .task { loadPersonas() }
-        .onDisappear { clearStagedZip() }
-        .fileImporter(
-            isPresented: $showPicker,
-            // 多带一个 `.data`：浏览器下载的导出包常常没有扩展名（`application/octet-stream`），
-            // 只认 .zip / .json 会让用户「点不动」。真正的类型由内容嗅探决定。
-            allowedContentTypes: [.zip, .json, .data],
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first { Task { await parseLocalFile(url) } }
-            case .failure(let error):
-                errorText = "选文件失败：\(error.localizedDescription)"
-            }
+        // 2026-12-12 入口修复 C：进页面先复位一次，绝不让上一次残留的 parsing=true 把按钮永久变灰
+        .onAppear {
+            parsing = false
+            importing = false
+            errorText = ""
+            progress = ""
         }
+        .onDisappear { clearStagedZip() }
+        // 2026-12-12 入口修复 B：`.fileImporter` 不挂在这一层（和下面的 `.sheet` 同级会互相吞），
+        // 挪到 `localCard` 里。这一层只留 `.sheet`。
         .sheet(isPresented: $showSessions) {
             DSSessionSheet(
                 refs: refs,
@@ -252,6 +247,22 @@ struct ImportDeepSeekView: View {
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        // 2026-12-12 入口修复 A+B：`allowedContentTypes: [.data]` 全放行
+        // （DeepSeek 导出包经浏览器/微信转存后常被系统判成 `public.data`，
+        // 只写 .zip/.json 时选择器里文件是灰的、手指点不动）；类型改由 `parseLocalFile`
+        // 里的魔数自己判断。挂在 localCard 这一层，避免和根层的 `.sheet` 争 presentation。
+        .fileImporter(
+            isPresented: $showPicker,
+            allowedContentTypes: [.data],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first { Task { await parseLocalFile(url) } }
+            case .failure(let error):
+                errorText = "选文件失败：\(error.localizedDescription)"
+            }
+        }
     }
 
     // MARK: - 状态行
@@ -397,6 +408,19 @@ struct ImportDeepSeekView: View {
         return out
     }
 
+    /// 入口修复 C：下载/解析可能一直挂着（网络不回包、provider 卡住、用户中途切走），
+    /// 60 秒后强制把 `parsing` 复位。否则 `parsing` 永久为 true →
+    /// 「导入本地 zip」和「开始解析」两个按钮一直是灰的，表现就是**能看、点不动**。
+    private func parsingWatchdog(_ what: String) -> Task<Void, Never> {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            guard !Task.isCancelled, parsing else { return }
+            parsing = false
+            progress = ""
+            errorText = "\(what)超过 60 秒还没结束，已中止。换个文件或稍后再试。"
+        }
+    }
+
     @MainActor
     private func parseLink() async {
         let raw = link.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -408,7 +432,9 @@ struct ImportDeepSeekView: View {
         errorText = ""
         summaryText = ""
         progress = ""
+        let watchdog = parsingWatchdog("下载解析")
         defer {
+            watchdog.cancel()
             parsing = false
             progress = ""
         }
@@ -474,7 +500,9 @@ struct ImportDeepSeekView: View {
         errorText = ""
         summaryText = ""
         progress = ""
+        let watchdog = parsingWatchdog("解析文件")
         defer {
+            watchdog.cancel()
             parsing = false
             progress = ""
         }
@@ -488,16 +516,12 @@ struct ImportDeepSeekView: View {
             guard bytes <= DSLimit.fileBytes else {
                 throw DSMsg("文件 \(Self.mbText(bytes))，超过 128MB 上限")
             }
-            let ext = url.pathExtension.lowercased()
-            if ext == "zip" {
-                clearStagedZip()
-                progress = "正在准备文件…"
-                let staged = try Self.stage(url)
-                stagedZip = staged
-                try await loadZip(staged)
-                return
-            }
+            // 类型只看内容、不看扩展名：从浏览器/微信/QQ 转存到「文件」App 后扩展名常常丢了，
+            // 系统一律报 `public.data`，靠扩展名（`.zip` / `.json`）判断会整片误杀。
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard !data.isEmpty else { throw DSMsg("这个文件是空的") }
+
+            // ① 前 4 字节 `PK\x03\x04` → zip
             if ChatArchiveZip.isZip(data) {
                 clearStagedZip()
                 progress = "正在准备文件…"
@@ -506,10 +530,15 @@ struct ImportDeepSeekView: View {
                 try await loadZip(staged)
                 return
             }
-            // 单个 json：DeepSeek 单会话 json 一般 < 2MB，超过 32MB 基本是误选
+            // ② 不是 zip：按 UTF-8 文本当 json 读（导出的单会话 json 一般 < 2MB，
+            //    超过 32MB 基本是误选，不冒 JSONSerialization 爆内存的险）
             guard bytes <= DSLimit.jsonBytes else {
-                throw DSMsg("这个 json 文件 \(Self.mbText(bytes))，超过单个 json 的 32MB 上限，"
-                            + "请改用导出的 zip 包")
+                throw DSMsg("这个文件 \(Self.mbText(bytes))，既不是 zip 也不是能读的 json"
+                            + "（超过 32MB），请选 DeepSeek 导出的 zip 包")
+            }
+            // ③ 连 UTF-8 都不是 → 明确说清楚，别让用户对着「没反应」猜
+            guard String(data: data, encoding: .utf8) != nil else {
+                throw DSMsg("这个文件不是 DeepSeek 导出的 zip / json（读不出是压缩包，也不是文本）")
             }
             try loadJSON(data: data, hint: "这个文件不是 DeepSeek 导出的 json")
         } catch {
