@@ -1466,7 +1466,9 @@ struct MusicCloudBrowser: View {
                 emptyLine("网易云这次没给推荐，换个词搜一下")
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
+                    // LazyHStack：首屏只建可见的 2~3 张卡片（旧版 HStack 会一次性把 12 张
+                    // 卡片连同 12 个 CoverImage 全建出来，同时触发 12 次封面下载 + 解码）。
+                    LazyHStack(spacing: 12) {
                         ForEach(playlists) { list in
                             Button {
                                 opened = list
@@ -1934,11 +1936,14 @@ struct CoverImage: View {
             image = memory
             return
         }
-        if let disk = await MusicArtworkCache.shared.storedImage(for: key) {
+        // 卡片最大 132pt，@3x 约 400px —— 只要这么多像素，别为一张 132pt 的小图
+        // 解码 1400px 的原图（旧版就是这样把主线程占满的）。
+        let maxPixel = max(200, size * 3)
+        if let disk = await MusicArtworkCache.shared.storedImage(for: key, maxPixel: maxPixel) {
             image = disk
             return
         }
-        image = await MusicArtworkCache.shared.image(for: key, url: url)
+        image = await MusicArtworkCache.shared.image(for: key, url: url, maxPixel: maxPixel)
     }
 
     private var placeholder: some View {

@@ -1,5 +1,6 @@
 import Foundation
 import CommonCrypto
+import ImageIO
 import UIKit
 
 // MARK: - 网易云音乐（客户端本地直连 music.163.com）
@@ -179,8 +180,26 @@ struct MusicLyricDocument: Equatable {
 final class MusicArtworkCache {
     static let shared = MusicArtworkCache()
 
+    /// 列表 / 播放页默认降采样长边。网易云封面原图常见 800~1400px，
+    /// 全尺寸解码后每张要 2~7 MB 位图；这里按显示尺寸只留需要的像素。
+    static let defaultMaxPixel: CGFloat = 640
+
     private let memory = NSCache<NSString, UIImage>()
     private let io = DispatchQueue(label: "aevis.music.artwork", qos: .utility)
+
+    /// 解码专用队列：**并发上限 4**，qos `.utility`（低优先级，绝不跟 UI 抢 CPU）。
+    ///
+    /// 用户报障「网易云第一次进去卡爆了」——首屏 12 张封面同时进来时，
+    /// 旧版 12 个全尺寸解码会堆在同一时刻；这里把并发压在 4 个以内，
+    /// 而且全部不在主线程，主线程只负责最后拿结果。
+    private let decodeQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "aevis.music.decode"
+        q.maxConcurrentOperationCount = 4
+        q.qualityOfService = .utility
+        return q
+    }()
+
     private let dir: URL
 
     private init() {
@@ -209,36 +228,85 @@ final class MusicArtworkCache {
         return memory.object(forKey: key as NSString)
     }
 
+    /// 后台解码 + 降采样到长边 `maxPixel`，避免全尺寸位图占内存、占主线程。
+    ///
+    /// 用 `CGImageSourceCreateThumbnailAtIndex`（`kCGImageSourceShouldCacheImmediately`）：
+    /// 一次就解出目标尺寸，不会先把原图整张解到内存再缩。
+    nonisolated private static func downsampled(_ data: Data, maxPixel: CGFloat) -> UIImage? {
+        let src = CGImageSourceCreateWithData(data as CFData, nil)
+        guard let src else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    /// 把「解码」这件事挪出调用方上下文（见 `remoteImage` 注释），并发上限由 `decodeQueue` 兜住。
+    private func decoded(_ data: Data, maxPixel: CGFloat) async -> UIImage? {
+        await withCheckedContinuation { (cont: CheckedContinuation<UIImage?, Never>) in
+            decodeQueue.addOperation {
+                cont.resume(returning: Self.downsampled(data, maxPixel: maxPixel))
+            }
+        }
+    }
+
     /// 磁盘 → 内存（异步，不卡主线程）
-    func storedImage(for key: String) async -> UIImage? {
+    ///
+    /// 磁盘里存的是**原图**（以后想要大图随时还能拿），这里读出来就地降采样，
+    /// 只让内存里这份变小 —— 旧版 `UIImage(contentsOfFile:)` 是全尺寸解码。
+    func storedImage(for key: String, maxPixel: CGFloat = MusicArtworkCache.defaultMaxPixel) async -> UIImage? {
         if let hit = memoryImage(for: key) { return hit }
         guard !key.isEmpty else { return nil }
         let url = fileURL(key)
-        let image: UIImage? = await withCheckedContinuation { cont in
-            io.async { cont.resume(returning: UIImage(contentsOfFile: url.path)) }
+        let image: UIImage? = await withCheckedContinuation { (cont: CheckedContinuation<UIImage?, Never>) in
+            decodeQueue.addOperation {
+                // mappedIfSafe：只建立映射，不整份拷进堆
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                cont.resume(returning: Self.downsampled(data, maxPixel: maxPixel))
+            }
         }
         if let image { memory.setObject(image, forKey: key as NSString) }
         return image
     }
 
     /// 网络 → 落盘 → 内存。失败返回 nil（调用方用占位，不报错）。
-    func remoteImage(for key: String, url: URL?) async -> UIImage? {
+    ///
+    /// ⚠️ 「第一次进网易云卡爆」的根因就在解码这一行：
+    /// 这个方法是从 `CoverImage.load()`（View 方法，隐式 `@MainActor`）调用的，
+    /// 非 actor-isolated 的 async 函数会**继承调用方上下文**，所以旧版的
+    /// `UIImage(data:)` 实际是在主线程做全尺寸解码；首屏 12 张封面一起解，主线程直接被占满。
+    /// 现在解码全程在 `decodeQueue`（并发 4、utility）上，主线程只拿现成的 UIImage。
+    func remoteImage(for key: String, url: URL?,
+                     maxPixel: CGFloat = MusicArtworkCache.defaultMaxPixel) async -> UIImage? {
         guard let url, !key.isEmpty else { return nil }
+        let t0 = CFAbsoluteTimeGetCurrent()
         var req = URLRequest(url: url)
         req.timeoutInterval = 12
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let image = UIImage(data: data) else { return nil }
+        guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
+        guard let image = await decoded(data, maxPixel: maxPixel) else { return nil }
         memory.setObject(image, forKey: key as NSString)
         let path = fileURL(key)
+        // 落盘永远写**原始 data**，不写降采样后的 JPEG（以后想要大图还拿得到）
         io.async { try? data.write(to: path, options: .atomic) }
+        let cost = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        // 只在明显偏慢时打一行，别刷屏
+        if cost > 150 { print("[artwork] slow \(key) \(Int(cost))ms") }
         return image
     }
 
     /// 统一入口：内存 → 磁盘 → 网络（网络挂了就退回磁盘旧图）
-    func image(for key: String, url: URL?) async -> UIImage? {
+    func image(for key: String, url: URL?,
+               maxPixel: CGFloat = MusicArtworkCache.defaultMaxPixel) async -> UIImage? {
         if let hit = memoryImage(for: key) { return hit }
-        if let disk = await storedImage(for: key) { return disk }
-        return await remoteImage(for: key, url: url)
+        if let disk = await storedImage(for: key, maxPixel: maxPixel) { return disk }
+        return await remoteImage(for: key, url: url, maxPixel: maxPixel)
     }
 
     /// 每首歌一个稳定 key
