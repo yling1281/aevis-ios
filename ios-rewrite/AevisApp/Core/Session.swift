@@ -35,6 +35,13 @@ final class Session: ObservableObject {
 
     private init() {
         token = Keychain.read(service: service, account: account)
+        // 2026-12-12：头像改纯本地后，`avatar` 只在内存里重启就没了 —— 冷启动先把
+        // 本机存过的那张接回来（文件是真源，UserDefaults 只记 `local://<id>`）。
+        if let saved = UserDefaults.standard.string(forKey: localAvatarKey),
+           LocalAvatarStore.isLocal(saved),
+           LocalAvatarStore.localImage(saved) != nil {
+            avatar = saved
+        }
         // 封禁 / 冻结 / 注销：任何接口命中这三个码都会由 `APIClient` 广播到这里，
         // 统一清登录态并记下原因 —— 用户被送回登录页，看到的是真实原因。
         // 主队列投递：`signOut` 会改 @Published，必须回主线程。
@@ -55,6 +62,25 @@ final class Session: ObservableObject {
         UserDefaults.standard.set(email, forKey: "email")
         self.token = token
         self.email = email
+        // 换账号时先把上一个人的头像清掉，再接回这个账号自己的本机头像；
+        // 不清的话 `syncAvatar` 会以为「本机已有头像」而拒收新账号的服务端头像。
+        self.avatar = ""
+        restoreLocalAvatar()
+    }
+
+    /// 本机头像的持久化键：按账号隔离（换账号不串图）。
+    private var localAvatarKey: String {
+        let who = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "aevisLocalAvatar." + (who.isEmpty ? "anon" : who)
+    }
+
+    /// 把本机存过的头像接回 `Session.avatar`（冷启动 / 换账号登录后各调一次）。
+    /// 文件已经被清掉（重装 / 手动清）就什么都不做，避免留一个指向空文件的串。
+    func restoreLocalAvatar() {
+        guard let saved = UserDefaults.standard.string(forKey: localAvatarKey),
+              LocalAvatarStore.isLocal(saved),
+              LocalAvatarStore.localImage(saved) != nil else { return }
+        if avatar != saved { avatar = saved }
     }
 
     /// 退出登录。`reasonCode` 非空（4113/4114/4115）时，登录页顶部会显示对应原因；
@@ -85,7 +111,12 @@ final class Session: ObservableObject {
     // MARK: - 新增
 
     /// 从 `/v1/me` 的返回里取头像（`avatar` 相对路径或绝对 URL）。尽力而为，不抛错。
+    ///
+    /// 2026-12-12：头像改纯本地后，`local://` 是用户在本机选的、服务端根本不知道，
+    /// 所以**绝不**能被 `/v1/me` 里的旧服务端路径盖掉（否则刷新一次头像就"变回去/变空"）。
+    /// 老用户手里还是服务端路径的，照旧跟着服务端走（迁移期兼容）。
     private func syncAvatar(from json: [String: Any]) {
+        guard !LocalAvatarStore.isLocal(avatar) else { return }
         // request() 已把 data 信封的键补到顶层，也兼容 data 里嵌套的情况
         let d = (json["data"] as? [String: Any]) ?? json
         let a = (d["avatar"] as? String) ?? (json["avatar"] as? String) ?? ""
@@ -94,8 +125,14 @@ final class Session: ObservableObject {
 
     /// 换头像成功后同步到全局（首页问候区/聊天「我」的头像都读 `Session.avatar`）。
     /// `avatar` 是 `private(set)`，外部只能通过这个方法改。
+    ///
+    /// 2026-12-12：本地头像（`local://`）顺手记到 UserDefaults，下次启动才接得回来；
+    /// 老的服务端路径不记（服务端自己会给）。
     func applyAvatar(_ path: String) {
         guard avatar != path else { return }
+        if LocalAvatarStore.isLocal(path) {
+            UserDefaults.standard.set(path, forKey: localAvatarKey)
+        }
         Task { @MainActor in self.avatar = path }
     }
 

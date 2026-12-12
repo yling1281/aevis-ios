@@ -229,21 +229,16 @@ struct HomeView: View {
 
     // MARK: - 头像（用户自己的）
 
-    /// 头像：磁盘硬缓存优先（`CachedRemoteImage`），没有缓存才显示渐变圆底 + 首字占位；
-    /// 后台带 ETag 条件请求，服务器说变了才换图（断网一直用旧图）。
-    @ViewBuilder
+    /// 头像：本机选的（`local://`）直接读文件；老服务端路径走 `CachedRemoteImage`
+    /// 硬缓存（断网用旧图）；都没有才显示渐变圆底 + 首字占位。
     private var avatarView: some View {
-        if let avatarURL {
-            CachedRemoteImage(url: avatarURL, scope: "user:\(session.email)") {
-                avatarPlaceholder
-            }
-            .frame(width: 44, height: 44)
-            .clipShape(Circle())
-            .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
-            .shadow(color: AE.shadowColor, radius: 4, y: 2)
-        } else {
+        UserAvatarImage(raw: avatarRaw, scope: "user:\(session.email)") {
             avatarPlaceholder
         }
+        .frame(width: 44, height: 44)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
+        .shadow(color: AE.shadowColor, radius: 4, y: 2)
     }
 
     private var avatarPlaceholder: some View {
@@ -258,9 +253,6 @@ struct HomeView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
         }
-        .frame(width: 44, height: 44)
-        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
-        .shadow(color: AE.shadowColor, radius: 4, y: 2)
     }
 
     /// 占位首字：昵称 → 「我」（和 ChatView「我」的气泡占位一致）
@@ -268,16 +260,13 @@ struct HomeView: View {
         nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "我" : nickname
     }
 
-    /// 头像地址：Session.avatar（登录/冷启动已同步）优先，其次本页 `/v1/me` 取到的那份。
-    /// 相对路径拼当前线路 base；空或拼不出合法 URL → nil（走占位）。
-    private var avatarURL: URL? {
+    /// 头像原始串：`Session.avatar`（登录/冷启动已同步，可能是 `local://`）优先，
+    /// 其次本页 `/v1/me` 取到的那份。怎么显示交给 `UserAvatarImage` 统一解析。
+    private var avatarRaw: String {
         let fromSession = session.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
-        let s = fromSession.isEmpty
+        return fromSession.isEmpty
             ? avatarPath.trimmingCharacters(in: .whitespacesAndNewlines)
             : fromSession
-        guard !s.isEmpty else { return nil }
-        if s.hasPrefix("http") { return URL(string: s) }
-        return URL(string: s.hasPrefix("/") ? APIClient.base + s : APIClient.base + "/" + s)
     }
 
     /// 天气小胶囊：城市名（定位得到的 `nearest_area`，南昌兜底时是「南昌」）/

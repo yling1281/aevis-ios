@@ -213,14 +213,10 @@ struct AccountCenterView: View {
         .shadow(color: AE.shadowColor, radius: 10, y: 4)
     }
 
-    /// 头像：硬缓存（磁盘 + 条件请求 304），AsyncImage 会每次重新下载且断网就没了。
+    /// 头像：本地选的（`local://`）走本机文件，老服务端路径仍走硬缓存远程图。
     private var avatarView: some View {
         Group {
-            if let url = avatarURL {
-                CachedRemoteImage(url: url, scope: "user:\(session.email)") {
-                    avatarPlaceholder
-                }
-            } else {
+            UserAvatarImage(raw: avatarRaw, scope: "user:\(session.email)") {
                 avatarPlaceholder
             }
         }
@@ -704,13 +700,12 @@ struct AccountCenterView: View {
         return "—"
     }
 
-    /// 头像地址：服务端可能下发相对路径（`/static/...`），补成绝对地址。
-    private var avatarURL: URL? {
-        let path = info.avatar
-        guard !path.isEmpty else { return nil }
-        if path.hasPrefix("http") { return URL(string: path) }
-        if path.hasPrefix("/") { return URL(string: APIClient.base + path) }
-        return URL(string: path)
+    /// 头像原始串：本机选过的 `local://` 优先，否则用 `/v1/me` 下发的（可能是相对路径）。
+    private var avatarRaw: String {
+        let local = session.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
+        if LocalAvatarStore.isLocal(local) { return local }
+        let remote = info.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
+        return remote.isEmpty ? local : remote
     }
 
     private var versionText: String {
@@ -779,7 +774,10 @@ struct AccountCenterView: View {
 /// `srv_edit/aevis_auth.py:2911 _profile_set` → `store.update_profile(u, b.get("nickname"), b.get("avatar"))`，
 /// 落库走 `aevis_auth.py:1084 update_profile`，只 `UPDATE auth_identity SET nickname=?/avatar=?`；
 /// 表里没有 bio / intro / status 这些列。所以：
-/// - `名称` + 头像 → **真接口**（`APIClient.updateProfile`），成功 toast「已保存」。
+/// - `名称` → **真接口**（`APIClient.updateProfile` 的 nickname），成功 toast「已保存」。
+/// - **头像** → **纯本地**（2026-12-12 用户要求「不上传云端、本地显示」）：
+///   选图后只写 `Documents/Personas/user-<ts>.jpg`，`Session.avatar` 存 `local://user-<ts>`，
+///   不再调 `uploadImage` / `updateProfile`，断网也能换。
 /// - `介绍你自己`、`形象图`、`用户状态` → **本地存**（AppStorage / 沙盒文件），
 ///   界面文案也照实写「保存在本机」，不做假的「已上传」。
 ///
@@ -907,11 +905,7 @@ struct ProfileEditView: View {
         VStack(spacing: 9) {
             ZStack(alignment: .bottomTrailing) {
                 Group {
-                    if let url = avatarURL {
-                        CachedRemoteImage(url: url, scope: "user:\(session.email)") {
-                            avatarPlaceholder
-                        }
-                    } else {
+                    UserAvatarImage(raw: avatarRaw, scope: "user:\(session.email)") {
                         avatarPlaceholder
                     }
                 }
@@ -921,7 +915,7 @@ struct ProfileEditView: View {
                     Circle().strokeBorder(AE.textSecondary.opacity(0.10), lineWidth: 1)
                 )
 
-                // 右下角相机 = 换头像（头像能真写库，所以这里走上传 + 落库）
+                // 右下角相机 = 换头像（2026-12-12 起只存本机：选完立刻落盘并刷新）
                 PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
                     ZStack {
                         Circle().fill(AE.card)
@@ -946,12 +940,11 @@ struct ProfileEditView: View {
         .padding(.top, 4)
     }
 
-    private var avatarURL: URL? {
-        let path = avatarPath.isEmpty ? session.avatar : avatarPath
-        guard !path.isEmpty else { return nil }
-        if path.hasPrefix("http") { return URL(string: path) }
-        if path.hasPrefix("/") { return URL(string: APIClient.base + path) }
-        return URL(string: path)
+    /// 头像原始串：本地刚选的（`local://`）优先，其次本页初始化带进来的那个。
+    /// 具体怎么显示（本地文件 / 远程 / 占位）交给 `UserAvatarImage`，这里不管。
+    private var avatarRaw: String {
+        let p = avatarPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        return p.isEmpty ? session.avatar : p
     }
 
     private var avatarPlaceholder: some View {
@@ -1370,40 +1363,28 @@ struct ProfileEditView: View {
 
     // MARK: - 头像上传 / 保存
 
-    /// 头像单独上传、立刻落库（不等「保存」）：换完就该看到新头像。这条是**真接口**。
+    /// 头像**只在本地**（2026-12-12 用户要求：不上传云端、本地显示）。
+    /// 老的「上传 → 拿服务端路径 → 写库」三段全删：断网 / 登录态失效都能换头像，
+    /// 选完立刻落盘并写 `session.avatar = "local://user-<ts>"`，界面当场刷新。
     @MainActor
     private func upload(_ item: PhotosPickerItem) async {
-        guard let token = session.token, !token.isEmpty else {
-            tip = "登录状态已失效，请重新登录"
-            pickerItem = nil
-            return
-        }
         uploading = true
         tip = ""
         defer { uploading = false; pickerItem = nil }
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self),
-                  let raw = UIImage(data: data) else {
-                throw NSError(domain: "aevis.avatar", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "这张图片读不出来，换一张试试。"])
-            }
-            guard let jpg = Self.downscaled(raw, maxSide: 512)
-                .jpegData(compressionQuality: 0.85) else {
-                throw NSError(domain: "aevis.avatar", code: 2, userInfo: [
-                    NSLocalizedDescriptionKey: "图片压缩失败，换一张试试。"])
-            }
-            // 后端只认 JSON base64（`ext` + `data`），文件名只用来取后缀
-            let path = try await APIClient.uploadImage(
-                token: token, data: jpg, filename: "avatar.jpg")
-            _ = try await APIClient.updateProfile(token: token, avatar: path)
-            let busted = Self.cacheBusted(path)
-            avatarPath = busted
-            session.applyAvatar(busted)
-            AppGate.shared.toast = "头像已更新"
-            onSaved()
-        } catch {
-            tip = error.localizedDescription
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let raw = UIImage(data: data) else {
+            tip = "这张图片读不出来，换一张试试。"
+            return
         }
+        // 下采样到 512（跟老链路同一套），只写本机文件，不发任何请求
+        guard let local = LocalAvatarStore.saveUser(Self.downscaled(raw, maxSide: 512)) else {
+            tip = "图片保存失败，换一张试试。"
+            return
+        }
+        avatarPath = local
+        session.applyAvatar(local)
+        AppGate.shared.toast = "头像已更新"
+        onSaved()
     }
 
     /// 只有 `名称` 走接口（`POST /v1/me/profile` 的 nickname）。本地那几项是绑定在 AppStorage 上
@@ -1433,12 +1414,6 @@ struct ProfileEditView: View {
         } catch {
             tip = "名称保存失败：\(error.localizedDescription)"
         }
-    }
-
-    /// CDN / URLCache 按 URL 缓存：路径不变时必须拼时间戳，否则用户看到旧头像。
-    private static func cacheBusted(_ path: String) -> String {
-        let t = Int(Date().timeIntervalSince1970)
-        return path.contains("?") ? path + "&t=\(t)" : path + "?t=\(t)"
     }
 
     private static func downscaled(_ img: UIImage, maxSide: CGFloat) -> UIImage {

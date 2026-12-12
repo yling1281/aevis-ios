@@ -678,17 +678,11 @@ struct SettingsView: View {
         .buttonStyle(AevisPressStyle(scale: 0.985))
     }
 
-    /// 头像 52pt：硬缓存（磁盘 + 条件请求 304），AsyncImage 会每次重新下载且断网就没了。
-    /// 空/失败回落「渐变圆底 + 昵称首字」（与 ChatView 同一套视觉）。
+    /// 头像 52pt：本机选的（`local://`）直接读文件；老服务端路径走硬缓存（磁盘 + 304），
+    /// 断网也有图。空/失败回落「渐变圆底 + 昵称首字」（与 ChatView 同一套视觉）。
     private var userAvatar: some View {
-        Group {
-            if let url = myAvatarURL {
-                CachedRemoteImage(url: url, scope: "user:\(session.email)") {
-                    avatarPlaceholder
-                }
-            } else {
-                avatarPlaceholder
-            }
+        UserAvatarImage(raw: session.avatar, scope: "user:\(session.email)") {
+            avatarPlaceholder
         }
         .frame(width: 52, height: 52)
         .clipShape(Circle())
@@ -753,15 +747,6 @@ struct SettingsView: View {
     private var badgeText: String {
         guard memberActive else { return "普通用户" }
         return memberDays > 0 ? "会员 · \(memberDays) 天" : "会员"
-    }
-
-    /// 头像地址：`Session.avatar` 可能是相对路径，补成当前线路的绝对地址。
-    private var myAvatarURL: URL? {
-        let s = session.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        if s.hasPrefix("http") { return URL(string: s) }
-        let joined = s.hasPrefix("/") ? APIClient.base + s : APIClient.base + "/" + s
-        return URL(string: joined)
     }
 
     // MARK: - Bark（账号级）

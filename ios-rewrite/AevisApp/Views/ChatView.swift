@@ -899,8 +899,9 @@ struct ChatView: View {
 
             if !mine { Spacer(minLength: 40) }
             if mine && avatarMode == 0 {
-                // 「我」的头像：登录态 `Session.avatar` 优先；没有就按账号哈希出稳定色占位。
-                avatar(myAvatarURL, name: sessionDisplayName,
+                // 「我」的头像：本机选的（`local://`）读文件，老服务端路径走远程硬缓存；
+                // 都没有就按账号哈希出稳定色占位。
+                avatar(session.avatar, name: sessionDisplayName,
                        seed: session.email.isEmpty ? "me" : session.email,
                        scope: "avatar:me")
             }
@@ -1248,9 +1249,9 @@ struct ChatView: View {
     /// 头像：硬缓存（磁盘 + 条件请求 304），AsyncImage 会每次重新下载且断网就没了。
     /// 没有 URL 就走**哈希色占位**（按 uid / persona.id 取稳定色 + 首字），绝不留空白圆圈。
     @ViewBuilder
-    private func avatar(_ url: URL?, name: String, seed: String, scope: String) -> some View {
-        if let url {
-            CachedRemoteImage(url: url, scope: scope) {
+    private func avatar(_ raw: String, name: String, seed: String, scope: String) -> some View {
+        if LocalAvatarStore.resolve(raw) != nil {
+            UserAvatarImage(raw: raw, scope: scope) {
                 avatarPlaceholder(name, seed: seed)
             }
             .frame(width: Self.avatarSize, height: Self.avatarSize)
@@ -1326,15 +1327,6 @@ struct ChatView: View {
             return mail.isEmpty ? "我" : mail
         }
         return String(mail[mail.startIndex..<at])
-    }
-
-    /// 「我」的头像 URL：Session.avatar（登录/冷启动时从 /v1/me 取），空 → nil 占位。
-    private var myAvatarURL: URL? {
-        let s = session.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        if s.hasPrefix("http") { return URL(string: s) }
-        let joined = s.hasPrefix("/") ? APIClient.base + s : APIClient.base + "/" + s
-        return URL(string: joined)
     }
 
     private func abs(_ path: String) -> String {
