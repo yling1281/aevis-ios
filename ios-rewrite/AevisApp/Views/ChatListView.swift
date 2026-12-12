@@ -354,8 +354,14 @@ struct ChatListView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(height: AE.rowHeight)
-        // 磨砂玻璃卡（.regular 更实）；内部头像/文字/未读徽标与点击热区全部保留
-        .glassCard(cornerRadius: AE.cardRadius, material: .regular)
+        // 磨砂玻璃行卡：**轻量版**（`glassRow`，半透填充 + 1px 描边 + 内高光，不带系统材质）。
+        //
+        // 2026-12-12：这里原来是 `.glassCard(material: .regular)` —— 每一行都是一份
+        // `UIVisualEffectView`，而这个列表是 `LazyVStack` 里一屏十几二十行，滑动时离屏模糊
+        // 逐个重算，是首屏/滚动掉帧的主要来源；而且 `.regular` 在浅色下本身就是一块灰白实板，
+        // 背景图透不出来。行卡改用 `glassRow`：模糊交给页面背后那唯一一张背景图，
+        // 每行只剩一次纯色/渐变绘制。圆角（`AE.cardRadius`）、行高、内边距、阴影、点击热区全部未动。
+        .glassRow(cornerRadius: AE.cardRadius)
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
         .contentShape(Rectangle())
     }
