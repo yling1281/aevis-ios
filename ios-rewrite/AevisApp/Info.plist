@@ -68,6 +68,11 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<!-- 音乐灵动岛（Live Activity）：不开这个键 Activity.request 直接失败，退到桌面就没有卡片 -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<!-- BGAppRefreshTask 兜底：音频被系统杀掉后仍能隔一段时间拉一次主动消息 -->
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>

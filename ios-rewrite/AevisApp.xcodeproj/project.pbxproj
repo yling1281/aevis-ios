@@ -106,7 +106,36 @@
 		A100000000000000000000E7 /* AdminQuotaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E7 /* AdminQuotaView.swift */; };
 		A100000000000000000000E8 /* AdminNoticeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E8 /* AdminNoticeView.swift */; };
 		A100000000000000000000E9 /* AdminWebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000E9 /* AdminWebPage.swift */; };
+		A10000000000000000000101 /* MusicActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000101 /* MusicActivityAttributes.swift */; };
+		A10000000000000000000102 /* MusicActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000101 /* MusicActivityAttributes.swift */; };
+		A10000000000000000000103 /* MusicLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000102 /* MusicLiveActivityController.swift */; };
+		A10000000000000000000104 /* MusicLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000103 /* MusicLiveActivityWidget.swift */; };
+		A10000000000000000000105 /* AevisMusicWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B10000000000000000000105 /* AevisMusicWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		E10000000000000000000103 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E10000000000000000000002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E10000000000000000000101;
+			remoteInfo = AevisMusicWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C10000000000000000000104 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A10000000000000000000105 /* AevisMusicWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		B10000000000000000000001 /* AevisApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AevisApp.swift; sourceTree = "<group>"; };
@@ -207,10 +236,22 @@
 		B100000000000000000000E7 /* AdminQuotaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminQuotaView.swift; sourceTree = "<group>"; };
 		B100000000000000000000E8 /* AdminNoticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminNoticeView.swift; sourceTree = "<group>"; };
 		B100000000000000000000E9 /* AdminWebPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminWebPage.swift; sourceTree = "<group>"; };
+		B10000000000000000000101 /* MusicActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicActivityAttributes.swift; sourceTree = "<group>"; };
+		B10000000000000000000102 /* MusicLiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLiveActivityController.swift; sourceTree = "<group>"; };
+		B10000000000000000000103 /* MusicLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLiveActivityWidget.swift; sourceTree = "<group>"; };
+		B10000000000000000000104 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		B10000000000000000000105 /* AevisMusicWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AevisMusicWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		C10000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C10000000000000000000102 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -224,6 +265,7 @@
 			isa = PBXGroup;
 			children = (
 				D10000000000000000000002 /* AevisApp */,
+				D10000000000000000000101 /* AevisMusicWidget */,
 				D10000000000000000000006 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -250,6 +292,8 @@
 				B100000000000000000000F7 /* NeteaseAPI.swift */,
 				B100000000000000000000F9 /* PersonaCloudSync.swift */,
 				B100000000000000000000FC /* MusicStore.swift */,
+				B10000000000000000000101 /* MusicActivityAttributes.swift */,
+				B10000000000000000000102 /* MusicLiveActivityController.swift */,
 				B10000000000000000000003 /* Session.swift */,
 				B10000000000000000000029 /* PlazaCacheStore.swift */,
 				B1000000000000000000000B /* CloudBackup.swift */,
@@ -341,6 +385,7 @@
 				B100000000000000000000FD /* MusicPlayerView.swift */,
 				B100000000000000000000FE /* MusicSheets.swift */,
 				B100000000000000000000FF /* MusicLibraryView.swift */,
+				B10000000000000000000103 /* MusicLiveActivityWidget.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -357,6 +402,7 @@
 			isa = PBXGroup;
 			children = (
 				B1000000000000000000000A /* AevisApp.app */,
+				B10000000000000000000105 /* AevisMusicWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -392,6 +438,14 @@
 			path = Admin;
 			sourceTree = "<group>";
 		};
+		D10000000000000000000101 /* AevisMusicWidget */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000104 /* Info.plist */,
+			);
+			path = AevisMusicWidget;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -402,15 +456,34 @@
 				C10000000000000000000003 /* Sources */,
 				C10000000000000000000001 /* Frameworks */,
 				C10000000000000000000002 /* Resources */,
+				C10000000000000000000104 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E10000000000000000000102 /* PBXTargetDependency */,
 			);
 			name = AevisApp;
 			productName = AevisApp;
 			productReference = B1000000000000000000000A /* AevisApp.app */;
 			productType = "com.apple.product-type.application";
+		};
+		E10000000000000000000101 /* AevisMusicWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F10000000000000000000103 /* Build configuration list for PBXNativeTarget "AevisMusicWidget" */;
+			buildPhases = (
+				C10000000000000000000101 /* Sources */,
+				C10000000000000000000102 /* Frameworks */,
+				C10000000000000000000103 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AevisMusicWidget;
+			productName = AevisMusicWidget;
+			productReference = B10000000000000000000105 /* AevisMusicWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -423,6 +496,9 @@
 				LastUpgradeCheck = 1500;
 				TargetAttributes = {
 					E10000000000000000000001 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					E10000000000000000000101 = {
 						CreatedOnToolsVersion = 15.0;
 					};
 				};
@@ -442,6 +518,7 @@
 			projectRoot = "";
 			targets = (
 				E10000000000000000000001 /* AevisApp */,
+				E10000000000000000000101 /* AevisMusicWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -458,6 +535,13 @@
 				A20000000000000000000012 /* brand-wechat.png in Resources */,
 				A20000000000000000000013 /* brand-wechatpay.png in Resources */,
 				A20000000000000000000014 /* brand-alipay.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C10000000000000000000103 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -560,10 +644,29 @@
 				A100000000000000000000FD /* MusicPlayerView.swift in Sources */,
 				A100000000000000000000FE /* MusicSheets.swift in Sources */,
 				A100000000000000000000FF /* MusicLibraryView.swift in Sources */,
+				A10000000000000000000101 /* MusicActivityAttributes.swift in Sources */,
+				A10000000000000000000103 /* MusicLiveActivityController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C10000000000000000000101 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000104 /* MusicLiveActivityWidget.swift in Sources */,
+				A10000000000000000000102 /* MusicActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E10000000000000000000102 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E10000000000000000000101 /* AevisMusicWidget */;
+			targetProxy = E10000000000000000000103 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		F10000000000000000000003 /* Debug */ = {
@@ -657,6 +760,56 @@
 			};
 			name = Release;
 		};
+		F10000000000000000000101 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 90;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AevisMusicWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.83;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app.AevisMusicWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F10000000000000000000102 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 90;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AevisMusicWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.1;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.83;
+				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app.AevisMusicWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -674,6 +827,15 @@
 			buildConfigurations = (
 				F10000000000000000000005 /* Debug */,
 				F10000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F10000000000000000000103 /* Build configuration list for PBXNativeTarget "AevisMusicWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F10000000000000000000101 /* Debug */,
+				F10000000000000000000102 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
