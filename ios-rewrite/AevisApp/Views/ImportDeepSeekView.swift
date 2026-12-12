@@ -755,7 +755,13 @@ struct ImportDeepSeekView: View {
         }
 
         // 没有索引（老版本导出 / 手工打的包）：逐个 json 试
-        let candidates = DSImport.sessionCandidates(files)
+        var candidates = DSImport.sessionCandidates(files)
+        if candidates.isEmpty {
+            // 2026-12-13：有些包把会话全塞在一个 `conversations.json` / `chats.json` 里，
+            // 严格列表把它们当「元数据」排掉了 → 用户看到「包里 N 个 json 但都不是对话正文」。
+            // 兜底再放宽一轮（仍然排除 *index*.json / manifest.json / user.json）。
+            candidates = DSImport.relaxedCandidates(files)
+        }
         guard !candidates.isEmpty else {
             throw DSFail.noSessionFiles(DSImport.archiveHint(files))
         }
@@ -1373,6 +1379,20 @@ private enum DSImport {
         let sessions = jsons.filter { isSessionPath($0) }
         let others = jsons.filter { !isSessionPath($0) }
         return sessions + others
+    }
+
+    /// 放宽版候选：连 `conversations.json` / `chats.json` / 单个会话数组也试。
+    ///
+    /// 只在严格版为空时用。仍然排除 `*index*.json`（真的只有标题没有正文）、
+    /// `manifest.json`、`user.json` —— 这三个永远解析不出会话，没必要为它们解压。
+    static func relaxedCandidates(_ files: [String]) -> [String] {
+        files.filter { name in
+            let low = name.lowercased()
+            guard low.hasSuffix(".json") || low.hasSuffix(".jsonl") else { return false }
+            let b = baseName(low)
+            if b.contains("index") || b == "manifest.json" || b == "user.json" { return false }
+            return true
+        }
     }
 
     /// 包里「都有啥」——用于「没找到会话文件」时给用户一句能对照的话。

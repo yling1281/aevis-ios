@@ -117,6 +117,9 @@ extension LocalStore {
         } catch {
             NSLog("[LocalStoreExt] write failed: \(error.localizedDescription)")
         }
+        // 2026-12-13：写库后必须**立刻**让会话列表重算，否则导入完退回列表还是老样子
+        // （用户看到的就是「导入完了但什么也没多」）。DeepSeek 导入也走这里，一起受益。
+        if totalAdded > 0 { notifyConvsChanged() }
         return totalAdded
     }
 }
@@ -371,7 +374,7 @@ extension LocalStore {
     }
 
     /// 导入归档。只补不覆盖（复用 merge 的去重规则），返回 (会话数, 新增消息数)。
-    /// 兼容两种包：ZIP（新）与纯 JSON（老），按文件头分流。
+    /// 兼容两种包：ZIP（新，文本+图片+人设+设置）与纯 JSON（老，`ChatArchive`），按文件头分流。
     static func importChatArchive(from url: URL) throws -> (convs: Int, msgs: Int) {
         let r = try importChatArchiveDetailed(from: url)
         return (r.convs, r.msgs)
@@ -381,17 +384,58 @@ extension LocalStore {
         try importChatArchiveDetailed(from: url).text
     }
 
+    /// 真正的导入实现（2026-12-13 重写错误处理）。
+    ///
+    /// 三个「备份导入挂了」的真实原因都在这里兜住：
+    ///   1. security-scoped：外部 URL 不 start 就是 0 字节 / Permission denied；
+    ///   2. **失败必须说清是哪一步** —— 空文件 / 读不了 / 不是 zip 也不是 json / 解压失败 /
+    ///      不是 Aevis 的包，每种一句人话，不再统一糊成「格式不支持」；
+    ///   3. **导入完立刻可见**：写库后 `notifyConvsChanged()`，会话列表当场重算（见该方法注释）。
     static func importChatArchiveDetailed(from url: URL) throws -> ImportSummary {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if ChatArchiveZip.isZip(data) {
-            return try importZipPackage(data)
+        guard scoped || FileManager.default.isReadableFile(atPath: url.path) else {
+            throw ChatArchiveError.noPermission
         }
-        let archive = try JSONDecoder().decode(ChatArchive.self, from: data)
-        var summary = ImportSummary()
-        summary.convs = archive.convs.count
-        summary.msgs = mergeArchive(archive)
+        let data: Data
+        do {
+            data = try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch {
+            throw ChatArchiveError.readFailed(error.localizedDescription)
+        }
+        guard !data.isEmpty else { throw ChatArchiveError.empty }
+
+        let summary: ImportSummary
+        if ChatArchiveZip.isZip(data) {
+            do {
+                summary = try importZipPackage(data)
+            } catch let e as ChatArchiveError {
+                throw e        // 已经是人话（例如「不是 Aevis 的备份包」），别再包一层
+            } catch let e as ChatArchiveZipError {
+                throw ChatArchiveError.zip(e.errorDescription ?? "压缩包结构不对")
+            } catch {
+                throw ChatArchiveError.zip(error.localizedDescription)
+            }
+        } else if looksLikeJSON(data) {
+            let archive: ChatArchive
+            do {
+                archive = try JSONDecoder().decode(ChatArchive.self, from: data)
+            } catch let e as DecodingError {
+                throw ChatArchiveError.notOurJSON(describe(e))
+            } catch {
+                throw ChatArchiveError.notOurJSON(error.localizedDescription)
+            }
+            var s = ImportSummary()
+            s.convs = archive.convs.count
+            s.msgs = mergeArchive(archive)
+            summary = s
+        } else {
+            throw ChatArchiveError.notArchive
+        }
+
+        if summary.convs > 0 || summary.msgs > 0 || summary.images > 0 || summary.personas > 0 {
+            notifyConvsChanged()
+        }
         return summary
     }
 
@@ -413,6 +457,10 @@ extension LocalStore {
     private static func importZipPackage(_ data: Data) throws -> ImportSummary {
         let pkg = try ChatArchiveZip.unpack(data)
         var summary = ImportSummary()
+        // 一个正常备份包至少有 manifest.json 或 chat.json；两个都没有 → 别装作导入成功
+        guard pkg.chat != nil || pkg.manifest != nil else {
+            throw ChatArchiveError.notOurPackage
+        }
         // 图片：文件名照包里的写回缓存目录，再按 URL 建索引 —— 之后 `ImageCache` 直接命中，
         // 不用联网重下。文件名一律 `<sha256(url)>.img`（跨端稳定）。
         for img in pkg.images {
@@ -423,6 +471,7 @@ extension LocalStore {
         for (remote, file) in pkg.imageIndex where !remote.isEmpty && !file.isEmpty {
             ImageCache.shared.link(remote: remote, file: file)
         }
+        var mergedPIDs: Set<String> = []
         if var archive = pkg.chat.flatMap({ try? JSONDecoder().decode(ChatArchive.self, from: $0) }) {
             // 跨端兼容：安卓包里 `i` 是 `images/<file>`，要还原成本机绝对路径才显示得出来。
             var convs = archive.convs
@@ -437,12 +486,81 @@ extension LocalStore {
                 }
             }
             archive.convs = convs
+            mergedPIDs = Set(archive.convs.keys.filter { !(archive.convs[$0]?.isEmpty ?? true) })
             summary.convs = archive.convs.count
             summary.msgs = mergeArchive(archive)
         }
         if let p = pkg.personas { summary.personas = mergePersonas(p) }
         if let s = pkg.settings { summary.settings = applyImportedSettings(s) }
+        // 换机场景：包里带着会话、本机却没有对应角色 → 会话列表根本不会出现这些行。
+        // 补一个最小角色（名字 = pid，和 `fallbackPersonas()` 同规则），保证**导入后立刻能看见**。
+        ensurePersonas(for: mergedPIDs)
         return summary
+    }
+
+    /// 给「有会话但没有角色」的 pid 补最小角色（只补不覆盖，已存在一律跳过）。
+    private static func ensurePersonas(for pids: Set<String>) {
+        guard !pids.isEmpty else { return }
+        var list = loadPersonas()
+        let have = Set(list.map { $0.id })
+        let missing = pids.filter { !have.contains($0) }.sorted()
+        guard !missing.isEmpty else { return }
+        for pid in missing {
+            list.append(Persona(id: pid,
+                                name: pid.isEmpty ? "角色" : pid,
+                                tagline: "从备份导入",
+                                avatar: ""))
+        }
+        savePersonas(list)
+        NSLog("[LocalStoreExt] ensurePersonas added \(missing.count)")
+    }
+
+    /// 会话数据变了 → 让会话列表 / 聊天页当场重算。
+    ///
+    /// 为什么复用 `PersonaStore.changed`：`ChatListView`（`:103`）和 `ChatView`（`:527`）只订阅
+    /// 这一条通知，它们的 `reload()` 全读本地、不打网络；而那两个文件不在本次改动范围内，
+    /// 另起一条新通知没人听（等于没发）。所以这里同时发两条：新通知留给以后接，
+    /// 老通知保证「现在就有反应」。
+    static func notifyConvsChanged() {
+        NotificationCenter.default.post(name: .aevisConvsChanged, object: nil)
+        NotificationCenter.default.post(name: PersonaStore.changed, object: nil)
+    }
+
+    /// 是不是 JSON 文本（不吃 BOM 也不算错：`JSONDecoder` 自己能处理 BOM）。
+    private static func looksLikeJSON(_ data: Data) -> Bool {
+        var probe = data.prefix(64)
+        if probe.count >= 3, probe[probe.startIndex] == 0xEF,
+           probe[probe.startIndex + 1] == 0xBB, probe[probe.startIndex + 2] == 0xBF {
+            probe = probe.dropFirst(3)
+        }
+        for byte in probe {
+            if byte == 0x7B || byte == 0x5B { return true }          // { 或 [
+            if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { continue }
+            break
+        }
+        return false
+    }
+
+    /// `DecodingError` → 一句人话（`error.localizedDescription` 只会说
+    /// “The data couldn't be read because it isn't in the correct format.”）。
+    private static func describe(_ error: DecodingError) -> String {
+        switch error {
+        case .keyNotFound(let key, _):
+            return "缺少字段「\(key.stringValue)」"
+        case .typeMismatch(_, let ctx):
+            return "字段类型不对（\(pathText(ctx.codingPath))）"
+        case .valueNotFound(_, let ctx):
+            return "字段是空的（\(pathText(ctx.codingPath))）"
+        case .dataCorrupted(let ctx):
+            return ctx.debugDescription.isEmpty ? "内容不是合法的 JSON" : ctx.debugDescription
+        @unknown default:
+            return "内容不是合法的 JSON"
+        }
+    }
+
+    private static func pathText(_ path: [CodingKey]) -> String {
+        let joined = path.map { $0.stringValue }.joined(separator: ".")
+        return joined.isEmpty ? "根节点" : joined
     }
 
     /// 人设：**只补不覆盖**（本地已有同 id 的一律跳过），返回补进来的个数。
@@ -494,6 +612,49 @@ extension LocalStore {
             n += 1
         }
         return n
+    }
+}
+
+// MARK: - 备份导入的通知 / 错误（2026-12-13）
+
+extension Notification.Name {
+    /// 本地会话数据变了（导入备份 / 合并 DeepSeek / 清空）。会话列表可直接订阅它刷新。
+    static let aevisConvsChanged = Notification.Name("aevisConvsChanged")
+}
+
+/// 备份导入的**分类错误**：每一种都有一句能照着做的事，页面直接显示 `localizedDescription`。
+///
+/// 以前这里全靠 `try Data(contentsOf:)` / `JSONDecoder().decode` 直接抛，
+/// 用户看到的只有 “The data couldn't be read because it isn't in the correct format.” ——
+/// 等于没说。现在能分清：没权限 / 文件是空的 / 读不动 / 不是 zip 也不是 json /
+/// 是我们不认识的 json / zip 结构坏了 / 不是 Aevis 的备份包。
+enum ChatArchiveError: LocalizedError {
+    case empty
+    case noPermission
+    case readFailed(String)
+    case notArchive
+    case notOurJSON(String)
+    case zip(String)
+    case notOurPackage
+
+    var errorDescription: String? {
+        switch self {
+        case .empty:
+            return "这个文件是空的（0 字节）。如果是 iCloud 里的，先在「文件」App 里点一下下载再试"
+        case .noPermission:
+            return "没有权限读这个文件。先在「文件」App 里把它下载到本机（云朵图标消失）再导入"
+        case .readFailed(let why):
+            return "读这个文件失败：\(why)"
+        case .notArchive:
+            return "这既不是 Aevis 的备份 zip，也不是备份 json（看着像图片或别的格式）"
+        case .notOurJSON(let why):
+            return "这个 json 不是 Aevis 的聊天备份：\(why)。"
+                + "备份包请选导出得到的 .zip（文本 + 图片 + 人设都在里面）"
+        case .zip(let why):
+            return "压缩包解析失败：\(why)"
+        case .notOurPackage:
+            return "这个 zip 里没有 manifest.json / chat.json，不是 Aevis 导出的备份包"
+        }
     }
 }
 

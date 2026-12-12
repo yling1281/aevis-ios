@@ -1,25 +1,29 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 字体设置页（2026-12-12）。
+/// 字体设置页（2026-12-12，2026-12-13 补挂生效链路）。
 ///
 /// 干什么：用户从「文件」App 里挑一个自己下载的字体（ttf / otf / ttc）→ 真正拷进
-/// `Documents/Fonts/` → 注册进 CoreText → 立刻能在聊天里生效。不是「弹个选择器就完事」。
+/// `Documents/Fonts/<sha1前8位>_<原名>` → 注册进 CoreText（`.process`，iOS 上唯一可靠的
+/// 作用域）→ 立刻生效。不是「弹个选择器就完事」。
 ///
-/// 两条链路：
-///   · 选文件 `.fileImporter(allowedContentTypes: [.font])` —— 系统 `UIDocumentPickerViewController`，
-///     只认 UniformTypeIdentifiers，零第三方库；
-///   · 拷文件 `FontStore.importFont(fromExternal:)` → `FilePorter.copyIn`，
-///     security-scoped 的 start / stop 在 `FilePorter` 里，这页不用管。
+/// 链路（每一环都是踩过的坑）：
+///   1. 选文件 `.fileImporter(allowedContentTypes: [.font, .data])`：`.data` 是为了让
+///      ttc / otc 不被系统判成 `public.data` 而在选择器里变灰；选完再用
+///      `FontStore.looksLikeFont(_:)` 按扩展名卡一道（不然选张图也会被拷进去）；
+///   2. 拷文件 `FontStore.importFont(fromExternal:)` → `FilePorter.copyInHashed`
+///      （security-scoped 的 start / stop 在 `FilePorter` 里，这页不用管）；
+///   3. 注册 + 验证在 `FontStore.resolve(_:)`：注册失败带 CoreText 错误码、名字取不到也报，
+///      **不吞异常**，本页把 `error.localizedDescription` 原样贴在行内；
+///   4. 生效：`FontCenter.shared.version` 递增 + `.aevisFontChanged`，预览区立刻换字，
+///      其它页面用 `FontStore.font(size:)` 取同一份结果。
 ///
-/// 换字体即时生效：`@AppStorage("aevisFontID")` 一改，body 就重算，
-/// 预览区和会话页读的都是同一个 key，不用重启 App。
-///
-/// 注：入口暂未挂到设置页（本轮只交付页面本身），接线时
-/// `NavigationLink { FontSettingsView() }` 即可。
+/// 入口：设置 → 主题配置 → 字体（`ThemeSettingsView` 的 `navigationDestination`）。
 struct FontSettingsView: View {
     /// 当前选中字体的文件名；空串 = 系统默认。key 直接用 `FontStore.currentKey`，不写死字符串免得对不上。
     @AppStorage(FontStore.currentKey) private var currentFontID: String = ""
+    /// 字体变化广播（导入 / 删除 / 切换都会递增，页面跟着重算）
+    @StateObject private var fontCenter = FontCenter.shared
 
     @State private var fonts: [AevisFont] = []
     @State private var showImporter = false
@@ -54,7 +58,15 @@ struct FontSettingsView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .hidesCapsuleDock()
-        .task { fonts = FontStore.installed() }
+        .task { reloadFonts() }
+        // 字体变了（导入 / 删除 / 别处切换）→ 列表与预览一起刷新。
+        // 只靠 `@AppStorage` 不够：删除当前字体时 key 会被清空，但那一条也要从列表里消失。
+        .onReceive(NotificationCenter.default.publisher(for: .aevisFontChanged)) { _ in
+            reloadFonts()
+        }
+        .onChange(of: fontCenter.version) { _ in
+            reloadFonts()
+        }
         // 系统文件选择器。`[.font, .data]` 不是随手加的：
         // `public.font` 是抽象类型，ttf/otf 能 conform，但 **ttc / otc 从「文件」App 转存进来时常被判成
         // `public.data`** → 只写 `.font` 时这些文件在选择器里是灰的、点不动（和「导入 DeepSeek」同一个坑）。
@@ -71,7 +83,7 @@ struct FontSettingsView: View {
             Button("删除", role: .destructive) {
                 if let f = pendingDelete {
                     FontStore.remove(f.id)
-                    fonts = FontStore.installed()
+                    reloadFonts()
                     showTip("已删除「\(f.displayName)」", isError: false)
                 }
                 pendingDelete = nil
@@ -170,6 +182,7 @@ struct FontSettingsView: View {
         Button {
             currentFontID = ""
             FontStore.setCurrent("")
+            FontStore.notifyChanged(refreshList: false)   // 只换选中项，不用重扫磁盘
             showTip("已切换为系统默认字体", isError: false)
         } label: {
             HStack(spacing: 12) {
@@ -205,6 +218,7 @@ struct FontSettingsView: View {
             Button {
                 currentFontID = f.id
                 FontStore.setCurrent(f.id)
+                FontStore.notifyChanged(refreshList: false)
                 showTip("已切换到「\(f.displayName)」", isError: false)
             } label: {
                 HStack(spacing: 12) {
@@ -289,8 +303,8 @@ struct FontSettingsView: View {
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 
-    /// 选完文件：逐个真正拷进 App（`FontStore.importFont` 里会 startAccessingSecurityScopedResource），
-    /// 成功的立刻设为当前字体；失败的把 `errorDescription` 原样给用户看。
+    /// 选完文件：先按扩展名筛掉明显不是字体的（`.data` 放太开了），再逐个真正拷进 App，
+    /// 成功的立刻设为当前字体并广播；失败的把「哪个文件 + 具体原因」一起给用户看。
     private func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let e):
@@ -298,27 +312,35 @@ struct FontSettingsView: View {
         case .success(let urls):
             guard !urls.isEmpty else { return }
             var ok: [AevisFont] = []
-            var failText = ""
+            var fails: [String] = []
             for url in urls {
+                let name = url.lastPathComponent
+                guard FontStore.looksLikeFont(name) else {
+                    fails.append("「\(name)」不是字体文件（只支持 ttf / otf / ttc）")
+                    continue
+                }
                 do {
                     ok.append(try FontStore.importFont(fromExternal: url))
                 } catch {
-                    failText = error.localizedDescription
+                    fails.append("「\(name)」：\(error.localizedDescription)")
                 }
             }
-            fonts = FontStore.installed()
-            if let last = ok.last {
-                currentFontID = last.id
-                FontStore.setCurrent(last.id)
-            }
+            reloadFonts()
+            if let last = ok.last { currentFontID = last.id }
             if ok.isEmpty {
-                showTip("导入失败：\(failText.isEmpty ? "读不了这个文件" : failText)", isError: true)
-            } else if failText.isEmpty {
+                showTip("导入失败：" + (fails.first ?? "读不了这个文件"), isError: true)
+            } else if fails.isEmpty {
                 showTip("已导入 \(ok.count) 个字体，并设为当前字体", isError: false)
             } else {
-                showTip("成功 \(ok.count) 个，有 \(urls.count - ok.count) 个没导进来：\(failText)", isError: true)
+                // 成功也把失败原因带上：只报「1 个成功」会让用户以为另一个也进去了
+                showTip("成功 \(ok.count) 个；失败 \(fails.count) 个 —— \(fails[0])", isError: true)
             }
         }
+    }
+
+    /// 重新扫盘（`FontStore.reload()` 已在导入/删除里调过，这里只把结果读进 @State）
+    private func reloadFonts() {
+        fonts = FontStore.installed()
     }
 
     // MARK: - 提示
