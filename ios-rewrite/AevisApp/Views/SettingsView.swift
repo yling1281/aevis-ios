@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// 设置 /「我的」（2026-12-11 按用户给的竞品截图重组：账号 / 配置 / 系统 三组卡片）。
@@ -23,10 +24,9 @@ struct SettingsView: View {
     /// 只为了「货币名热更新 → 重绘」：`HotConfig.texts()` 是同步读快照，需要订阅源才刷新。
     @ObservedObject private var bootstrap = AppBootstrap.shared
 
-    /// 云端备份状态（只展示 push 同步结果；回灌入口已移除）
-    @ObservedObject private var backup = CloudBackup.shared
-    /// 人设 / 聊天记录上云状态（2026-12-12）：QQ 机器人读的就是这份，所以要能看见也能量。
-    @ObservedObject private var cloud = PersonaCloudSync.shared
+    /// 2026-12-13 用户：「云端同步的后端和数据那些全部砍掉，接口都不留」——
+    /// 设置页不再订阅备份/人设上云单例，也不再有任何「上云 / 立即同步」入口。
+    /// 相关类本身留着（另一个 worker 会把它改成空实现），只是本页一行都不再碰它们。
     @ObservedObject private var push = PushCenter.shared
 
     /// Bark 是账号级：输入原文交给服务端 `/v1/proactive/bark` 规范化；
@@ -175,7 +175,9 @@ struct SettingsView: View {
         }
         if showAbout {
             NavigationStack {
-                AboutView(showsCloseButton: true, onClose: {
+                // 2026-12-13：换成重做版 `SettingsAboutView`（品牌 logo + 点击动效 + 检查更新 + SDK 清单读热更）。
+                // 老的 `AboutView` 定义在 `AccountCenterView.swift`（它自己那条「关于」入口还在用），本文件不动它。
+                SettingsAboutView(onClose: {
                     withAnimation(AEMotion.pageAnimation) { showAbout = false }
                 })
             }
@@ -232,7 +234,7 @@ struct SettingsView: View {
             case .appearance: return "主题、字号、背景"
             case .notify:     return "系统通知、Bark、后台在线"
             case .contextMemory: return "记忆方式、档位、前提摘要"
-            case .data:       return "同步、导入导出"
+            case .data:       return "缓存、导入导出"
             case .benefit:    return "QQ 接入、活动、日志"
             case .about:      return "版本、退出登录"
             }
@@ -580,55 +582,10 @@ struct SettingsView: View {
                         .environmentObject(session)
 
                 case .data:
-                    sectionCard(title: "数据", icon: "icloud") {
-                    HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 14))
-                    .foregroundStyle(AE.accent)
-                    Text(backup.lastSyncText.isEmpty ? "尚未同步" : backup.lastSyncText)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(AE.textSecondary)
-                    .lineLimit(2)
-                    Spacer(minLength: 0)
-                    }
-                    // 2026-12-12：人设 / 聊天记录上云明细（QQ 机器人读的就是云端这份）。
-                    // 失败时显示服务端给的**真实**原因（`userFacingMessage` 已分层），不写「网络不太稳定」。
-                    syncRow("clock", cloud.lastAtText.isEmpty
-                            ? "上次同步：还没有同步过"
-                            : "上次同步：\(cloud.lastAtText)")
-                    syncRow("person.crop.circle", cloud.syncedPersonas > 0
-                            ? "本地人设已同步 \(cloud.syncedPersonas) 个"
-                            : "本地人设还没上传")
-                    syncRow("bubble.left.and.bubble.right", cloud.syncedMsgs > 0
-                            ? "聊天记录已同步 \(cloud.syncedMsgs) 条"
-                            : "聊天记录还没上传")
-                    if !cloud.lastError.isEmpty {
-                    syncRow("exclamationmark.triangle.fill",
-                            "上次失败：\(cloud.lastError)", tint: dangerRed)
-                    }
-                    innerDivider
-                    Button {
-                    PersonaCloudSync.shared.syncAll(token: session.token)
-                    } label: {
-                    HStack(spacing: 12) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(AE.accent)
-                    .frame(width: 24, alignment: .center)
-                    Text(cloud.syncing ? "正在同步…" : "立即同步")
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(AE.textPrimary)
-                    Spacer(minLength: 8)
-                    if cloud.syncing {
-                    ProgressView().scaleEffect(0.7)
-                    }
-                    }
-                    .frame(height: 48)
-                    .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(cloud.syncing)
-                    innerDivider
+                    // 2026-12-13 用户：「云端同步的后端和数据那些全部砍掉，接口都不留」——
+                    // 这一卡只剩**本机**数据（导出 / 导入 / 本机用量统计），
+                    // 原来的「上次同步 / 已同步人设 / 已同步消息 / 上次失败」四行与「立即同步」按钮已整块删除。
+                    sectionCard(title: "数据", icon: "internaldrive") {
                     actionRow(icon: "square.and.arrow.up", title: "导出聊天记录") {
                     exportChats()
                     }
@@ -637,7 +594,6 @@ struct SettingsView: View {
                     showImporter = true
                     }
                     hint("导出为 JSON 备份；导入只补本机缺少的会话，不覆盖现有记录。")
-                    hint("人设正文与聊天记录会推送到云端，供 QQ 机器人使用；云端只读不改本机，删掉的会话不会被合回来。")
                     }
 
                     // 2026-12-12 用户要求：存储设置里除了导出/导入，还要能看到
@@ -1084,23 +1040,6 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 云同步状态行（「数据」卡里 时间 / 人设 / 消息 / 失败原因 四行共用）。
-    /// `tint` 传了就整行染色（失败原因用红色），不传走灰色次要文字。
-    private func syncRow(_ icon: String, _ text: String, tint: Color? = nil) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(tint ?? AE.accent)
-                .frame(width: 16, alignment: .center)
-            Text(text)
-                .font(.system(size: 12.5))
-                .foregroundStyle(tint ?? AE.textSecondary)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-    }
-
     private var innerDivider: some View {
         Rectangle()
             .fill(AE.textSecondary.opacity(0.14))
@@ -1276,5 +1215,653 @@ struct MPBindView: View {
         } catch {
             await MainActor.run { failed = true }
         }
+    }
+}
+
+// MARK: - 关于页（2026-12-13 重做：品牌 logo 动效 / 检查更新 / SDK 清单读热更）
+
+/// 「设置 → 关于」整页。
+///
+/// 用户 2026-12-13 原话：「关于里面的那个 logo 你也没有去搞好它，你要应该是直接搞我们 APP 的那个 logo，
+/// 点击这个 logo 的话，它应该会有一种左右摇晃的动效，或者是一个 3D 旋转的动效……然后应该有检查更新这些」。
+///
+/// 这一版四件事：
+/// 1. 顶部就是 App 自己的 logo —— 复用 `AevisMascotMark`（`Views/AevisMascotMark.swift:19`，画的就是
+///    官网那颗狗头），**没有新画一套图**；底板颜色走热更 `aboutUi.colors.logoBg`，没配就用 `AE.brandCream`。
+/// 2. 点 logo：奇数次「左右摇晃」（-12 → +12 → -8 → +5 → 0 五步关键帧，工程最低 iOS 16、
+///    没有 `keyframeAnimator`，所以用串行 `asyncAfter` + `interpolatingSpring`）；偶数次「3D 绕 Y 轴转一圈」
+///    （`rotation3DEffect` 360°，0.8s `easeInOut`）。开「减弱动效」时只做一次轻微缩放。
+/// 3. 「检查更新」打 `/v1/app/update`（`APIClient.request`，同一套线路回落），三态：
+///    已是最新 / 有新版本（写回 `AppUpdateCenter.latest`，由既有 `UpdateSheet` 弹出）/ 失败（行内真实原因）。
+/// 4. 「第三方 SDK 清单」读热更 `hotcfg.aboutUi.sdk`，读不到就用下面那份本地兜底（不会变成空白页）。
+///
+/// 注意：老的 `AboutView` 定义在 `AccountCenterView.swift`（账号中心那条「关于」入口还在用它），本文件不碰它。
+struct SettingsAboutView: View {
+    @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 设置页整页覆盖呈现时注入的关闭动作；账号中心 push 进来时用系统返回。
+    var onClose: (() -> Void)? = nil
+
+    @State private var memberDays: Int? = nil
+    @State private var doc: AgreementContentStore.Name? = nil
+    @State private var showSDK = false
+
+    // 品牌 logo 动效：tapCount 奇数 → 摇晃，偶数 → 3D 旋转
+    @State private var tapCount: Int = 0
+    @State private var tiltDeg: Double = 0
+    @State private var spinDeg: Double = 0
+    @State private var logoScale: CGFloat = 1
+
+    /// 检查更新：四态（含「检查中」）。
+    enum UpdateState: Equatable {
+        case idle
+        case checking
+        case upToDate(String)
+        case available(String)
+        case failed(String)
+    }
+
+    @State private var updateState: UpdateState = .idle
+
+    private let dangerRed = Color.hex(0xE5484D)
+
+    // MARK: 本机信息
+
+    private var version: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "—"
+    }
+    private var build: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "—"
+    }
+    /// 与设置首页「关于」右值同一个写法：`2.85 (92)`。
+    private var versionBuildText: String { "\(version) (\(build))" }
+
+    private var systemText: String {
+        "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
+    }
+    private var deviceText: String {
+        let d = UIDevice.current
+        let w = UIScreen.main.nativeBounds.width / UIScreen.main.nativeScale
+        return "\(d.model)（宽 \(Int(w))pt）"
+    }
+    private var lineText: String {
+        let l = APIClient.activeLine
+        return l.base.isEmpty ? "—" : l.name
+    }
+    private var memberText: String {
+        guard let d = memberDays else { return "—" }
+        return d > 0 ? "会员 · 剩余 \(d) 天" : "非会员"
+    }
+
+    var body: some View {
+        let cfg = AboutHotConfig.load()
+        let accent = cfg?.accent ?? AE.accent
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                logoHeader(cfg: cfg)
+
+                card("关于本机", accent: accent, tint: cfg?.cardTint) {
+                    infoRow("App 版本", versionBuildText)
+                    divider
+                    infoRow("系统版本", systemText)
+                    divider
+                    infoRow("设备型号", deviceText)
+                    divider
+                    infoRow("当前线路", lineText)
+                    divider
+                    infoRow("会员状态", memberText)
+                }
+
+                card("更新", accent: accent, tint: cfg?.cardTint) {
+                    checkUpdateRow(accent: accent)
+                    if let detail = updateDetail {
+                        divider
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: isUpdateFailed
+                                  ? "exclamationmark.triangle.fill"
+                                  : "checkmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(isUpdateFailed ? dangerRed : accent)
+                                .padding(.top, 1)
+                            Text(detail)
+                                .font(.system(size: 12))
+                                .foregroundStyle(isUpdateFailed ? dangerRed : AE.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    }
+                }
+
+                card("法律", accent: accent, tint: cfg?.cardTint) {
+                    docRow("隐私政策", "lock.shield", accent: accent) { doc = .privacy }
+                    divider
+                    docRow("用户协议", "doc.text", accent: accent) { doc = .terms }
+                    divider
+                    docRow("第三方 SDK 清单", "shippingbox", accent: accent) { showSDK = true }
+                }
+
+                Text("Aevis \(version) · build \(build)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 2)
+
+                card("联系我们", accent: accent, tint: cfg?.cardTint) {
+                    Link(destination: URL(string: "https://aevis.cn")!) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 14))
+                                .foregroundStyle(accent)
+                                .frame(width: 24)
+                            Text("官网 aevis.cn")
+                                .font(.system(size: 14))
+                                .foregroundStyle(AE.textPrimary)
+                            Spacer(minLength: 8)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 11))
+                                .foregroundStyle(AE.textSecondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 46)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    divider
+                    infoRow("客服 QQ", "3951214172")
+                }
+
+                card("其他", accent: accent, tint: cfg?.cardTint) {
+                    Button {
+                        session.signOut()
+                        close()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "power")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(dangerRed)
+                                .frame(width: 24)
+                            Text("退出登录")
+                                .font(.system(size: 14))
+                                .foregroundStyle(dangerRed)
+                            Spacer(minLength: 8)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 46)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 40)
+        }
+        .background(Color.clear)
+        .appBackground()
+        .hidesCapsuleDock()
+        .navigationTitle("关于")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button { close() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                }
+                .accessibilityLabel("关闭")
+            }
+        }
+        .task {
+            if let d = try? await APIClient.membershipDays(token: session.token ?? "") {
+                memberDays = d
+            }
+        }
+        .sheet(item: $doc) { n in
+            AgreementWebView(name: n)
+        }
+        .sheet(isPresented: $showSDK) { sdkSheet }
+    }
+
+    /// 关闭：外层给了 `onClose` 就交给它（整页覆盖），否则系统模态 dismiss。
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
+
+    // MARK: 品牌 logo + 点击动效
+
+    private func logoHeader(cfg: AboutHotConfig?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                logoBadge(cfg: cfg)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Aevis")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(AE.textPrimary)
+                    Text("AI 角色聊天 · \(versionBuildText)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                }
+                Spacer(minLength: 0)
+            }
+            Text(logoHint)
+                .font(.system(size: 11))
+                .foregroundStyle(AE.textSecondary.opacity(0.85))
+                .padding(.leading, 2)
+        }
+    }
+
+    private var logoHint: String {
+        reduceMotion ? "已按「减弱动效」设置：点一下只轻微缩放"
+                     : "点一下 logo 摇一摇，再点一下转一圈"
+    }
+
+    /// App logo：直接复用现有的自绘狗头（官网那颗），不是新画的图。
+    private func logoBadge(cfg: AboutHotConfig?) -> some View {
+        AevisMascotMark(pose: .front, size: 56)
+            .scaleEffect(logoScale)
+            .rotationEffect(.degrees(tiltDeg))
+            .rotation3DEffect(.degrees(spinDeg), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(cfg?.logoBg ?? AE.brandCream.opacity(0.9))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(AE.textSecondary.opacity(0.15), lineWidth: 1)
+            )
+            .shadow(color: AE.shadowColor, radius: 8, y: 3)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .onTapGesture { tapLogo() }
+            .onLongPressGesture(minimumDuration: 0.4) { spinLogo() }
+            .accessibilityLabel("Aevis 标志")
+            .accessibilityHint("点一下会摇晃，再点一下会 3D 旋转")
+    }
+
+    /// 点击：奇数次摇晃、偶数次 3D 旋转 —— 用户两种动效都能看到。
+    private func tapLogo() {
+        guard !reduceMotion else {
+            // 减弱动效：只做一次轻微缩放，既不摇晃也不旋转
+            withAnimation(.easeOut(duration: 0.16)) { logoScale = 0.94 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                withAnimation(.easeOut(duration: 0.2)) { logoScale = 1 }
+            }
+            return
+        }
+        tapCount += 1
+        if tapCount % 2 == 1 { shakeLogo() } else { spinLogo() }
+    }
+
+    /// 左右摇晃：五步关键帧 -12 → +12 → -8 → +5 → 0。
+    /// 工程最低 iOS 16（`IPHONEOS_DEPLOYMENT_TARGET = 16.0`），没有 `keyframeAnimator`，
+    /// 所以用串行 `asyncAfter` 串五步，每步都走 `interpolatingSpring(stiffness: 180, damping: 9)`。
+    private func shakeLogo() {
+        let steps: [(deg: Double, hold: Double)] = [(-12, 0.13), (12, 0.16), (-8, 0.14), (5, 0.13), (0, 0.16)]
+        var delay = 0.0
+        for step in steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                withAnimation(.interpolatingSpring(stiffness: 180, damping: 9)) {
+                    tiltDeg = step.deg
+                }
+            }
+            delay += step.hold
+        }
+    }
+
+    /// 3D 旋转：绕 Y 轴转一圈，0.8s easeInOut。
+    private func spinLogo() {
+        guard !reduceMotion else { return }
+        withAnimation(.easeInOut(duration: 0.8)) { spinDeg += 360 }
+    }
+
+    // MARK: 检查更新（三态）
+
+    private var isUpdateFailed: Bool {
+        if case .failed = updateState { return true }
+        return false
+    }
+
+    /// 行下那句补充说明：只在有结果时出现（检查中 / 初始态不占位）。
+    private var updateDetail: String? {
+        switch updateState {
+        case .idle, .checking:
+            return nil
+        case .upToDate(let v):
+            return "已是最新 \(v)，服务端没有更高版本。"
+        case .available(let v):
+            return "发现新版本 \(v)，已为你打开更新面板。"
+        case .failed(let reason):
+            return "检查失败：\(reason)"
+        }
+    }
+
+    private func checkUpdateRow(accent: Color) -> some View {
+        Button { checkUpdate() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 14))
+                    .foregroundStyle(accent)
+                    .frame(width: 24)
+                Text("检查更新")
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 8)
+                switch updateState {
+                case .checking:
+                    ProgressView().scaleEffect(0.7)
+                case .upToDate(let v):
+                    statusText("已是最新 \(v)")
+                case .available(let v):
+                    statusText("有新版本 \(v)")
+                case .failed:
+                    statusText("检查失败", color: dangerRed)
+                case .idle:
+                    statusText(versionBuildText)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.7))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 52)
+            .contentShape(Rectangle())
+            .opacity(updateState == .checking ? 0.6 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(updateState == .checking)
+    }
+
+    private func statusText(_ s: String, color: Color = AE.textSecondary) -> some View {
+        Text(s)
+            .font(.system(size: 12.5))
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+
+    /// 检查更新：复用 `/v1/app/update` 这条既有链路与 `AppUpdateCenter` 的模型 / 布尔解析 /
+    /// 既有 `UpdateSheet`（`AevisApp.swift:364`，由 `AppUpdateCenter.shouldPrompt` 驱动）。
+    ///
+    /// 为什么不直接 `AppUpdateCenter.shared.check()`：它内部 `catch` 是**静默**的，
+    /// 「已是最新」和「请求失败」都会得到 `latest == nil`，没法做用户要的三态。
+    /// 所以这里用同一个 `APIClient.request`（线路回落 / pinning / 业务码解包全在它里面）
+    /// 只补一层「结果 → 三态」，拿到新版本后把结果写回 `AppUpdateCenter.latest` 让既有弹窗接管。
+    private func checkUpdate() {
+        guard updateState != .checking else { return }
+        updateState = .checking
+        Task { @MainActor in
+            let ver = AppGate.appVersion
+            let q = ver.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ver
+            do {
+                let json = try await APIClient.request("/v1/app/update?platform=ios&version=" + q)
+                let payload = (json["data"] as? [String: Any]) ?? json
+                guard AppUpdateCenter.boolValue(payload["update"]) else {
+                    updateState = .upToDate(ver)
+                    return
+                }
+                let latest = (payload["latest"] as? String) ?? ""
+                AppUpdateCenter.shared.dismissed = false
+                AppUpdateCenter.shared.latest = AppUpdateCenter.UpdateInfo(
+                    current: (payload["current"] as? String) ?? ver,
+                    latest: latest.isEmpty ? ver : latest,
+                    force: AppUpdateCenter.boolValue(payload["force"]),
+                    notes: (payload["notes"] as? String) ?? "",
+                    ipaURL: (payload["ipaUrl"] as? String) ?? "",
+                    otaURL: (payload["otaUrl"] as? String) ?? "",
+                    installHint: (payload["installHint"] as? String) ?? "ipa_manual"
+                )
+                updateState = .available(latest.isEmpty ? ver : latest)
+            } catch {
+                updateState = .failed(Self.failReason(error))
+            }
+        }
+    }
+
+    /// 真实失败原因（用户明确不许糊成「网络不稳定」）：URLError 给中文 + 错误码，其余直接透出。
+    private static func failReason(_ error: Error) -> String {
+        if let u = error as? URLError {
+            switch u.code {
+            case .notConnectedToInternet:
+                return "没有网络连接（\(u.code.rawValue)）"
+            case .networkConnectionLost:
+                return "网络中断（\(u.code.rawValue)）"
+            case .timedOut:
+                return "请求超时（\(u.code.rawValue)）"
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+                return "连不上服务器（\(u.code.rawValue)）"
+            default:
+                return "网络错误 \(u.code.rawValue)：\(u.localizedDescription)"
+            }
+        }
+        return error.localizedDescription
+    }
+
+    // MARK: 第三方 SDK 清单（热更优先，本地兜底）
+
+    private var sdkSheet: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let sdk = AboutHotConfig.load()?.sdk, !sdk.isEmpty {
+                        Text("清单来自云端配置，可以随时更新。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(AE.textSecondary)
+                        ForEach(sdk) { item in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(item.name)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(AE.textPrimary)
+                                    if !item.provider.isEmpty {
+                                        Text("· \(item.provider)")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(AE.textSecondary)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                if !item.purpose.isEmpty {
+                                    Text(item.purpose)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(AE.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                if let u = privacyURL(item.privacy) {
+                                    Link("隐私政策", destination: u)
+                                        .font(.system(size: 12))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .glassCard(cornerRadius: 14, tintOpacity: 0.12)
+                        }
+                    } else {
+                        fallbackSDKList
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+            }
+            .background(Color.clear)
+            .appBackground()
+            .navigationTitle("第三方 SDK 清单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showSDK = false }
+                }
+            }
+        }
+    }
+
+    private func privacyURL(_ raw: String) -> URL? {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix("http") else { return nil }
+        return URL(string: t)
+    }
+
+    /// 云端没配 / 读不到时的兜底：就是原来那份写死的说明，**不会变成空白页**。
+    private var fallbackSDKList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("本 App 只使用 Apple 系统框架，不接入第三方广告、统计、社交 SDK，也不采集 IDFA。")
+                .font(.system(size: 13.5))
+                .foregroundStyle(AE.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("使用到的系统框架")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(AE.textSecondary)
+            ForEach(["SwiftUI / UIKit（界面与协议正文排版）",
+                     "PhotosUI（选头像）",
+                     "AVFoundation / Speech（语音输入）",
+                     "CoreImage（生成二维码）",
+                     "CoreLocation（天气定位，可拒绝）",
+                     "CryptoKit（本地缓存完整性校验）",
+                     "UserNotifications（消息提醒，可关闭）"], id: \.self) { s in
+                Text("· " + s)
+                    .font(.system(size: 13))
+                    .foregroundStyle(AE.textPrimary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: 小部件
+
+    private func card<C: View>(_ title: String, accent: Color, tint: Color?,
+                               @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(accent)
+                    .frame(width: 3, height: 11)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(AE.textSecondary.opacity(0.85))
+            }
+            .padding(.leading, 4)
+            VStack(spacing: 0) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassCard(cornerRadius: 18, tint: tint, tintOpacity: 0.18)
+                .shadow(color: AE.shadowColor, radius: 8, y: 3)
+        }
+    }
+
+    private func infoRow(_ k: String, _ v: String) -> some View {
+        HStack(spacing: 12) {
+            Text(k).font(.system(size: 14)).foregroundStyle(AE.textSecondary)
+            Spacer(minLength: 8)
+            Text(v)
+                .font(.system(size: 13.5))
+                .foregroundStyle(AE.textPrimary)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+    }
+
+    private func docRow(_ title: String, _ symbol: String, accent: Color,
+                        _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(accent)
+                    .frame(width: 24)
+                Text(title).font(.system(size: 14)).foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.7))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(AE.textSecondary.opacity(0.12))
+            .frame(height: 0.7)
+            .padding(.leading, 14)
+    }
+}
+
+// MARK: - 关于页热更配置（`hotcfg.aboutUi`）
+
+/// 关于页的云端配置：`hotcfg.aboutUi: { sdk: [{name,purpose,provider,privacy}], colors: {logoBg,cardTint,accent} }`。
+///
+/// 后端由另一个 worker 在 `assets` / `aboutUi` 段加这个字段，所以这里**只读、缺省不崩**：
+/// 读不到 / 只写了一半 / 类型不对 → `load()` 返回 nil，页面用本地兜底文案与 `AE` 默认色；
+/// 颜色串只认 `#RRGGBB` / `RRGGBB` / `0xRRGGBB`（8 位取前 6 位），解析不出来就当没配。
+struct AboutHotConfig {
+    struct SDKItem: Identifiable {
+        let name: String
+        let purpose: String
+        let provider: String
+        let privacy: String
+
+        var id: String { name + "|" + provider }
+    }
+
+    let sdk: [SDKItem]
+    let logoBg: Color?
+    let cardTint: Color?
+    let accent: Color?
+
+    static func load() -> AboutHotConfig? {
+        guard let sec = rawSection() else { return nil }
+
+        var items: [SDKItem] = []
+        if let arr = sec["sdk"] as? [[String: Any]] {
+            items = arr.compactMap { d in
+                let name = text(d["name"])
+                guard !name.isEmpty else { return nil }
+                return SDKItem(name: name,
+                               purpose: text(d["purpose"]),
+                               provider: text(d["provider"]),
+                               privacy: text(d["privacy"]))
+            }
+        }
+
+        let colors = sec["colors"] as? [String: Any] ?? [:]
+        let cfg = AboutHotConfig(sdk: items,
+                                 logoBg: color(colors["logoBg"]),
+                                 cardTint: color(colors["cardTint"]),
+                                 accent: color(colors["accent"]))
+        // 全空（后台只发了 `{}`）= 没配：返回 nil 让页面走本地兜底，而不是当成「清空配置」。
+        if cfg.sdk.isEmpty && cfg.logoBg == nil && cfg.cardTint == nil && cfg.accent == nil { return nil }
+        return cfg
+    }
+
+    /// 数据源顺序与 `HotConfig` 其它段一致：① bootstrap 全量快照的 `hotcfg.aboutUi`；
+    /// ② `/v1/app/hotcfg` 落盘的硬缓存（冷启动第一帧快照还没到时的兜底）。
+    private static func rawSection() -> [String: Any]? {
+        if let live = BootstrapStore.snapshot?.hotcfg["aboutUi"] as? [String: Any] { return live }
+        guard let cached = HardCache.cachedJSON(.hotcfg) else { return nil }
+        let data = (cached["data"] as? [String: Any]) ?? cached
+        if let hot = data["hotcfg"] as? [String: Any],
+           let s = hot["aboutUi"] as? [String: Any] { return s }
+        return data["aboutUi"] as? [String: Any]
+    }
+
+    private static func text(_ any: Any?) -> String {
+        if let s = any as? String { return s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let n = any as? NSNumber { return n.stringValue }
+        return ""
+    }
+
+    private static func color(_ any: Any?) -> Color? {
+        var raw = text(any).lowercased()
+        guard !raw.isEmpty else { return nil }
+        if raw.hasPrefix("#") { raw.removeFirst() }
+        if raw.hasPrefix("0x") { raw.removeFirst(2) }
+        if raw.count == 8 { raw = String(raw.prefix(6)) }
+        guard raw.count == 6, let v = UInt32(raw, radix: 16) else { return nil }
+        return Color.hex(v)
     }
 }
