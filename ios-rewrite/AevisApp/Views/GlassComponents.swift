@@ -1,21 +1,34 @@
 import SwiftUI
 
-// MARK: - 材质 Token（2026-11-25 按用户参考图定妆）
+// MARK: - 材质 Token（2026-11-25 定妆；2026-12-12 透明度下调 + 分 iOS 版本）
 //
-// 参考图（1206×2622 @3x ≈ 402×874pt）提炼出的材质语言：
-// - **真模糊**：`Material`（`.ultraThinMaterial`）底层必须有真实背景才好看，
-//   所以全 App 共用 `AppBackground` 一张图；纯 `white.opacity(x)` 假装半透明是**被打回的做法**。
-// - **卡片无描边**，靠 `white.opacity(0.55~0.72)` 提亮 + 极淡阴影（黑 0.05 / r22 / y9）做分离。
-// - **气泡无描边**，圆角 20，底色 `white.opacity(0.70)`。
+// 两类玻璃，按系统版本分流（由 `AEGlassSurface` 统一实现，页面别自己写）：
+//
+// 1. **iOS 26+：Liquid Glass（液态玻璃）** —— `glassEffect(_:in:)`。
+//    默认形状就是 Capsule，能跟背景实时贴合、随滚动流动，就是用户说的「果冻胶囊玻璃」。
+//    可用性：iOS 26.0+；编译它还需要 Swift 6.2+（Xcode 26）。
+//
+// 2. **iOS 15–18：静态磨砂** —— `Material`（`.ultraThinMaterial`）做模糊，
+//    上面只压**很薄**一层同色膜提亮。模糊来自 Material，提亮膜只是个色调，**不是纯色板**。
+//
+// ⚠️ 2026-12-12 用户第三次纠正：「IOS 15到18 就是我们现在用的这种静态磨砂，
+//    但是要你那个透明度没有降下来知道吗？你是纯色，你没有降透明度。」
+//    根因就是 `cardFillOpacity` 被写成了 **0.62**（62% 白盖在磨砂上）—— 观感等于实心白板。
+//    现在改成 0.16 / 深色 0.22：膜只负责偏色，透光全靠 Material。
 //
 // 所有数值集中在这里：以后用户再调质感，只改这个 enum，不动页面。
 enum AEGlass {
     /// 卡片圆角（参考图 28pt 连续圆角）。`AE.cardRadius`（20）仍用于历史页面，互不影响。
     static let cardRadius: CGFloat = 28
-    /// 卡片提亮层不透明度：浅色模式
-    static let cardFillOpacity: Double = 0.62
-    /// 卡片提亮层不透明度：深色模式（深色下用黑罩，避免整片发灰）
-    static let cardDarkFillOpacity: Double = 0.34
+    /// 卡片提亮层不透明度：浅色模式。
+    ///
+    /// 2026-11-25 定的是 0.62（当时按参考图「有点透但不是特别透」）；
+    /// 2026-12-12 用户明确说「你是纯色，没有降透明度」→ 降到 **0.16**。
+    /// 这层只负责把冷白调到我们自己的暖白，**不能承担遮罩职责**。
+    static let cardFillOpacity: Double = 0.16
+    /// 卡片提亮层不透明度：深色模式（深色下用黑罩，避免整片发灰）。
+    /// 0.34 → **0.22**：深色下再低会糊成一片，这个值是「还能看清字」的下限。
+    static let cardDarkFillOpacity: Double = 0.22
     /// 卡片描边不透明度。参考图**无描边**，故为 0；
     /// 若用户回退到「要 1px 高光」，把这里改成 0.45 即可（全局生效）。
     static let strokeOpacity: Double = 0
@@ -28,9 +41,12 @@ enum AEGlass {
 
     /// 气泡圆角（参考图 20pt 连续圆角）
     static let bubbleRadius: CGFloat = 20
-    /// 气泡底色：浅色 / 深色
-    static let bubbleFillOpacity: Double = 0.70
-    static let bubbleDarkFillOpacity: Double = 0.62
+    /// 气泡底色：浅色 / 深色。
+    ///
+    /// 气泡上直接坐正文，不能跟着卡片一起降到 0.16，否则花背景上读不了。
+    /// 0.70 → **0.52**：肉眼能看出背后图在动，字还站得住。
+    static let bubbleFillOpacity: Double = 0.52
+    static let bubbleDarkFillOpacity: Double = 0.50
 
     /// 背景薄膜：首页。
     /// 2026-12-11（用户第 2 次纠正）：「透透的一张图就相当于原图」→ 默认 **0（不盖膜，原图直出）**。
@@ -40,6 +56,110 @@ enum AEGlass {
     static let veilChat: Double = 0.0
     /// 背景薄膜：其余页面。同上，默认 0 = 原图。
     static let veilDefault: Double = 0.0
+}
+
+// MARK: - 玻璃底座（全 App 唯一实现）
+//
+// 2026-12-12：把「磨砂 + 提亮膜」收成一个 modifier，`GlassCard` / `UsageCardGlass` 都走它。
+// 这样 iOS 26 上一换就是一整套液态玻璃，不用逐个页面改。
+//
+// 分流规则：
+// - **iOS 26+（且编译工具链 Swift ≥ 6.2）** → `.glassEffect(.regular, in: shape)`
+//   `Glass.regular` 是系统标准档；形状传进去是什么就是什么，默认 `DefaultGlassEffectShape` 是 Capsule。
+//   ⚠️ 这一支被 `#if compiler(>=6.2)` 包着 —— 用 Xcode 16（Swift 6.1）编译时整段会被**剥掉**，
+//   不会因为「找不到 glassEffect 符号」而编译失败；等 CI 换成 Xcode 26 自动生效，不用再改代码。
+// - **其他版本** → `Material` 做模糊 + 极薄同色膜提亮（`AEGlass.cardFillOpacity`，已降到 0.16）。
+struct AEGlassSurface<S: Shape>: ViewModifier {
+    /// 玻璃形状。传 `RoundedRectangle(cornerRadius:style:)` 就是圆角卡，传 `Capsule()` 就是果冻胶囊。
+    var shape: S
+    /// 静态磨砂用的材质档位；iOS 26 忽略（液态玻璃只有 `.regular` / `.clear`）
+    var material: Material = .ultraThinMaterial
+    /// 提亮膜颜色（静态磨砂用）。默认跟明暗模式走：浅色白、深色黑。
+    var tint: Color? = nil
+    /// 提亮膜不透明度：浅色 / 深色。传 nil 用 `AEGlass` 的全局值。
+    var fillOpacity: Double? = nil
+    var darkFillOpacity: Double? = nil
+    var strokeOpacity: Double = AEGlass.strokeOpacity
+    var strokeDarkOpacity: Double = AEGlass.strokeDarkOpacity
+    var shadowOpacity: Double = AEGlass.shadowOpacity
+    @Environment(\.colorScheme) private var scheme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            // 液态玻璃：系统自己处理模糊、折射、边缘高光，**不要再叠任何白膜**，
+            // 叠了就成了用户说的「纯色」。阴影留着做分离。
+            content
+                .glassEffect(.regular, in: shape)
+                .clipShape(shape)
+                .shadow(color: Color.black.opacity(shadowOpacity),
+                        radius: AEGlass.shadowRadius, x: 0, y: AEGlass.shadowY)
+        } else {
+            legacy(content)
+        }
+        #else
+        legacy(content)
+        #endif
+    }
+
+    /// iOS 15–18：模糊靠 Material，颜色只靠一层很薄的膜。
+    private func legacy(_ content: Content) -> some View {
+        let light = fillOpacity ?? AEGlass.cardFillOpacity
+        let dark = darkFillOpacity ?? AEGlass.cardDarkFillOpacity
+        let fill = tint ?? (scheme == .dark ? Color.black : Color.white)
+        let amount = scheme == .dark ? dark : light
+        let stroke = scheme == .dark ? strokeDarkOpacity : strokeOpacity
+        return content
+            .background(shape.fill(material))
+            .background(shape.fill(fill.opacity(amount)))
+            .overlay {
+                if stroke > 0 {
+                    shape.stroke(Color.white.opacity(stroke), lineWidth: 1)
+                }
+            }
+            .clipShape(shape)
+            .shadow(color: Color.black.opacity(shadowOpacity),
+                    radius: AEGlass.shadowRadius, x: 0, y: AEGlass.shadowY)
+    }
+}
+
+extension View {
+    /// 玻璃底座。`corner` 传 `nil` 且想要胶囊就自己传 `Capsule()`（用 `glassSurface(in:)`）。
+    func glassSurface(
+        cornerRadius: CGFloat = AEGlass.cardRadius,
+        material: Material = .ultraThinMaterial,
+        tint: Color? = nil,
+        fillOpacity: Double? = nil,
+        darkFillOpacity: Double? = nil,
+        strokeOpacity: Double = AEGlass.strokeOpacity
+    ) -> some View {
+        modifier(AEGlassSurface(
+            shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+            material: material,
+            tint: tint,
+            fillOpacity: fillOpacity,
+            darkFillOpacity: darkFillOpacity,
+            strokeOpacity: strokeOpacity))
+    }
+
+    /// 任意形状的玻璃底座（胶囊、圆形都用它）。
+    func glassSurface<S: Shape>(
+        in shape: S,
+        material: Material = .ultraThinMaterial,
+        tint: Color? = nil,
+        fillOpacity: Double? = nil,
+        darkFillOpacity: Double? = nil,
+        strokeOpacity: Double = AEGlass.strokeOpacity
+    ) -> some View {
+        modifier(AEGlassSurface(
+            shape: shape,
+            material: material,
+            tint: tint,
+            fillOpacity: fillOpacity,
+            darkFillOpacity: darkFillOpacity,
+            strokeOpacity: strokeOpacity))
+    }
 }
 
 // MARK: - 磨砂玻璃通用组件
@@ -73,23 +193,16 @@ struct GlassCard<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        // 2026-12-12：内部改成走 `AEGlassSurface` —— iOS 26 自动换成液态玻璃，
+        // 其它版本仍是「Material 模糊 + 极薄提亮膜」。页面调用方式一个字没变。
         content()
-            .background(shape.fill(material))                       // 毛玻璃：模糊背后内容
-            .background(shape.fill(tint.opacity(tintOpacity)))       // 轻填充：统一色调
-            .overlay {
-                if strokeOpacity > 0 {
-                    shape.stroke(strokeColor.opacity(Double(strokeOpacity)), lineWidth: 1)
-                }
-            }
-            .clipShape(shape)
-            // 参考图：黑 0.05 / r22 / y9，几乎看不见，只做分离（不画框）
-            .shadow(
-                color: Color.black.opacity(AEGlass.shadowOpacity),
-                radius: AEGlass.shadowRadius,
-                x: 0,
-                y: AEGlass.shadowY
-            )
+            .glassSurface(
+                cornerRadius: cornerRadius,
+                material: material,
+                tint: tint,
+                fillOpacity: Double(tintOpacity),
+                darkFillOpacity: Double(tintOpacity),
+                strokeOpacity: Double(strokeOpacity))
     }
 }
 
@@ -116,17 +229,19 @@ extension View {
 }
 
 /// 磨砂玻璃全屏背板：放在 ZStack 最底层，让其后（sheet 背后）的界面透出模糊感。
-/// 2026-11-24：加一层**明暗自适应**的轻底色 —— 浅色偏白、深色偏暗，
-/// 避免只有 `.ultraThin` 材质时支付半屏看着像透明浮在页面上。
+///
+/// 2026-12-12 用户：「你是纯色，你没有降透明度」—— 原来压的是 `0.55` 白 + `.regular`，
+/// 观感接近一块实心板。现在：`.thin` + 白 `0.34` / 黑 `0.44`，背后的图能看出轮廓，
+/// 正文靠自身颜色对比读，不再靠挡住背景。
 struct GlassBackdrop: View {
-    var material: Material = .regular
+    var material: Material = .thin
 
     var body: some View {
         ZStack {
             // 明色偏白、暗色偏暗；与系统材质叠加后仍是磨砂，不是纯色挡板
             Color.adaptive(
-                dark: Color.hex(0x141416).opacity(0.55),
-                light: Color.white.opacity(0.55)
+                dark: Color.hex(0x141416).opacity(0.44),
+                light: Color.white.opacity(0.34)
             )
             Rectangle().fill(material)
         }
@@ -137,45 +252,16 @@ struct GlassBackdrop: View {
 
 // MARK: - 用量卡专用玻璃
 
-/// 用量额度卡的玻璃材质（2026-11-25 定妆，按用户参考图二次校准）。
+/// 用量额度卡的玻璃材质。
 ///
-/// 用户原话：「有点透，但不是特别透」；后来又强调参考图的玻璃「**真的**是这么做的」。
-/// 定妆参数（全部来自 `AEGlass`，页面别自己再写一遍）：
-/// - 底：`.ultraThinMaterial`（系统真模糊，`UIVisualEffectView` 同源）—— 参考图就是这一档；
-///   比 `.regularMaterial` 透，但下面还有一层提亮罩，实际观感比 `.regular` 更"玻璃"而不是更"糊"
-/// - 填充：浅色 `white.opacity(0.62)` / 深色 `black.opacity(0.34)`，盖住大半细节又留通透
-/// - 描边：参考图**无描边**（`AEGlass.strokeOpacity == 0`）
-/// - 阴影：黑 0.05 / r22 / y9
+/// 2026-11-25 定妆时是「`ultraThinMaterial` + 白 0.62」—— 用户 2026-12-12 指出
+/// 「你是纯色，你没有降透明度」，所以填充降到 `AEGlass.cardFillOpacity`（0.16）。
+/// 现在这个 modifier 只是 `AEGlassSurface` 的别名，**不要再往这里加第二层膜**。
 struct UsageCardGlass: ViewModifier {
     var cornerRadius: CGFloat = AEGlass.cardRadius
-    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(shape.fill(.ultraThinMaterial))
-            .background(
-                shape.fill(
-                    scheme == .dark
-                        ? Color.black.opacity(AEGlass.cardDarkFillOpacity)
-                        : Color.white.opacity(AEGlass.cardFillOpacity)
-                )
-            )
-            .overlay {
-                if AEGlass.strokeOpacity > 0 {
-                    shape.stroke(
-                        Color.white.opacity(scheme == .dark ? AEGlass.strokeDarkOpacity : AEGlass.strokeOpacity),
-                        lineWidth: 1
-                    )
-                }
-            }
-            .clipShape(shape)
-            .shadow(
-                color: Color.black.opacity(AEGlass.shadowOpacity),
-                radius: AEGlass.shadowRadius,
-                x: 0,
-                y: AEGlass.shadowY
-            )
+        content.glassSurface(cornerRadius: cornerRadius, material: .ultraThinMaterial)
     }
 }
 
