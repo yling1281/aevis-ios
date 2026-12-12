@@ -32,6 +32,17 @@ struct ThemeSettingsView: View {
     @State private var errorText = ""
     @State private var showError = false
 
+    // MARK: 字体入口（2026-12-12）
+    //
+    // 用户原话：「你并没有在那个我的主题与背景那里面做一个导入字体，你并没有挂上接口。」
+    // 事实是 `Views/FontSettingsView.swift` 和 `Core/FontStore.swift` 早就写好了（2d1ba29），
+    // 但全工程**一处引用都没有**——页面是个孤儿，等于没做。这里把入口挂上：
+    // 主题配置 → 字体 → FontSettingsView（push，从右往左）。
+    @AppStorage(FontStore.currentKey) private var currentFontID = ""
+    @State private var showFont = false
+    /// 已装字体（只为在行右值显示名字，不进页面也能看到当前用的是什么）
+    @State private var installedFonts: [AevisFont] = []
+
     /// 与 ThemeSettingsView 的预览共用；`imagePos` 的三档文案（顺序必须和 0/1/2 对齐）。
     private let posItems = ["填充", "居中", "拉伸"]
 
@@ -82,6 +93,15 @@ struct ThemeSettingsView: View {
                     .padding(.top, 2)
                     hint("选预设会替换掉自定义图片。背景与模糊会立即应用到主页、聊天、商城、广场与会员等所有页面（全站同一张，不分子页面）。")
                 }
+
+                sectionCard(title: "字体", icon: "textformat") {
+                    Text("导入 .ttf / .otf / .ttc 之后全 App 一起换字，只在本机生效、不上传。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    fontRow
+                }
             }
             .padding(.horizontal, 18)
             .padding(.top, 6)
@@ -98,6 +118,17 @@ struct ThemeSettingsView: View {
         // 从设置 tab push 进来时收起底部原生 TabBar（系统不会自动收，由目的页声明）；
         // 返回设置页会自动恢复。与 ChatView 同一写法。
         .toolbar(.hidden, for: .tabBar)
+        // 字体页：push（从右往左），与「进页面」的转场口径一致
+        .navigationDestination(isPresented: $showFont) {
+            FontSettingsView()
+        }
+        .onAppear {
+            installedFonts = FontStore.installed()
+        }
+        .onChange(of: currentFontID) { _ in
+            // 从字体页返回时刷新右值（换字体后这里要跟着变）
+            installedFonts = FontStore.installed()
+        }
         .onChange(of: pickerItem) { item in
             guard let item else { return }
             Task { await importImage(item) }
@@ -338,6 +369,43 @@ struct ThemeSettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - 字体入口
+    //
+    // 样式照 `changeRow`（同高 44、同图标位宽 22、同右值+箭头），保证和上面「更换背景图」一行看着是同一套。
+
+    private var fontRow: some View {
+        Button { showFont = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "textformat")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 22)
+                Text("导入与更换字体")
+                    .font(.system(size: 15))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 8)
+                Text(currentFontName)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.45))
+            }
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 行右值：没选过 = 系统默认；选过但列表里找不到（文件被删/重装）= 已自定义，
+    /// 不显示空字符串，也不假装是默认。
+    private var currentFontName: String {
+        if currentFontID.isEmpty { return "系统默认" }
+        if let f = installedFonts.first(where: { $0.id == currentFontID }) { return f.displayName }
+        return "已自定义"
     }
 
     // MARK: - 预设色块

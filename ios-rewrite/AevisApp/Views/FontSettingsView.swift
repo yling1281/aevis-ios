@@ -55,9 +55,12 @@ struct FontSettingsView: View {
         .toolbar(.hidden, for: .tabBar)
         .hidesCapsuleDock()
         .task { fonts = FontStore.installed() }
-        // 系统文件选择器：`.font` 覆盖 ttf / otf / ttc，其余类型系统层面就选不中
+        // 系统文件选择器。`[.font, .data]` 不是随手加的：
+        // `public.font` 是抽象类型，ttf/otf 能 conform，但 **ttc / otc 从「文件」App 转存进来时常被判成
+        // `public.data`** → 只写 `.font` 时这些文件在选择器里是灰的、点不动（和「导入 DeepSeek」同一个坑）。
+        // 所以放进 `.data` 全放行，类型靠 `FontStore.looksLikeFont(_:)` 按扩展名（ttf/otf/ttc/otc）卡。
         .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.font],
+                      allowedContentTypes: [.font, .data],
                       allowsMultipleSelection: true) { result in
             handleImport(result)
         }
