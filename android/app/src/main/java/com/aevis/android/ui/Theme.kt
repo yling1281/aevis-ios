@@ -4,9 +4,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -15,6 +17,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.Typography
@@ -143,8 +146,34 @@ fun AevisTheme(content: @Composable () -> Unit) {
         onSurface = skin.text
     )
     MaterialTheme(colorScheme = scheme, typography = zeroSpacing()) {
-        content()
+        // 2026-12-12：全局自定义字体挂在这里。
+        // 必须放在 MaterialTheme **里面** —— MaterialTheme 自己会 set LocalTextStyle，
+        // 放外面（setContent 那层）会被它整个冲掉。
+        GlobalFont { content() }
     }
+}
+
+/**
+ * 用户自己导入的字体 → 全 App 生效（2026-12-12）。
+ *
+ * 手法：只覆盖 `LocalTextStyle` 的 `fontFamily`。工程里 1000+ 处 `fontSize = X.sp`
+ * **都没有**显式传 fontFamily，而 Compose 的 `Text` 会把参数合并到 `LocalTextStyle` 上，
+ * 所以这一处覆盖就能让所有文字换字 —— 不用改任何一页，也不动 fontSize/color。
+ *
+ * 读一次 `FontStore.version` 就订阅了「换字体」，在字体页切完立刻整棵树重组，
+ * 不需要用户重启 App。
+ */
+@Composable
+fun GlobalFont(content: @Composable () -> Unit) {
+    val ver = com.aevis.android.core.FontStore.version
+    val ctx = LocalContext.current
+    // value 变了才重新读文件建 FontFamily（建一次要读盘，别每帧都读）
+    val family = remember(ver) { com.aevis.android.core.FontStore.fontFamily(ctx) }
+    val base = LocalTextStyle.current
+    CompositionLocalProvider(
+        LocalTextStyle provides if (family != null) base.copy(fontFamily = family) else base,
+        content = content
+    )
 }
 
 /**

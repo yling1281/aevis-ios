@@ -185,6 +185,36 @@ fun Settings2Screen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
                 }
             }
 
+            Spacer(Modifier.height(V2.sectionGap))
+
+            // ---------- 字体（2026-12-12）----------
+            // 用户要「自己挂字体」：导入入口从首页「服务」宫格也能进，这里再挂一处，
+            // 因为换字体这件事用户的直觉是先翻设置。
+            V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .tapable { onOpenPage("font") }
+                        .padding(horizontal = V2.gutter, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("字体"), fontSize = V2.body, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            tr("自己导入 .ttf / .otf，全 App 一起换字"),
+                            fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
+                        )
+                    }
+                    Icon(
+                        painterResource(R.drawable.ic_chevron_right), null,
+                        tint = ink.copy(alpha = 0.3f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(V2.sectionGap))
+
             // ---------- 自动恢复（2026-11-16，116）----------
             V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
                 Row(

@@ -1408,7 +1408,9 @@ private fun SubPageHost(
         route == "diary" -> DiaryScreen(onBack = back)
         route.startsWith("diary:") ->
             DiaryScreen(onBack = back, onlyPid = route.removePrefix("diary:"))
-        route == "font" -> FontScreen(onBack = back)
+        // 2026-12-12：字体从「单文件（只影响日记）」升级成**本地字体库** ——
+        // 可导入多个、可删、换完全 App 立刻生效（`FontStore.version` 在 MainActivity 根节点订阅）。
+        route == "font" -> FontSettingsScreen(onBack = back)
         route == "models" -> FeatureGate("modelStatus", back) { ModelScreen(onBack = back) }
         route == "wxbind" -> WxBindScreen(onBack = back)
         // 2026-11-28：QQ 接入（扫码出六位码 → QQ 会话内发码确认 → 自动变已绑定）
