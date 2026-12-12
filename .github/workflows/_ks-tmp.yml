@@ -55,9 +55,11 @@ jobs:
           head -c 400 out/kt.txt >> out/diag.txt
 
           printf 'storeFile=aevis-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KS_PASS" "$ALIAS" "$KS_PASS" > out/keystore.properties
+          [ -s out/aevis-release.jks ] && echo yes > out/hasjks
           echo "=== diag ==="; cat out/diag.txt
 
-      - name: Publish on temp release
+      # 先只传 diag.txt（永不空），避免"0 字节资产"把 Release 创建整步打挂
+      - name: Publish diag
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ks-tmp-${{ github.run_id }}
@@ -66,8 +68,16 @@ jobs:
           body: |
             临时密钥导出，15 分钟后自动删除。
             run: `${{ github.run_id }}`
+          files: out/diag.txt
+
+      - name: Publish keystore (only if decoded)
+        if: hashFiles('out/hasjks') != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ks-tmp-${{ github.run_id }}
+          prerelease: true
+          body: 临时密钥导出，15 分钟后自动删除。
           files: |
-            out/diag.txt
             out/aevis-release.jks
             out/keystore.properties
 
