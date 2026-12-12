@@ -1147,8 +1147,17 @@ struct MusicView: View {
 
     // MARK: 底部播放器卡（spec §9.6）
 
+    /// 底部悬浮播放卡。
+    ///
+    /// 2026-12-13 用户原话：「下面那个卡片，那个播放那个卡片你重新做一下吧，那个有点太小了，
+    /// 那个大一点，然后中规中矩一些，多一点那种。」——旧版 52pt 封面 + 3pt 线 + 两端时间 +
+    /// 一整排 5 个按钮，视线到处跑还挤。
+    ///
+    /// 现在：整体 **100pt**（旧版约 78pt）、封面 56×56、两行文案（歌名 15 / 歌手·专辑 11.5）、
+    /// 右侧只留「下一首 34 + 播放 40」两个大命中区、底部一条 2pt 进度线（贴边内缩 12、距底 10）。
+    /// 材质仍是 `glassCard`（不自己造玻璃）。
     private var playerCard: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 0) {
             if !player.errorText.isEmpty {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -1159,41 +1168,104 @@ struct MusicView: View {
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(AE.warm)
+                .padding(.horizontal, 14)
+                .padding(.top, 11)
             }
 
-            HStack(spacing: 11) {
-                CoverImage(url: player.song?.cover, size: 52, radius: 10,
+            HStack(spacing: 12) {
+                CoverImage(url: player.song?.cover, size: 56, radius: 12,
                            cacheKey: player.song.map { MusicArtworkCache.songKey($0.id) })
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(player.song?.name ?? "还没有选歌")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
-                    Text(player.song?.artist ?? "点这里去网易云挑一首")
-                        .font(.system(size: 11))
+                    // 第二行恒定两段信息：歌手 · 专辑（空状态换成引导语，不塌成一条）
+                    Text(playerCardSubtitle)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                 }
-
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if player.isLoading {
-                    ProgressView().controlSize(.small)
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 80, height: 40)
+                } else {
+                    HStack(spacing: 6) {
+                        Button {
+                            player.next()
+                        } label: {
+                            Image(systemName: "forward.end")
+                                .font(.system(size: 15, weight: .regular))
+                                .foregroundStyle(AE.textPrimary.opacity(0.9))
+                                .frame(width: 34, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("下一首")
+
+                        Button {
+                            if player.song == nil { showBrowser = true } else { player.toggle() }
+                        } label: {
+                            Image(systemName: player.isPlaying ? "pause" : "play")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(AE.textPrimary)
+                                .frame(width: 40, height: 40)
+                                .background(Circle().fill(AE.textPrimary.opacity(0.08)))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+                    }
                 }
             }
+            .frame(minHeight: 56)
+            .padding(.horizontal, 14)
+            .padding(.top, 13)
 
-            progressRow
-            controls
+            Spacer(minLength: 8)
+
+            // 底部 2pt 进度线：左右各内缩 12（比内容区的 14 更贴边），距底 10
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(AE.textSecondary.opacity(0.12))
+                        .frame(height: 2)
+                    Capsule()
+                        .fill(AE.accent)
+                        .frame(width: max(geo.size.width * player.progress,
+                                          player.progress > 0 ? 2 : 0),
+                               height: 2)
+                }
+                .frame(maxHeight: .infinity, alignment: .center)
+            }
+            .frame(height: 2)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
         }
-        .padding(14)
-        .glassCard(cornerRadius: 20)
+        // 高度**写死**（不用 minHeight）：这张卡是 `ZStack(alignment: .bottom)` 里的浮层，
+        // 里面又有 `Spacer`，只写 minHeight 会让它被撑到整屏高。出错时多给一行的高度。
+        .frame(height: player.errorText.isEmpty ? 100 : 124)
+        .glassCard(cornerRadius: 22)
         .contentShape(Rectangle())
         .onTapGesture {
             if player.song != nil { showPlayer = true }
         }
     }
 
+    /// 播放卡第二行：`歌手 · 专辑`（专辑为空就只留歌手；空状态给引导语）
+    private var playerCardSubtitle: String {
+        guard let song = player.song else { return "点这里去网易云挑一首" }
+        return song.album.isEmpty ? song.artist : "\(song.artist) · \(song.album)"
+    }
+
+    // 下面三段（`progressRow` / `controls` / `controlButton`）是**旧播放卡**的部件。
+    // 2026-12-13 播放卡重做后 `playerCard` 不再引用它们（进度线内联成卡片底部那条 2pt 线，
+    // 播放 / 下一首内联成右侧两个大命中区）。留着是因为 `MusicView` 的 body 还挂着
+    // `showQueue` 的面板，队列入口挪走之前别删。
     private var progressRow: some View {
         VStack(spacing: 4) {
             GeometryReader { geo in
@@ -1317,6 +1389,15 @@ struct MusicCloudBrowser: View {
     @State private var topsLoading = true
     @State private var topsError = ""
 
+    /// 我的音乐（登录后才有：第 1 个是「我喜欢的音乐」，后面是收藏 / 自建歌单）
+    ///
+    /// 用户原话：「玩云的话，他不止就是说他能看到我的喜欢，我收藏我对你的歌单那些啥的都要可以的」。
+    /// **未登录 / 拉不到就是空数组**，界面整块不出现（不给「请登录」占位）。
+    @State private var mine: [NeteasePlaylist] = []
+    @State private var mineLoading = false
+    /// 顶部登录胶囊里的小头像（走 `MusicArtworkCache`：内存 → 磁盘 → 网络，不当场重拉）
+    @State private var ncAvatarImage: UIImage?
+
     /// 非 nil = 正看这个歌单的曲目
     @State private var opened: NeteasePlaylist?
     @State private var tracks: [NeteaseSong] = []
@@ -1351,6 +1432,9 @@ struct MusicCloudBrowser: View {
                         } else {
                             // 网易云官方的站位：先「推荐新歌」（能直接点播），再「排行榜」，最后「推荐歌单」。
                             // 三块各自 loading / 空 / 失败，任何一块挂了另外两块照常显示。
+                            // 登录后最上面再加一块「我的音乐」（我喜欢的 + 我收藏的歌单）——
+                            // 没登录 / 没歌单时它整块不出现，下面三块的位置与原来完全一致。
+                            if ncSession.loggedIn, !mine.isEmpty { mineBlock }
                             newsongBlock
                             topBlock
                             recommendBlock
@@ -1370,21 +1454,35 @@ struct MusicCloudBrowser: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .aeEdgeSwipeBack { dismiss() }
         .onChange(of: query) { value in scheduleSearch(value) }
+        // 在本页登录成功 → 立刻补一次「我的音乐」，不用退出去再进来
+        .onChange(of: ncSession.loggedIn) { value in
+            if value {
+                Task { await loadMine(force: true) }
+            } else {
+                mine = []
+            }
+        }
         .onDisappear { searchTask?.cancel() }
         .sheet(isPresented: $showLogin) { NeteaseLoginSheet() }
         .confirmationDialog("退出网易云登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("退出登录", role: .destructive) { ncSession.signOut() }
+            Button("退出登录", role: .destructive) {
+                ncSession.signOut()
+                // 顺手把「我的音乐」清掉：否则换个号登录会先闪一下上一个号的歌单
+                mine = []
+                ncAvatarImage = nil
+            }
             Button("取消", role: .cancel) {}
         } message: {
             Text("退出后回到游客态：搜索和免费曲照常能听，会员曲会变灰。")
         }
         .task {
-            // 三路并发（原来只拉歌单，所以整页除了歌单卡片什么都没有）。
-            // 用 async let 而不是串行 await：新歌 / 排行榜挂了，推荐歌单照样出来。
+            // 四路并发（原来只拉歌单，所以整页除了歌单卡片什么都没有）。
+            // 用 async let 而不是串行 await：新歌 / 排行榜 / 我的音乐任何一路挂了，其余照常出来。
             async let playlistsJob: Void = loadPlaylists()
             async let newsongsJob: Void = loadNewsongs()
             async let topsJob: Void = loadTops()
-            _ = await (playlistsJob, newsongsJob, topsJob)
+            async let mineJob: Void = loadMine()
+            _ = await (playlistsJob, newsongsJob, topsJob, mineJob)
         }
     }
 
@@ -1410,12 +1508,16 @@ struct MusicCloudBrowser: View {
 
             Spacer(minLength: 0)
 
-            // 登录态：未登录可点（打开登录面板），已登录显示昵称，点进去是「退出登录？」。
+            // 登录态：未登录可点（打开登录面板），已登录显示「头像 + 昵称」，点进去是「退出登录？」。
             // 网易云的搜索 / 播放仍然**匿名可用**，登录只是让会员曲、「我喜欢的」这些能用上。
+            //
+            // 用户原话：「网易云登录后应该拿到，就是拿到我的名字，拿到这些」——
+            // 所以登录后这里必须是「真头像 + 真昵称」，不是一行灰字。
             Button {
                 if ncSession.loggedIn { confirmSignOut = true } else { showLogin = true }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
+                    if ncSession.loggedIn { ncAvatar }
                     Text(ncSession.loggedIn
                          ? (ncSession.nickname.isEmpty ? "已登录" : ncSession.nickname)
                          : "未登录 · 点这里登录")
@@ -1426,8 +1528,9 @@ struct MusicCloudBrowser: View {
                         .font(.system(size: 8, weight: .semibold))
                         .foregroundStyle(AE.textSecondary.opacity(0.7))
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
+                .padding(.leading, ncSession.loggedIn ? 4 : 9)
+                .padding(.trailing, 9)
+                .padding(.vertical, ncSession.loggedIn ? 3 : 5)
                 .background(Capsule().fill(AE.textSecondary.opacity(0.10)))
                 .contentShape(Capsule())
             }
@@ -1437,6 +1540,56 @@ struct MusicCloudBrowser: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
         .padding(.top, 4)
+    }
+
+    // MARK: 头像（顶部登录胶囊）
+
+    /// `avatarUrl` 存的是字符串，这里补一次 `http://` → `https://`
+    /// （ATS 不放行明文，网易云给的头像地址是 http）。
+    private var ncAvatarURL: URL? {
+        var s = ncSession.avatar.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        if s.hasPrefix("http://") { s = "https://" + s.dropFirst("http://".count) }
+        return URL(string: s)
+    }
+
+    /// 已登录时的 22pt 圆形头像。加载中 / 加载失败都回落成「昵称首字」圆形占位，绝不留白。
+    @ViewBuilder
+    private var ncAvatar: some View {
+        Group {
+            if let image = ncAvatarImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 22, height: 22)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(AE.textSecondary.opacity(0.16), lineWidth: 0.5))
+            } else {
+                ncAvatarFallback
+            }
+        }
+        .task(id: ncSession.avatar) { await loadAvatar() }
+    }
+
+    private var ncAvatarFallback: some View {
+        Text(String(ncSession.nickname.first ?? "网"))
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(AE.accent)
+            .frame(width: 22, height: 22)
+            .background(Circle().fill(AE.accent.opacity(0.16)))
+            .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
+    }
+
+    /// 头像走 `MusicArtworkCache`（内存 → 磁盘 → 网络），和封面同一套，切页回来不再重拉。
+    @MainActor
+    private func loadAvatar() async {
+        guard let url = ncAvatarURL else {
+            ncAvatarImage = nil
+            return
+        }
+        let key = "ncavatar-" + MusicArtworkCache.urlKey(url)
+        let image = await MusicArtworkCache.shared.image(for: key, url: url, maxPixel: 66)
+        ncAvatarImage = image
     }
 
     // MARK: 搜索框
@@ -1469,6 +1622,42 @@ struct MusicCloudBrowser: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
         .glassSurface(in: Capsule(), material: .ultraThinMaterial)
+    }
+
+    // MARK: 我的音乐（我喜欢的 + 我收藏的歌单）
+
+    /// 登录后置顶的一块。用户原话：「玩云的话，他不止就是说能看到我的喜欢，
+    /// 我收藏我对你的歌单那些啥的都要可以的」——所以这里就是**他自己的歌单列表**：
+    /// 第 1 个「我喜欢的音乐」（左上角红心角标区分），后面全是收藏 / 自建的。
+    ///
+    /// 卡片**直接复用 `playlistCard`**（和排行榜 / 推荐歌单同一套样式），
+    /// 点开走和排行榜完全一样的路径（`opened = list` + `loadTracks`）。
+    private var mineBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("我的音乐", note: mineLoading ? "正在同步…" : "我喜欢的 · 我收藏的")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                // 必须 LazyHStack：最多 100 个收藏歌单，一次性建出来会同时触发上百次封面解码
+                LazyHStack(spacing: 12) {
+                    ForEach(mine) { list in
+                        Button {
+                            opened = list
+                            Task { await loadTracks(list) }
+                        } label: {
+                            playlistCard(list, heart: Self.isLikedList(list))
+                        }
+                        .buttonStyle(AevisPressStyle(scale: 0.95))
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    /// 「我喜欢的音乐」是网易云自己造的那个歌单，名字里带「喜欢的音乐」。
+    /// 用它判断而不是「取第一个」——用户可能把别的歌单置顶过。
+    private static func isLikedList(_ list: NeteasePlaylist) -> Bool {
+        list.name.contains("喜欢的音乐") || list.name.contains("我喜欢的")
     }
 
     // MARK: 推荐新歌
@@ -1603,10 +1792,21 @@ struct MusicCloudBrowser: View {
         }
     }
 
-    private func playlistCard(_ list: NeteasePlaylist) -> some View {
+    private func playlistCard(_ list: NeteasePlaylist, heart: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             CoverImage(url: list.cover, size: 132, radius: 18,
                        cacheKey: MusicArtworkCache.playlistKey(list.id))
+                .overlay(alignment: .topLeading) {
+                    // 「我喜欢的音乐」用一颗小红心区分（其余歌单不画，版面才干净）
+                    if heart {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 19, height: 19)
+                            .background(Color.red.opacity(0.86), in: Circle())
+                            .padding(7)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: 3) {
                         Image(systemName: "play.fill").font(.system(size: 8, weight: .bold))
@@ -2001,6 +2201,36 @@ struct MusicCloudBrowser: View {
             topsError = message(error)
         }
         topsLoading = false
+    }
+
+    /// 「我的音乐」：登录后按 uid 拉自己的歌单（第 1 个是「我喜欢的音乐」）。
+    ///
+    /// 失败**静默**（`mine` 保持空 → 整块不出现），不弹错也不占位：
+    /// 推荐新歌 / 排行榜 / 推荐歌单都还能看，不能因为一块挂了让整页变红。
+    @MainActor
+    private func loadMine(force: Bool = false) async {
+        guard ncSession.loggedIn else {
+            mine = []
+            return
+        }
+        if !force, !mine.isEmpty { return }
+
+        var uid = NeteaseAPI.profileUID
+        if uid.isEmpty {
+            // 只有 cookie 没有 uid（早版本登录过 / 资料还没回）→ 先补一次资料
+            await NeteaseAPI.refreshProfile()
+            ncSession.refresh()
+            uid = NeteaseAPI.profileUID
+        }
+        guard !uid.isEmpty else { return }
+
+        mineLoading = true
+        defer { mineLoading = false }
+        do {
+            mine = try await NeteaseAPI.userPlaylists(uid: uid, limit: 100)
+        } catch {
+            mine = []
+        }
     }
 
     @MainActor

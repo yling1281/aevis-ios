@@ -29,12 +29,18 @@ final class NeteaseSession: ObservableObject {
 
     /// 已登录时是昵称（可能为空串，那就只显示「已登录」）
     @Published private(set) var nickname: String = NeteaseAPI.profileNickname
+    /// 头像 URL 字符串（「网易云」页顶部登录胶囊左边那个 22pt 小圆头像）
+    @Published private(set) var avatar: String = NeteaseAPI.profileAvatar
+    /// 网易云 userId —— 「我的音乐」要拿它去查自己的歌单，所以必须跟着一起发光
+    @Published private(set) var uid: String = NeteaseAPI.profileUID
     @Published private(set) var loggedIn: Bool = NeteaseAPI.isLoggedIn
 
     private init() {}
 
     func refresh() {
         nickname = NeteaseAPI.profileNickname
+        avatar = NeteaseAPI.profileAvatar
+        uid = NeteaseAPI.profileUID
         loggedIn = NeteaseAPI.isLoggedIn
     }
 
@@ -470,8 +476,12 @@ struct NeteaseLoginSheet: View {
                 phoneDone = true
                 phoneMessage = "登录成功，可以返回听歌了。"
                 session.refresh()
-                // 昵称头像补一次（登录接口有时只回 account，不回 profile）
+                // 昵称 / 头像 / uid 补一次（登录接口有时只回 account，不回 profile）；
+                // weapi 拿不全时 `refreshProfile()` 内部会自动回落 eapi。
                 await NeteaseAPI.refreshProfile()
+                if NeteaseAPI.profileAvatar.isEmpty || NeteaseAPI.profileUID.isEmpty {
+                    _ = try? await NeteaseAPI.accountProfile()
+                }
                 session.refresh()
             } catch {
                 phoneDone = false
@@ -517,7 +527,11 @@ struct NeteaseLoginSheet: View {
                     qrState = .confirmed
                     qrImage = nil
                     session.refresh()
+                    // 昵称 / 头像 / uid 补一次（扫码确认响应里常只有 cookie，没有 profile）
                     await NeteaseAPI.refreshProfile()
+                    if NeteaseAPI.profileAvatar.isEmpty || NeteaseAPI.profileUID.isEmpty {
+                        _ = try? await NeteaseAPI.accountProfile()
+                    }
                     session.refresh()
                     return
                 case .expired:

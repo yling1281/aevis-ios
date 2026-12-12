@@ -629,6 +629,25 @@ enum NeteaseAPI {
         return lists
     }
 
+    // MARK: 我的音乐（登录后：我喜欢的音乐 + 我收藏的歌单）
+
+    /// 登录账号自己的歌单列表。第 1 个固定是「我喜欢的音乐」（网易云自己造的），
+    /// 后面是用户收藏 / 自建的歌单。
+    ///
+    /// - 必须**已登录且带 uid**：`uid` 从 `NeteaseAPI.profileUID` 来，空串直接返回 `[]`
+    ///   （别拿空 uid 去打接口，那会拿到别人的公开歌单 / 400）。
+    /// - **空数组不抛错**：新账号确实可能一个歌单都没有，界面按「整块不出现」处理就行。
+    /// - 只有 `playlist` 字段不是数组时才 `.changed`，那是真·接口变了。
+    static func userPlaylists(uid: String, limit: Int = 100) async throws -> [NeteasePlaylist] {
+        let trimmed = uid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let json = try await eapi("/api/user/playlist", [
+            "uid": trimmed, "limit": limit, "offset": 0, "includeVideo": true
+        ])
+        guard let rows = json["playlist"] as? [[String: Any]] else { throw NeteaseError.changed }
+        return rows.compactMap(parsePlaylist)
+    }
+
     // MARK: 歌单曲目
 
     /// 歌单里的歌。
@@ -1047,6 +1066,10 @@ enum NeteaseAPI {
     }
 
     /// 拉一次自己的资料（昵称 / 头像 / uid）。失败静默——只影响顶部那行字，不影响听歌。
+    ///
+    /// 两条通道都试：weapi 的 `/user/account` 先来（登录后立刻就能用，回 profile 最全），
+    /// 拿不到（刚换 cookie 那几秒会回 301 / 风控 / 字段改名）再走 eapi 的 `accountProfile()`，
+    /// 因为 eapi 认 cookie 里的 `os=ios`，同一时刻常常能拿到。
     @discardableResult
     static func refreshProfile() async -> NeteaseLoginProfile {
         guard !sessionCookie.isEmpty else { return NeteaseLoginProfile() }
@@ -1058,7 +1081,40 @@ enum NeteaseAPI {
         } catch {
             // 静默：没网 / 风控 / 接口改字段都不该把「已登录」变成报错
         }
+        // weapi 没给全（头像 / uid 缺一个也算）→ 再走 eapi 兜一次
+        if profileNickname.isEmpty || profileUID.isEmpty || profileAvatar.isEmpty {
+            _ = try? await accountProfile()
+        }
         return NeteaseLoginProfile(nickname: profileNickname, avatar: profileAvatar, uid: profileUID)
+    }
+
+    /// 打 eapi `/api/nuser/account/get` 拿账号资料（昵称 / 头像 / uid）。
+    ///
+    /// 用户原话：「网易云登录后应该拿到，就是拿到我的名字，拿到这些」——
+    /// 光有 `MUSIC_U` 不算「拿到」，昵称、头像、uid 都要落盘（uid 更是「我的音乐」的前置条件）。
+    ///
+    /// `userId` 在不同版本里可能是 Int 也可能是 String，两个都认；
+    /// 连 `profile` 都没有就 `.changed`（真·接口变了，调用方按「静默」处理即可）。
+    static func accountProfile() async throws -> NeteaseLoginProfile {
+        let json = try await eapi("/api/nuser/account/get", [:])
+        guard let dict = json["profile"] as? [String: Any] else { throw NeteaseError.changed }
+        let account = json["account"] as? [String: Any]
+        let nickname = (dict["nickname"] as? String) ?? ""
+        let avatar = (dict["avatarUrl"] as? String) ?? ""
+        var rawUID: Any? = dict["userId"]
+        if rawUID == nil || rawUID is NSNull { rawUID = account?["id"] }
+        var uid = ""
+        if let n = int64(rawUID) {
+            uid = String(n)
+        } else if let s = rawUID as? String, s != "<null>" {
+            uid = s
+        }
+        guard !nickname.isEmpty || !uid.isEmpty else { throw NeteaseError.changed }
+        // 落盘（只覆盖拿到的字段，不把已有的昵称 / 头像清空）
+        applyProfile(dict)
+        return NeteaseLoginProfile(nickname: nickname.isEmpty ? profileNickname : nickname,
+                                   avatar: avatar.isEmpty ? profileAvatar : avatar,
+                                   uid: uid.isEmpty ? profileUID : uid)
     }
 
     /// 打一次 weapi 端点。返回值除了 JSON 还要**响应头**——登录成功后 `MUSIC_U` 只在 `Set-Cookie` 里。
