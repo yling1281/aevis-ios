@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import MediaPlayer
+import UIKit
 
 // MARK: - 播放器
 //
@@ -53,6 +54,11 @@ final class MusicPlayer: ObservableObject {
     private var loadToken = 0
     private var sessionReady = false
     private var remoteReady = false
+    /// 来电 / 其它 App 抢音频时的打断通知（spec §10：打断结束要接着放）
+    private var interruptionObserver: NSObjectProtocol?
+    private var wasPlayingBeforeInterruption = false
+    /// 锁屏 / 控制中心的封面缓存（按 songId）：下载一次复用，不跟 `AsyncImage` 重复拉
+    private var artworkCache: [Int64: UIImage] = [:]
 
     private init() {
         player.actionAtItemEnd = .pause
@@ -74,6 +80,32 @@ final class MusicPlayer: ObservableObject {
                 self.elapsed = 0
                 if let finished = self.song { MusicStore.shared.recordPlay(for: finished.id) }
                 self.next(auto: true)
+            }
+        }
+        // 打断：来电 / 闹钟 / 别的 App 抢 session。
+        // `.began` 记下当时是否在放并暂停；`.ended` 且系统说可以恢复 → 接着放。
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let info = note.userInfo,
+                  let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let optionRaw = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+            Task { @MainActor in
+                guard let self = self else { return }
+                switch type {
+                case .began:
+                    self.wasPlayingBeforeInterruption = self.isPlaying
+                    if self.isPlaying { self.pause() }
+                case .ended:
+                    let options = AVAudioSession.InterruptionOptions(rawValue: optionRaw)
+                    if options.contains(.shouldResume), self.wasPlayingBeforeInterruption {
+                        self.resume()
+                    }
+                    self.wasPlayingBeforeInterruption = false
+                @unknown default:
+                    break
+                }
             }
         }
     }
@@ -109,6 +141,7 @@ final class MusicPlayer: ObservableObject {
         elapsed = 0
         progress = 0
         errorText = ""
+        loadArtwork(for: songs[0])
         updateNowPlaying()
     }
 
@@ -197,6 +230,9 @@ final class MusicPlayer: ObservableObject {
             return
         }
         activateSession()
+        // 打断（来电 / 闹钟）结束后系统会把 session 置回非活跃，这里再要一次，
+        // 否则在锁屏上点播放会「看起来在播但没声」。
+        try? AVAudioSession.sharedInstance().setActive(true)
         player.play()
         isPlaying = true
         updateNowPlaying()
@@ -258,6 +294,8 @@ final class MusicPlayer: ObservableObject {
         duration = target.seconds
         player.pause()
         player.replaceCurrentItem(with: nil)
+        // 先把封面拉进锁屏缓存：切歌瞬间锁屏就能显示新封面，不用等第一次 tick
+        loadArtwork(for: target)
 
         do {
             let url = try await NeteaseAPI.songURL(id: target.id)
@@ -305,7 +343,8 @@ final class MusicPlayer: ObservableObject {
         guard !sessionReady else { return }
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default)
+            // `.allowAirPlay`：锁屏 / 控制中心能投到 HomePod、AirPods、车机
+            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
             try session.setActive(true)
             sessionReady = true
         } catch {
@@ -354,14 +393,17 @@ final class MusicPlayer: ObservableObject {
         }
     }
 
-    /// 把当前曲目推给锁屏 / 灵动岛。只在换歌、播放/暂停、seek 时调，不跟 tick 每 0.5 秒刷。
+    /// 把当前曲目推给锁屏 / 控制中心。只在换歌、播放/暂停、seek 时调，不跟 tick 每 0.5 秒刷。
+    ///
+    /// 这一份就是「退出 App 之后锁屏 / 控制中心 / 灵动岛显示什么」的唯一数据源：
+    /// 歌名、歌手、总时长、当前进度、播放速率、封面。缺哪个，锁屏上就少一块。
     func updateNowPlaying() {
         guard let song = song else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
         let total = duration > 0 ? duration : song.seconds
-        let info: [String: Any] = [
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle: song.name,
             MPMediaItemPropertyArtist: song.artist,
             MPMediaItemPropertyAlbumTitle: song.album,
@@ -369,7 +411,34 @@ final class MusicPlayer: ObservableObject {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]
+        if let image = artworkCache[song.id] {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    /// 锁屏封面：**下载一次就进缓存**，之后切回同一首直接复用，不再打网易云的 CDN。
+    /// 拉不到（没封面 / 网络断了）就不塞 artwork —— 锁屏会退回系统默认音符，不会卡住。
+    private func loadArtwork(for song: NeteaseSong) {
+        if artworkCache[song.id] != nil {
+            updateNowPlaying()
+            return
+        }
+        guard let url = song.cover else {
+            updateNowPlaying()
+            return
+        }
+        Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data) else { return }
+            await MainActor.run {
+                guard let self = self else { return }
+                // 只留最近 24 张：锁屏封面是大图，别让缓存无限涨
+                if self.artworkCache.count >= 24 { self.artworkCache.removeAll() }
+                self.artworkCache[song.id] = image
+                if self.song?.id == song.id { self.updateNowPlaying() }
+            }
+        }
     }
 
     /// 统一取错误文案：第三方接口走 `NeteaseError`，不套自家后端的错误码表。
@@ -447,7 +516,7 @@ struct MusicView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
-                        infinityBlock
+                        togetherAvatarBlock
                         togetherBlock
                         lyricBlock
                         entriesRow
@@ -546,73 +615,46 @@ struct MusicView: View {
             .glassSurface(in: Circle(), material: .ultraThinMaterial)
     }
 
-    // MARK: ∞ 双头像（spec §9.2）
-
-    private var infinityBlock: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let c = CGPoint(x: w / 2, y: h / 2)
-            let rx = min(w * 0.30, 92)
-            let ry = min(h * 0.29, 56)
-            ZStack {
-                // 左半段：粉红渐变
-                infinityPath(c: c, rx: rx, ry: ry, left: true)
-                    .stroke(
-                        LinearGradient(colors: [Color.hex(0xF6A7B8), Color.hex(0xE15C6B)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
-                    )
-                // 右半段：蓝紫渐变
-                infinityPath(c: c, rx: rx, ry: ry, left: false)
-                    .stroke(
-                        LinearGradient(colors: [Color.hex(0xB6B8F7), Color.hex(0x6E6BE0)],
-                                       startPoint: .bottomLeading, endPoint: .topTrailing),
-                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
-                    )
-
-                roleAvatar.position(x: c.x - rx, y: c.y)
-                meAvatar.position(x: c.x + rx, y: c.y)
-
-                Text("恶魔用户")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.hex(0x1C2231).opacity(0.82), in: Capsule())
-                    .position(x: c.x + rx, y: c.y + 42)
+    // MARK: 一起听双头像（spec §9.2 —— 照网易云官方「一起听」房间页的识别符号）
+    //
+    // 结构就是「两个头像 + 中间一段横向声波」：不是 ∞ 交叉，也不是一条光秃秃的直线。
+    // 头像上**不戴任何装饰环 / 圆形勋章 / 标签**（用户 2026-12-12 明确否掉了那套）。
+    private var togetherAvatarBlock: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 0) {
+                roleAvatar
+                waveLink
+                    .frame(width: 76)
+                meAvatar
             }
+
+            Text("正在一起听")
+                .font(.system(size: 11))
+                .foregroundStyle(AE.textSecondary)
         }
-        .frame(height: 176)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
     }
 
-    /// 一条真 ∞：左右各两条三次贝塞尔（上下半环），在中心交叉。
-    /// 不是「两个圆 + 一条直线」——截图里就是真正的 ∞ 弧度。
-    private func infinityPath(c: CGPoint, rx: CGFloat, ry: CGFloat, left: Bool) -> Path {
-        let s: CGFloat = left ? -1 : 1
-        var p = Path()
-        p.move(to: c)
-        p.addCurve(to: CGPoint(x: c.x + s * rx, y: c.y),
-                   control1: CGPoint(x: c.x + s * rx * 0.36, y: c.y - ry),
-                   control2: CGPoint(x: c.x + s * rx * 0.88, y: c.y - ry * 0.92))
-        p.addCurve(to: c,
-                   control1: CGPoint(x: c.x + s * rx * 0.88, y: c.y + ry * 0.92),
-                   control2: CGPoint(x: c.x + s * rx * 0.36, y: c.y + ry))
-        return p
+    /// 两个头像之间的连线：1.5pt 细横线打底，叠一段「中间振幅最大」的正弦波。
+    private var waveLink: some View {
+        ZStack {
+            Capsule()
+                .fill(AE.textSecondary.opacity(0.28))
+                .frame(height: 1.5)
+            TogetherWaveShape()
+                .stroke(AE.textSecondary.opacity(0.55),
+                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                .frame(height: 26)
+        }
+        .frame(height: 26)
+        .padding(.horizontal, 6)
     }
 
     @ViewBuilder private var roleAvatar: some View {
         if let p = persona {
             PersonaAvatar(persona: p, size: 56)
-                .overlay {
-                    Circle()
-                        .stroke(
-                            LinearGradient(colors: [Color.hex(0xE15C6B), Color.hex(0x6E6BE0)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            lineWidth: 1.5
-                        )
-                        .padding(-5)
-                }
         } else {
             Circle()
                 .fill(AE.accentSoft)
@@ -636,7 +678,6 @@ struct MusicView: View {
         }
         .frame(width: 56, height: 56)
         .clipShape(Circle())
-        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
     }
 
     // MARK: 共听文案（spec §9.3）
@@ -1508,5 +1549,32 @@ struct CoverImage: View {
                 .font(.system(size: size * 0.32, weight: .medium))
                 .foregroundStyle(AE.textSecondary.opacity(0.7))
         }
+    }
+}
+
+// MARK: - 一起听的声波连线（spec §9.2）
+
+/// 两个头像之间那段横向声波：中间振幅最大、两端收敛到基线。
+///
+/// 用等距采样画正弦（3 段波），1.5pt 描边下看不出折线；
+/// 不做动画 —— 网易云官方那页也是静态波形，动起来反而抢戏。
+struct TogetherWaveShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let mid = rect.midY
+        let steps = 60
+        let cycles = 3.0
+        for i in 0...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            // 包络 sin(πt)：t=0/1 时为 0，中间为 1 —— 波形中间最高
+            let envelope = sin(Double.pi * Double(t))
+            let wave = sin(Double(t) * Double.pi * 2 * cycles)
+            let point = CGPoint(
+                x: rect.minX + rect.width * t,
+                y: mid - CGFloat(wave * envelope) * (rect.height / 2)
+            )
+            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+        }
+        return path
     }
 }
