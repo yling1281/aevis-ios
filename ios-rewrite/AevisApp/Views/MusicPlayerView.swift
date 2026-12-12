@@ -11,28 +11,34 @@ import UIKit
 // 3. 「是要自绘线条的知道吧，我真服了」→ 图标全部换成 `AEIcon`（自绘 stroke），
 //    本文件一个 SF Symbol 都不留（`SystemName` 类的取图调用计数为 0）。
 //
-// 现在的版式（竖屏全屏三段式，数字全部来自 GeometryReader 的安全区宽高 W×H）：
+// 现在的版式（竖屏整屏贴底，照网易云原生播放页；数字全部来自 GeometryReader 的安全区宽高 W×H）：
 // ┌ 顶栏 44（top 4）：左 44×44 圆形玻璃 X 退出 + 人物胶囊；右 4 个 34pt 圆形玻璃按钮
 // │   顺序（用户定死）：我的音乐库 / 设置 / 网易云 / 一起听切换
 // ├ ∞ 区（顶栏 +8）：双头像 56×56，中间 ∞ 24pt，间距 18；下面 +10 一行 12pt 状态（0.72 白）
-// ├ 歌词区（+6 起）：一直铺到「卡片上沿 − 10」，多行居中，上下各 40pt 线性渐隐，
+// ├ 歌词区（+6 起）：吃掉中间**全部剩余高度**（三机型都 ≥ 45%H），多行居中，上下各 40pt 渐隐，
 // │   字号 clamp(22, W×0.068, 30)，单行 lineLimit(1) + minimumScaleFactor(0.75)
-// └ 玻璃卡片：底边 = H − 24，宽 = W − 32，高 = clamp(H×0.30, 208, 292)（**显式给死**）
+// ├ 进度区：左右各 20，轨道 3pt，命中区 24，下面一行两端时间 11pt
+// ├ 控制区：循环 28 / 上一首 36 / 播放 72 白底黑图标 / 下一首 36 / 队列 28
+// └ 次行：心 / 评论 / 投屏 / 视频 / 分享（24pt 五等分），底部再留 8
+//
+// ⚠️ 底部**没有卡片**：原来那张 `cardH = clamp(H×0.30, 208, 292)` 的 28 圆角玻璃卡
+// （`.glassSurface` + `RoundedRectangle`）在 2026-12-13 二改时整块删掉 —— 它又宽又扁、
+// 浮在中下部，用户说的「还是横」就是它。现在所有元素直接铺在背景上、自己贴底。
 //
 // 三条禁令（本文件内不许出现，任何一条违反都算这一页没做对）：
 // - 不要横向滚动 / 分页（横轴的 ScrollView、page 样式的 TabView）；
 // - 不要单轴横向位移、不要旋转（旋转手势/修饰符一律不许）—— 唯一例外是顶部歌词胶囊里
 //   跑马灯字自身的匀速滚动，它是 `CGSize` 形式的文字滚动，不参与布局；
-// - 不要「高度由内容撑开、宽度铺满」的块：卡片、进度条、分隔线一律**显式**给尺寸，
-//   左右至少留 8（卡片 16）的呼吸位。
+// - 底部不要再出现「圆角容器 / 横向玻璃条 / 悬浮卡」：进度条、控制行、次行都是裸元素，
+//   左右呼吸位分别是 20 / 16 / 16。
 //
-// 保留的既有能力（重写不能丢）：X 退出（44，不许缩小）、人物胶囊 → `MusicPersonaPickerSheet`、
-// 右上四个玻璃按钮、∞ 双头像 + 「XX 在等你按下播放，你们一共听了 N」、点卡片进沉浸、
+// 保留的既有能力（改版不能丢）：X 退出（44，不许缩小）、人物胶囊 → `MusicPersonaPickerSheet`、
+// 右上四个玻璃按钮、∞ 双头像 + 「XX 在等你按下播放，你们一共听了 N」、点歌词进沉浸、
 // 以及队列 / 评论 / 分享 / 字幕 / 歌词绑定 / 人物选择 / 批注 / 网易云浏览器 全部 `.sheet`。
 // 「恶魔用户」标签 2026-12-13 已删除，**不许再回来**。
 //
-// 关于「点卡片打开播放页」：全 App 只有这一页（见 git 85517dd），点卡片＝同页沉浸：
-// 顶栏与 ∞ 收起、歌词独占，再点一次卡片或左上角箭头回到常态 —— 不产生第二个页面、
+// 关于「点进沉浸」：全 App 只有这一页（见 git 85517dd），点歌词＝同页沉浸：
+// 顶栏与 ∞ 收起、歌词独占，再点一次歌词或左上角箭头回到常态 —— 不产生第二个页面、
 // 不产生任何横向位移、也不再从底部整屏 present 之外的任何转场进来。
 
 struct MusicPlayerView: View {
@@ -102,26 +108,22 @@ struct MusicPlayerView: View {
 
     // MARK: - 布局常量
     //
-    // 一起听页＝**竖屏全屏三段式**（2026-12-13 第三次整页重做，前两版都被用户骂「还是横屏」）：
-    //   ① 顶栏 44        ② ∞ 双头像 56 + 状态文案        ③ 歌词（吃掉中间所有剩余高度）
-    //   ④ 玻璃卡片（底边 = H − 24，高度显式给死）
+    // 一起听页＝**竖屏整屏贴底**（2026-12-13 二改：删掉底部玻璃卡片）。
+    //   ① 顶栏 44   ② ∞ 双头像 56 + 状态文案   ③ 歌词（吃掉中间所有剩余高度）
+    //   ④ 进度区   ⑤ 控制区   ⑥ 次行五图标
     //
-    // 「横屏感」的病根一直是同一个：元素**横向铺满、纵向只占一小段**，中间留一大片空，
-    // 底部再挂一条扁扁的灰带。所以这一版的硬规矩是：
-    // - 卡片高度 = `clamp(H × 0.30, 208, 292)`，**必须**给显式 `.frame(height:)`，
-    //   绝不允许「高度由内容撑开」——那正是横条的来源；
-    // - 歌词区 `.frame(maxHeight: .infinity)` 吃掉顶栏与卡片之间的**全部**剩余高度，
-    //   中间不留死白；
-    // - 顶栏 / 卡片内容左右各留 16，进度条再额外留 8，任何一条线都不贴屏幕边。
+    // 「横屏感」的真凶在二改时定位清楚了：不是转场、也不是某个数值，而是**底部那张
+    // cardH = H×0.30 的圆角玻璃卡** —— 又宽又扁、浮在中下部，上面留一大片背景，
+    // 远看就是「一条横着的东西」。所以卡片整套东西（cardCorner / cardBottomGap / cardHeight）
+    // 全部删除，改为照网易云原生播放页：所有元素直接铺在背景上、自己贴底。
     //
-    // 三机型推演（安全区尺寸 → cardH → 卡片上沿 / H）：
-    //   375×647(SE)：cardH = 208 → 上沿 415 = 64.1%
-    //   393×759     ：cardH = 228 → 上沿 507 = 66.8%
-    //   430×839     ：cardH = 252 → 上沿 563 = 67.1%
-    private let cardCorner: CGFloat = 28
+    // 现在的硬规矩：
+    // - 中段（歌词）`.frame(maxHeight: .infinity)` 吃掉顶栏与进度区之间的**全部**剩余高度，
+    //   三机型都 ≥ 45%H（见文件末尾几何推演）；
+    // - 每一段紧挨下一段，中间不留整块空白；
+    // - 底部**没有**任何圆角容器 / 横向玻璃条，只有进度条、控制行、次行这三层元素；
+    // - 左右呼吸位：顶栏/控制/次行 16，进度条 20，任何一条线都不贴屏幕边。
     private let sidePadding: CGFloat = 16
-    /// 卡片底边距安全区底：24（不是 8、不是 16 —— 卡要「抬起来」，底边不许贴屏幕）
-    private let cardBottomGap: CGFloat = 24
     /// 顶栏高度：44（里面那个 X 退出键本身就是 44×44，绝不再缩）
     private let topBarHeight: CGFloat = 44
 
@@ -193,61 +195,55 @@ struct MusicPlayerView: View {
         .onDisappear { player.musicScreenVisible = false }
     }
 
-    /// 卡片高度：`clamp(H × 0.30, 208, 292)`。
-    ///
-    /// 下限 208：再矮就放不下「56 封面 + 24 进度命中区 + 56 控制行」（合计 177 + 上下内边距 26）；
-    /// 上限 292：再高卡片就要顶到歌词了。刻意**不**看宽度 —— 竖屏手机只跟高度走，
-    /// 所以卡片在任何机型上的「上沿占比」都被锁在 64%~67% 这一段。
-    private func cardHeight(for available: CGFloat) -> CGFloat {
-        min(max(available * 0.30, 208), 292)
-    }
+    // MARK: - 一起听态（竖屏整屏贴底；2026-12-13 二改：删掉底部卡片）
 
-    // MARK: - 一起听态（竖屏全屏三段式；2026-12-13 整页重做）
-
-    /// 一起听页：**竖屏全屏**，从安全区顶部一路排到安全区底部，中间没有死白、底部不是灰带。
+    /// 一起听页：**竖屏整屏**，从上到下四段紧挨着，底部**没有卡片容器**。
     ///
-    /// 结构（严格按几何常量，不许自己发明）：
-    /// - 顶栏：top 4，高 44（左 X 退出 + 人物胶囊；右 4 个 34pt 圆形玻璃按钮）
-    /// - ∞ 区：紧接顶栏 +8，双头像 56×56，中间 ∞ 24pt，间距 18；下方 +10 一行 12pt 状态（0.72 白）
-    /// - 歌词区：从 ∞ 区底部 +6 一直铺到「卡片上沿 − 10」，多行居中，上下各 40pt 线性渐隐
-    /// - 玻璃卡片：底边 = H − 24，宽 = W − 32，高 = cardH（显式）
+    /// 为什么把卡片删掉（用户原话）：
+    /// 「还是横，就是还是横屏的」——根因不是转场，是底部那块 `cardH = H×0.30` 的圆角玻璃卡：
+    /// 它又宽又扁、浮在中下部，上方留出一大片背景，整体看着就是「一条横着的东西」。
+    /// 现在改为照网易云原生播放页的骨架：所有内容直接铺在背景上，元素自己贴底。
+    ///
+    /// 结构（从上到下，全部直接铺在背景上，**没有任何卡片/圆角容器**）：
+    /// ① 顶栏：top 4，高 44（左 44 X 退出 + 人物胶囊；右 4 个 34pt 圆形玻璃按钮）
+    /// ② ∞ 区：紧接顶栏 +8，双头像 56×56，中间 ∞ 24pt，间距 18；下方 +10 一行 12pt 状态
+    /// ③ 歌词区：吃掉中间**全部剩余高度**（`.frame(maxHeight: .infinity)`），上下各 40pt 渐隐
+    /// ④ 进度区：左右各 20，轨道 3pt，命中区 24，下面一行两端时间
+    /// ⑤ 控制区：循环(28) / 上一首(36) / 播放(72) / 下一首(36) / 队列(28)
+    /// ⑥ 次行：心 / 评论 / 投屏 / 视频 / 分享（24pt，五等分），底部再留 8
+    ///
+    /// 判断标准：**每一段紧挨下一段，中间没有一整块空白，底部没有悬浮容器**。
     private func togetherPage(_ geo: GeometryProxy) -> some View {
-        let w = geo.size.width
-        let h = geo.size.height
-        let cardH = cardHeight(for: h)
-        // 卡片上沿：底边再往上量一张卡
-        let cardTop = h - cardBottomGap - cardH
-
-        return ZStack(alignment: .top) {
-            // 上半区：顶栏 / ∞ / 歌词。高度**写死**到「卡片上沿 − 10」，
-            // 这样歌词区拿到的是确定的剩余高度（`.frame(maxHeight: .infinity)` 吃掉它），
-            // 既不会被卡片盖住，也不会在中间留一条空白。
-            VStack(spacing: 0) {
-                if immersive {
-                    collapseBar
-                        .frame(height: topBarHeight)
-                        .padding(.top, 4)
-                } else {
-                    topBar
-                        .frame(height: topBarHeight)
-                        .padding(.top, 4)
-                    togetherHead
-                        .padding(.top, 8)
-                }
-
-                lyricStage(width: w)
-                    .padding(.top, immersive ? 2 : 6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 0) {
+            if immersive {
+                collapseBar
+                    .frame(height: topBarHeight)
+                    .padding(.horizontal, sidePadding)
+                    .padding(.top, 4)
+            } else {
+                topBar
+                    .frame(height: topBarHeight)
+                    .padding(.horizontal, sidePadding)
+                    .padding(.top, 4)
+                togetherHead
+                    .padding(.top, 8)
             }
-            .padding(.horizontal, sidePadding)
-            .frame(maxWidth: .infinity)
-            .frame(height: max(cardTop - 10, 150), alignment: .top)
 
-            // 玻璃卡片：宽高都是**显式**给的，底边抬 24（先加底padding再贴底对齐，
-            // 这样卡底正好落在 H − 24，而不是被 padding 顶出屏幕外）。
-            bottomCard(width: w - sidePadding * 2, height: cardH)
-                .padding(.bottom, cardBottomGap)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            // 中段：歌词吃掉「顶栏 / ∞」与「进度区」之间的全部剩余高度（这里就是 ≥45% 的那块）
+            lyricStage(width: geo.size.width)
+                .padding(.horizontal, sidePadding)
+                .padding(.top, immersive ? 2 : 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            bottomProgressArea
+                .padding(.top, 8)
+            bottomControlRow
+                .padding(.horizontal, sidePadding)
+                .padding(.top, 10)
+            bottomSecondaryRow
+                .padding(.horizontal, sidePadding)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -726,6 +722,12 @@ struct MusicPlayerView: View {
                 .padding(.top, 10)
         }
         .frame(maxWidth: .infinity)
+        // 卡片删掉之后，「进沉浸」的手势挪到这里：点 ∞ 双头像＝收起顶栏和它自己、让歌词独占
+        // （沉浸态左上角那颗向下箭头退出，见 `collapseBar`）。不给整页挂手势，免得吃掉按钮。
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.22)) { immersive = true }
+        }
     }
 
     /// 「<角色名> 在等你按下播放，你们一共听了 X」——沿用原一起听主页的文案
@@ -917,47 +919,18 @@ struct MusicPlayerView: View {
         }
     }
 
-    // MARK: 底部磨砂玻璃卡片
+    // MARK: 底部贴底三段（进度 / 控制 / 次行）—— 没有卡片，直接铺在背景上
 
-    private func bottomCard(width: CGFloat, height: CGFloat) -> some View {
+    /// 进度区：左右各 20 内边距，轨道 3pt / 圆角 1.5 / 0.24 白，命中区 24 高，下面一行两端时间。
+    ///
+    /// 2026-12-13 方向更正：这一坨**不再**用 `.glassSurface` 包一张 28 圆角的卡
+    /// （那就是用户说的「底部一条扁扁的灰带」）。它现在直接贴在背景上，
+    /// 上面紧接歌词、下面紧接控制行，中间不留空、外面不留容器。
+    private var bottomProgressArea: some View {
         VStack(spacing: 0) {
-            // ① 56 封面（圆角 10）+ 歌名 16 semibold / 歌手 12(0.62 白) + 32pt「更多 / 队列」
-            HStack(spacing: 12) {
-                CoverImage(url: player.song?.cover, size: 56, radius: 10,
-                           cacheKey: player.song.map { MusicArtworkCache.songKey($0.id) })
+            progressTrack
+                .padding(.horizontal, 20)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(player.song?.name ?? "还没有选歌")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Text(player.song?.artist ?? "未知歌手")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.white.opacity(0.62))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-
-                Spacer(minLength: 8)
-
-                Button { showQueue = true } label: {
-                    AEIcon(name: .more, size: 18)
-                        .foregroundStyle(Color.white.opacity(0.78))
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(AEPressScaleStyle())
-                .accessibilityLabel("播放队列")
-            }
-            .frame(height: 56)
-
-            // ② 进度条：在卡片内边距之外**再**留 8（绝不贴到卡片边缘）；命中区 24 高
-            cardProgress
-                .padding(.horizontal, 8)
-                .padding(.top, 14)
-
-            // ③ 两端时间 11pt 等宽数字（0.55 白）
             HStack(spacing: 0) {
                 Text(MusicTime.short(showSeconds))
                 Spacer(minLength: 0)
@@ -966,37 +939,13 @@ struct MusicPlayerView: View {
             .font(.system(size: 11))
             .foregroundStyle(Color.white.opacity(0.55))
             .monospacedDigit()
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 20)
             .padding(.top, 6)
-
-            // ④ 控制行：上一首 / 播放 56 / 下一首 / 队列 / 循环，左右各 6
-            cardControls
-                .padding(.horizontal, 6)
-                .padding(.top, 8)
-
-            // ⑤ 余下的高度给 Spacer，不硬塞（208 的矮卡上也放得下）
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, sidePadding)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
-        .frame(width: width, height: height, alignment: .top)
-        .glassSurface(cornerRadius: cardCorner, material: .ultraThinMaterial,
-                      tint: Color.black,
-                      fillOpacity: 0.18, darkFillOpacity: 0.34,
-                      strokeOpacity: 0.26)
-        .contentShape(RoundedRectangle(cornerRadius: cardCorner, style: .continuous))
-        // 点卡片（按钮 / 进度条拖动区以外）＝进沉浸播放（同页全屏，不弹第二个页面）
-        .onTapGesture {
-            withAnimation(.easeInOut(duration: 0.22)) { immersive.toggle() }
-        }
-        // 长按卡片＝批注本：版面里不占位置，功能不丢
-        .onLongPressGesture { showAnnotations = true }
-        .accessibilityElement(children: .contain)
     }
 
-    /// 卡片里的进度条：轨道 3pt / 圆角 1.5 / 0.24 白；已播部分 0xE9ECF5；命中区高 24，可拖动。
-    private var cardProgress: some View {
+    /// 进度条本体（可拖动）。命中区 24 高，视觉只有 3pt，所以手指好按、视觉不脏。
+    private var progressTrack: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -1008,7 +957,6 @@ struct MusicPlayerView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            // highPriority：拖动必须压过外层卡片的「点一下进沉浸」
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
@@ -1024,58 +972,89 @@ struct MusicPlayerView: View {
         .frame(height: 24)
     }
 
-    /// 控制行：`HStack` + `Spacer(minLength: 0)` 均分（不是等宽硬排，宽屏自动松、窄屏自动紧）。
-    private var cardControls: some View {
+    /// 控制区：循环(28) / 上一首(36) / 播放(72 白底黑图标) / 下一首(36) / 队列(28)，均分。
+    private var bottomControlRow: some View {
         HStack(spacing: 0) {
-            cardIconButton(.prev, "上一首") { player.previous() }
+            bottomIconButton(repeatIcon, 28, "循环模式") { player.cycleRepeat() }
             Spacer(minLength: 0)
-            cardPlayButton
+            bottomIconButton(.prev, 36, "上一首") { player.previous() }
             Spacer(minLength: 0)
-            cardIconButton(.next, "下一首") { player.next() }
+            bottomPlayButton
             Spacer(minLength: 0)
-            cardIconButton(.queue, "播放队列") { showQueue = true }
+            bottomIconButton(.next, 36, "下一首") { player.next() }
             Spacer(minLength: 0)
-            cardIconButton(repeatIcon, "循环模式") { player.cycleRepeat() }
+            bottomIconButton(.queue, 28, "播放队列") { showQueue = true }
         }
-        .frame(height: 56)
+        .frame(height: 72)
     }
 
-    /// 36pt 的圆形控制按钮（上一首 / 下一首 / 队列 / 循环）。
-    private func cardIconButton(_ icon: AEIconName, _ label: String,
-                                action: @escaping () -> Void) -> some View {
+    /// 底部次行：心 / 评论 / 投屏 / 视频 / 分享，24pt，五等分。
+    private var bottomSecondaryRow: some View {
+        let liked = store.isLiked(player.song?.id)
+        return HStack(spacing: 0) {
+            bottomSecondaryButton(liked ? .heartFilled : .heart, "喜欢",
+                                  tint: liked ? Color.hex(0xE15C6B) : Color.white.opacity(0.72)) {
+                toggleLike()
+            }
+            bottomSecondaryButton(.comment, "评论") { showComments = true }
+            bottomSecondaryButton(.airplay, "投屏") { showToast("附近没有可投放的设备") }
+            bottomSecondaryButton(.videoSquare, "视频") { showToast("这首歌还没有 MV") }
+            bottomSecondaryButton(.share, "分享") { showShare = true }
+        }
+        .frame(height: 28)
+    }
+
+    /// 控制行的单个图标按钮（循环 / 上一首 / 下一首 / 队列）。
+    private func bottomIconButton(_ icon: AEIconName, _ size: CGFloat, _ label: String,
+                                  action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            AEIcon(name: icon, size: 20)
+            AEIcon(name: icon, size: size)
                 .foregroundStyle(Color.white.opacity(0.88))
-                .frame(width: 36, height: 36)
+                .frame(width: max(size + 12, 44), height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(AEPressScaleStyle())
         .accessibilityLabel(label)
     }
 
-    /// 播放键：56pt 白底实心圆 + **黑色自绘三角**（不是 SF 字形，大小和圆心都自己控制）。
-    private var cardPlayButton: some View {
+    /// 播放键：72pt 白底实心圆 + 黑色自绘三角（暂停时画两条竖线）。
+    private var bottomPlayButton: some View {
         Button { player.toggle() } label: {
             ZStack {
                 Circle()
                     .fill(Color.white)
-                    .frame(width: 56, height: 56)
+                    .frame(width: 72, height: 72)
                 if player.isLoading {
                     ProgressView().tint(Color.black)
                 } else if player.isPlaying {
-                    AEIcon(name: .pause, size: 21)
+                    AEIcon(name: .pause, size: 26)
                         .foregroundStyle(Color.black)
                 } else {
-                    AEIcon(name: .play, size: 21, filled: true)
+                    AEIcon(name: .play, size: 26, filled: true)
                         .foregroundStyle(Color.black)
                         .padding(.leading, 2)
                 }
             }
-            .frame(width: 56, height: 56)
+            .frame(width: 72, height: 72)
             .contentShape(Circle())
         }
         .buttonStyle(AEPressScaleStyle())
         .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+    }
+
+    /// 次行的单图标按钮：五等分（`maxWidth: .infinity`），命中区 44×28。
+    private func bottomSecondaryButton(_ icon: AEIconName, _ label: String,
+                                       tint: Color = Color.white.opacity(0.72),
+                                       action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            AEIcon(name: icon, size: 24)
+                .foregroundStyle(tint)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AEPressScaleStyle())
+        .accessibilityLabel(label)
     }
 
     /// 循环按钮的三态图标：原先读 `player.repeatSymbol`（SF 名字），现在映射到自绘名。
