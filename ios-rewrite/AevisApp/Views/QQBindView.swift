@@ -1066,10 +1066,17 @@ struct QQBindView: View {
         }
 
         // 未绑定：服务端 stage 决定是停在「等扫码」还是「等验证码」。
-        // 页面中途退出再进来时 taskID 是空的（@State 重来），所以 code_pending 要顺手补一张码 +
-        // 一个新的 task_id，轮询才接得上（同一个账号复用同一张 6 位码）。
+        //
+        // 2026-12-12 修「扫码连上后不弹验证码，卡在验证码这一步」：
+        // 服务端口径（`aevis_qqbot.py:2553`）只发 `verify / verified / cred / none`，
+        // 另带布尔 `need_verify`。**原来这里认的 `code_pending` 服务端从来不发**，
+        // 于是 need_verify=true 时一个分支都不进 → `bindStage = .none`，
+        // 用户退出再进页面（taskID 被 @State 清空）就永远看不到那张 6 位码卡片。
+        // 现在按服务端真实字段判断；`verified` 不在这里当「等验证码」——那是已绑定（上面 bound 已拦）。
+        let needVerify = (d["need_verify"] as? Bool)
+            ?? ((d["need_verify"] as? NSNumber)?.boolValue ?? false)
         let stage = (d["stage"] as? String) ?? ""
-        if stage == "code_pending" || stage == "verified" {
+        if needVerify || stage == "verify" || stage == "cred" {
             // 顺序要紧：startBind 会把 verifyCode 清空，所以先补码再取码
             if taskID.isEmpty && enabled { await startBind() }
             if bound { return }      // 补码时服务端说 4004（已经绑过了）→ 上面的 loadStatus 已切成已绑定
@@ -1191,6 +1198,13 @@ struct QQBindView: View {
                     } else if st == "expired" {
                         expiredTip = "二维码过期了，点「重新生成」换一张"
                         return
+                    } else if st == "pending", tick % 9 == 0 {
+                        // 兜底（2026-12-12）：用户扫码并在 QQ 里确认的那一刻，上游不一定
+                        // 立刻把 poll 翻成 done+cred，但 `status` 的 `need_verify` 会先亮。
+                        // 每 9 秒对一次 status，「等验证码」卡片就能自己顶上来，不会卡死。
+                        await loadStatus()
+                        if bound { return }
+                        if bindStage == .code { return }
                     }
                 } else {
                     failures += 1
