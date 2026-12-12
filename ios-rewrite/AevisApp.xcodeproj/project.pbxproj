@@ -88,6 +88,7 @@
 		A100000000000000000000F8 /* MusicView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F8 /* MusicView.swift */; };
 		A100000000000000000000F9 /* PersonaCloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F9 /* PersonaCloudSync.swift */; };
 		A100000000000000000000FA /* DogIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FA /* DogIcons.swift */; };
+		AE1C0000000000000000B001 /* AEIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE1C0000000000000000C001 /* AEIcon.swift */; };
 		A100000000000000000000FB /* AccountInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FB /* AccountInfoView.swift */; };
 		A100000000000000000000FC /* MusicStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FC /* MusicStore.swift */; };
 		A100000000000000000000FD /* MusicPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FD /* MusicPlayerView.swift */; };
@@ -225,6 +226,7 @@
 		B100000000000000000000F8 /* MusicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicView.swift; sourceTree = "<group>"; };
 		B100000000000000000000F9 /* PersonaCloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaCloudSync.swift; sourceTree = "<group>"; };
 		B100000000000000000000FA /* DogIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DogIcons.swift; sourceTree = "<group>"; };
+		AE1C0000000000000000C001 /* AEIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AEIcon.swift; sourceTree = "<group>"; };
 		B100000000000000000000FB /* AccountInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountInfoView.swift; sourceTree = "<group>"; };
 		B100000000000000000000FC /* MusicStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicStore.swift; sourceTree = "<group>"; };
 		B100000000000000000000FD /* MusicPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayerView.swift; sourceTree = "<group>"; };
@@ -393,6 +395,7 @@
 				B100000000000000000000F6 /* FontSettingsView.swift */,
 				B100000000000000000000F8 /* MusicView.swift */,
 				B100000000000000000000FA /* DogIcons.swift */,
+				AE1C0000000000000000C001 /* AEIcon.swift */,
 				B100000000000000000000FB /* AccountInfoView.swift */,
 				B100000000000000000000FD /* MusicPlayerView.swift */,
 				B100000000000000000000FE /* MusicSheets.swift */,
@@ -657,6 +660,7 @@
 				A100000000000000000000F8 /* MusicView.swift in Sources */,
 				A100000000000000000000F9 /* PersonaCloudSync.swift in Sources */,
 				A100000000000000000000FA /* DogIcons.swift in Sources */,
+				AE1C0000000000000000B001 /* AEIcon.swift in Sources */,
 				A100000000000000000000FB /* AccountInfoView.swift in Sources */,
 				A100000000000000000000FC /* MusicStore.swift in Sources */,
 				A100000000000000000000FD /* MusicPlayerView.swift in Sources */,
