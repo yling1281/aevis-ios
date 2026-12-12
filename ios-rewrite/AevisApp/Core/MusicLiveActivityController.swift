@@ -133,6 +133,10 @@ enum MusicLiveActivity {
     }
 
     private static func endAllImmediately() async {
+        // ⚠️ 这道 guard 不能省：`end(_:dismissalPolicy:)` 是 iOS 16.2 的 API，
+        // 而本函数自己不带 16.2 的可用性上下文（调用方带了不代表本函数带），
+        // 少了它编译直接报 "'end(_:dismissalPolicy:)' is only available in iOS 16.2 or newer"。
+        guard #available(iOS 16.2, *) else { return }
         for activity in Activity<MusicActivityAttributes>.activities {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
