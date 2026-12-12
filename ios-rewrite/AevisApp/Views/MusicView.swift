@@ -826,13 +826,17 @@ extension View {
 
 // MARK: - 页面（spec §9 一起听主页 = 播放页，全 App 只有一个）
 
-/// 音乐小软件的**唯一**页面（主页「服务」宫格 → `showMusic` 整页推入）。
+/// 音乐小软件的**唯一**页面（主页「服务」宫格 → `showMusic`，**从底部整屏 present**）。
 ///
 /// 2026-12-13 用户原话：「你的播放页一共是有一起听，还有点进去的一个页面知道吧，你这个两个是要合并到一起的」。
 /// 以前这里是「一起听主页（∞ 双头像 / 状态文案 / 三行歌词 / 两个入口 / 底部悬浮播放卡）」，
 /// 点悬浮卡（`playerCard`）或用 `fullScreenCover` 再盖一个 `MusicPlayerView` —— 结果是**两个播放页、两条进入路径**。
 /// 现在：**整页就是那个播放页**（内容全在 `MusicPlayerView`，它同时承担一起听），
-/// 本结构只负责 push 场景的容器细节（藏导航栏 / 藏 Dock），不再有任何"从 A 页点进 B 页"的跳转。
+/// 本结构只负责容器细节（藏导航栏 / 藏 Dock），不再有任何"从 A 页点进 B 页"的跳转。
+///
+/// 2026-12-13 二改：入口从 `navigationDestination`（横向 push）改成 `fullScreenCover`（底部整屏），
+/// 用户原话「这个播放页它是往右滑……要往右滑才能到这个的」。所以这里保留的 navigation 相关修饰符
+/// 只是为了同一个视图在别的容器里也安全，实际呈现由 `HomeView` 的 `fullScreenCover` 决定。
 struct MusicView: View {
     @ObservedObject private var player = MusicPlayer.shared
 

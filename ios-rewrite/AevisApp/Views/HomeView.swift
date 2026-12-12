@@ -46,7 +46,8 @@ struct HomeView: View {
     @State private var showInvite = false
     @State private var showPromotion = false
     @State private var showImportDeepSeek = false
-    /// 音乐（2026-12-12 用户要求「网易云的那个你也要做一下」）：push 进 MusicView，
+    /// 音乐（2026-12-12 用户要求「网易云的那个你也要做一下」）：**从底部整屏 present** `MusicView`
+    /// （2026-12-13 之前是 push，用户投诉「往右滑才进得来 / 比例像横屏」，见下面 `fullScreenCover` 那段注释），
     /// 数据由客户端自己直连 music.163.com，不经过我们后端。
     @State private var showMusic = false
 
@@ -152,7 +153,16 @@ struct HomeView: View {
             .navigationDestination(isPresented: $showImportDeepSeek) {
                 ImportDeepSeekView()
             }
-            .navigationDestination(isPresented: $showMusic) {
+            // 音乐页：**从底部整屏 present**。
+            //
+            // 2026-12-13 用户：「点击下面的话，这个播放页它是往右滑知道吧，它现在是要往右滑才能到这个的，
+            // 就是你做的比例有点差，做成横屏的比例了」。
+            // 根因：这一行原来是 `navigationDestination` —— NavigationStack 的 push 转场天生是**横向**的
+            // （新页从右边缘滑入、旧页往左退，还自带系统右滑返回手势），整页看起来就是「一块横着推进来的
+            // 面板」，配合竖屏又宽又扁的构图就成了「横屏的比例」。
+            // 音乐模块是整屏播放态（和迷你条那条入口 `MusicMiniPlayerBar` 的 fullScreenCover 一致），
+            // 必须走从底部整屏 present，不能有横向位移。
+            .fullScreenCover(isPresented: $showMusic) {
                 MusicView()
             }
             .toolbar(.hidden, for: .navigationBar)
