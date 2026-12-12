@@ -1385,3 +1385,17 @@ private struct ModelDetailSheet: View {
         .frame(minHeight: 30)
     }
 }
+
+// MARK: - 供登录页「切换服务器」半窗复用的小工具
+
+/// 登录页的半屏「切换服务器」`ServerSwitchSheet` 与本页读的是**同一份** `/v1/ping` 结果：
+/// `APIClient.pingInfo` 给出 `rtt / busy / load5 / cpus`，这里只把 `load5 ÷ cpus` 折成
+/// 整数百分比，保证「负载 19%」在两处是同一个算法、同一个数。
+/// 读不到负载（`load5 <= 0`，老服务端没下发）返回 nil —— 调用方显示「—」，**不编数字**。
+extension ServerStatusView {
+    static func loadPercent(load5: Double, cpus: Int) -> Int? {
+        guard load5 > 0 else { return nil }
+        let cores = max(cpus, 1)
+        return Int(((load5 / Double(cores)) * 100).rounded())
+    }
+}
