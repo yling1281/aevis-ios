@@ -225,15 +225,16 @@ struct ChatListView: View {
         )) {
             if let url = shareURL { ActivityView(items: [url]) }
         }
+        // 导入：ZIP（文本 + 图片 + 人设 + 设置）和老 .json 包都认
         .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.json],
+                      allowedContentTypes: [.zip, .json],
                       allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
                 do {
-                    let r = try LocalStore.importChatArchive(from: url)
-                    actionToast = "已导入 \(r.convs) 个会话，新增 \(r.msgs) 条"
+                    let r = try LocalStore.importChatArchiveDetailed(from: url)
+                    actionToast = r.text
                     Task { await reload() }
                 } catch {
                     actionToast = "导入失败：\(error.localizedDescription)"
@@ -273,11 +274,21 @@ struct ChatListView: View {
         }
     }
 
+    /// 导出：打包（含图片，几十 MB 都可能）放到后台线程，别把列表卡死。
     private func exportChats() {
-        if let url = LocalStore.exportChatArchive() {
-            shareURL = url
-        } else {
-            actionToast = "导出失败，请重试"
+        actionToast = "正在打包（含图片）…"
+        Task {
+            let url = await Task.detached(priority: .userInitiated) {
+                LocalStore.exportChatArchive()
+            }.value
+            await MainActor.run {
+                if let url {
+                    shareURL = url
+                    actionToast = ""
+                } else {
+                    actionToast = "导出失败，请重试"
+                }
+            }
         }
     }
 

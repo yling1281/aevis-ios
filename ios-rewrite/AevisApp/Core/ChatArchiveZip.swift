@@ -1,0 +1,411 @@
+import Foundation
+import Compression
+import CryptoKit
+
+/// 聊天记录归档的最小 ZIP 读写器（2026-12-11）。
+///
+/// 为什么自己写：工程是零依赖 + `--offline` 构建，不能引第三方 ZIP 库。
+/// 需求只有「打包几十个文件、解自己打的包、顺带读安卓打的包」，用不着完整实现：
+///
+/// - **写**：一律 store（method 0，不压缩）。聊天文本几百 KB、图片本来就是 JPEG/PNG，
+///   压不动多少，换来的是「字节可控 + 无第三方 + 出错好查」。
+/// - **读**：按中央目录解析（不信 local header 里的 size —— 安卓 `ZipOutputStream`
+///   走 data descriptor，local header 里 size 是 0）。method 0 原样取，method 8 用
+///   `Compression`（raw deflate）解；其它 method 直接抛错，**不静默返回空数据**。
+/// - 文件名一律 UTF-8，通用标志位置 bit 11（`0x0800`），否则 Windows/老工具按 CP437 解，
+///   中文名会变乱码。
+///
+/// 包结构（三端统一，见 `ChatArchiveManifest`）：
+/// ```
+/// manifest.json
+/// chat.json                 iOS 结构（`ChatArchive`），`i` 是原始 URL
+/// chats.json                安卓 `ChatArchive` 认的文件名，`i` 改写成 "images/<file>"
+/// images/index.json         {"<原始URL>": "<sha256>.img"}
+/// images/<sha256(url)>.img
+/// personas.json
+/// settings.json
+/// ```
+
+// MARK: - CRC32
+
+/// ZIP 用的 CRC-32（IEEE 802.3，多项式 0xEDB88320）。查表实现，几十 MB 也是毫秒级。
+enum ZipCRC32 {
+    static let table: [UInt32] = {
+        var table = [UInt32](repeating: 0, count: 256)
+        for i in 0..<256 {
+            var c = UInt32(i)
+            for _ in 0..<8 {
+                c = (c & 1) != 0 ? (0xEDB8_8320 ^ (c >> 1)) : (c >> 1)
+            }
+            table[i] = c
+        }
+        return table
+    }()
+
+    static func checksum(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        let t = table
+        data.withUnsafeBytes { raw in
+            for byte in raw.bindMemory(to: UInt8.self) {
+                crc = t[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
+            }
+        }
+        return crc ^ 0xFFFF_FFFF
+    }
+}
+
+// MARK: - 错误
+
+enum ChatArchiveZipError: LocalizedError {
+    case notZip
+    case truncated(String)
+    case noCentralDirectory
+    case unsupportedMethod(entry: String, method: UInt16)
+    case inflateFailed(entry: String)
+    case badEntryName(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notZip:
+            return "这个文件不是 ZIP 压缩包"
+        case .truncated(let where_):
+            return "压缩包不完整（\(where_)）"
+        case .noCentralDirectory:
+            return "压缩包缺少目录信息，文件可能损坏"
+        case .unsupportedMethod(let entry, let method):
+            return "压缩包里的 \(entry) 用了不支持的压缩方式（\(method)）"
+        case .inflateFailed(let entry):
+            return "压缩包里的 \(entry) 解压失败"
+        case .badEntryName(let name):
+            return "压缩包里有一个不合法的文件名（\(name)）"
+        }
+    }
+}
+
+// MARK: - 写
+
+/// 顺序写 ZIP（store 模式）。用法：`add` 若干次，最后一次 `finish()` 拿整包字节。
+///
+/// 内存：只在 `body` / `central` 两个 Data 里追加，不反复整体复制；
+/// 单条目直接 `append(data)`，峰值 ≈ 包大小 × 1（外加调用方持有的图片字节）。
+struct ZipWriter {
+    private var body = Data()
+    private var central = Data()
+    private var entryCount: UInt16 = 0
+    private let dosTime: UInt16
+    private let dosDate: UInt16
+
+    init(date: Date = Date()) {
+        // DOS 时间格式：日期最小 1980 年，秒只有 2 秒精度
+        let cal = Calendar(identifier: .gregorian)
+        let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let year = min(max(c.year ?? 1980, 1980), 2107)
+        let month = min(max(c.month ?? 1, 1), 12)
+        let day = min(max(c.day ?? 1, 1), 31)
+        let hour = min(max(c.hour ?? 0, 0), 23)
+        let minute = min(max(c.minute ?? 0, 0), 59)
+        let second = min(max(c.second ?? 0, 0), 59)
+        dosTime = UInt16(hour << 11 | minute << 5 | (second / 2))
+        dosDate = UInt16((year - 1980) << 9 | month << 5 | day)
+    }
+
+    var count: Int { Int(entryCount) }
+
+    /// 加一个文件。同名的后者会覆盖前者（ZIP 允许重名，解包按顺序取最后一个）。
+    mutating func add(name: String, data: Data) {
+        guard !name.isEmpty, entryCount < UInt16.max else { return }
+        let nameBytes = Data(name.utf8)
+        let crc = ZipCRC32.checksum(data)
+        let size = UInt32(truncatingIfNeeded: data.count)
+        let offset = UInt32(truncatingIfNeeded: body.count)
+
+        // —— local file header
+        appendU32(0x0403_4B50, to: &body)   // 签名
+        appendU16(20, to: &body)            // 解压所需版本 2.0
+        appendU16(0x0800, to: &body)        // 通用标志：文件名 UTF-8
+        appendU16(0, to: &body)             // method 0 = store
+        appendU16(dosTime, to: &body)
+        appendU16(dosDate, to: &body)
+        appendU32(crc, to: &body)
+        appendU32(size, to: &body)          // 压缩后大小（store = 原大小）
+        appendU32(size, to: &body)
+        appendU16(UInt16(nameBytes.count), to: &body)
+        appendU16(0, to: &body)             // extra 长度
+        body.append(nameBytes)
+        body.append(data)
+
+        // —— central directory header
+        appendU32(0x0201_4B50, to: &central)
+        appendU16(20, to: &central)         // version made by
+        appendU16(20, to: &central)         // version needed
+        appendU16(0x0800, to: &central)
+        appendU16(0, to: &central)
+        appendU16(dosTime, to: &central)
+        appendU16(dosDate, to: &central)
+        appendU32(crc, to: &central)
+        appendU32(size, to: &central)
+        appendU32(size, to: &central)
+        appendU16(UInt16(nameBytes.count), to: &central)
+        appendU16(0, to: &central)          // extra
+        appendU16(0, to: &central)          // comment
+        appendU16(0, to: &central)          // 起始磁盘号
+        appendU16(0, to: &central)          // 内部属性
+        appendU32(0, to: &central)          // 外部属性
+        appendU32(offset, to: &central)     // local header 偏移
+        central.append(nameBytes)
+
+        entryCount += 1
+    }
+
+    /// 收尾：拼中央目录 + EOCD，返回完整字节。
+    func finish() -> Data {
+        var out = Data()
+        out.reserveCapacity(body.count + central.count + 64)
+        out.append(body)
+        let cdOffset = UInt32(truncatingIfNeeded: body.count)
+        out.append(central)
+
+        appendU32(0x0605_4B50, to: &out)    // EOCD 签名
+        appendU16(0, to: &out)              // 本磁盘号
+        appendU16(0, to: &out)              // 中央目录起始磁盘号
+        appendU16(entryCount, to: &out)     // 本磁盘条目数
+        appendU16(entryCount, to: &out)     // 总条目数
+        appendU32(UInt32(truncatingIfNeeded: central.count), to: &out)
+        appendU32(cdOffset, to: &out)
+        appendU16(0, to: &out)              // 注释长度
+        return out
+    }
+}
+
+private func appendU16(_ v: UInt16, to data: inout Data) {
+    data.append(UInt8(v & 0xFF))
+    data.append(UInt8((v >> 8) & 0xFF))
+}
+
+private func appendU32(_ v: UInt32, to data: inout Data) {
+    data.append(UInt8(v & 0xFF))
+    data.append(UInt8((v >> 8) & 0xFF))
+    data.append(UInt8((v >> 16) & 0xFF))
+    data.append(UInt8((v >> 24) & 0xFF))
+}
+
+// MARK: - 读
+
+enum ZipReader {
+    /// 解出全部文件（顺序 = 中央目录顺序）。
+    ///
+    /// 只信中央目录：local header 的 size / crc 在 data descriptor 模式下是 0，
+    /// 安卓 `ZipOutputStream` 出的包就是这样。
+    static func entries(_ data: Data) throws -> [(name: String, data: Data)] {
+        guard data.count >= 22 else { throw ChatArchiveZipError.notZip }
+        guard let eocd = findEOCD(data) else { throw ChatArchiveZipError.noCentralDirectory }
+
+        let total = Int(u16(data, eocd + 10))
+        let cdOffset = Int(u32(data, eocd + 16))
+        guard cdOffset <= data.count else {
+            throw ChatArchiveZipError.truncated("目录越界")
+        }
+
+        var out: [(name: String, data: Data)] = []
+        out.reserveCapacity(total)
+        var p = cdOffset
+        for _ in 0..<total {
+            guard p + 46 <= data.count else { throw ChatArchiveZipError.truncated("中央目录") }
+            guard u32(data, p) == 0x0201_4B50 else { throw ChatArchiveZipError.noCentralDirectory }
+            let method = u16(data, p + 10)
+            let compSize = Int(u32(data, p + 20))
+            let uncompSize = Int(u32(data, p + 24))
+            let nameLen = Int(u16(data, p + 28))
+            let extraLen = Int(u16(data, p + 30))
+            let commentLen = Int(u16(data, p + 32))
+            let localOffset = Int(u32(data, p + 42))
+            guard p + 46 + nameLen <= data.count else { throw ChatArchiveZipError.truncated("条目名") }
+            let nameStart = p + 46
+            let name = String(decoding: data[(data.startIndex + nameStart)..<(data.startIndex + nameStart + nameLen)], as: UTF8.self)
+            p += 46 + nameLen + extraLen + commentLen
+
+            guard localOffset + 30 <= data.count else { throw ChatArchiveZipError.truncated("local header") }
+            guard u32(data, localOffset) == 0x0403_4B50 else { throw ChatArchiveZipError.truncated("local 签名") }
+            let lNameLen = Int(u16(data, localOffset + 26))
+            let lExtraLen = Int(u16(data, localOffset + 28))
+            let dataStart = localOffset + 30 + lNameLen + lExtraLen
+            guard dataStart + compSize <= data.count else { throw ChatArchiveZipError.truncated("条目数据") }
+            let raw = Data(data[(data.startIndex + dataStart)..<(data.startIndex + dataStart + compSize)])
+
+            let payload: Data
+            switch method {
+            case 0:
+                payload = raw
+            case 8:
+                payload = try inflate(raw, expected: uncompSize, name: name)
+            default:
+                throw ChatArchiveZipError.unsupportedMethod(entry: name, method: method)
+            }
+            out.append((name: name, data: payload))
+        }
+        return out
+    }
+
+    /// deflate（raw，无 zlib 头）解压。`Compression` 的 `.zlib` 算法就是 raw deflate。
+    static func inflate(_ input: Data, expected: Int, name: String) throws -> Data {
+        guard expected > 0 else { return Data() }
+        var out = Data(count: expected)
+        let produced: Int = out.withUnsafeMutableBytes { dst in
+            input.withUnsafeBytes { src -> Int in
+                guard let d = dst.bindMemory(to: UInt8.self).baseAddress,
+                      let s = src.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return compression_decode_buffer(d, expected, s, input.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard produced == expected else { throw ChatArchiveZipError.inflateFailed(entry: name) }
+        return out
+    }
+
+    /// 从尾部往前找 EOCD（注释最长 64KB）。
+    private static func findEOCD(_ data: Data) -> Int? {
+        let count = data.count
+        guard count >= 22 else { return nil }
+        let lower = max(0, count - 22 - 65535)
+        var i = count - 22
+        while i >= lower {
+            if u32(data, i) == 0x0605_4B50 { return i }
+            i -= 1
+        }
+        return nil
+    }
+
+    private static func u16(_ d: Data, _ offset: Int) -> UInt16 {
+        let base = d.startIndex + offset
+        guard offset >= 0, base + 1 < d.endIndex else { return 0 }
+        return UInt16(d[base]) | (UInt16(d[base + 1]) << 8)
+    }
+
+    private static func u32(_ d: Data, _ offset: Int) -> UInt32 {
+        let base = d.startIndex + offset
+        guard offset >= 0, base + 3 < d.endIndex else { return 0 }
+        return UInt32(d[base])
+            | (UInt32(d[base + 1]) << 8)
+            | (UInt32(d[base + 2]) << 16)
+            | (UInt32(d[base + 3]) << 24)
+    }
+}
+
+// MARK: - 顶层便捷 API
+
+enum ChatArchiveZip {
+    /// 包内文件名（三端统一，别自创）。
+    enum Path {
+        static let manifest = "manifest.json"
+        static let chat = "chat.json"
+        /// 安卓 `ChatArchive` 只认这个名字，`i` 必须是 `images/<file>` 相对路径。
+        static let legacyChat = "chats.json"
+        static let imageIndex = "images/index.json"
+        static let personas = "personas.json"
+        static let settings = "settings.json"
+        static let imageDir = "images/"
+    }
+
+    /// 文件头是不是 ZIP（`PK\x03\x04`）。
+    static func isZip(_ data: Data) -> Bool {
+        guard data.count >= 4 else { return false }
+        let b = [UInt8](data.prefix(4))
+        return b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04
+    }
+
+    /// 图片进包用的文件名：`<sha256(原始URL)>.img`（跨端稳定，不依赖本地缓存命名）。
+    static func imageName(for url: String) -> String {
+        SHA256.hash(data: Data(url.utf8)).map { String(format: "%02x", $0) }.joined() + ".img"
+    }
+
+    /// 打包。`manifest` 由调用方给（含 convCount / msgCount / imageCount / imageMissing）。
+    static func build(json: Data,
+                      images: [(url: String, filename: String, data: Data)],
+                      personas: Data?,
+                      settings: Data?,
+                      manifest: [String: Any] = [:]) -> Data {
+        var writer = ZipWriter()
+        let head: [String: Any] = manifest.isEmpty ? ["app": "aevis"] : manifest
+        if let m = try? JSONSerialization.data(withJSONObject: head,
+                                               options: [.sortedKeys, .withoutEscapingSlashes]) {
+            writer.add(name: Path.manifest, data: m)
+        }
+        writer.add(name: Path.chat, data: json)
+        writer.add(name: Path.legacyChat, data: legacyChat(from: json, images: images))
+
+        var index: [String: String] = [:]
+        for img in images { index[img.url] = img.filename }
+        if let indexData = try? JSONSerialization.data(withJSONObject: index,
+                                                       options: [.sortedKeys, .withoutEscapingSlashes]) {
+            writer.add(name: Path.imageIndex, data: indexData)
+        }
+        for img in images where !img.filename.isEmpty {
+            writer.add(name: Path.imageDir + img.filename, data: img.data)
+        }
+        if let personas { writer.add(name: Path.personas, data: personas) }
+        if let settings { writer.add(name: Path.settings, data: settings) }
+        return writer.finish()
+    }
+
+    /// 安卓兼容层：把 `i` 从原始 URL 改写成 `images/<file>`（安卓导入后按这个名字落地）。
+    private static func legacyChat(from json: Data, images: [(url: String, filename: String, data: Data)]) -> Data {
+        guard !images.isEmpty,
+              var root = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
+              var convs = root["convs"] as? [String: Any] else { return json }
+        var byURL: [String: String] = [:]
+        for img in images { byURL[img.url] = Path.imageDir + img.filename }
+        for (pid, value) in convs {
+            guard let rows = value as? [[String: Any]] else { continue }
+            var fixed: [[String: Any]] = []
+            fixed.reserveCapacity(rows.count)
+            for original in rows {
+                var row = original
+                if let i = row["i"] as? String, let rel = byURL[i] { row["i"] = rel }
+                fixed.append(row)
+            }
+            convs[pid] = fixed
+        }
+        root["convs"] = convs
+        return (try? JSONSerialization.data(withJSONObject: root, options: [.withoutEscapingSlashes])) ?? json
+    }
+
+    struct Package {
+        var manifest: [String: Any]?
+        var chat: Data?
+        var images: [(filename: String, data: Data)]
+        var imageIndex: [String: String]
+        var personas: Data?
+        var settings: Data?
+    }
+
+    static func unpack(_ data: Data) throws -> Package {
+        let entries = try ZipReader.entries(data)
+        var pkg = Package(manifest: nil, chat: nil, images: [], imageIndex: [:], personas: nil, settings: nil)
+        // 先拿 images/index.json，再按名字归位（index 一定在 images/ 下，顺序不保证）
+        for e in entries where e.name == Path.imageIndex {
+            pkg.imageIndex = (try? JSONSerialization.jsonObject(with: e.data)) as? [String: String] ?? [:]
+        }
+        for e in entries {
+            switch e.name {
+            case Path.manifest:
+                pkg.manifest = (try? JSONSerialization.jsonObject(with: e.data)) as? [String: Any]
+            case Path.chat, Path.legacyChat:
+                // chat.json 优先；只有 chats.json（安卓包）时也认，里面 `i` 是相对路径
+                if e.name == Path.chat || pkg.chat == nil { pkg.chat = e.data }
+            case Path.imageIndex:
+                break
+            case Path.personas:
+                pkg.personas = e.data
+            case Path.settings:
+                pkg.settings = e.data
+            default:
+                guard e.name.hasPrefix(Path.imageDir) else { continue }
+                let file = String(e.name.dropFirst(Path.imageDir.count))
+                guard !file.isEmpty, !file.contains("/"), file != ".", file != ".." else {
+                    throw ChatArchiveZipError.badEntryName(e.name)
+                }
+                pkg.images.append((filename: file, data: e.data))
+            }
+        }
+        return pkg
+    }
+}

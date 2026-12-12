@@ -51,6 +51,7 @@ struct AevisApp: App {
     /// 非强制更新点「稍后」会调 `center.dismiss()` 置 `dismissed = true`，
     /// `shouldPrompt` 随之变 false，sheet 自然关闭 —— 无需 onDismiss 重弹（避免闪烁）。
     /// 广场预热（2026-12-06）：启动就在后台拉一次，不打开广场也有缓存。
+    /// 2026-12-11：实际调度在 `SilentPrefetch`（这里只是冷启动那一次触发，5 分钟节流）。
     private func warmPlazaIfNeeded() {
         PlazaCacheStore.warmUp()
     }
@@ -269,6 +270,8 @@ struct AevisApp: App {
                 // **全量配置轮询先起**（2026-12-11）：`/v1/app/bootstrap` 2 秒一次，
                 // 冷启动先读磁盘快照顶上第一帧，再发请求。放在门禁之前 ——
                 // 维护 / 更新这些强阻断信息越早拿到越好，而且这个接口本身不被门禁拦。
+                // 静默预拉的回调必须先挂上（配置指纹一变就后台重拉内容缓存）。
+                SilentPrefetch.install()
                 AppBootstrap.shared.start()
                 // **先过门禁**（2026-12-01）。没拿到 `allow == true` 就停在占位页，
                 // 下面所有请求都不会发生 —— 因为主界面根本没渲染出来。
@@ -290,6 +293,12 @@ struct AevisApp: App {
                     Task { await APIClient.reevaluateLines(reason: "网络变化") }
                 }
             }
+            // 登录成功（token 落盘）→ 静默补拉「我的上传 / 我的表情包」这两条带 token 的。
+            // 不拦登录、不刷 UI；登出把 token 置 nil 时这里直接跳过。
+            .onChange(of: session.token) { token in
+                guard !isDemo, let token, !token.isEmpty else { return }
+                SilentPrefetch.afterLogin()
+            }
             // 回到前台（含从后台切回）也查一次。
             // 门禁：受 60s 节流 + 5 分钟定时器双重覆盖（服务器随时可以收回权限）；
             // 更新检查：受 30 分钟节流约束，避免频繁请求；
@@ -302,6 +311,8 @@ struct AevisApp: App {
                     // 全量配置：回前台立刻拉一次，并重新起 2 秒轮询（维护期自动降到 1 秒）。
                     AppBootstrap.shared.start()
                     Task { await AppBootstrap.shared.refreshNow() }
+                    // 静默预拉：回前台补一次内容缓存（`SilentPrefetch` 内部 5 分钟节流）。
+                    SilentPrefetch.onForeground()
                     Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
                     Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }

@@ -18,6 +18,11 @@ final class ProactiveCenter: ObservableObject {
     private var backgroundMode = false
     /// 已处理过的最大消息 id（服务端自增 id），避免同一个 id 重复通知。
     private let lastSeenKey = "aevisLastSeenProactiveID"
+
+    /// 主动消息已写进本地会话时广播；userInfo["pid"] = 角色 id。
+    /// ChatView 监听它，正开着这个会话就把新消息接进列表（否则要退出重进才看得到）。
+    static let arrived = Notification.Name("aevisProactiveArrived")
+
     static let foregroundInterval: TimeInterval = 60
     static let backgroundInterval: TimeInterval = 300
 
@@ -76,6 +81,19 @@ final class ProactiveCenter: ObservableObject {
             }
 
             for item in fresh {
+                // 2026-12-11 用户要求：**对方主动找你的话，聊天记录要在本地留存**。
+                // 之前只发通知 + 加未读，打开会话是空的 —— 等于消息丢了。
+                // 现在先把话写进本地会话，再通知；顺序很重要：先落盘，再去推通知，
+                // 否则用户顺着通知点进来可能读不到那条。
+                var conv = LocalStore.load(pid: item.personaID)
+                conv.append(Msg(role: "assistant", content: item.text))
+                LocalStore.save(pid: item.personaID, msgs: conv)
+
+                // 正停在这个会话里的界面立刻接上（ChatView 监听这个通知）。
+                NotificationCenter.default.post(name: Self.arrived,
+                                                object: nil,
+                                                userInfo: ["pid": item.personaID])
+
                 // 优先用服务端下发的角色名，本地缓存只做兜底，最后才「TA」。
                 let name = item.personaName.isEmpty
                     ? (personas.first(where: { $0.id == item.personaID })?.name ?? "TA")

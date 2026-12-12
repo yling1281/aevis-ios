@@ -76,6 +76,10 @@ struct CharacterSettingsView: View {
 
     // 模型
     @State private var modelList: [APIClient.LLMModel] = []
+    /// 模型选择 sheet 用的行数据（比 `LLMModel` 多计费口径字段，2026-12-11 新增）。
+    @State private var modelOptions: [ModelOption] = []
+    /// 按次额度还剩多少次（`/v1/shop/ds-uses`）。nil = 没拿到，行里不显示。
+    @State private var usesLeft: Int?
     /// 服务端下发的默认模型 id（2026-12-01：**本地不再写死默认值**）。
     @State private var modelDefaultID: String = ""
     @State private var selectedModelID: String = ""
@@ -116,6 +120,10 @@ struct CharacterSettingsView: View {
     private var modelKey: String { "aevisModel_\(persona.id)" }
     private var tempKey: String { "aevisTemp_\(persona.id)" }
     private var timeKey: String { "aevisTimeAware_\(persona.id)" }
+
+    /// 模型行状态色：绿=正常，红=不可用 / 额度归零。
+    private static let okColor = Color.adaptive(dark: Color.hex(0x6FCF97), light: Color.hex(0x1E7A4E))
+    private static let badColor = Color.hex(0xE5484D)
 
     /// 当前生效模型 id（角色选过用选过，否则用服务端默认）。
     private var effectiveModelID: String {
@@ -438,10 +446,13 @@ struct CharacterSettingsView: View {
             }
             .buttonStyle(.plain)
 
-            NavigationLink { ContextMemoryView().environmentObject(session) } label: {
+            // 2026-12-11：记忆中心改成按竞品截图重做的 `MemoryCenterView`（本文件内）。
+            // 原来这里推的是 `ContextMemoryView`（记忆方式 / 档位那一套配置页），
+            // 配置项没删，挪到记忆中心页面底部的入口。
+            NavigationLink { MemoryCenterView(personaID: persona.id).environmentObject(session) } label: {
                 entryTile(icon: "brain.head.profile",
                           title: "记忆中心",
-                          sub: "上下文与记忆",
+                          sub: "前情提要 · 记忆整理",
                           tint: Color.hex(0x48A88B))
             }
             .buttonStyle(.plain)
@@ -766,37 +777,33 @@ struct CharacterSettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - 模型选择 sheet
+    // MARK: - 模型选择 sheet（2026-12-11 按竞品截图重做：分组列表）
 
     @ViewBuilder
     private var modelSheet: some View {
         ZStack {
             GlassBackdrop()
-            VStack(spacing: 12) {
-                HStack {
-                    Text("选择模型")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundStyle(AE.textPrimary)
-                    Spacer()
-                    Button("完成") { showModelSheet = false }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(AE.accent)
-                }
-                .padding(.horizontal, 20).padding(.top, 16)
+            VStack(spacing: 10) {
+                sheetHeader
 
-                if modelLoading {
-                    Spacer(); ProgressView()
-                    Text("正在获取模型…").font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                if modelLoading && modelOptions.isEmpty {
                     Spacer()
-                } else if !modelError.isEmpty && modelList.isEmpty {
+                    ProgressView()
+                    Text("正在获取模型…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                    Spacer()
+                } else if modelOptions.isEmpty {
                     Spacer()
                     VStack(spacing: 12) {
                         Image(systemName: "wifi.exclamationmark")
                             .font(.system(size: 30)).foregroundStyle(AE.textSecondary)
-                        Text(modelError)
+                        Text(modelError.isEmpty ? "服务端暂未下发可用模型" : modelError)
                             .font(.system(size: 13)).foregroundStyle(AE.textSecondary)
                             .multilineTextAlignment(.center).padding(.horizontal, 30)
-                        Button { Task { await loadModels() } } label: {
+                        Button {
+                            Task { await loadModels(force: true) }
+                        } label: {
                             Text("重试").font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 26).padding(.vertical, 9)
@@ -806,44 +813,56 @@ struct CharacterSettingsView: View {
                     }
                     Spacer()
                 } else {
-                    ScrollView {
+                    ScrollView(showsIndicators: false) {
                         VStack(spacing: 8) {
-                            // 按 billing 分组（有 billing 才分组，否则平铺）
-                            // 2026-11-25：`per_token` 组内按单价**升序**（便宜的在上面），
-                            // 用户一眼能看到同组价差（0.9 vs 3.18 vs 7.27）。
-                            // 未知价（0，老服务端）排到最后 —— 不能让它冒充「最便宜」。
-                            let perToken = modelList
-                                .filter { $0.billing == "per_token" }
-                                .sorted { a, b in
-                                    let ka = a.estPointsPerMsg > 0 ? a.estPointsPerMsg : Double.greatestFiniteMagnitude
-                                    let kb = b.estPointsPerMsg > 0 ? b.estPointsPerMsg : Double.greatestFiniteMagnitude
-                                    return ka < kb
+                            // 分组只在后端真的给了计费口径时才出现；
+                            // `billingMode` / `billing` / `modes` 全缺 → 一段平铺列表，不硬套标题。
+                            if hasBillingGroups {
+                                if !perTokenOptions.isEmpty {
+                                    groupHeader("按量计费")
+                                    ForEach(perTokenOptions) { optionRow($0) }
                                 }
-                            // `per_call` 组保持服务端顺序，**不重排**：
-                            // 这组只有两三档，服务端已经按产品意图排好（deepseek-web 在最前）。
-                            let perCall = modelList.filter { $0.billing == "per_call" }
-                            let others = modelList.filter { $0.billing != "per_token" && $0.billing != "per_call" }
-
-                            if !perToken.isEmpty {
-                                groupHeader("按量计费")
-                                ForEach(perToken) { modelRow($0) }
-                            }
-                            if !perCall.isEmpty {
-                                groupHeader("按次计费")
-                                ForEach(perCall) { modelRow($0) }
-                            }
-                            if !others.isEmpty {
-                                if !perToken.isEmpty || !perCall.isEmpty { groupHeader("其它") }
-                                ForEach(others) { modelRow($0) }
+                                if !perCallOptions.isEmpty {
+                                    groupHeader("按次计费")
+                                    ForEach(perCallOptions) { optionRow($0) }
+                                }
+                                if !plainOptions.isEmpty {
+                                    groupHeader("其它")
+                                    ForEach(plainOptions) { optionRow($0) }
+                                }
+                            } else {
+                                ForEach(modelOptions) { optionRow($0) }
                             }
                         }
-                        .padding(.horizontal, 16).padding(.bottom, 16)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 22)
                     }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
         .glassSheetBackground()
+        .task {
+            await loadModels()
+            await loadUsesLeft()
+        }
+    }
+
+    private var sheetHeader: some View {
+        ZStack {
+            Text("选择模型")
+                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .foregroundStyle(AE.textPrimary)
+            HStack {
+                Button("取消") { showModelSheet = false }
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.textSecondary)
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
     }
 
     private func groupHeader(_ s: String) -> some View {
@@ -853,164 +872,124 @@ struct CharacterSettingsView: View {
                 .foregroundStyle(AE.textSecondary)
             Spacer()
         }
-        .padding(.top, 6).padding(.horizontal, 4)
+        .padding(.top, 6)
+        .padding(.horizontal, 4)
     }
 
-    @ViewBuilder
-    private func modelRow(_ m: APIClient.LLMModel) -> some View {
+    /// 一行模型。版式照截图：左圆角头像 → 主标题 + 状态标签 / 副行 → 右侧「剩 N 次」+ 选中打勾。
+    private func optionRow(_ m: ModelOption) -> some View {
         let isOn = (m.id == effectiveModelID)
-        Button { selectModel(m.id) } label: {
-            HStack(alignment: .top, spacing: 10) {
+        let tag = statusFor(m)
+        let uses = usesTextFor(m)
+        return Button {
+            selectModel(m.id)
+        } label: {
+            HStack(spacing: 10) {
                 ModelBrandIcon(modelID: m.id)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    // 窄屏：胶囊挤不下就换行，不让名字被压成一条线。
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) {
-                            Text(m.label.isEmpty ? m.id : m.label)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(AE.textPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            if let h = statusByModel[statusKeyFor(m.id)] {
-                                Text(h.live.text)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(h.live.color)
-                                    .padding(.horizontal, 6).padding(.vertical, 1.5)
-                                    .background(h.live.color.opacity(0.14), in: Capsule())
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(m.label.isEmpty ? m.id : m.label)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(AE.textPrimary)
-                                .lineLimit(1)
-                            if let h = statusByModel[statusKeyFor(m.id)] {
-                                Text(h.live.text)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(h.live.color)
-                                    .padding(.horizontal, 6).padding(.vertical, 1.5)
-                                    .background(h.live.color.opacity(0.14), in: Capsule())
-                            }
-                        }
-                    }
                     HStack(spacing: 6) {
-                        if !m.note.isEmpty {
-                            Text(m.note)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(AE.textSecondary)
-                                .lineLimit(1)
-                        }
-                        // 计费方式 + 单价（2026-11-25）：同组价差最大 72 倍，
-                        // 点选之前必须能看见「这条消息大概扣多少墨点」，
-                        // 否则用户聊两句发现额度掉一大块，观感就是「有毒」。
-                        // 2.9：计费方式必须有明确标识，不能只写价格让用户猜。
-                        if !m.billingText.isEmpty {
-                            HStack(spacing: 2) {
-                                Image(systemName: m.billing == "per_call" ? "ticket.fill" : "dot.radiowaves.left.and.right")
-                                Text(m.billingText)
-                            }
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(m.billing == "per_call" ? AE.brandPurple : AE.accent)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(
-                                (m.billing == "per_call" ? AE.brandLilac : AE.accentSoft),
-                                in: Capsule()
-                            )
+                        Text(m.displayLabel)
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
-                        }
-                        if !m.priceText.isEmpty {
-                            Text(m.priceText)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(m.isPricey ? AE.memberBadge : AE.accent)
-                                .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if !tag.text.isEmpty {
+                            Text(tag.text)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(tag.ok ? Self.okColor : Self.badColor)
+                                .padding(.horizontal, 6).padding(.vertical, 1.5)
+                                .background((tag.ok ? Self.okColor : Self.badColor).opacity(0.13),
+                                            in: Capsule())
                         }
                     }
-
-                    // 2.8：History 竖条 + 探测元信息。无数据时只写灰字，不画假绿。
-                    if let h = statusByModel[statusKeyFor(m.id)] {
-                        historyBlock(h)
+                    if !m.subline.isEmpty {
+                        Text(m.subline)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineLimit(1)
                     }
                 }
-                Spacer(minLength: 0)
+
+                Spacer(minLength: 6)
+
+                if let uses {
+                    Text(uses.text)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(uses.zero ? Self.badColor : AE.textSecondary)
+                        .lineLimit(1)
+                }
                 if isOn {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 18, weight: .semibold))
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(AE.accent)
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // 2026-12-11：这一块在 ScrollView 里一次铺十几个模型。
-            // 每行都用 `.thin` 材质会让系统对整行做实时背景模糊，滚动时是主要掉帧来源。
-            // 状态胶囊和整卡底色已经足够区分选中态，这里换成纯色填充 + 描边。
-            .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(isOn ? AE.brandPurple : AE.textSecondary.opacity(0.18),
-                            lineWidth: isOn ? 1.6 : 0.8)
-            }
+            .background(isOn ? AE.accentSoft : AE.card,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 历史竖条（本文件内实现，不跨文件引用）
+    // MARK: 分组（按后端 billingMode / billing / modes，缺字段就平铺）
 
-    /// 12pt 高竖条：绿=通过、红=失败，宽度按可用宽度自适应铺满。
-    /// 用 GeometryReader 而不是固定宽度，卡片在 iPad / 分屏下也能铺满。
-    private func historyBars(_ bars: [Bool]) -> some View {
-        // 2026-12-11：最多画 48 根。更密的桶肉眼分辨不出来，却要多画上百个圆角矩形，
-        // 在滚动列表里是实打实的掉帧来源。
-        let shown = Array(bars.prefix(48))
-        return GeometryReader { geo in
-            let usable = max(geo.size.width, 1)
-            let count = max(shown.count, 1)
-            let gap: CGFloat = shown.count > 32 ? 1 : 2
-            let width = max(1, (usable - gap * CGFloat(count - 1)) / CGFloat(count))
-            HStack(spacing: gap) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { pair in
-                    RoundedRectangle(cornerRadius: 1, style: .continuous)
-                        .fill(pair.element
-                              ? Color.adaptive(dark: Color.hex(0x6FCF97), light: Color.hex(0x1E7A4E))
-                              : Color.adaptive(dark: Color.hex(0xF08A84), light: Color.hex(0xC0392B)))
-                        .frame(width: width, height: 12)
-                }
-            }
-            .frame(width: usable, alignment: .leading)
+    private var perTokenOptions: [ModelOption] {
+        modelOptions.filter { $0.group == "per_token" }.sorted { a, b in
+            let ka = a.estPointsPerMsg > 0 ? a.estPointsPerMsg : Double.greatestFiniteMagnitude
+            let kb = b.estPointsPerMsg > 0 ? b.estPointsPerMsg : Double.greatestFiniteMagnitude
+            return ka < kb
         }
-        .frame(height: 12)
     }
 
-    private func historyBlock(_ h: ModelHealth) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if h.bars.isEmpty {
-                Text("暂无探测数据")
-                    .font(.system(size: 10))
-                    .foregroundStyle(AE.textSecondary)
-            } else {
-                historyBars(h.bars)
-                HStack(spacing: 6) {
-                    Text(h.rangeLabel)
-                    if h.coverageMinutes > 0 {
-                        Text("覆盖 \(h.coverageMinutes) 分钟")
-                    }
-                    if let avg = h.avgLatency {
-                        Text("平均响应 \(String(format: "%.1f", avg)) 秒")
-                    }
-                    if !h.officialDetail.isEmpty {
-                        Text(h.officialDetail)
-                            .lineLimit(1)
-                    }
-                }
-                .font(.system(size: 9.5))
-                .foregroundStyle(AE.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+    /// `per_call` 组保持服务端顺序，**不重排**（服务端已按产品意图排好）。
+    private var perCallOptions: [ModelOption] {
+        modelOptions.filter { $0.group == "per_call" }
+    }
+
+    private var plainOptions: [ModelOption] {
+        modelOptions.filter { $0.group != "per_call" && $0.group != "per_token" }
+    }
+
+    private var hasBillingGroups: Bool {
+        !perTokenOptions.isEmpty || !perCallOptions.isEmpty
+    }
+
+    /// 状态标签：模型自己带了 `status` / `state` 就用它；
+    /// 否则看 `/v1/models/status` 有没有这个模型的行，`未监控` 不显示（别硬塞「正常」）。
+    private func statusFor(_ m: ModelOption) -> (text: String, ok: Bool) {
+        if !m.statusText.isEmpty {
+            return (Self.statusLabel(m.statusText), m.statusOK)
+        }
+        if let h = statusByModel[statusKeyFor(m.id)] {
+            switch h.live {
+            case .unknown: break        // 没探测过 → 不显示标签，别硬塞「正常」
+            case .ok: return ("正常", true)
+            case .unstable: return ("不稳定", false)
+            case .down: return ("不可用", false)
             }
         }
-        .padding(.top, 3)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return ("", false)
+    }
+
+    private static func statusLabel(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "ok", "normal", "alive", "healthy", "up": return "正常"
+        case "degraded", "warn", "unstable": return "不稳定"
+        case "down", "error", "outage": return "不可用"
+        default: return raw
+        }
+    }
+
+    /// 「剩 N 次」只对按次计费的模型显示，数字来自按次额度 `/v1/shop/ds-uses`
+    /// （`data.balance.uses_left`，全站共用同一个按次池，所以几行数字相同是正常的）。
+    private func usesTextFor(_ m: ModelOption) -> (text: String, zero: Bool)? {
+        guard m.group == "per_call", let left = usesLeft else { return nil }
+        return ("剩 \(left) 次", left <= 0)
     }
 
     // MARK: - 数据
@@ -1022,26 +1001,63 @@ struct CharacterSettingsView: View {
         if !force, let cached = ModelStatusCache.cachedModels() {
             modelDefaultID = cached.defaultID
             modelList = cached.models
+            modelOptions = cached.models.map { ModelOption(cached: $0) }
             modelLoading = false
-            return
-        }
-        if let stale = ModelStatusCache.staleModels() {
+        } else if let stale = ModelStatusCache.staleModels() {
             modelDefaultID = stale.defaultID
             modelList = stale.models
+            modelOptions = stale.models.map { ModelOption(cached: $0) }
         }
-        modelLoading = true
+        await fetchModelOptions()
+    }
+
+    /// 直接读 `/v1/llm/models` 的原始 JSON —— `APIClient.LLMModel` 只保留了老字段，
+    /// 而分组/副行要用 `billingMode` / `billingText` / `modes` / `priceCall|priceIn|priceOut`，
+    /// 所以这里按契约自己解析一份；字段缺就退化成老字段（见 `ModelOption`）。
+    @MainActor
+    private func fetchModelOptions() async {
+        if modelOptions.isEmpty { modelLoading = true }
         modelError = ""
         do {
-            let list = try await APIClient.llmModels()
-            modelDefaultID = list.defaultID
-            modelList = list.models
-            ModelStatusCache.saveModels(list)
-            if modelList.isEmpty { modelError = "服务端暂未下发可用模型" }
+            let json = try await APIClient.request("/v1/llm/models")
+            let d = (json["data"] as? [String: Any]) ?? json
+            let rows = (d["models"] as? [[String: Any]])
+                ?? (d["rows"] as? [[String: Any]])
+                ?? []
+            let declared = memString(d["default"]).isEmpty ? memString(json["default"])
+                                                        : memString(d["default"])
+            let opts = rows.compactMap { ModelOption(row: $0) }
+            if opts.isEmpty {
+                if modelOptions.isEmpty { modelError = "服务端暂未下发可用模型" }
+            } else {
+                modelOptions = opts
+                if declared.isEmpty {
+                    modelDefaultID = opts.first(where: { $0.isDefault })?.id ?? (opts.first?.id ?? "")
+                } else {
+                    modelDefaultID = declared
+                }
+                // 角色卡上的「【按次】双子星 3.8」胶囊仍读 modelList，跟着同一份数据更新，
+                // 不再为了老字段第二次请求同一个接口。
+                modelList = opts.map { $0.asLLMModel(defaultID: modelDefaultID) }
+                ModelStatusCache.saveModels(
+                    APIClient.LLMModelList(defaultID: modelDefaultID, models: modelList))
+            }
         } catch {
-            modelError = modelList.isEmpty
-                ? "模型列表获取失败：\(error.localizedDescription)" : ""
+            if modelOptions.isEmpty {
+                modelError = "模型列表获取失败：\(error.localizedDescription)"
+            }
         }
         modelLoading = false
+    }
+
+    /// 按次额度：`/v1/shop/ds-uses` → `data.balance.uses_left`（App 里已有的封装）。
+    /// 未登录 / 没买过按次包时接口会失败，这时右侧就不显示「剩 N 次」，不写死 0。
+    @MainActor
+    private func loadUsesLeft() async {
+        guard let token = session.token else { return }
+        if let b = try? await APIClient.dsUses(token: token) {
+            usesLeft = b.left
+        }
     }
 
     /// 拉模型健康状态（公开接口）。生产返回 `code:0` + `data.rows[]`，
@@ -1228,6 +1244,529 @@ struct CharacterSettingsView: View {
             await MainActor.run { dismiss() }
         }
     }
+}
+
+// MARK: - 记忆中心（2026-12-11 按竞品截图重做结构）
+
+/// 数据只有一个来源：`GET /v1/context/premise`（当前版前提摘要）。
+///
+/// 后端 `summary` 是按段拼出来的真实文本，形如：
+///   第12版 · [11-25~12-06] 内容；内容
+///            [12-05] 内容
+/// 所以「分块」= 按行切段，日期取段头 `[...]`（后端切段时写入的真实日期，
+/// 跨天合并会写成 `11-25~12-06`）。**后端没有**段标签（关系与称呼 / 正在进行的事 /
+/// 重要事件 / 近况与情绪）与每段条数，这两项就不画 —— 不拿假文案凑成竞品那张图。
+/// 将来 `/v1/context/premise` 真的下发 `sections[]` 时，标签胶囊与每段条数会自动出现。
+struct MemoryCenterView: View {
+    @EnvironmentObject private var session: Session
+    /// 记忆按账号存（后端 `/v1/context/*` 以 uid 隔离），人设 id 只用于日志与后续按人设扩展。
+    var personaID: String = ""
+
+    @State private var premise = MemoryPremise()
+    @State private var blocks: [MemoryBlock] = []
+    @State private var loading = true
+    @State private var compressBusy = false
+    @State private var undoBusy = false
+    @State private var errorText = ""
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 10) {
+                header
+                content
+                actions
+                if !errorText.isEmpty {
+                    Text(errorText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.hex(0xE5484D))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
+                settingsEntry
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 10)
+            .padding(.bottom, 34)
+        }
+        .background(Color.clear)
+        .navigationTitle("记忆中心")
+        .navigationBarTitleDisplayMode(.inline)
+        .hidesCapsuleDock()
+        .toolbar(.hidden, for: .tabBar)
+        .task { await load() }
+    }
+
+    // MARK: 分组标题 + `v51 · 1,649 条 · ≈ 430 tokens`
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("前情提要")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Spacer(minLength: 6)
+            if !metaLine.isEmpty {
+                Text(metaLine)
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    /// 版本号 / 条数 / 估算 token 各取各的，拿不到的那一段直接不写。
+    /// token 估算用后端同一口径：1 token ≈ 2.5 字（`CHARS_PER_TOKEN`）。
+    private var metaLine: String {
+        var parts: [String] = []
+        if premise.version > 0 { parts.append("v\(premise.version)") }
+        if premise.msgCount > 0 { parts.append("\(Self.grouped(premise.msgCount)) 条") }
+        if premise.chars > 0 {
+            parts.append("≈ \(Self.grouped(max(1, Int(Double(premise.chars) / 2.5)))) tokens")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: 分块卡片
+
+    @ViewBuilder
+    private var content: some View {
+        if loading {
+            HStack(spacing: 8) {
+                ProgressView().scaleEffect(0.8)
+                Text("正在读取前情提要…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AE.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 18)
+        } else if blocks.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("还没有前情提要")
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Text("点下面的「立即整理」，把最近的聊天整理成一版摘要。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            ForEach(blocks) { block in
+                blockCard(block)
+            }
+        }
+    }
+
+    /// 一块 = 左侧浅色标签胶囊（后端有 label 才画）+ 正文 14pt + 12pt 灰色「原文 …」。
+    private func blockCard(_ b: MemoryBlock) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            if !b.label.isEmpty {
+                Text(b.label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(AE.accentSoft, in: Capsule())
+                    .fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(b.text)
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.textPrimary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !b.auxLine.isEmpty {
+                    Text(b.auxLine)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    // MARK: 两个全宽操作（左图标 + 文字，只有分隔线，无填充）
+
+    private var actions: some View {
+        VStack(spacing: 0) {
+            Button {
+                Task { await compressNow() }
+            } label: {
+                actionRow(icon: "arrow.triangle.2.circlepath",
+                          title: compressBusy ? "正在整理…" : "立即整理",
+                          busy: compressBusy)
+            }
+            .buttonStyle(.plain)
+            .disabled(compressBusy || undoBusy)
+
+            Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 0.7)
+
+            Button {
+                Task { await undoNow() }
+            } label: {
+                actionRow(icon: "arrow.uturn.backward",
+                          title: undoBusy ? "正在撤销…" : "撤销上一版",
+                          busy: undoBusy)
+            }
+            .buttonStyle(.plain)
+            .disabled(compressBusy || undoBusy)
+        }
+        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func actionRow(icon: String, title: String, busy: Bool) -> some View {
+        HStack(spacing: 10) {
+            if busy {
+                ProgressView()
+                    .scaleEffect(0.7)
+                    .frame(width: 20, height: 20)
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 15))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 20, height: 20)
+            }
+            Text(title)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(busy ? AE.textSecondary : AE.textPrimary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 48)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    /// 记忆方式 / 档位这些配置项没删，只是不再是主界面（截图里没有），收在这一行里。
+    private var settingsEntry: some View {
+        NavigationLink {
+            ContextMemoryView().environmentObject(session)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AE.textSecondary)
+                Text("记忆方式与档位")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AE.textSecondary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.5))
+            }
+            .padding(.horizontal, 4)
+            .padding(.top, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 数据
+
+    @MainActor
+    private func load() async {
+        guard let token = session.token else {
+            loading = false
+            errorText = "登录后才能查看记忆中心"
+            return
+        }
+        do {
+            let json = try await APIClient.contextPremise(token: token)
+            apply(json, key: nil)
+            errorText = ""
+        } catch {
+            errorText = friendly(error, action: "读取前情提要")
+        }
+        loading = false
+    }
+
+    @MainActor
+    private func compressNow() async {
+        guard !compressBusy, !undoBusy else { return }
+        guard let token = session.token else {
+            errorText = "登录后才能整理记忆"
+            return
+        }
+        compressBusy = true
+        errorText = ""
+        do {
+            let json = try await APIClient.contextCompress(token: token)
+            apply(json, key: "premise")
+        } catch {
+            errorText = friendly(error, action: "整理")
+        }
+        compressBusy = false
+    }
+
+    @MainActor
+    private func undoNow() async {
+        guard !compressBusy, !undoBusy else { return }
+        guard let token = session.token else {
+            errorText = "登录后才能撤销"
+            return
+        }
+        undoBusy = true
+        errorText = ""
+        do {
+            let json = try await APIClient.contextPremiseUndo(token: token)
+            apply(json, key: "current")
+        } catch {
+            errorText = friendly(error, action: "撤销上一版")
+        }
+        undoBusy = false
+    }
+
+    /// `ok()` 信封可能被摊平到顶层；`premise` / `current` 两种键都兜。
+    private func apply(_ json: [String: Any], key: String?) {
+        let d = (json["data"] as? [String: Any]) ?? json
+        var raw = d
+        if let key, let inner = d[key] as? [String: Any] { raw = inner }
+        premise = MemoryPremise.parse(raw)
+        blocks = MemoryBlock.blocks(from: raw)
+    }
+
+    /// 红色人话，不弹系统 alert；网络/登录问题各给一句能看懂的。
+    private func friendly(_ error: Error, action: String) -> String {
+        let msg = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if msg.isEmpty { return "\(action)失败，请稍后再试" }
+        return "\(action)失败：\(msg)"
+    }
+
+    private static func grouped(_ n: Int) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.groupingSeparator = ","
+        return f.string(from: NSNumber(value: n)) ?? "\(n)"
+    }
+}
+
+/// 当前版前提摘要（只取界面要用的字段）。
+struct MemoryPremise {
+    var version = 0
+    var summary = ""
+    var msgCount = 0
+    var chars = 0
+    var dateFrom = ""
+    var dateTo = ""
+
+    static func parse(_ d: [String: Any]) -> MemoryPremise {
+        var p = MemoryPremise()
+        p.version = memInt(d["version"])
+        p.summary = memString(d["summary"])
+        p.msgCount = memInt(d["msgCount"])
+        p.chars = memInt(d["chars"])
+        p.dateFrom = memString(d["dateFrom"])
+        p.dateTo = memString(d["dateTo"])
+        return p
+    }
+}
+
+/// 前情提要的一块。`label` 只有后端下发 `sections[]` 时才有；`msgCount` 同理。
+fileprivate struct MemoryBlock: Identifiable {
+    let id = UUID()
+    var label = ""
+    var text = ""
+    var dateRange = ""
+    var msgCount = 0
+
+    /// 灰色辅助行：`原文 11-25 ~ 12-06 · 1547 条`，缺哪个就不写哪个。
+    var auxLine: String {
+        var s = ""
+        if !dateRange.isEmpty { s = "原文 " + dateRange }
+        if msgCount > 0 {
+            s = s.isEmpty ? "\(msgCount) 条" : s + " · \(msgCount) 条"
+        }
+        return s
+    }
+
+    static func blocks(from d: [String: Any]) -> [MemoryBlock] {
+        // 1) 结构化分段（后端将来上线；字段不在就不走这条路）
+        if let sections = d["sections"] as? [[String: Any]], !sections.isEmpty {
+            var out: [MemoryBlock] = []
+            for s in sections {
+                let text = memString(s["text"]).isEmpty ? memString(s["body"]) : memString(s["text"])
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                var b = MemoryBlock()
+                let label = memString(s["label"]).isEmpty ? memString(s["title"]) : memString(s["label"])
+                b.label = label
+                b.text = text
+                b.dateRange = normalDate(memString(s["dateRange"]).isEmpty
+                                         ? dateSpan(memString(s["dateFrom"]), memString(s["dateTo"]))
+                                         : memString(s["dateRange"]))
+                b.msgCount = memInt(s["msgCount"])
+                out.append(b)
+            }
+            if !out.isEmpty { return out }
+        }
+
+        // 2) 现网格式：summary 按段拼，段头是 `[日期]`
+        let summary = memString(d["summary"])
+        guard !summary.isEmpty else { return [] }
+        var out: [MemoryBlock] = []
+        for raw in summary.components(separatedBy: "\n") {
+            var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            // 第一行前面带着「第N版 · 」前缀
+            if line.hasPrefix("第"), let r = line.range(of: "版 · ") {
+                line = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+            }
+            var b = MemoryBlock()
+            if line.hasPrefix("["), let close = line.firstIndex(of: "]") {
+                b.dateRange = normalDate(String(line[line.index(after: line.startIndex)..<close])
+                                            .trimmingCharacters(in: .whitespaces))
+                line = String(line[line.index(after: close)...])
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            guard !line.isEmpty else { continue }
+            b.text = line
+            out.append(b)
+        }
+        return out
+    }
+
+    private static func dateSpan(_ from: String, _ to: String) -> String {
+        if from.isEmpty { return to }
+        if to.isEmpty || from == to { return from }
+        return from + "~" + to
+    }
+
+    /// 后端切段用 `~` 连跨天区间（`11-25~12-06`），界面上要 `11-25 ~ 12-06`。
+    private static func normalDate(_ s: String) -> String {
+        s.replacingOccurrences(of: "~", with: " ~ ")
+         .replacingOccurrences(of: "  ~  ", with: " ~ ")
+    }
+}
+
+/// 模型选择列表的一行（比 `APIClient.LLMModel` 多后端新加的计费口径字段）。
+fileprivate struct ModelOption: Identifiable {
+    let id: String
+    let label: String
+    let note: String
+    /// `per_call` / `per_token`；后端新字段 `billingMode` 优先，老字段 `billing` 兜底。
+    let billingMode: String
+    /// 人话计费说明（如「按次 10 墨点/次」），后端没给就空。
+    let billingText: String
+    /// 该模型支持的计费方式数组（后端新字段）。
+    let modes: [String]
+    let priceCall: Double
+    let priceIn: Double
+    let priceOut: Double
+    let estPointsPerMsg: Double
+    let isDefault: Bool
+    /// 后端下发的状态字样（`status` / `state`），空 = 没这个字段。
+    let statusText: String
+
+    var displayLabel: String { label.isEmpty ? id : label }
+
+    /// 分组键：`billingMode` → 老 `billing` → `modes` 只有一种时用它；
+    /// 三者都没有就返回空串，页面据此退化成**不分组的平铺列表**。
+    var group: String {
+        if billingMode == "per_call" || billingMode == "per_token" { return billingMode }
+        if modes.count == 1, let m = modes.first, m == "per_call" || m == "per_token" { return m }
+        return ""
+    }
+
+    /// 状态是否「正常」。非空的异常字样一律按异常处理。
+    var statusOK: Bool {
+        switch statusText.lowercased() {
+        case "ok", "normal", "alive", "healthy", "up", "正常": return true
+        default: return false
+        }
+    }
+
+    /// 副行：后端 `billingText` 优先 → 按价格拼 → 最后才用 `note`。
+    var subline: String {
+        let t = billingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { return t }
+        let fmt = { (v: Double) in APIClient.LLMModel.formatPoints(v) }
+        switch group {
+        case "per_call":
+            if priceCall > 0 { return "按次计费 · \(fmt(priceCall)) 墨点 / 次" }
+            if estPointsPerMsg > 0 { return "按次计费 · \(fmt(estPointsPerMsg)) 墨点 / 条" }
+        case "per_token":
+            if priceIn > 0 || priceOut > 0 {
+                return "按量计费 · 输入 \(fmt(priceIn)) / 输出 \(fmt(priceOut)) 墨点"
+            }
+            if estPointsPerMsg > 0 { return "按量计费 · 约 \(fmt(estPointsPerMsg)) 墨点 / 条" }
+        default:
+            if estPointsPerMsg > 0 { return "约 \(fmt(estPointsPerMsg)) 墨点 / 条" }
+        }
+        return note
+    }
+
+    init(row r: [String: Any]) {
+        let rawID = memString(r["id"]).isEmpty ? memString(r["name"]) : memString(r["id"])
+        id = rawID
+        let lab = memString(r["label"])
+        let nm = memString(r["name"])
+        label = lab.isEmpty ? (nm.isEmpty ? rawID : nm) : lab
+        note = memString(r["note"])
+        let bm = memString(r["billingMode"])
+        let b = memString(r["billing"])
+        billingMode = bm.isEmpty ? b : bm
+        billingText = memString(r["billingText"])
+        modes = (r["modes"] as? [String]) ?? []
+        priceCall = memDouble(r["priceCall"])
+        priceIn = memDouble(r["priceIn"])
+        priceOut = memDouble(r["priceOut"])
+        let est = memDouble(r["estPointsPerMsg"])
+        estPointsPerMsg = est != 0 ? est : memDouble(r["perCallPoints"])
+        isDefault = (r["default"] as? Bool)
+            ?? ((r["default"] as? NSNumber)?.boolValue ?? false)
+        let st = memString(r["status"])
+        statusText = st.isEmpty ? memString(r["state"]) : st
+    }
+
+    /// 缓存里的老结构 → 行数据（新字段一律空，副行按价格兜底）。
+    init(cached m: APIClient.LLMModel) {
+        id = m.id
+        label = m.label
+        note = m.note
+        billingMode = m.billing
+        billingText = ""
+        modes = []
+        priceCall = 0
+        priceIn = 0
+        priceOut = 0
+        estPointsPerMsg = m.estPointsPerMsg
+        isDefault = m.isDefault
+        statusText = ""
+    }
+
+    /// 回写给 `ModelStatusCache` / 角色卡胶囊用的老结构。
+    func asLLMModel(defaultID: String) -> APIClient.LLMModel {
+        APIClient.LLMModel(id: id,
+                           label: displayLabel,
+                           note: note,
+                           billing: group,
+                           isDefault: id == defaultID,
+                           estPointsPerMsg: estPointsPerMsg > 0 ? estPointsPerMsg : priceCall)
+    }
+}
+
+// MARK: - 小工具（本文件私有，避免和别的文件的同名扩展打架）
+
+private func memString(_ v: Any?) -> String {
+    if let s = v as? String { return s }
+    if let n = v as? NSNumber { return n.stringValue }
+    return ""
+}
+
+private func memInt(_ v: Any?) -> Int {
+    if let n = v as? NSNumber { return n.intValue }
+    if let s = v as? String { return Int(s) ?? 0 }
+    return 0
+}
+
+private func memDouble(_ v: Any?) -> Double {
+    if let n = v as? NSNumber { return n.doubleValue }
+    if let s = v as? String { return Double(s) ?? 0 }
+    return 0
 }
 
 /// 大厂模型 logo（SwiftUI 矢量自绘，28×28 圆角 8）。

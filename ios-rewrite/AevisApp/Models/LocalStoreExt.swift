@@ -213,9 +213,9 @@ extension LocalStore {
         var pins: [String]
     }
 
-    /// 生成导出文件，返回可分享的 URL；失败返回 nil。
-    static func exportChatArchive() -> URL? {
-        let raw = exportAll()          // [pid: [[String: Any]]]
+    /// 把本地会话 + 备注 + 置顶收成 `ChatArchive`（导出 / 云端备份共用同一份）。
+    private static func chatArchiveParts() -> (archive: ChatArchive, raw: [String: [[String: Any]]]) {
+        let raw = exportAll()
         var convs: [String: [[String: String]]] = [:]
         for (pid, rows) in raw {
             convs[pid] = rows.map { row in
@@ -236,35 +236,168 @@ extension LocalStore {
             if !a.isEmpty { aliases[pid] = a }
             if isPinned(pid) { pins.append(pid) }
         }
-        let fmt = ISO8601DateFormatter()
         let archive = ChatArchive(app: "aevis", schema: 1,
-                                  exportedAt: fmt.string(from: Date()),
+                                  exportedAt: ISO8601DateFormatter().string(from: Date()),
                                   convs: convs, aliases: aliases, pins: pins)
+        return (archive, raw)
+    }
+
+    /// 老格式（纯 JSON）字节。ZIP 里也复用它，**保留**这条路径让老工具/老包继续能用。
+    static func exportChatJSON() -> Data? {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? enc.encode(archive) else { return nil }
+        return try? enc.encode(chatArchiveParts().archive)
+    }
+
+    /// 可迁移的本地偏好**白名单**。
+    ///
+    /// 只放外观 / 聊天行为这类「换个手机还想一样」的键。
+    /// **绝对不能**包含 token、密码、邮箱、手机号、X-Account 或任何密钥 ——
+    /// 这个包会被用户随手发到群里。
+    private static var portableSettingKeys: [String] {
+        [
+            "themeMode", "msgSize", "avatarMode", "annotDim",
+            "aevisBubbleCompact", "aevisAutoTranslate",
+            "aevisBubbleTheme", "aevisAvatarFrame",
+            "aevisUserStatus", "aevisUserStatusExp",
+            "aevisBgStyle", "aevisBgBlur", "aevisBgDim", "aevisBgPos"
+        ]
+    }
+
+    private static var appVersionText: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.77"
+    }
+
+    /// 一张消息图 → 磁盘字节。缓存里没有就返回 nil（调用方记进 `imageMissing`，**不中断整包**）。
+    private static func imageBytes(for img: String) -> Data? {
+        if let url = URL(string: img),
+           let file = ImageCache.shared.cacheFile(for: url),
+           let data = try? Data(contentsOf: file), !data.isEmpty {
+            return data
+        }
+        // 本机绝对路径 / file://（安卓包导入后的 `i`、本地插入的图）
+        let path = img.hasPrefix("file://") ? (URL(string: img)?.path ?? "") : img
+        if path.hasPrefix("/"),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: path)), !data.isEmpty {
+            return data
+        }
+        return nil
+    }
+
+    /// 生成导出包（ZIP：文本 + 图片 + 人设 + 设置），返回可分享的 URL；失败返回 nil。
+    ///
+    /// 2026-12-11：从「单个 JSON」改成 ZIP。图片消息的 `i` 是远程 URL，离网就看不到 ——
+    /// 所以把 `Documents/aevis-imgcache/` 里能命中的图一起打进去，换机后离线也有图。
+    /// 包结构（三端统一，见 `ChatArchiveZip`）：manifest / chat.json / chats.json /
+    /// images/index.json / images/<sha256>.img / personas.json / settings.json。
+    static func exportChatArchive() -> URL? {
+        let parts = chatArchiveParts()
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.withoutEscapingSlashes]
+        guard let chatData = try? enc.encode(parts.archive) else { return nil }
+
+        var images: [(url: String, filename: String, data: Data)] = []
+        var missing: [String] = []
+        var seenURL = Set<String>()
+        var msgCount = 0
+        for (_, rows) in parts.raw {
+            msgCount += rows.count
+            for row in rows {
+                guard let img = (row["i"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                      !img.isEmpty, seenURL.insert(img).inserted else { continue }
+                if let data = imageBytes(for: img) {
+                    images.append((url: img, filename: ChatArchiveZip.imageName(for: img), data: data))
+                } else {
+                    missing.append(img)
+                }
+            }
+        }
+
+        let personasData = try? JSONEncoder().encode(loadPersonas())
+        let settingsData: Data? = {
+            let d = UserDefaults.standard
+            var out: [String: Any] = [:]
+            for k in portableSettingKeys { if let v = d.object(forKey: k) { out[k] = v } }
+            return try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
+        }()
+
+        var manifest: [String: Any] = [
+            "app": "aevis",
+            "schema": 2,
+            "exportedAt": ISO8601DateFormatter().string(from: Date()),
+            "platform": "ios",
+            "version": appVersionText,
+            "convCount": parts.archive.convs.count,
+            "msgCount": msgCount,
+            "imageCount": images.count
+        ]
+        if !missing.isEmpty { manifest["imageMissing"] = missing }
+
+        let zip = ChatArchiveZip.build(json: chatData, images: images,
+                                       personas: personasData, settings: settingsData,
+                                       manifest: manifest)
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("exports", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let df = DateFormatter()
         df.dateFormat = "yyyyMMdd-HHmm"
-        let url = dir.appendingPathComponent("aevis-chat-\(df.string(from: Date())).json")
+        let url = dir.appendingPathComponent("aevis-chat-\(df.string(from: Date())).zip")
         do {
-            try data.write(to: url, options: .atomic)
+            try zip.write(to: url, options: .atomic)
             return url
         } catch {
-            NSLog("[LocalStore] export failed: \(error.localizedDescription)")
+            NSLog("[LocalStore] export zip failed: \(error.localizedDescription)")
             return nil
         }
     }
 
-    /// 导入导出文件。只补不覆盖（复用 merge 的去重规则），返回 (会话数, 新增消息数)。
+    // MARK: 导入
+
+    /// 导入结果（给 UI 拼提示用）。
+    struct ImportSummary {
+        var convs = 0
+        var msgs = 0
+        var images = 0
+        var personas = 0
+        var settings = 0
+
+        var text: String {
+            var parts = ["导入 \(convs) 个会话", "\(msgs) 条消息"]
+            if images > 0 { parts.append("\(images) 张图片") }
+            if personas > 0 { parts.append("\(personas) 个角色") }
+            return parts.joined(separator: " / ")
+        }
+    }
+
+    /// 导入归档。只补不覆盖（复用 merge 的去重规则），返回 (会话数, 新增消息数)。
+    /// 兼容两种包：ZIP（新）与纯 JSON（老），按文件头分流。
     static func importChatArchive(from url: URL) throws -> (convs: Int, msgs: Int) {
+        let r = try importChatArchiveDetailed(from: url)
+        return (r.convs, r.msgs)
+    }
+
+    static func importChatArchiveSummary(from url: URL) throws -> String {
+        try importChatArchiveDetailed(from: url).text
+    }
+
+    static func importChatArchiveDetailed(from url: URL) throws -> ImportSummary {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
-        let dec = JSONDecoder()
-        let archive = try dec.decode(ChatArchive.self, from: data)
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        if ChatArchiveZip.isZip(data) {
+            return try importZipPackage(data)
+        }
+        let archive = try JSONDecoder().decode(ChatArchive.self, from: data)
+        var summary = ImportSummary()
+        summary.convs = archive.convs.count
+        summary.msgs = mergeArchive(archive)
+        return summary
+    }
+
+    /// 把 `ChatArchive` 合进本地（会话 / 备注 / 置顶），返回新增消息数。
+    @discardableResult
+    private static func mergeArchive(_ archive: ChatArchive) -> Int {
         var cloud: [String: [[String: Any]]] = [:]
         for (pid, rows) in archive.convs {
             cloud[pid] = rows.map { $0 as [String: Any] }
@@ -274,9 +407,96 @@ extension LocalStore {
             setAlias(pid, name)
         }
         for pid in archive.pins { setPinned(pid, true) }
-        return (archive.convs.count, added)
+        return added
+    }
+
+    private static func importZipPackage(_ data: Data) throws -> ImportSummary {
+        let pkg = try ChatArchiveZip.unpack(data)
+        var summary = ImportSummary()
+        // 图片：文件名照包里的写回缓存目录，再按 URL 建索引 —— 之后 `ImageCache` 直接命中，
+        // 不用联网重下。文件名一律 `<sha256(url)>.img`（跨端稳定）。
+        for img in pkg.images {
+            if ImageCache.shared.restore(filename: img.filename, data: img.data) {
+                summary.images += 1
+            }
+        }
+        for (remote, file) in pkg.imageIndex where !remote.isEmpty && !file.isEmpty {
+            ImageCache.shared.link(remote: remote, file: file)
+        }
+        if var archive = pkg.chat.flatMap({ try? JSONDecoder().decode(ChatArchive.self, from: $0) }) {
+            // 跨端兼容：安卓包里 `i` 是 `images/<file>`，要还原成本机绝对路径才显示得出来。
+            var convs = archive.convs
+            for (pid, rows) in convs {
+                convs[pid] = rows.map { row in
+                    var r = row
+                    if let i = r["i"], i.hasPrefix(ChatArchiveZip.Path.imageDir) {
+                        let file = String(i.dropFirst(ChatArchiveZip.Path.imageDir.count))
+                        if let path = ImageCache.shared.absolutePath(filename: file) { r["i"] = path }
+                    }
+                    return r
+                }
+            }
+            archive.convs = convs
+            summary.convs = archive.convs.count
+            summary.msgs = mergeArchive(archive)
+        }
+        if let p = pkg.personas { summary.personas = mergePersonas(p) }
+        if let s = pkg.settings { summary.settings = applyImportedSettings(s) }
+        return summary
+    }
+
+    /// 人设：**只补不覆盖**（本地已有同 id 的一律跳过），返回补进来的个数。
+    @discardableResult
+    private static func mergePersonas(_ data: Data) -> Int {
+        if let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+            return appendPersonas(rows)
+        }
+        // 也认 `{"personas":[…]}` 这种包了一层的
+        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let rows = obj["personas"] as? [[String: Any]] {
+            return appendPersonas(rows)
+        }
+        return 0
+    }
+
+    private static func appendPersonas(_ rows: [[String: Any]]) -> Int {
+        var list = loadPersonas()
+        var ids = Set(list.map { $0.id })
+        var added = 0
+        for o in rows {
+            guard let id = (o["id"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !id.isEmpty, !ids.contains(id) else { continue }
+            list.append(Persona(
+                id: id,
+                name: (o["name"] as? String) ?? "未命名角色",
+                tagline: (o["tagline"] as? String) ?? (o["desc"] as? String) ?? "",
+                avatar: (o["avatar"] as? String) ?? "",
+                persona: (o["persona"] as? String) ?? (o["prompt"] as? String) ?? "",
+                relation: (o["relation"] as? String) ?? ""
+            ))
+            ids.insert(id)
+            added += 1
+        }
+        if added > 0 { savePersonas(list) }
+        return added
+    }
+
+    /// 设置：**只写本地还空着的键**（不覆盖用户现有选择），返回写入个数。
+    @discardableResult
+    private static func applyImportedSettings(_ data: Data) -> Int {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return 0 }
+        let d = UserDefaults.standard
+        var n = 0
+        for k in portableSettingKeys {
+            guard let v = obj[k], d.object(forKey: k) == nil else { continue }
+            d.set(v, forKey: k)
+            n += 1
+        }
+        return n
     }
 }
+
 
 
 //
@@ -296,11 +516,81 @@ final class ImageCache {
     private let revalidateInterval: TimeInterval = 600
     private let fm = FileManager.default
     private let dir: URL
+    /// 索引文件读写锁（导出/导入在后台线程，普通读图在主线程）。
+    private let indexLock = NSLock()
 
     private init() {
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         dir = docs.appendingPathComponent("aevis-imgcache", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    // MARK: URL → 文件 的索引（2026-12-11，导出/导入用）
+    //
+    // 磁盘文件名是 `sha256(scope + "|" + url)`，而聊天图片的 scope 带消息 UUID
+    // （`sticker:<msgUUID>`）—— 从 URL **反推不出文件名**，导出时就找不到图。
+    // 所以落盘时顺手记一条 `URL → 文件名`，导出的包（`images/index.json`）也用它；
+    // 导入时按 URL 建索引，`cached()` 就能直接命中，不用联网重下。
+
+    private var indexURL: URL { dir.appendingPathComponent("aevis-urlindex.json") }
+
+    private func readIndex() -> [String: String] {
+        guard let data = try? Data(contentsOf: indexURL),
+              let map = (try? JSONSerialization.jsonObject(with: data)) as? [String: String]
+        else { return [:] }
+        return map
+    }
+
+    /// 记一条映射（同 URL 覆盖）。失败只 NSLog，不影响看图。
+    fileprivate func link(remote: String, file: String) {
+        guard !remote.isEmpty, !file.isEmpty else { return }
+        indexLock.lock()
+        defer { indexLock.unlock() }
+        var map = readIndex()
+        guard map[remote] != file else { return }
+        map[remote] = file
+        if let data = try? JSONSerialization.data(withJSONObject: map, options: [.sortedKeys]) {
+            try? data.write(to: indexURL, options: .atomic)
+        }
+    }
+
+    /// 该 URL 在磁盘上的缓存文件（先查索引，再按两个已知 scope 兜底猜）。
+    func cacheFile(for url: URL) -> URL? {
+        let key = url.absoluteString
+        indexLock.lock()
+        let file = readIndex()[key]
+        indexLock.unlock()
+        if let file, !file.contains("/") {
+            let path = dir.appendingPathComponent(file)
+            if fm.fileExists(atPath: path.path) { return path }
+        }
+        for scope in ["", "chatimg"] {
+            let path = imagePath(url, scope: scope)
+            if fm.fileExists(atPath: path.path) { return path }
+        }
+        return nil
+    }
+
+    /// 导入：把包里的图片写回缓存目录（**文件名照包里的**，保证索引能对上）。
+    func restore(filename: String, data: Data) -> Bool {
+        guard !filename.isEmpty, !filename.contains("/"), !filename.contains(".."),
+              !data.isEmpty else { return false }
+        let path = dir.appendingPathComponent(filename)
+        if fm.fileExists(atPath: path.path) { return true }
+        do {
+            try data.write(to: path, options: .atomic)
+            return true
+        } catch {
+            NSLog("[ImageCache] restore \(filename) failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// 缓存文件的绝对路径（安卓包里 `i` 是 `images/<file>`，得还原成本机路径才显示得出来）。
+    func absolutePath(filename: String) -> String? {
+        guard !filename.isEmpty, !filename.contains("/"), !filename.contains("..") else { return nil }
+        let path = dir.appendingPathComponent(filename)
+        return fm.fileExists(atPath: path.path) ? path.path : nil
     }
 
     // MARK: 路径（文件名 = scope + URL 的 SHA256）
@@ -336,9 +626,18 @@ final class ImageCache {
     // MARK: 读 / 校验
 
     /// 磁盘缓存（小图同步读）。没有就 nil —— 调用方直接显示占位，**不要转圈**。
+    ///
+    /// 先按 `scope` 的规范文件名读；miss 了再查 URL 索引 —— 从备份包导入的图
+    /// （文件名是 `<sha256(url)>.img`，和运行时 scope 无关）靠这一步才能立刻显示。
     func cached(_ url: URL, scope: String = "") -> UIImage? {
-        guard let data = try? Data(contentsOf: imagePath(url, scope: scope)) else { return nil }
-        return UIImage(data: data)
+        if let data = try? Data(contentsOf: imagePath(url, scope: scope)),
+           let img = UIImage(data: data) {
+            return img
+        }
+        if let file = cacheFile(for: url), let data = try? Data(contentsOf: file) {
+            return UIImage(data: data)
+        }
+        return nil
     }
 
     /// 条件请求：真变了才返回新图；304 / 未到校验间隔 / 断网都返回 nil（保留旧图）。
@@ -370,7 +669,9 @@ final class ImageCache {
                 return nil
             }
             guard (200..<300).contains(http.statusCode), let img = UIImage(data: data) else { return nil }
+            let name = stem(url, scope: scope) + ".img"
             try? data.write(to: imagePath(url, scope: scope), options: .atomic)
+            link(remote: url.absoluteString, file: name)   // 导出/导入靠它找图
             writeMeta(url, scope: scope, [
                 "etag": http.value(forHTTPHeaderField: "ETag") ?? "",
                 "lastModified": http.value(forHTTPHeaderField: "Last-Modified") ?? "",

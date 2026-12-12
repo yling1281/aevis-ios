@@ -81,8 +81,7 @@ struct ChatView: View {
     /// 发送瞬间输入条的回弹开关（0.98 → 1）
     @State private var inputBounce = false
 
-    // MARK: - 右上角三点 · 自绘二级菜单（2026-11-29 按用户要求移回右上）
-    @State private var showMoreMenu = false
+    // MARK: - 右上角三点 → 角色设置整页（2026-12-11 起不再有半屏二级菜单）
     @State private var showSettings = false
     @State private var showEditProfile = false
     @State private var showCreatePersona = false
@@ -362,49 +361,22 @@ struct ChatView: View {
                 .accessibilityLabel("返回聊天列表")
             }
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button { showMoreMenu = true } label: {
+                // 2026-12-11 用户口径：三点**直接进角色设置整页**，不要再弹半屏二级菜单。
+                // 「角色设置」页本身就是二级入口（聊天模式/记忆/历史/主动唤醒…都在里面）。
+                Button { showSettings = true } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(AE.accent)
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel("更多操作")
+                .accessibilityLabel("角色设置")
             }
         }
-        // 三点 → 自绘二级菜单（不用系统 Menu）
-        .sheet(isPresented: $showMoreMenu) {
-            ConvMenuSheet(
-                persona: livePersona,
-                pinned: LocalStore.isPinned(persona.id),
-                hasMessages: !msgs.isEmpty,
-                showsImport: false,
-                onSettings: { showSettings = true },
-                onEditProfile: { showEditProfile = true },
-                onTogglePin: {
-                    let on = LocalStore.togglePinned(persona.id)
-                    chatToast = on ? "已置顶" : "已取消置顶"
-                },
-                onRename: {
-                    renameText = LocalStore.alias(persona.id)
-                    showRename = true
-                },
-                onExport: {
-                    if let u = LocalStore.exportChatArchive() { shareURL = u }
-                    else { chatToast = "导出失败，请重试" }
-                },
-                onImport: {},
-                onClear: {
-                    msgs = []
-                    LocalStore.save(pid: persona.id, msgs: [])
-                    chatToast = "已清空本会话"
-                },
-                onDelete: {
-                    LocalStore.deleteConv(persona.id)
-                    dismiss()
-                }
-            )
-        }
+        // 2026-12-11：原「三点 → 自绘二级菜单（ConvMenuSheet）」整块删除。
+        // 用户口径：三点直接跳角色设置整页，不要在聊天页再套一层半屏菜单。
+        // 清空会话 / 置顶 / 重命名 / 导出这些仍在「聊天列表左滑」里（ChatListView 用的同一个
+        // ConvMenuSheet），聊天内只保留「角色设置」这一条主路径。
         .sheet(isPresented: Binding(
             get: { shareURL != nil },
             set: { if !$0 { shareURL = nil } }
@@ -489,6 +461,13 @@ struct ChatView: View {
             // 角色设置在别处改了名字/头像/人设：把标题拉回最新，头像走 livePersona 自动刷新。
             let p = livePersona
             titleName = p.name
+        }
+        // 2026-12-11：对方主动找你（服务端 /v1/proactive/pending）会把那句话**写进本地会话**，
+        // 但如果用户正停在这个聊天页，得当场把新消息接进来，不能等下次退出重进。
+        .onReceive(NotificationCenter.default.publisher(for: ProactiveCenter.arrived)) { note in
+            guard (note.userInfo?["pid"] as? String) == persona.id else { return }
+            msgs = LocalStore.load(pid: persona.id)
+            LocalStore.setUnread(persona.id, 0)
         }
         // 语音识别结果实时写进输入框（不自动发送，让用户确认/编辑）
         .onChange(of: speech.transcript) { text in
