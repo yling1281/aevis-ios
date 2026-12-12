@@ -114,13 +114,16 @@ fun WxBindScreen(onBack: () -> Unit) {
         status = "expired"
     }
 
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台也重拉一次（绑定状态可能在别处变了）。失败保留旧值。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
         // 2026-11-16：跟聊天列表同一个口径 —— 只能绑「我的角色」
         // （本地下载的 + 我创建的），不再用 `Api.contacts()` 带出广场的人
-        persons = withContext(Dispatchers.IO) {
-            runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrElse { emptyList() }
+        val ps = withContext(Dispatchers.IO) {
+            runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrNull()
         }
-        if (persons.isNotEmpty()) persona = persons.first().id
+        if (ps != null) persons = ps
+        if (persons.isNotEmpty() && persona.isBlank()) persona = persons.first().id
         // 已经绑过就显示已绑状态
         val my = withContext(Dispatchers.IO) { runCatching { Api.wxMy() }.getOrNull() }
         if (my != null && my.first.isNotBlank()) {

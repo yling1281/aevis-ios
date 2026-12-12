@@ -301,23 +301,29 @@ fun MallScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台重拉的信号（先读值当 key）。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+
+    LaunchedEffect(syncEpoch) {
         if (!isPlaza) {
-            points = withContext(Dispatchers.IO) {
-                runCatching { Api.balance() }.getOrNull() ?: -1
-            }
+            // 2026-12-12：失败不再写 -1（界面会闪「—」），拿到合法值才覆盖，保留旧墨点。
+            val b = withContext(Dispatchers.IO) { runCatching { Api.balance() }.getOrNull() }
+            if (b != null && b >= 0) points = b
             val fresh = withContext(Dispatchers.IO) {
-                runCatching { Api.shopProducts() }.getOrDefault(emptyList())
+                runCatching { Api.shopProducts() }.getOrNull()
             }
             // 折扣与商品同批拉：失败就保持 null（= 无折扣），绝不猜测折扣力度
-            discount = withContext(Dispatchers.IO) {
+            val d = withContext(Dispatchers.IO) {
                 runCatching { Api.memberDiscount() }.getOrNull()
             }
-            // 会员态（未开通 / 到期 / 本周剩余次数）
-            memberState = withContext(Dispatchers.IO) {
+            if (d != null) discount = d
+            // 会员态（未开通 / 到期 / 本周剩余次数）：失败保留上一次
+            val ms = withContext(Dispatchers.IO) {
                 runCatching { Api.wallet()?.member }.getOrNull()
             }
-            if (fresh.isNotEmpty()) {
+            if (ms != null) memberState = ms
+            // 商品：只在非空时覆盖（空列表多半是接口异常，别把已有商品刷没）
+            if (fresh != null && fresh.isNotEmpty()) {
                 products = fresh
                 withContext(Dispatchers.IO) {
                     com.aevis.android.core.ColdCache.saveProducts(ctx, fresh)
@@ -328,7 +334,8 @@ fun MallScreen(
 
     // 只有广场这两段需要网络；商城几段本地就能画。
     // 2026-11-24：失败时**保留本地缓存**，只把 offline 亮起来，不再清空成空列表。
-    LaunchedEffect(tab, isPlaza) {
+    // 2026-12-12：回前台也重拉一次（epoch 放 key 第一位，原 key 保留）。
+    LaunchedEffect(syncEpoch, tab, isPlaza) {
         if (!isPlaza) return@LaunchedEffect
         if (tab == 0) {
             val r = withContext(Dispatchers.IO) { runCatching { Api.personasChecked() } }
@@ -400,7 +407,7 @@ fun MallScreen(
 
     // 广场「我的上传 / 我的分享」：**切到第三个胶囊才请求**，游客直接给空（跟 iOS 一致）。
     // 后端 `/v1/psquare/mine`、`/v1/emoji/mine` 认 `X-Account`，未登录 401。
-    LaunchedEffect(isPlaza, tab, personaSort, packSort) {
+    LaunchedEffect(syncEpoch, isPlaza, tab, personaSort, packSort) {
         if (!isPlaza) return@LaunchedEffect
         val wantPersona = tab == 0 && personaSort == 2
         val wantPack = tab == 1 && packSort == 2
@@ -418,7 +425,7 @@ fun MallScreen(
                 if (r != null && r.ok) {
                     myPersonas = r.items
                 } else {
-                    myPersonas = emptyList()
+                    // 2026-12-12：失败只报错，**保留已有列表**（不置空 → 不会刷一下就没了）
                     mineError = tr("读取失败，稍后再试")
                 }
             }
@@ -433,7 +440,7 @@ fun MallScreen(
                 if (r != null && r.ok) {
                     myPacks = r.items
                 } else {
-                    myPacks = emptyList()
+                    // 2026-12-12：同上，失败保留旧列表
                     mineError = tr("读取失败，稍后再试")
                 }
             }
@@ -1811,10 +1818,14 @@ fun InboxScreen(onBack: () -> Unit) {
     var list by remember { mutableStateOf<List<Api.InboxItem>?>(null) }
     val ink = MaterialTheme.colorScheme.onSurface
 
-    LaunchedEffect(Unit) {
-        list = withContext(Dispatchers.IO) {
-            runCatching { Api.inbox().first }.getOrElse { emptyList() }
+    // 2026-12-12（Phase 2）：回前台重拉。失败**保留旧列表**（以前 getOrElse{emptyList()}
+    // 会把「有新消息」刷成「没有新消息」，是在骗用户）。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
+        val fresh = withContext(Dispatchers.IO) {
+            runCatching { Api.inbox().first }.getOrNull()
         }
+        if (fresh != null) list = fresh
         // 打开就把「已读」上报、红点消失（2026-11-16，104）
         withContext(Dispatchers.IO) { runCatching { com.aevis.android.core.InboxBadge.clear() } }
     }
@@ -2604,8 +2615,11 @@ fun PersonaDetailScreen(
     // 说话风格只在本地有（服务端没这个字段），单独拿出来，避免在组合里反复读盘
     var localStyle by remember(pid) { mutableStateOf("") }
 
-    LaunchedEffect(pid) {
-        p = withContext(Dispatchers.IO) {
+    // 2026-12-12（Phase 2）：回前台重拉（原 key `pid` 保留在后）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch, pid) {
+        // 解析失败（null）就保留上一次的 p，别把详情页刷成空白
+        val fresh = withContext(Dispatchers.IO) {
             // 本地这份优先：导入过的角色，用户改过的名字/头像/性格要立刻反映在详情页。
             // 没导入过（从广场点进来）就查公开的广场目录 —— 一次网络就能命中，
             // 拿到的只是"可下载的资源卡"，点导入后才写进本地库。
@@ -2613,6 +2627,7 @@ fun PersonaDetailScreen(
                 ?: runCatching { Api.personas() }.getOrNull()?.firstOrNull { it.id == pid }
                 ?: PersonaLib.localList().firstOrNull { it.id == pid }
         }
+        if (fresh != null) p = fresh
         localStyle = withContext(Dispatchers.IO) { PersonaLib.styleText(pid) }
     }
 
@@ -2849,17 +2864,21 @@ fun AccountScreen(onBack: () -> Unit, onSignOut: () -> Unit) {
 
     fun load() {
         scope.launch {
+            // 2026-12-12：设备列表 / 资料读失败**保留旧值**，不把设备列表刷成空。
             val d = withContext(Dispatchers.IO) {
-                runCatching { Api.sessions() }.getOrElse { emptyList() }
+                runCatching { Api.sessions() }.getOrNull()
             }
-            devices = d
-            me = withContext(Dispatchers.IO) {
+            if (d != null) devices = d
+            val m = withContext(Dispatchers.IO) {
                 runCatching { Api.me() }.getOrNull()?.also { runCatching { Api.saveMe(it) } }
-            } ?: me
+            }
+            if (m != null) me = m
         }
     }
 
-    LaunchedEffect(Unit) { load() }
+    // 2026-12-12（Phase 2）：回前台重拉（原 key 是 Unit）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) { load() }
     BackHandler { onBack() }
 
     Column(

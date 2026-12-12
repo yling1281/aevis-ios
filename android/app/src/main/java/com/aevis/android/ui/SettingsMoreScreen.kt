@@ -254,8 +254,11 @@ fun ServerStatusScreen(onBack: () -> Unit) {
     // id → 探测结果（null = 还没测出来）。114 起是 `PingResult`（能分辨超时/TLS/HTTP）
     val latency = remember { mutableStateMapOf<Int, Api.PingResult>() }
 
+    // 2026-12-12（Phase 2）：回前台重测/重拉（原 key `tick` 保留在后）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+
     // 模型统计：进页面拉一次；5 分钟内命中缓存。点「刷新」才 force 真正重拉。
-    LaunchedEffect(tick) {
+    LaunchedEffect(syncEpoch, tick) {
         val fresh = withContext(Dispatchers.IO) {
             val sm = runCatching { Api.modelsStatus() }.getOrNull()
             if (!sm.isNullOrEmpty()) sm else {
@@ -283,7 +286,7 @@ fun ServerStatusScreen(onBack: () -> Unit) {
 
     // 线路探测：**只在这里跑**（进页面一次 / 点刷新 / 点某一行时 tick++）。
     // 并发测完一次性写回，避免多条线程同时改 Compose 状态。
-    LaunchedEffect(tick) {
+    LaunchedEffect(syncEpoch, tick) {
         val ids = Api.lines().filter { it.chat }.map { it.id }
         val results = withContext(Dispatchers.IO) {
             coroutineScope {
@@ -291,7 +294,8 @@ fun ServerStatusScreen(onBack: () -> Unit) {
                     .map { it.await() }.toMap()
             }
         }
-        latency.clear()
+        // 2026-12-12：不再先 clear 再写 —— 直接覆盖拿到的，这一轮没测出来的行保留上次结果，
+        // 避免回前台时整张表先闪一排「未测」。
         results.forEach { (id, r) -> latency[id] = r }
     }
     BackHandler { onBack() }

@@ -65,21 +65,27 @@ fun ChatLogScreen(onBack: () -> Unit) {
     var modelF by remember { mutableStateOf("") }
     var statusF by remember { mutableStateOf("") }
 
+    // 2026-12-12（Phase 2）：回前台重拉（原 key 保留在后）。拉失败一律不覆盖旧值。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
     // 统计：range 变就重拉（300ms 防抖，避免连点 tab 打风暴）
-    LaunchedEffect(range) {
+    LaunchedEffect(syncEpoch, range) {
         delay(300)
         loading = true
-        stats = withContext(Dispatchers.IO) { runCatching { Api.chatLogStats(range) }.getOrNull() }
+        val st = withContext(Dispatchers.IO) { runCatching { Api.chatLogStats(range) }.getOrNull() }
+        if (st != null) stats = st
         loading = false
     }
     // 日志：任一筛选变化都从第一页重拉
-    LaunchedEffect(range, q, role, modelF, statusF) {
+    LaunchedEffect(syncEpoch, range, q, role, modelF, statusF) {
         delay(300)
         val r = withContext(Dispatchers.IO) {
             runCatching { Api.chatLogRows(range, q, role, modelF, statusF) }.getOrNull()
         }
-        rows = r?.first
-        cursor = r?.second.orEmpty()
+        // 失败保留旧列表 + 旧游标，别把已看的日志刷没
+        if (r != null) {
+            rows = r.first
+            cursor = r.second
+        }
     }
 
     Column(

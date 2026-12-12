@@ -113,9 +113,13 @@ fun RoleSetScreen(
         knownDays = withContext(Dispatchers.IO) { firstSeenDays(ctx, pid) }
     }
 
+    // 2026-12-12（Phase 2）：回前台重拉模型名字/计费口径（原 key `pid` 保留在后）。
+    // 拉不到就保持空 map（= 不显示计费前缀），不清已有值。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
     // 模型名字 + 计费口径（/v1/llm/models 是公开接口；拿不到就不显示计费前缀）
-    LaunchedEffect(pid) {
-        modelMap = withContext(Dispatchers.IO) { RoleSetModelInfo.load() }
+    LaunchedEffect(syncEpoch, pid) {
+        val fresh = withContext(Dispatchers.IO) { RoleSetModelInfo.load() }
+        if (fresh.isNotEmpty()) modelMap = fresh
     }
 
     BackHandler {

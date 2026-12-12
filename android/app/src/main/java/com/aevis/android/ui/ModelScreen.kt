@@ -53,9 +53,11 @@ fun ModelScreen(onBack: () -> Unit) {
     val mpVer = ModelPrefs.version
     var cur by remember(mpVer) { mutableStateOf(ModelPrefs.current()) }
 
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台重拉（原 key Unit）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
         val (models, statusMap) = withContext(Dispatchers.IO) {
-            val models = runCatching { Api.modelList() }.getOrDefault(emptyList())
+            val models = runCatching { Api.modelList() }.getOrNull()
             // 状态：优先 /v1/models/status；失败退回 relayStatus 缓存（不造假）
             val sm = HashMap<String, Api.ModelStatus>()
             val fresh = runCatching { Api.modelsStatus() }.getOrNull()
@@ -81,8 +83,9 @@ fun ModelScreen(onBack: () -> Unit) {
             }
             Pair(models, sm)
         }
-        rows = models
-        statusById = statusMap
+        // 2026-12-12：清单 / 状态**拿到非空才覆盖**，失败保留上一次（否则整页变空 + 全是「未知」）
+        if (models != null && models.isNotEmpty()) rows = models
+        if (statusMap.isNotEmpty()) statusById = statusMap
     }
 
     BackHandler { onBack() }

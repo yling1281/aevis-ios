@@ -184,15 +184,19 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
         if (bmp == null) qrErr = tr("二维码加载失败，点这里重试")
     }
 
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台重拉。角色/模型列表失败一律保留旧值，`ready` 只管首屏。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
         applyStatus()
-        persons = withContext(Dispatchers.IO) {
-            runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrElse { emptyList() }
+        val ps = withContext(Dispatchers.IO) {
+            runCatching { com.aevis.android.core.PersonaLib.localList() }.getOrNull()
         }
+        if (ps != null) persons = ps
         if (persona.isBlank() && persons.isNotEmpty()) persona = persons.first().id
-        models = withContext(Dispatchers.IO) {
-            runCatching { Api.modelList() }.getOrElse { emptyList() }
+        val ms = withContext(Dispatchers.IO) {
+            runCatching { Api.modelList() }.getOrNull()
         }
+        if (ms != null && ms.isNotEmpty()) models = ms
         ready = true
     }
 

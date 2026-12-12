@@ -75,14 +75,16 @@ fun RechargeScreen(onBack: () -> Unit) {
     var paying by remember { mutableStateOf(false) }
     var payInfo by remember { mutableStateOf<PayInfo?>(null) }
 
-    LaunchedEffect(Unit) {
-        points = withContext(Dispatchers.IO) {
-            runCatching { Api.balance() }.getOrNull() ?: -1
-        }
+    // 2026-12-12（Phase 2）：回前台重拉。墨点/商品失败都保留旧值（-1 会让界面闪「—」）。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
+        val b = withContext(Dispatchers.IO) { runCatching { Api.balance() }.getOrNull() }
+        if (b != null && b >= 0) points = b
         runCatching { Api.me() }.getOrNull()?.let { me = it }
-        memberProducts = withContext(Dispatchers.IO) {
-            runCatching { Api.shopProducts() }.getOrDefault(emptyList())
-        }.filter { it.kind == "member" && it.priceCents > 0 }
+        val mp = withContext(Dispatchers.IO) {
+            runCatching { Api.shopProducts() }.getOrNull()
+        }?.filter { it.kind == "member" && it.priceCents > 0 }
+        if (mp != null && mp.isNotEmpty()) memberProducts = mp
         if (selectedPack == null) selectedPack = packs.first()
         if (selectedMember == null) selectedMember = memberProducts.firstOrNull()
     }
@@ -713,10 +715,13 @@ internal fun MemberPacks() {
             }
         )
     }
-    LaunchedEffect(Unit) {
-        products = withContext(Dispatchers.IO) {
-            runCatching { Api.shopProducts() }.getOrDefault(emptyList())
-        }.filter { it.kind == "member" && it.priceCents > 0 }
+    // 2026-12-12（Phase 2）：这个 `Unit` 是会员档列表 —— 也接上回前台重拉
+    val syncEpoch2 = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch2) {
+        val ps = withContext(Dispatchers.IO) {
+            runCatching { Api.shopProducts() }.getOrNull()
+        }?.filter { it.kind == "member" && it.priceCents > 0 }
+        if (ps != null && ps.isNotEmpty()) products = ps
     }
 
     // 2026-12-09：`ch` = 用户刚选的支付方式（微信聚合码 / 支付宝官方 H5 外跳）

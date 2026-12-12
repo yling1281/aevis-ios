@@ -44,7 +44,9 @@ fun GrowthScreen(onBack: () -> Unit, onOpenLogs: () -> Unit = {}) {
     var inviteCode by remember { mutableStateOf("") }
     var logs by remember { mutableStateOf<List<Api.ChatLogEntry>>(emptyList()) }
 
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台重拉；列表失败保留旧值（不刷成空）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
         // force 刷新 config；失败用缓存
         val fresh = withContext(Dispatchers.IO) { runCatching { Api.growthConfig() }.getOrNull() }
         if (fresh != null && fresh.ok) {
@@ -54,12 +56,14 @@ fun GrowthScreen(onBack: () -> Unit, onOpenLogs: () -> Unit = {}) {
         } else if (cached.ok) {
             offline = true
         }
-        activities = withContext(Dispatchers.IO) {
-            runCatching { Api.growthActivities() }.getOrDefault(emptyList())
+        val acts = withContext(Dispatchers.IO) {
+            runCatching { Api.growthActivities() }.getOrNull()
         }
-        logs = withContext(Dispatchers.IO) {
-            runCatching { Api.chatLogs().first }.getOrDefault(emptyList())
+        if (acts != null) activities = acts
+        val lg = withContext(Dispatchers.IO) {
+            runCatching { Api.chatLogs().first }.getOrNull()
         }
+        if (lg != null) logs = lg
     }
 
     BackHandler { onBack() }

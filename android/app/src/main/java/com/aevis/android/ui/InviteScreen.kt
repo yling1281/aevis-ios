@@ -70,13 +70,20 @@ fun InviteScreen(onBack: () -> Unit) {
     var err by remember { mutableStateOf("") }
     var tick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(tick) {
+    // 2026-12-12（Phase 2）：回前台重拉（原 key `tick` 保留在后）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch, tick) {
         loading = true
         err = ""
-        val r = withContext(Dispatchers.IO) { runCatching { Api.growthPromo() } }
-            .getOrElse { Api.PromoInfo(err = "请求失败：${it.message ?: "未知错误"}") }
-        promo = r
-        if (!r.ok) err = r.err.ifBlank { "没能拿到推广码" }
+        // 2026-12-12：拿不到就**不覆盖**（保留上次的推广码），只写一句错误提示。
+        // 只有首次加载（promo 还是 null）才会露出「没数据」的空态。
+        val r = withContext(Dispatchers.IO) { runCatching { Api.growthPromo() }.getOrNull() }
+        if (r != null) {
+            promo = r
+            if (!r.ok) err = r.err.ifBlank { "没能拿到推广码" }
+        } else {
+            err = "请求失败，稍后再试"
+        }
         loading = false
     }
 

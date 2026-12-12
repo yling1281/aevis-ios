@@ -52,10 +52,12 @@ fun CloudScreen(onBack: () -> Unit) {
     var code by remember { mutableStateOf<String?>(null) }
     var showRecover by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台重拉；失败保留旧值（不写 null 把云备份用量刷成空）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
         withContext(Dispatchers.IO) {
-            usage = runCatching { Api.cloudUsage() }.getOrNull()
-            code = runCatching { Api.recoverCode() }.getOrNull()
+            runCatching { Api.cloudUsage() }.getOrNull()?.let { usage = it }
+            runCatching { Api.recoverCode() }.getOrNull()?.let { code = it }
             // 本地图片缓存 = SecureCache 的目录（加密缓存的所有图片，张数 + 字节数）
             runCatching {
                 val dir = java.io.File(ctx.filesDir, "secure_cache")

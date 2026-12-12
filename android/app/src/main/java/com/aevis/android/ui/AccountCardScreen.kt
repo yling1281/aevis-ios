@@ -74,12 +74,15 @@ fun AccountCardScreen(
      * key 里带 `Api.identitiesTick`：`aevis://bind` 回跳 / 解绑成功后在那里自增，
      * 这个页面（Activity 没重建、组合还在）会自己重拉，不用手动刷新。
      */
-    LaunchedEffect(Api.identitiesTick.intValue, idRetry) {
+    // 2026-12-12（Phase 2）：回前台也重拉；原 key `identitiesTick` 保留在后。失败保留旧列表。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch, Api.identitiesTick.intValue, idRetry) {
         idLoading = true
         val r = withContext(Dispatchers.IO) {
             runCatching { Api.identities() }.getOrNull()
         }
-        platforms = r?.platforms.orEmpty()
+        // 拉不到就保留已有的绑定列表（置空会显示成「什么都没绑」）
+        if (r != null) platforms = r.platforms
         idErr = when {
             r == null -> "网络异常，检查一下网络再试"
             r.err.isNotBlank() -> r.err
@@ -175,14 +178,14 @@ fun AccountCardScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
+    LaunchedEffect(syncEpoch) {
+        val next = withContext(Dispatchers.IO) {
             val c = runCatching { Api.accountCard() }.getOrNull()
             // #5（99）：accountCard 可能拿不到（未登录/接口抖动），
             // 这时用 `me()` / `cachedMe()` 把昵称头像补上，别整页空白。
             val m = runCatching { Api.me() }.getOrNull()
                 ?: runCatching { Api.cachedMe() }.getOrNull()
-            card = c?.copy(
+            c?.copy(
                 nickname = c.nickname.ifBlank { m?.nickname.orEmpty() },
                 avatar = c.avatar.ifBlank { m?.avatar.orEmpty() },
                 email = c.email.ifBlank { m?.email.orEmpty() }
@@ -197,6 +200,8 @@ fun AccountCardScreen(
                 )
             }
         }
+        // 2026-12-12：全空（网络挂了且没有缓存的 me）就保留上一次的卡片，不刷成白页
+        if (next != null) card = next
     }
 
     BackHandler { onBack() }

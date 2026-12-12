@@ -129,7 +129,9 @@ fun ToolsScreen(onBack: () -> Unit) {
     }
 
     // 冷启动：先用本地缓存画出来（未登录也有东西看），再拿服务端那份校准
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台也重校准一次（st == null 时 adoptRemote 会原样返回，不动状态）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
         val st = withContext(Dispatchers.IO) { runCatching { Api.qqStatus() }.getOrNull() }
         synced = adoptRemote(st)
         if (st == null) err = Api.lastQqError.ifBlank { "" }

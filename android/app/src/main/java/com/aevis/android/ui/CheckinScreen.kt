@@ -58,7 +58,9 @@ fun CheckinScreen(onBack: () -> Unit) {
         nextReward = st.nextReward
     }
 
-    LaunchedEffect(Unit) { load() }
+    // 2026-12-12（Phase 2）：回前台重拉（load() 内部拿不到状态就不写，见上面）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) { load() }
 
     BackHandler { onBack() }
 

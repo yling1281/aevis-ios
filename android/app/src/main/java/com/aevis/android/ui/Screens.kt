@@ -1845,7 +1845,12 @@ private fun HomeTab(
     var noticeClosed by remember { mutableStateOf(false) }
     val qqScope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台重拉云端数据的信号。**先读值再当 key**，
+    // 不能写成 `LaunchedEffect(CloudSync.epoch.intValue)` 里再去读（那样不会重组）。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+
+    LaunchedEffect(syncEpoch) {
+        // ⚠️ 刷新失败一律**不写 state**（保留上一次的值）：用户最不能接受的是「刷一下变空白」。
         runCatching { Api.me() }.getOrNull()?.let { m ->
             me = m
             Api.saveMe(m)
@@ -1858,7 +1863,7 @@ private fun HomeTab(
                 com.aevis.android.core.ColdCache.saveQuota(homeCtx, freshQuota)
             }
         }
-        // 钱包：一次拿墨点 + 会员周额度。拿不到就退回 balance() 只显示墨点
+        // 钱包：一次拿墨点 + 会员周额度。拿不到就退回 balance() 只刷新墨点
         val w = withContext(Dispatchers.IO) { runCatching { Api.wallet() }.getOrNull() }
         if (w != null) {
             points = w.points
@@ -1867,16 +1872,18 @@ private fun HomeTab(
                 com.aevis.android.core.ColdCache.saveWallet(homeCtx, w)
             }
         } else {
-            points = withContext(Dispatchers.IO) {
-                runCatching { Api.balance() }.getOrNull() ?: -1
-            }
-            member = null
+            // 2026-12-12：以前失败会把 points 写成 -1 → 界面闪一下「—」。
+            // 现在只在拿到合法值（>= 0）时才覆盖，失败保留旧墨点、member 也不清空。
+            val b = withContext(Dispatchers.IO) { runCatching { Api.balance() }.getOrNull() }
+            if (b != null && b >= 0) points = b
         }
         // 2026-11-16：「好友」= 我的角色（本地下载的 + 我创建的），
-        // 不再用 `Api.contacts()` —— 那是老口径，会把广场的人也带进来
-        persons = withContext(Dispatchers.IO) {
-            runCatching { PersonaLib.localList() }.getOrElse { emptyList() }
+        // 不再用 `Api.contacts()` —— 那是老口径，会把广场的人也带进来。
+        // 2026-12-12：读失败保留旧列表，不置空。
+        val freshPersons = withContext(Dispatchers.IO) {
+            runCatching { PersonaLib.localList() }.getOrNull()
         }
+        if (freshPersons != null) persons = freshPersons
     }
 
     val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -1932,6 +1939,18 @@ private fun HomeTab(
             ) {
                 Icon(painterResource(R.drawable.ic_row_chart), null,
                     tint = ink.copy(alpha = 0.62f), modifier = Modifier.size(18.dp))
+            }
+            // 2026-12-12：右上角「刷新」—— 手动重拉云端数据（不受 800ms 节流限制）。
+            // 只多一个按钮，不改原有布局结构。
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(38.dp).clip(CircleShape)
+                    .background(ink.copy(alpha = 0.045f))
+                    .tapable { com.aevis.android.core.CloudSync.bump() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("↻", fontSize = 17.sp, color = ink.copy(alpha = 0.62f),
+                    fontWeight = FontWeight.Medium)
             }
         }
         }
@@ -3368,17 +3387,23 @@ private fun MeTab(
             }
         }
     }
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台重拉。失败**不写 state**，保留上一次的值 ——
+    // 以前 `Api.me()` 失败会写 null，昵称/头像瞬间掉回邮箱首字母。
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
         // 2026-11-16（95）：导入聊天记录已经不限会员，「我」页不再需要 wallet() 那一跳，
         // 少一次网络请求（会员状态在「账号」页里看）。
-        balance = withContext(Dispatchers.IO) { Api.balance() }
+        val b = withContext(Dispatchers.IO) { runCatching { Api.balance() }.getOrNull() }
+        if (b != null) balance = b
         // 2026-11-14：昵称/头像一直是首字母，因为从来没调过 /v1/me。
-        me = withContext(Dispatchers.IO) {
+        val m = withContext(Dispatchers.IO) {
             runCatching { Api.me() }.getOrNull()?.also { runCatching { Api.saveMe(it) } }
         }
-        unread = withContext(Dispatchers.IO) {
-            runCatching { Api.inbox().second }.getOrDefault(0)
+        if (m != null) me = m
+        val u = withContext(Dispatchers.IO) {
+            runCatching { Api.inbox().second }.getOrNull()
         }
+        if (u != null) unread = u
     }
     val ink = MaterialTheme.colorScheme.onSurface
     val displayName = me?.nickname?.takeIf { it.isNotBlank() }
@@ -3411,7 +3436,18 @@ private fun MeTab(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
     ) {
-        Header("我")
+        // 2026-12-12：右上角「刷新」—— 手动重拉云端数据（Header 本来就有 trailing 槽，没改布局）。
+        Header("我", trailing = {
+            Box(
+                Modifier.size(34.dp).clip(CircleShape)
+                    .background(ink.copy(alpha = 0.045f))
+                    .tapable { com.aevis.android.core.CloudSync.bump() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("↻", fontSize = 16.sp, color = ink.copy(alpha = 0.62f),
+                    fontWeight = FontWeight.Medium)
+            }
+        })
 
         // ---------- 组 1：账号 ----------
         MeGroupLabel("账号")

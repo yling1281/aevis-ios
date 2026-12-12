@@ -55,7 +55,9 @@ fun EmojiScreen(onBack: () -> Unit) {
     // 点某个表情 → 大图预览（这页只浏览，不发送）
     var preview by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    // 2026-12-12（Phase 2）：回前台重拉（失败已按「保留旧 packs」处理，见下面分支）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch) {
         val r = withContext(Dispatchers.IO) { runCatching { Api.emojiPacksChecked() } }
         val res = r.getOrNull()
         if (res != null && res.ok) {

@@ -143,7 +143,9 @@ fun EmojiPackScreen(onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(sort, applied) { load(reset = true) }
+    // 2026-12-12（Phase 2）：回前台重拉第一页（`load(reset = true)` 内部失败不写 state）
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch, sort, applied) { load(reset = true) }
 
     // 详情：单独拉一次整组（列表那一页可能没带全 items）
     LaunchedEffect(detailId) {

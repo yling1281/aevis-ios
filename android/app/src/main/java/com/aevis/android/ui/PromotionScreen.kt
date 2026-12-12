@@ -84,25 +84,30 @@ fun PromotionScreen(onBack: () -> Unit) {
         Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
     }
 
-    LaunchedEffect(tick) {
+    // 2026-12-12（Phase 2）：回前台重拉；列表/我的投稿失败保留旧值
+    val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    LaunchedEffect(syncEpoch, tick) {
         loading = true
         val out = withContext(Dispatchers.IO) {
             val cfg = runCatching { Api.growthConfig() }.getOrNull()
-            val acts = runCatching { Api.growthActivities() }.getOrElse { emptyList() }
-            val m = runCatching { Api.growthSubmissionMine() }
-                .getOrElse { emptyList<Api.GrowthSubmission>() to "请求失败：${it.message ?: "未知错误"}" }
+            val acts = runCatching { Api.growthActivities() }.getOrNull()
+            val m = runCatching { Api.growthSubmissionMine() }.getOrNull()
             Triple(cfg, acts, m)
         }
         val (cfg, acts, m) = out
-        maxReward = cfg?.submissionRewardMax ?: 0
-        activities = acts
-        mine = m.first
-        mineErr = m.second
+        cfg?.submissionRewardMax?.let { maxReward = it }
+        if (acts != null) activities = acts
+        if (m != null) {
+            mine = m.first
+            mineErr = m.second
+        } else if (mine.isEmpty()) {
+            mineErr = "请求失败，稍后再试"
+        }
         loadErr = when {
             cfg == null || !cfg.ok -> "连不上服务器，活动规则没拉到"
             else -> ""
         }
-        if (activityId.isBlank()) activityId = acts.firstOrNull()?.id.orEmpty()
+        if (activityId.isBlank()) activityId = activities.firstOrNull()?.id.orEmpty()
         loading = false
     }
 
