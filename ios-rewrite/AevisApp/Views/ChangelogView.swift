@@ -49,6 +49,8 @@ struct ChangelogView: View {
         }
         // 整页透明：背景由 AppBackground 提供
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .hidesCapsuleDock()
         // 下拉刷新（2026-12-03 用户要求「下拉刷新」）：内容全部来自 `/v1/app/changelog`，
         // 服务端加一条，用户下拉一次就能看到，不用等 App 发版。

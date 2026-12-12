@@ -171,6 +171,8 @@ struct ContextMemoryView: View {
             .padding(.bottom, 36)
         }
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .navigationTitle("上下文与记忆")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()
@@ -442,6 +444,8 @@ struct ContextGlobalEditView: View {
             .padding(.bottom, 36)
         }
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .navigationTitle("编辑全局设置")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()

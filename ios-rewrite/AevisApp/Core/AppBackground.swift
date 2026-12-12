@@ -388,3 +388,16 @@ struct ChatBackground: View {
         AppBackground(intensity: AEGlass.veilChat)
     }
 }
+
+extension View {
+    /// 给 push 进来的二级页铺同一张全局背景（2026-12-12）。
+    ///
+    /// `NavigationStack` 的 destination 会被系统套一层**不透明**的宿主背景，
+    /// 根视图 `AppBackgroundHost` 那张图透不上来 —— 表现就是用户说的
+    /// 「点工具它的背景是没有的，点商城这些它是有背景的」（商城自己写了一份
+    /// `.background(AppBackground())`，工具页没写）。所以每个 push 页要自己垫一份。
+    /// 图片走 `BackgroundImageStore` 的进程内缓存，不会重复解码。
+    func appBackground() -> some View {
+        background(AppBackground())
+    }
+}

@@ -160,6 +160,8 @@ struct BindEmailView: View {
         }
         // 整页透明：背景由 AppBackground（账号中心/根视图）提供
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .navigationTitle("绑定邮箱")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

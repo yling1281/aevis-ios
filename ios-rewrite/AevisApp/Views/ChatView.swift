@@ -335,7 +335,9 @@ struct ChatView: View {
         }
         // 与主页**同一张**全局背景图（2026-12-11：去掉「聊天背景单独设置」后不再有第二套），
         // 只有膜更薄（AEGlass.veilChat）；改背景请走面板里的「聊天背景」→ 同一个 ThemeSettingsView。
-        .background(ChatBackground())
+        // 2026-12-12：`ChatBackground()` 收敛成统一的 `.appBackground()`（膜强度都是 0，画面完全一致），
+        // 这样 19 个二级页共用一个入口，不再一页一个写法。
+        .appBackground()
         // 聊天页白膜压得轻：背景图看得清，文字靠气泡承载
         .appBackgroundIntensity(AEGlass.veilChat)
         .navigationTitle(titleName.isEmpty ? livePersona.name : titleName)
@@ -446,8 +448,9 @@ struct ChatView: View {
                     }
             }
         }
-        // 「+」面板：2026-12-08 按用户要求照微信 —— 全屏覆盖（原来是半屏 .sheet）
-        .fullScreenCover(isPresented: $showPlusPanel) { plusPanel }
+        // 「+」面板：2026-12-12 用户明确不要全屏（「你那个更多直接全屏了，聊天页背景还只在那里面显示」），
+        // 改回半屏玻璃 sheet —— 底下的聊天页和背景图仍然看得见。
+        .sheet(isPresented: $showPlusPanel) { plusPanel }
         // 面板「聊天背景」→ 主题配置（push 进导航栈，不改全局设置页）
         .navigationDestination(isPresented: $showThemeSettings) {
             ThemeSettingsView()
@@ -526,16 +529,19 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - 「+」全屏面板（2026-12-08：照微信改成全屏，不再是半屏 sheet）
+    // MARK: - 「+」半屏面板（2026-12-12：从全屏 cover 改回半屏玻璃 sheet）
     //
-    // 版式：深色铺满 → 顶部「更多 + ×」→ 功能网格（自适应 4 列）→ 底部安全区留白。
+    // 用户原话：「聊天页点击加号的话，你那个更多直接全屏了，聊天页背景还只在那里面显示」——
+    // 所以不再用整屏深色铺满，改成 `GlassBackdrop()` 磨砂玻璃 + 400pt 半屏。
+    // 版式：玻璃背板 → 顶部「更多 + ×」→ 功能网格（自适应 4 列）→ 底部安全区留白。
     // 第 2 页是表情包（从网格里点进去，顶部出现返回键），数据仍走广场 `/v1/emoji/list`。
     // 网格里只摆客户端**已经具备**的能力：相册（`/v1/media` 上传）、表情包、语音、聊天背景。
+    // 配色一律走 `AE.*` 语义色，不再硬编码 `.white` —— 半屏后面是浅色聊天页时白字会看不见。
 
     @ViewBuilder
     private var plusPanel: some View {
         ZStack {
-            Color.hex(0x0F1116).ignoresSafeArea()
+            GlassBackdrop()
             VStack(spacing: 0) {
                 plusHeader
                 ScrollView(showsIndicators: false) {
@@ -547,7 +553,10 @@ struct ChatView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        // 半屏 + 清底：`presentationBackground(.clear)` 才能让上面的 GlassBackdrop 透出后面的聊天页
+        .presentationDetents([.height(400)])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(.clear)
         .task { await loadStickerPacks() }
         // 相册选完图：立刻上传，成功就落一条图片消息；失败只在面板里写一行提示，不打断
         .onChange(of: photoItem) { item in
@@ -563,7 +572,7 @@ struct ChatView: View {
                 Button { plusTab = 0 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AE.textPrimary)
                         .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
                 }
@@ -572,14 +581,14 @@ struct ChatView: View {
             }
             Text(plusTab == 0 ? "更多" : "表情包")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 0)
             Button { showPlusPanel = false } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AE.accent)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(Color.white.opacity(0.12)))
+                    .background(Circle().fill(AE.accent.opacity(0.12)))
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -618,9 +627,9 @@ struct ChatView: View {
 
                 Button {
                     // 先收面板再 push，避免「正要关闭又被导航顶出来」；
-                    // 0.35s ≈ 全屏 cover 的收起时长，用户视觉上就是「点进去」。
+                    // 0.28s ≈ sheet 收起时长（比原来的全屏 cover 快），用户视觉上就是「点进去」。
                     showPlusPanel = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
                         showThemeSettings = true
                     }
                 } label: {
@@ -635,12 +644,12 @@ struct ChatView: View {
                     ProgressView().controlSize(.small)
                     Text("正在上传图片…").font(.system(size: 12))
                 }
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(AE.textSecondary)
             }
             if !plusTip.isEmpty {
                 Text(plusTip)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
             }
@@ -653,16 +662,16 @@ struct ChatView: View {
     private func plusTile(icon: String, label: String) -> some View {
         VStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.white.opacity(0.10))
+                .fill(AE.accent.opacity(0.12))
                 .overlay(
                     Image(systemName: icon)
                         .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AE.accent)
                 )
                 .frame(width: 60, height: 60)
             Text(label)
                 .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
@@ -678,7 +687,7 @@ struct ChatView: View {
                     ProgressView().controlSize(.small)
                     Text("正在读取表情包…")
                         .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(AE.textSecondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 60)
@@ -686,17 +695,18 @@ struct ChatView: View {
                 VStack(spacing: 12) {
                     Image(systemName: "face.smiling")
                         .font(.system(size: 34))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(AE.textSecondary)
                     Text("还没有下载的表情包")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AE.textPrimary)
                     Text("表情包来自表情包广场，下载后就能在这里发。")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(AE.textSecondary)
                     Button { openStickerPlaza() } label: {
                         Text("去表情包广场下载")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            // 白字是刻意的：底是实色 `AE.accentDeep` 深墨靛蓝，浅色模式下也必须白
+                            .foregroundStyle(Color.white)
                             .padding(.horizontal, 16).frame(height: 36)
                             .background(AE.accentDeep, in: Capsule())
                     }
@@ -713,13 +723,13 @@ struct ChatView: View {
                                     url: APIClient.mediaURL(pack.cover),
                                     scope: "pack:\(pack.id)"
                                 ) {
-                                    RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08))
+                                    RoundedRectangle(cornerRadius: 6).fill(AE.textSecondary.opacity(0.12))
                                 }
                                 .frame(width: 24, height: 24)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 Text(pack.name)
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(AE.textPrimary)
                                 Spacer(minLength: 0)
                             }
                             LazyVGrid(
@@ -732,7 +742,7 @@ struct ChatView: View {
                                             url: APIClient.mediaURL(pair.element),
                                             scope: "pack:\(pack.id):\(pair.offset)"
                                         ) {
-                                            RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08))
+                                            RoundedRectangle(cornerRadius: 10).fill(AE.textSecondary.opacity(0.12))
                                         }
                                         .frame(height: 54)
                                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -751,7 +761,7 @@ struct ChatView: View {
             if !stickerTip.isEmpty {
                 Text(stickerTip)
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
             }

@@ -45,6 +45,8 @@ struct ChatLogsView: View {
             .padding(.bottom, 30)
         }
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .navigationTitle("对话历史")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()

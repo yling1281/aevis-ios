@@ -96,6 +96,8 @@ struct AccountCenterView: View {
                 .padding(.bottom, 40)
             }
             .background(Color.clear)
+            // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+            .appBackground()
             .navigationTitle("账号中心")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -864,6 +866,8 @@ struct ProfileEditView: View {
         }
         // 整页透明：背景由 AppBackground 提供，铺一层就把全局背景盖死了
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .navigationTitle("个人资料")
         .navigationBarTitleDisplayMode(.inline)
         // 底部悬浮「保存」：不随内容滚走，也不铺整条实底（只一条很淡的渐隐）
@@ -1592,6 +1596,8 @@ struct ChangePasswordView: View {
         }
         // 整页不能铺不透明底：全局背景在 `AppBackground` 那层，铺一层就把图盖死了（层级）。
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .navigationTitle("修改密码")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -1790,6 +1796,8 @@ struct AboutView: View {
             .padding(.bottom, 40)
         }
         .background(Color.clear)
+        // 2026-12-12：push / 全屏 cover 都要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .hidesCapsuleDock()
         .navigationTitle("关于")
         .navigationBarTitleDisplayMode(.inline)

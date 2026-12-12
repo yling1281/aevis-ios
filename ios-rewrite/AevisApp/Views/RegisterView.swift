@@ -47,7 +47,9 @@ struct RegisterView: View {
             let compact = geo.size.height < 700
             
             ZStack {
-                Color.paper.ignoresSafeArea()
+                // 2026-12-12：原来是 `Color.paper` 不透明浅底，会把全局背景整片盖住；
+                // 换成透明 + 页面级背景，点空白收键盘的手势保留。
+                Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { focused = nil }
                 
@@ -95,7 +97,9 @@ struct RegisterView: View {
                 .padding(.bottom, 12)
             }
         }
-        .background(Color.paper.ignoresSafeArea())
+        // 2026-12-12：原来是 `Color.paper` 整块不透明底，全屏 cover 里会把全局背景盖死；
+        // 改成全局背景（没设自定义图时是奶油渐变，观感与 paper 接近）。
+        .appBackground()
         .sheet(isPresented: $showTerms) {
             AgreementWebView(name: .terms)
         }

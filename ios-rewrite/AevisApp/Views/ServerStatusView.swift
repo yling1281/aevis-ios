@@ -179,6 +179,8 @@ struct ServerStatusView: View {
             .padding(.bottom, 40)
         }
         .background(Color.clear)   // 整页透明：背景由 AppBackground 提供
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .hidesCapsuleDock()
         .navigationTitle("服务器状态")
         .navigationBarTitleDisplayMode(.inline)

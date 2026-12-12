@@ -60,6 +60,8 @@ struct ChatListView: View {
                 .padding(.bottom, 32)
             }
             .background(Color.clear)   // 背景统一由 MainTabView 最底层提供
+            // 2026-12-12：NavigationStack 的宿主底色会挡住根层那张图，这里自己再垫一份
+            .appBackground()
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -213,7 +215,14 @@ struct ChatListView: View {
                     actionToast = "已清空本会话"
                 },
                 onDelete: {
+                    // 2026-12-12 修「删了会话切个 tab 又回来」：
+                    // 原来只 deleteConv（消息）+ 从内存数组里 removeAll，人设还在
+                    // `aevis-personas.json` 里 —— 列表是 `PersonaStore.all()` 重画的，
+                    // 离开再回来 reload() 就把这一行又种回来了。
+                    // 会话列表就是角色列表，所以删会话必须连角色一起删（和安卓
+                    // 「删除这个角色」同一口径），云端那份由 deleteConv 里的 push 覆盖掉。
                     LocalStore.deleteConv(p.id)
+                    PersonaStore.remove(id: p.id)
                     personas.removeAll { $0.id == p.id }
                     actionToast = "已删除会话"
                 }

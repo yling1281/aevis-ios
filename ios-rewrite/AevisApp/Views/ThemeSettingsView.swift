@@ -53,6 +53,12 @@ struct ThemeSettingsView: View {
                 previewPhone
 
                 sectionCard(title: "背景图", icon: "photo.on.rectangle") {
+                    // 2026-12-12：用户反馈「设置里找不到改背景的地方」，这里明确说清是全站同一张
+                    Text("主页、聊天页、设置页共用这一张图；下面还能调显示位置和模糊。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     changeRow
                     innerDivider
                     positionRow
@@ -84,6 +90,8 @@ struct ThemeSettingsView: View {
         // 整页背景不能铺不透明底：`AppBackgroundHost` 垫在最底下，铺一层就把它盖死了。
         // 卡片/输入框自己有不透明底，不受影响。
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .hidesCapsuleDock()
         .navigationTitle("主题配置")
         .navigationBarTitleDisplayMode(.inline)

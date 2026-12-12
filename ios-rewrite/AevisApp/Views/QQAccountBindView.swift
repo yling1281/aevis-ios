@@ -32,7 +32,9 @@ struct QQAccountBindView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.paper.ignoresSafeArea()
+                // 2026-12-12：原来这层是 `Color.paper`（不透明浅底），会把全局背景整片盖住 ——
+                // 改成透明 + 页面级背景，点空白收键盘的手势保留。
+                Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { focus = nil }
 
@@ -120,6 +122,8 @@ struct QQAccountBindView: View {
             }
             .navigationTitle("绑定邮箱")
             .navigationBarTitleDisplayMode(.inline)
+            // 2026-12-12：sheet 也有系统不透明底，自己垫一张背景
+            .appBackground()
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("取消") { dismiss() }

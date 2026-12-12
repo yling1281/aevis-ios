@@ -106,6 +106,8 @@ struct SettingsView: View {
             }
             // 铺 AppBackground：ScrollView 自身透明，卡片都是玻璃材质，背景能透上来
             .background(Color.clear)
+            // 2026-12-12：NavigationStack 的宿主底色会挡住根层那张图，这里自己再垫一份
+            .appBackground()
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: SettingsSection.self) { sec in
@@ -251,7 +253,7 @@ struct SettingsView: View {
             NavigationLink {
                 ThemeSettingsView()
             } label: {
-                rowLabel(icon: "paintbrush", title: "主题配置", value: themeText)
+                rowLabel(icon: "paintbrush", title: "主题与背景", value: themeText)
             }
             .buttonStyle(.plain)
             hairline
@@ -557,6 +559,8 @@ struct SettingsView: View {
             .padding(.bottom, 40)
         }
         .background(Color.clear)
+        // 2026-12-12：push 进来的设置二级页同样要自己垫一张背景
+        .appBackground()
         .navigationTitle(sec.title)
         .navigationBarTitleDisplayMode(.inline)
         // 2026-12-07：进设置二级页要收起底部 Dock，不能让它浮在列表上
@@ -933,9 +937,12 @@ struct SettingsView: View {
         .buttonStyle(.plain)
     }
 
-    /// 当前背景：有自定义图显示「自定义」，否则显示预设名（详细调节在主题配置页）
+    /// 当前背景：有自定义图显示「自定义背景」，否则显示预设名（详细调节在「主题与背景」页）
     private var themeText: String {
-        if !bgImagePath.isEmpty { return "自定义" }
+        // 2026-12-12：老键 `aevisBgImagePath` 只在迁移前有值，新图落在 `BackgroundKeys.imageName`；
+        // 只读老键会出现「设了图却显示预设名」，所以两个都看。
+        let customName = UserDefaults.standard.string(forKey: BackgroundKeys.imageName) ?? ""
+        if !customName.isEmpty || !bgImagePath.isEmpty { return "自定义背景" }
         let idx = min(max(bgStyle, 0), bgNames.count - 1)
         return bgNames[idx]
     }

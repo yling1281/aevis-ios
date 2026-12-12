@@ -45,6 +45,8 @@ struct ToolsView: View {
             .padding(.bottom, 40)
         }
         .background(Color.clear)
+        // 2026-12-12：push 进来的页面系统会给不透明宿主底色，根层背景透不上来 —— 自己垫一张
+        .appBackground()
         .navigationTitle("工具")
         .navigationBarTitleDisplayMode(.inline)
         // 主页那层为了保持「无导航栏」把 bar 藏了，这里显式要回来（push 进来要有返回键）

@@ -244,6 +244,8 @@ struct ContextLastSheet: View {
                 .padding(20)
                 .padding(.bottom, 24)
             }
+            // 2026-12-12：sheet 也有系统不透明底，自己垫一张背景
+            .appBackground()
             .navigationTitle("这次带了什么")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -388,6 +390,8 @@ struct ContextIndexSheet: View {
                 }
                 .padding(18)
             }
+            // 2026-12-12：sheet 也有系统不透明底，自己垫一张背景
+            .appBackground()
             .navigationTitle("记忆索引")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -504,6 +508,8 @@ struct ContextRecallSheet: View {
                 }
                 .padding(18)
             }
+            // 2026-12-12：sheet 也有系统不透明底，自己垫一张背景（材质会把它柔化，不抢内容）
+            .appBackground()
             .navigationTitle("回溯")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

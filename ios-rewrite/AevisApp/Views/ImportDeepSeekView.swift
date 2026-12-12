@@ -56,6 +56,8 @@ struct ImportDeepSeekView: View {
             }
         }
         .background(Color.clear)
+        // 2026-12-12：这一页隐藏了导航栏（自绘 topBar），系统宿主底色会挡住根层背景，自己垫一张
+        .appBackground()
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)

@@ -185,6 +185,8 @@ struct CharacterSettingsView: View {
         }
         // 整页透明：背景由 AppBackground 提供
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .hidesCapsuleDock()
         .navigationTitle("角色设置")
         .navigationBarTitleDisplayMode(.inline)
@@ -1289,6 +1291,8 @@ struct MemoryCenterView: View {
             .padding(.bottom, 34)
         }
         .background(Color.clear)
+        // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
+        .appBackground()
         .navigationTitle("记忆中心")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()
