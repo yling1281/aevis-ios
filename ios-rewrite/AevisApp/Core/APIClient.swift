@@ -34,23 +34,33 @@ enum APIError: LocalizedError {
 
     // MARK: - 业务码 → 用户文案（全工程唯一真源）
 
-    /// 业务码分层（2026-12-09）。
+    /// 业务码分层（2026-12-09 建立，2026-12-12 改掉「一刀切网络不稳」）。
     ///
     /// 用户报「账号被封了却只提示登录已过期」：以前 `401` 一刀切成「登录已过期」，
     /// 封禁/冻结/注销（4113/4114/4115）落进通用错误，用户看不到真实原因。
-    /// 现在按码分开，**所有界面一律调这个函数**，不许再在 View 里写死中文：
+    ///
+    /// 用户又报「什么叫网络不太稳定啊」：以前 `code >= 500` 一律糊成
+    /// 「网络不太稳定，点重试」，把服务端 500、402 墨点不足、409 聊天太少全盖掉了，
+    /// 用户按「网络」去排查，永远查不到真原因。
+    ///
+    /// 现在按码分开，**所有界面一律调这个函数**，不许再在 View 里写死中文。
+    /// 原则：**服务端给了人话就用服务端的人话，客户端只在完全没有信息时才兜底**：
     ///
     ///     4114           → 该账号已被封禁
     ///     4115           → 该账号已被冻结，请联系客服解冻
     ///     4113           → 账号已注销
     ///     4401 / 401     → 登录已过期，请重新登录（token 无效 / 过期 / 被 revoke）
-    ///     5xx            → 网络不太稳定，点重试
-    ///     其它 4xx        → 用服务端 msg，没有就说网络不太稳
+    ///     402            → 服务端 msg（如「墨点不足，整理需要 N 墨点，当前 M」）；没有兜底「墨点不足，先去充一点」
+    ///     409            → 服务端 msg（如「聊天还太少」）；没有兜底「聊天还太少，攒一点再来」
+    ///     503            → 服务端 msg；没有兜底「服务暂时不可用，稍后再试」
+    ///     其它 5xx        → 服务端 msg；**真的没有 msg 时**才兜底「网络不太稳定，点重试」
+    ///     其它 4xx        → 服务端 msg；没有才兜底「网络不太稳定，点重试」
     ///
     /// - Parameters:
     ///   - code: HTTP 状态码或业务码（服务端 `err()` 的 code，HTTP 可能是 200）。
-    ///   - serverMessage: 服务端 msg，仅在没有专用文案时兜底。
+    ///   - serverMessage: 服务端 msg；有人话就优先用它，只在为空时才用客户端兜底文案。
     static func userFacingMessage(code: Int, serverMessage msg: String = "") -> String {
+        let text = humanServerMessage(msg)
         switch code {
         case 4114:
             return "该账号已被封禁"
@@ -60,11 +70,35 @@ enum APIError: LocalizedError {
             return "账号已注销"
         case 4401, 401:
             return "登录已过期，请重新登录"
+        case 402:
+            // 记忆中心整理 / 其它扣墨点的动作：后端会带「需要 N 墨点，当前 M」。
+            return text.isEmpty ? "墨点不足，先去充一点" : text
+        case 409:
+            // 剧情需要先有聊天：只说「聊天太少」，别让用户以为是网络问题。
+            return text.isEmpty ? "聊天还太少，攒一点再来" : text
+        case 503:
+            // 服务端明确说不可用（维护 / 依赖挂了），这时说「网络不稳」是骗用户。
+            return text.isEmpty ? "服务暂时不可用，稍后再试" : text
         default:
             // 2026-12-04 用户报：界面弹「请求失败(502)」——技术话术不该给用户看。
-            if code >= 500 { return "网络不太稳定，点重试" }
-            return msg.isEmpty ? "网络不太稳定，点重试" : msg
+            return text.isEmpty ? "网络不太稳定，点重试" : text
         }
+    }
+
+    /// 服务端 msg 里剔掉「技术占位」，留下的才算能给人看的话。
+    ///
+    /// `attemptRequest` 在业务信封没有 msg 时会自己塞一句「请求失败（4111）」，
+    /// 这种句子既不是人话、又会挡住上面的兜底文案，所以按「没有 msg」处理。
+    private static func humanServerMessage(_ raw: String) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for (open, close) in [("（", "）"), ("(", ")")] {
+            let head = "请求失败\(open)"
+            if t.hasPrefix(head), t.hasSuffix(close) {
+                let inner = String(t.dropFirst(head.count).dropLast(close.count))
+                if Int(inner) != nil { return "" }
+            }
+        }
+        return t
     }
 
     /// 账号**状态**类（不是 token 过期）：封禁 / 冻结 / 注销。

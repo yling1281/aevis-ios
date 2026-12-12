@@ -17,6 +17,8 @@ struct ContextMemoryView: View {
     /// 数字框的草稿值：键与后端 camelCase 字段同名。
     @State private var numbers: [String: String] = [:]
     @State private var tip = ""
+    /// 最近一次整理（重建 / 压缩）的墨点回报，直接显示在「前提摘要」卡里。
+    @State private var billLine = ""
     @State private var busy = false
     @State private var showLast = false
     @State private var showIndex = false
@@ -103,6 +105,7 @@ struct ContextMemoryView: View {
                     numberRow("每次回复最多查几次", key: "maxQueryPerReply")
                     innerDivider
                     numberRow("最多带原文（条）", key: "maxRawMsgs")
+                    hint("灰字是默认值，想改就直接填数字；留空仍按默认值生效。")
                 }
 
                 // MARK: 前提提长度
@@ -146,6 +149,19 @@ struct ContextMemoryView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 2)
+
+                    // 2026-12-12 用户原话：「记忆中心整理要拿墨点去搞」——
+                    // 花墨点这件事必须在按钮旁边讲清楚，不能等扣完了用户才发现。
+                    hint(premise.msgCount > 0
+                         ? "整理会用 AI 阅读最近 \(premise.msgCount) 条聊天，按实际用量扣墨点，花了多少会显示在下面。"
+                         : "整理会用 AI 阅读最近的聊天记录，按实际用量扣墨点，花了多少会显示在下面。")
+
+                    if !billLine.isEmpty {
+                        Text(billLine)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(AE.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
 
                     HStack(spacing: 8) {
                         smallButton("记忆索引") { showIndex = true }
@@ -252,7 +268,8 @@ struct ContextMemoryView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 8)
-            TextField("", text: numberBinding(key))
+            // 空串时把默认值显示成**占位符**（灰字），不写进值里，免得没改也当自定义保存。
+            TextField("", text: numberBinding(key), prompt: Text(numberPlaceholder(key)))
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
                 .font(.system(size: 14, weight: .medium))
@@ -268,6 +285,29 @@ struct ContextMemoryView: View {
             get: { numbers[key] ?? "" },
             set: { numbers[key] = $0 }
         )
+    }
+
+    /// 数字框草稿：**等于后端默认值的项不预填**，交给占位符显示，
+    /// 用户一眼能看出「这还是默认」；留空也不会覆盖配置（`saveNumbers` 跳过空串）。
+    private func draftNumbers(_ c: ContextConfigData) -> [String: String] {
+        let d = ContextConfigData()          // 初值就是后端 `CFG_FIELDS` 的默认值
+        var out: [String: String] = [:]
+        if c.maxContextChars != d.maxContextChars { out["maxContextChars"] = String(c.maxContextChars) }
+        if c.maxReplyChars != d.maxReplyChars { out["maxReplyChars"] = String(c.maxReplyChars) }
+        if c.maxQueryPerReply != d.maxQueryPerReply { out["maxQueryPerReply"] = String(c.maxQueryPerReply) }
+        if c.maxRawMsgs != d.maxRawMsgs { out["maxRawMsgs"] = String(c.maxRawMsgs) }
+        return out
+    }
+
+    /// 占位符内容 = 当前生效值（没自定义过时正好是 65536 / 4096 / 0 / 100）。
+    private func numberPlaceholder(_ key: String) -> String {
+        switch key {
+        case "maxContextChars": return String(cfg.maxContextChars)
+        case "maxReplyChars": return String(cfg.maxReplyChars)
+        case "maxQueryPerReply": return String(cfg.maxQueryPerReply)
+        case "maxRawMsgs": return String(cfg.maxRawMsgs)
+        default: return ""
+        }
     }
 
     private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -309,12 +349,7 @@ struct ContextMemoryView: View {
                 cfg = eff
                 cfg.followGlobal = u.followGlobal || eff.followGlobal
                 premise = premiseData
-                numbers = [
-                    "maxContextChars": String(cfg.maxContextChars),
-                    "maxReplyChars": String(cfg.maxReplyChars),
-                    "maxQueryPerReply": String(cfg.maxQueryPerReply),
-                    "maxRawMsgs": String(cfg.maxRawMsgs)
-                ]
+                numbers = draftNumbers(cfg)
             }
         } catch {
             await MainActor.run { tip = "配置加载失败：\(error.localizedDescription)" }
@@ -347,31 +382,37 @@ struct ContextMemoryView: View {
     }
 
     private func rebuild() async {
-        await MainActor.run { busy = true }
+        await MainActor.run { busy = true; billLine = "" }
         do {
             let json = try await APIClient.contextPremiseRebuild(token: session.token)
+            let bill = MemoryBilling.parse(json)
             await MainActor.run {
                 premise = ContextPremiseData.parse((json["data"] as? [String: Any]) ?? json)
                 tip = "已重建 \(premise.versionLabel)"
+                billLine = bill?.line ?? ""
                 busy = false
             }
         } catch {
-            await MainActor.run { tip = "重建失败：\(error.localizedDescription)"; busy = false }
+            // 失败文案一律走 `APIError.userFacingMessage`（402 墨点不足 / 409 聊天太少 / 503 …），
+            // 这里绝不再写死「网络不太稳定」。
+            await MainActor.run { billLine = ""; tip = "重建失败：\(error.localizedDescription)"; busy = false }
         }
     }
 
     private func compress() async {
-        await MainActor.run { busy = true }
+        await MainActor.run { busy = true; billLine = "" }
         do {
             let json = try await APIClient.contextCompress(token: session.token)
             let d = (json["data"] as? [String: Any]) ?? json
+            let bill = MemoryBilling.parse(json)
             await MainActor.run {
                 premise = ContextPremiseData.parse(d["premise"] as? [String: Any])
                 tip = "已压缩并刷新统计"
+                billLine = bill?.line ?? ""
                 busy = false
             }
         } catch {
-            await MainActor.run { tip = "压缩失败：\(error.localizedDescription)"; busy = false }
+            await MainActor.run { billLine = ""; tip = "压缩失败：\(error.localizedDescription)"; busy = false }
         }
     }
 
@@ -429,6 +470,7 @@ struct ContextGlobalEditView: View {
                     numberRow("每次回复最多查几次", key: "maxQueryPerReply")
                     Divider().opacity(0.2)
                     numberRow("最多带原文（条）", key: "maxRawMsgs")
+                    hint("灰字是默认值，想改就直接填数字；留空仍按默认值生效。")
                 }
                 card(title: "全局前提提长度", icon: "text.alignleft") {
                     choiceRow(premiseLengths, selected: config.premiseLength) { v in
@@ -452,12 +494,7 @@ struct ContextGlobalEditView: View {
         .toolbar(.hidden, for: .tabBar)
         .onAppear {
             if numbers.isEmpty {
-                numbers = [
-                    "maxContextChars": String(config.maxContextChars),
-                    "maxReplyChars": String(config.maxReplyChars),
-                    "maxQueryPerReply": String(config.maxQueryPerReply),
-                    "maxRawMsgs": String(config.maxRawMsgs)
-                ]
+                numbers = draftNumbers(config)
             }
         }
     }
@@ -494,6 +531,13 @@ struct ContextGlobalEditView: View {
         }
     }
 
+    private func hint(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(AE.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func numberRow(_ title: String, key: String) -> some View {
         HStack(spacing: 10) {
             Text(title).font(.system(size: 14)).foregroundStyle(AE.textPrimary)
@@ -501,7 +545,7 @@ struct ContextGlobalEditView: View {
             TextField("", text: Binding(
                 get: { numbers[key] ?? "" },
                 set: { numbers[key] = $0 }
-            ))
+            ), prompt: Text(numberPlaceholder(key)))
             .keyboardType(.numberPad)
             .multilineTextAlignment(.trailing)
             .font(.system(size: 14, weight: .medium))
@@ -510,6 +554,27 @@ struct ContextGlobalEditView: View {
             .onSubmit { Task { await saveNumbers() } }
         }
         .frame(height: 34)
+    }
+
+    /// 与主页同一套口径：等于默认值的项不预填，交给占位符显示。
+    private func draftNumbers(_ c: ContextConfigData) -> [String: String] {
+        let d = ContextConfigData()
+        var out: [String: String] = [:]
+        if c.maxContextChars != d.maxContextChars { out["maxContextChars"] = String(c.maxContextChars) }
+        if c.maxReplyChars != d.maxReplyChars { out["maxReplyChars"] = String(c.maxReplyChars) }
+        if c.maxQueryPerReply != d.maxQueryPerReply { out["maxQueryPerReply"] = String(c.maxQueryPerReply) }
+        if c.maxRawMsgs != d.maxRawMsgs { out["maxRawMsgs"] = String(c.maxRawMsgs) }
+        return out
+    }
+
+    private func numberPlaceholder(_ key: String) -> String {
+        switch key {
+        case "maxContextChars": return String(config.maxContextChars)
+        case "maxReplyChars": return String(config.maxReplyChars)
+        case "maxQueryPerReply": return String(config.maxQueryPerReply)
+        case "maxRawMsgs": return String(config.maxRawMsgs)
+        default: return ""
+        }
     }
 
     private func saveNumbers() async {
@@ -534,6 +599,49 @@ struct ContextGlobalEditView: View {
         } catch {
             await MainActor.run { tip = "保存失败：\(error.localizedDescription)" }
         }
+    }
+}
+
+// MARK: - 整理计费回报（墨点）
+//
+// 「记忆中心整理要拿墨点去搞」：`/v1/context/premise/rebuild`、`/v1/context/compress`
+// 成功时后端会在返回体里带 `costPoints`（这次花了多少）/ `pointsLeft`（还剩多少）。
+// 字段名以驼峰为准，同时兼容下划线与 `billing` 子对象；一个都读不到就返回 nil，
+// 界面只显示原有成功文案 —— **绝不自己编数字**。
+private struct MemoryBilling {
+    var cost: Int?
+    var left: Int?
+
+    static func parse(_ json: [String: Any]) -> MemoryBilling? {
+        let data = (json["data"] as? [String: Any]) ?? json
+        let nested = (data["billing"] as? [String: Any])
+            ?? (json["billing"] as? [String: Any])
+            ?? [:]
+        let cost = intValue(["costPoints", "cost_points"], data)
+            ?? intValue(["costPoints", "cost_points"], nested)
+        let left = intValue(["pointsLeft", "points_left", "balance"], data)
+            ?? intValue(["pointsLeft", "points_left", "balance"], nested)
+        if cost == nil && left == nil { return nil }
+        return MemoryBilling(cost: cost, left: left)
+    }
+
+    private static func intValue(_ keys: [String], _ d: [String: Any]) -> Int? {
+        for key in keys {
+            if let v = d[key] as? Int { return v }
+            if let v = d[key] as? Double { return Int(v) }
+            if let v = d[key] as? String, let n = Int(v) { return n }
+        }
+        return nil
+    }
+
+    /// 「本次整理花费 12 墨点，余额 988」；只报真正拿到的那部分。
+    var line: String {
+        var parts: [String] = []
+        if let c = cost {
+            parts.append(c > 0 ? "本次整理花费 \(c) 墨点" : "本次整理没有消耗墨点")
+        }
+        if let l = left { parts.append("余额 \(l)") }
+        return parts.joined(separator: "，")
     }
 }
 
