@@ -1,105 +1,97 @@
 import SwiftUI
+import Combine
 import UIKit
 import PhotosUI
 
-/// 表情包（主页「服务」宫格入口）。
+/// 表情包（主页「服务」宫格入口）—— **本机已下载的表情包**。
 ///
-/// 真实接口（`srv_edit/aevis_wxbot.py`）：
-///   · `GET  /v1/emoji/list`                 → `data.rows[]`：id / name / intro / cover_url /
-///                                             use_count / download_count / created_at / author /
-///                                             is_official / items[]（URL 数组）
-///                                             —— 后端**只回 published**，最多 100 条，
-///                                             没有 sort/q/page 参数，所以「热门 / 最新 / 搜索」
-///                                             都在客户端做（热门=use_count，最新=created_at）。
-///   · `GET  /v1/emoji/pack/<id>`            → 整组明细（要登录）：name / intro / cover /
-///                                             count / downloads / items[{url,name,animated}]
-///   · `POST /v1/emoji/pack/<id>/download`   → 同上 + 24h 判重计数（要登录）
-///   · `POST /v1/emoji/publish`              → 要登录；body `{name,intro,items:[URL…],cover_url}`
-///                                             （items 是**已上传的图 URL**，不是 base64）
-///   · `POST /v1/media`                      → 图片先 base64 传这里拿路径（`APIClient.uploadImage`）
+/// 2026-12-13 用户原话：「表情包它是本地下载，查看你本地下载的那个…不要什么热门最近，
+/// 它是查看你本地下载多少」。所以这页只做一件事：**列出本机真正落盘的表情包**。
 ///
-/// 下载到本地：把整组图真正写进 `Documents/AevisStickers/<packId>/`（`pack.json` + `NN.img`），
-/// 所以「已保存」是本机可验证的状态，不是一句假文案。
+///   · 数据源 = `Documents/AevisStickers/<packId>/`（`pack.json` + `NN.img`，见 `EmojiLocalStore`）；
+///   · 顶部只有标题 + 一行统计「本机已下载 N 套 · 共 M 张」——
+///     原来的「热门 / 最新」排序胶囊、搜索框、云端三列广场列表**全部删掉**；
+///   · 云端退成右上角一个入口「去广场找」（打开 `PlazaView(initialTab: 1)` 的表情包 tab）；
+///   · 空状态 = 品牌猫头 +「还没有下载表情包」+「去广场找」按钮；
+///   · 下载 / 删除后 `EmojiLocalLibrary.reload()` → `@Published` 触发重绘，统计数字立刻变。
+///
+/// 一个必须说清的边界：广场的「下载整组」（`PlazaDetailViews.swift` 的 `PlazaPackDetailView`）
+/// **只在 UserDefaults `aevis.plaza.downloadedPacks` 里记了个 id，没有把图写到磁盘**。
+/// 那条链路不在本页的改动范围里，但用户会以为「我明明下过」——所以只登记未落盘的包也列出来，
+/// 卡片上标「未存本机」，点进去是云端详情页（`EmojiPackDetailPage`），下载一次才真落盘。
+/// 统计里的「共 M 张」**只数本机 `.img` 文件**，绝不用云端条数冒充。
 struct EmojiPackView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: Session
 
-    @State private var packs: [APIClient.EmojiPack] = []
-    @State private var loading = true
-    @State private var errorText = ""
-    @State private var query = ""
-    @State private var sort = 0                 // 0 热门 / 1 最新
-    @State private var detail: APIClient.EmojiPack? = nil
+    /// 本机库：`ObservableObject` + `@Published packs`，下载 / 删除后统计自动刷新。
+    @StateObject private var library = EmojiLocalLibrary.shared
+
+    /// 本机包看本机图；只登记未落盘的包走云端详情（点一次就落盘）
+    @State private var localDetail: LocalEmojiPack? = nil
+    @State private var cloudDetail: APIClient.EmojiPack? = nil
+    @State private var showPlaza = false
     @State private var showPublish = false
     @State private var toast = ""
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-
-            SegmentedTabs(tabs: ["热门", "最新"], selected: $sort, height: 40, fontSize: 13)
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-
-            searchField
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-
-            if !errorText.isEmpty {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(AE.warm)
-                    Text(errorText)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(AE.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button { Task { await load() } } label: {
-                        Text("重试").font(.system(size: 11, weight: .semibold)).foregroundStyle(AE.accent)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-            }
-
+            statsLine
             content
         }
         // 2026-12-12：这页是 push 出来的二级页，NavigationStack 的 destination
         // 有不透明宿主，根层 AppBackgroundHost 那张图透不上来 → 自己垫一张
-        // （用户原话：「表情包那里你也没有做，背景表情包没有」）。
         .background(AppBackground())
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .hidesCapsuleDock()
         .overlay(alignment: .bottom) { toastBar }
-        .task { await load() }
-        // 2026-12-12 转场统一（进页面从右往左）：表情包详情会停留、能整组下载，
-        // 属于「页面」不是「面板」——原来从下往上全屏（fullScreenCover）改成 push（从右往左），
-        // 和本页自身（HomeView push 进来）方向一致。
+        .onAppear { library.reload() }
+        .onChange(of: showPlaza) { shown in
+            // 广场里可能刚下了一套：关掉就把本机目录重扫一遍
+            if !shown { library.reload() }
+        }
+        // 2026-12-12 转场统一（进页面从右往左）：详情是「页面」不是「面板」，用 push。
         .navigationDestination(isPresented: Binding(
-            get: { detail != nil },
-            set: { if !$0 { detail = nil } }
+            get: { localDetail != nil },
+            set: { if !$0 { localDetail = nil } }
         )) {
-            if let pack = detail {
+            if let pack = localDetail {
+                LocalPackPage(pack: pack)
+                    .environmentObject(session)
+            }
+        }
+        .navigationDestination(isPresented: Binding(
+            get: { cloudDetail != nil },
+            set: { if !$0 { cloudDetail = nil } }
+        )) {
+            if let pack = cloudDetail {
                 EmojiPackDetailPage(pack: pack) {
-                    showToast("已保存到本机")
+                    // 下载成功：重扫本机 → 「本机已下载 N 套 · 共 M 张」立刻变
+                    library.reload()
+                    showToast("已存到本机")
                 }
                 .environmentObject(session)
             }
         }
+        .sheet(isPresented: $showPlaza) {
+            PlazaView(initialTab: 1)
+                .environmentObject(session)
+        }
         .sheet(isPresented: $showPublish) {
             EmojiPublishSheet { text in
+                library.reload()
                 showToast(text)
-                Task { await load() }
             }
             .environmentObject(session)
         }
     }
 
-    // MARK: - 顶栏
+    // MARK: - 顶栏（只有标题 + 「去广场找」）
 
     private var topBar: some View {
         HStack(spacing: 2) {
@@ -119,121 +111,140 @@ struct EmojiPackView: View {
 
             Spacer(minLength: 0)
 
-            Button { showPublish = true } label: {
+            // 云端广场的唯一入口：只留这一个按钮，彻底不做「热门 / 最新」列表
+            Button { showPlaza = true } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "arrow.up.circle")
-                        .font(.system(size: 14, weight: .medium))
-                    Text("上传")
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 13, weight: .medium))
+                    Text("去广场找")
                         .font(.system(size: 13, weight: .medium))
                 }
                 .foregroundStyle(AE.accent)
-                .frame(minWidth: 56, minHeight: 44, alignment: .trailing)
+                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("上传表情包")
+            .accessibilityLabel("去广场找表情包")
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14))
+    /// 一行统计：套数 = 本机目录里带 `pack.json` 的包，张数 = 本机 `.img` 文件总数。
+    /// 「只登记未落盘」的那几套单独算，绝不并进「本机已下载」。
+    private var statsLine: some View {
+        HStack(spacing: 6) {
+            Text(statsText)
+                .font(.system(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
-            TextField("搜索表情包名称 / 简介 / 作者", text: $query)
-                .font(.system(size: 13.5))
-                .foregroundStyle(AE.textPrimary)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(AE.textSecondary)
-                }
-                .buttonStyle(.plain)
-            }
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .frame(height: 40)
-        .background(Color.primary.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 2)
     }
 
-    // MARK: - 列表
+    private var statsText: String {
+        let base = "本机已下载 \(library.localPackCount) 套 · 共 \(library.imageCount) 张"
+        return library.pendingCount > 0 ? base + " · \(library.pendingCount) 套未存本机" : base
+    }
+
+    // MARK: - 本机列表
 
     @ViewBuilder
     private var content: some View {
-        if loading {
-            VStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text("正在加载表情包…")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AE.textSecondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if shown.isEmpty {
-            VStack(spacing: 10) {
-                Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 26))
-                    .foregroundStyle(AE.textSecondary.opacity(0.7))
-                Text(emptyText)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(AE.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 30)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if library.packs.isEmpty {
+            emptyState
         } else {
             ScrollView(showsIndicators: false) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
-                          spacing: 14) {
-                    ForEach(shown) { pack in
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(library.packs) { pack in
                         packCard(pack)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
+
+                // 上传入口降级成页脚一行小字（顶栏只留「去广场找」）：
+                // 这个能力在广场 tab 里也提示「请到创作者端」，端内保留一次入口，别把功能删掉。
+                Button { showPublish = true } label: {
+                    Text("上传一套到广场")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(AE.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
                 .padding(.bottom, 40)
             }
         }
     }
 
-    private var emptyText: String {
-        if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "没有搜到「\(query)」相关的表情包"
+    /// 空状态：品牌猫头 + 一句人话 + 「去广场找」
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            AevisMascotMark(pose: .sleep, size: 96)
+                .opacity(0.92)
+            Text("还没有下载表情包")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Text("在广场挑一套，点「下载整组」就会真正存到本机，之后在这里直接看。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 40)
+            Button { showPlaza = true } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("去广场找")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 22)
+                .frame(height: 44)
+                .background(AE.accentDeep, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
         }
-        return "表情包广场还没有已上架的表情包"
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func packCard(_ pack: APIClient.EmojiPack) -> some View {
-        Button { detail = pack } label: {
+    private func packCard(_ pack: LocalEmojiPack) -> some View {
+        Button {
+            // 本机有图 → 本机浏览器；只登记未落盘 → 云端详情（下载后才算「本机已下载」）
+            if pack.isLocal { localDetail = pack } else { cloudDetail = pack.cloud }
+        } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Color.clear
                     .aspectRatio(1, contentMode: .fit)
-                    .overlay {
-                        CachedRemoteImage(url: APIClient.mediaURL(coverPath(pack)),
-                                          scope: "emoji:grid:\(pack.id)") {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(AE.accentSoft)
-                                .overlay(
-                                    Text(String(pack.name.prefix(1)))
-                                        .font(.system(size: 22, weight: .bold))
-                                        .foregroundStyle(AE.textSecondary)
-                                )
+                    .overlay { thumb(pack) }
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(alignment: .topTrailing) {
+                        if !pack.isLocal {
+                            Text("未存本机")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(AE.accentDeep.opacity(0.75), in: Capsule())
+                                .padding(5)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 Text(pack.name)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
 
-                Text("\(pack.count) 张 · \(authorText(pack))")
+                Text("\(pack.count) 张")
                     .font(.system(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
@@ -242,14 +253,26 @@ struct EmojiPackView: View {
         .buttonStyle(.plain)
     }
 
-    private func coverPath(_ pack: APIClient.EmojiPack) -> String {
-        if !pack.cover.isEmpty { return pack.cover }
-        return pack.items.first ?? ""
-    }
-
-    private func authorText(_ pack: APIClient.EmojiPack) -> String {
-        let a = pack.author.trimmingCharacters(in: .whitespacesAndNewlines)
-        return a.isEmpty ? "@匿名" : "@" + a
+    @ViewBuilder
+    private func thumb(_ pack: LocalEmojiPack) -> some View {
+        if let file = pack.cover {
+            // 本机文件：不解网络、离线也能看
+            LocalEmojiImage(url: file)
+        } else if let cloud = pack.cloud, !cloud.cover.isEmpty {
+            CachedRemoteImage(url: APIClient.mediaURL(cloud.cover),
+                              scope: "emoji:grid:\(pack.id)") {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(AE.accentSoft)
+            }
+        } else {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(AE.accentSoft)
+                .overlay(
+                    Text(String(pack.name.prefix(1)))
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(AE.textSecondary)
+                )
+        }
     }
 
     private var toastBar: some View {
@@ -266,55 +289,237 @@ struct EmojiPackView: View {
         }
     }
 
-    private var shown: [APIClient.EmojiPack] {
-        var list = packs
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !q.isEmpty {
-            list = list.filter {
-                $0.name.lowercased().contains(q)
-                    || $0.intro.lowercased().contains(q)
-                    || $0.author.lowercased().contains(q)
-            }
-        }
-        if sort == 1 {
-            list.sort { $0.createdAt > $1.createdAt }
-        } else {
-            list.sort { $0.useCount > $1.useCount }
-        }
-        return list
-    }
-
-    // MARK: - 数据
-
-    @MainActor
-    private func load() async {
-        // 先上硬缓存，别让用户对着转圈
-        if packs.isEmpty {
-            packs = APIClient.cachedJSON(.emojiPacks).map(APIClient.parseEmojiPacks) ?? []
-        }
-        loading = packs.isEmpty
-        errorText = ""
-        do {
-            // 直接打接口而不是 `emojiPacks()`：那个带 30 分钟硬缓存，刚上传完会看不到新包
-            let json = try await APIClient.request("/v1/emoji/list", token: session.token)
-            packs = APIClient.parseEmojiPacks(json)
-            if packs.isEmpty { errorText = "服务端暂时没有已上架的表情包" }
-        } catch {
-            if packs.isEmpty {
-                packs = APIClient.cachedJSON(.emojiPacks).map(APIClient.parseEmojiPacks) ?? []
-            }
-            let text = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-            errorText = text.isEmpty ? "表情包加载失败，稍后再试" : text
-        }
-        loading = false
-    }
-
     private func showToast(_ text: String) {
         withAnimation { toast = text }
         Task {
             try? await Task.sleep(nanoseconds: 2_200_000_000)
             await MainActor.run { withAnimation { toast = "" } }
         }
+    }
+}
+
+// MARK: - 本机某一套（只读本机文件）
+
+private struct LocalPackPage: View {
+    let pack: LocalEmojiPack
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(headerLine)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !pack.intro.isEmpty {
+                        Text(pack.intro)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(Array(pack.files.enumerated()), id: \.offset) { pair in
+                            LocalEmojiImage(url: pair.element)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 60)
+            }
+        }
+        .background(AppBackground())
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .hidesCapsuleDock()
+        .alert("删除这套表情？", isPresented: $confirmDelete) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                // 只删本机文件；云端那套还在广场，随时能再下
+                EmojiLocalLibrary.shared.remove(pack.id)
+                dismiss()
+            }
+        } message: {
+            Text("只删本机的 \(pack.files.count) 张图，广场里的原件不受影响。")
+        }
+    }
+
+    private var headerLine: String {
+        let when = Formatter.emojiSaved.string(from: pack.savedAt)
+        if when.isEmpty { return "本机 \(pack.files.count) 张" }
+        return "本机 \(pack.files.count) 张 · \(when) 保存"
+    }
+
+    private var topBar: some View {
+        ZStack {
+            Text(pack.name)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 90)
+
+            HStack {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .frame(width: 44, height: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("返回")
+
+                Spacer()
+
+                Button { confirmDelete = true } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(AE.warm)
+                        .frame(width: 44, height: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除本机这套表情")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+    }
+}
+
+/// 本机图片（`Documents/AevisStickers/<id>/NN.img`）：从磁盘读，带进程内缓存，不走网络。
+private struct LocalEmojiImage: View {
+    let url: URL
+
+    @State private var image: UIImage? = nil
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(AE.accentSoft)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .task(id: url) {
+                if image == nil { image = EmojiImageCache.load(url) }
+            }
+    }
+}
+
+/// 本机表情图缓存（表情图都很小，`NSCache` 按 URL 存解码后的 `UIImage`）。
+private enum EmojiImageCache {
+    private static let cache = NSCache<NSURL, UIImage>()
+
+    static func load(_ url: URL) -> UIImage? {
+        if let hit = cache.object(forKey: url as NSURL) { return hit }
+        guard let img = UIImage(contentsOfFile: url.path) else { return nil }
+        cache.setObject(img, forKey: url as NSURL)
+        return img
+    }
+}
+
+private extension Formatter {
+    /// 「2026-12-13」这种短日期，用来在详情页说明「什么时候存到本机的」。
+    static let emojiSaved: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+}
+
+// MARK: - 本机库（ObservableObject：下载 / 删除后统计立刻刷新）
+
+/// 一套本机表情。
+struct LocalEmojiPack: Identifiable {
+    let id: String
+    let name: String
+    let intro: String
+    let savedAt: Date
+    /// 本机真实存在的 `NN.img`（按序号排好）
+    let files: [URL]
+    /// 广场「下载整组」只在 UserDefaults 里记了 id、本机没有文件
+    let cloudOnly: Bool
+    /// 只登记未落盘时，从硬缓存里补的封面 / 条数（文件为空时卡片靠它显示）
+    let cloud: APIClient.EmojiPack?
+
+    var isLocal: Bool { !files.isEmpty }
+
+    /// 卡片上显示的张数：本机文件优先，绝不拿云端条数冒充「本机」
+    var count: Int { files.isEmpty ? (cloud?.count ?? 0) : files.count }
+
+    /// 封面 = 本机第一张图
+    var cover: URL? { files.first }
+}
+
+/// 本机已下载的表情包库。`reload()` 重扫磁盘 → `@Published` 变化 → 页面（含统计行）立刻重绘。
+final class EmojiLocalLibrary: ObservableObject {
+    static let shared = EmojiLocalLibrary()
+
+    @Published private(set) var packs: [LocalEmojiPack] = []
+
+    private init() {
+        packs = Self.scan()
+    }
+
+    var packCount: Int { packs.count }
+
+    /// 「本机已下载 N 套」只数**真的落了盘**的（`pack.json` + 至少一张 `.img`）
+    var localPackCount: Int { packs.filter { $0.isLocal }.count }
+
+    /// 广场登记过、本机还没落盘的套数（卡片上有「未存本机」角标）
+    var pendingCount: Int { packs.count - localPackCount }
+
+    /// 本机 `.img` 文件总数（统计行「共 M 张」的唯一口径）
+    var imageCount: Int { packs.reduce(0) { $0 + $1.files.count } }
+
+    func reload() {
+        packs = Self.scan()
+    }
+
+    /// 删一套本机文件（只删 `AevisStickers/<id>/`，不动别的目录）
+    func remove(_ packID: String) {
+        EmojiLocalStore.remove(packID)
+        reload()
+    }
+
+    /// 本机目录 ∪「只登记未落盘」的 adopt id。
+    private static func scan() -> [LocalEmojiPack] {
+        let local = EmojiLocalStore.diskPacks()
+        let known = Set(local.map { $0.id })
+        let adopted = EmojiLocalStore.adoptedIDs().filter { !known.contains($0) }
+        guard !adopted.isEmpty else { return local }
+
+        let cached = APIClient.cachedJSON(.emojiPacks).map(APIClient.parseEmojiPacks) ?? []
+        let pending: [LocalEmojiPack] = adopted.map { id in
+            let pack = cached.first { $0.id == id }
+            return LocalEmojiPack(id: id,
+                                  name: pack?.name ?? "表情包",
+                                  intro: pack?.intro ?? "",
+                                  savedAt: .distantPast,
+                                  files: [],
+                                  cloudOnly: true,
+                                  cloud: pack)
+        }
+        return local + pending
     }
 }
 
@@ -838,9 +1043,58 @@ private enum EmojiLocalStore {
 
     /// 本机已保存的这套表情的图片文件（`NN.img`，按序号）。
     static func localFiles(_ packID: String) -> [URL] {
+        imageFiles(in: dir(packID))
+    }
+
+    /// 某个目录下的 `NN.img`（按文件名排序：`%02d.img` 走到 99 都是字典序正确）。
+    /// 2026-12-13：改按 `lastPathComponent` 排 —— 排序结果不该受 Documents 根路径影响。
+    static func imageFiles(in folder: URL) -> [URL] {
         guard let list = try? FileManager.default.contentsOfDirectory(
-            at: dir(packID), includingPropertiesForKeys: nil) else { return [] }
-        return list.filter { $0.pathExtension.lowercased() == "img" }.sorted { $0.path > $1.path }
+            at: folder, includingPropertiesForKeys: nil) else { return [] }
+        return list.filter { $0.pathExtension.lowercased() == "img" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    // MARK: 本机库扫描（2026-12-13：表情包页只认本机文件）
+
+    /// 扫 `Documents/AevisStickers/*`：**有 `pack.json` 才算一套已下载**（可验证，不凭感觉）。
+    /// 每套的图片从该目录里直接读，不回头走 `dir(packID)` —— 目录名是 packId 去掉 `/` 的版本。
+    static func diskPacks() -> [LocalEmojiPack] {
+        guard let dirs = try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return [] }
+
+        var out: [LocalEmojiPack] = []
+        for folder in dirs {
+            let metaURL = folder.appendingPathComponent("pack.json")
+            guard let data = try? Data(contentsOf: metaURL),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            else { continue }
+
+            let id = (obj["id"] as? String) ?? folder.lastPathComponent
+            let name = (obj["name"] as? String) ?? folder.lastPathComponent
+            let intro = (obj["intro"] as? String) ?? ""
+            let stamp = (obj["savedAt"] as? NSNumber)?.doubleValue ?? 0
+            out.append(LocalEmojiPack(id: id,
+                                      name: name,
+                                      intro: intro,
+                                      savedAt: Date(timeIntervalSince1970: stamp),
+                                      files: imageFiles(in: folder),
+                                      cloudOnly: false,
+                                      cloud: nil))
+        }
+        // 最近存的排前面（`savedAt` 缺失的老目录退到后面）
+        return out.sorted { $0.savedAt > $1.savedAt }
+    }
+
+    /// 广场「下载整组」只把这个 id 记在 UserDefaults 里（`PlazaView.downloadedKey`），
+    /// 图并没有落盘。读同一把 key，把这类包也列出来并标「未存本机」。
+    static func adoptedIDs() -> [String] {
+        UserDefaults.standard.stringArray(forKey: "aevis.plaza.downloadedPacks") ?? []
+    }
+
+    /// 删除一套本机表情（整个 `<id>/` 目录）。只删这一层，不动 `AevisStickers` 根和别的包。
+    static func remove(_ packID: String) {
+        try? FileManager.default.removeItem(at: dir(packID))
     }
 
     @discardableResult

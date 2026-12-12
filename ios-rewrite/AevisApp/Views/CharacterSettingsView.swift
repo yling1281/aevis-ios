@@ -814,6 +814,26 @@ struct CharacterSettingsView: View {
                         .buttonStyle(.plain)
                     }
                     Spacer()
+                } else if visibleOptions.isEmpty {
+                    // 服务端只回了 V3 系列（已被展示层过滤掉）：不能给一块空白列表
+                    Spacer()
+                    VStack(spacing: 12) {
+                        Image(systemName: "hourglass")
+                            .font(.system(size: 28)).foregroundStyle(AE.textSecondary)
+                        Text("V3 系列已下线，当前没有可选的 V4 Fly 模型")
+                            .font(.system(size: 13)).foregroundStyle(AE.textSecondary)
+                            .multilineTextAlignment(.center).padding(.horizontal, 30)
+                        Button {
+                            Task { await loadModels(force: true) }
+                        } label: {
+                            Text("刷新").font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 26).padding(.vertical, 9)
+                                .background(AE.accentDeep, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
                 } else {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 8) {
@@ -833,7 +853,7 @@ struct CharacterSettingsView: View {
                                     ForEach(plainOptions) { optionRow($0) }
                                 }
                             } else {
-                                ForEach(modelOptions) { optionRow($0) }
+                                ForEach(visibleOptions) { optionRow($0) }
                             }
                         }
                         .padding(.horizontal, 16)
@@ -898,6 +918,14 @@ struct CharacterSettingsView: View {
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
+                        // 「官方直连」标记（2026-12-13）：用户要求只用官方直连，行上必须看得出来
+                        if m.isOfficialDirect {
+                            Text("官方直连")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(AE.accent)
+                                .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                .background(AE.accentSoft, in: Capsule())
+                        }
                         if !tag.text.isEmpty {
                             Text(tag.text)
                                 .font(.system(size: 10.5, weight: .medium))
@@ -940,8 +968,18 @@ struct CharacterSettingsView: View {
 
     // MARK: 分组（按后端 billingMode / billing / modes，缺字段就平铺）
 
+    /// 展示层过滤（2026-12-13，用户原话：「选择模型的这里怎么还是 V3.2、V3.1…直接取消掉
+    /// 改成 V4 Fly，因为 V3.2 有点太卡了，现在我们只用官方直连」）。
+    ///
+    /// **只在这里做**：`Core/APIClient.swift` 的 `/v1/llm/models` 解析是公共资产（聊天、QQ、
+    /// 人设创建都在用），不动它；`modelOptions` 仍然保留服务端原样，只是不再渲染 V3 系列。
+    /// 请求参数、`selectModel(id)` 写回的角色模型 id 一律不变 —— 过滤只影响「看见什么 / 能点什么」。
+    private var visibleOptions: [ModelOption] {
+        modelOptions.filter { !$0.isLegacyV3 }
+    }
+
     private var perTokenOptions: [ModelOption] {
-        modelOptions.filter { $0.group == "per_token" }.sorted { a, b in
+        visibleOptions.filter { $0.group == "per_token" }.sorted { a, b in
             let ka = a.estPointsPerMsg > 0 ? a.estPointsPerMsg : Double.greatestFiniteMagnitude
             let kb = b.estPointsPerMsg > 0 ? b.estPointsPerMsg : Double.greatestFiniteMagnitude
             return ka < kb
@@ -950,11 +988,11 @@ struct CharacterSettingsView: View {
 
     /// `per_call` 组保持服务端顺序，**不重排**（服务端已按产品意图排好）。
     private var perCallOptions: [ModelOption] {
-        modelOptions.filter { $0.group == "per_call" }
+        visibleOptions.filter { $0.group == "per_call" }
     }
 
     private var plainOptions: [ModelOption] {
-        modelOptions.filter { $0.group != "per_call" && $0.group != "per_token" }
+        visibleOptions.filter { $0.group != "per_call" && $0.group != "per_token" }
     }
 
     private var hasBillingGroups: Bool {
@@ -1665,7 +1703,44 @@ fileprivate struct ModelOption: Identifiable {
     /// 后端下发的状态字样（`status` / `state`），空 = 没这个字段。
     let statusText: String
 
-    var displayLabel: String { label.isEmpty ? id : label }
+    var displayLabel: String {
+        // 2026-12-13：官方直连那一档统一叫「V4 Fly」。
+        // 服务端 label 可能还是 `deepseek-v4-flash` / `V4 Flash` 之类的 id 或别名，
+        // 展示名收敛成产品名，id 原样保留（请求参数用的是 id，不是这个显示名）。
+        if isV4Fly { return "V4 Fly" }
+        return label.isEmpty ? id : label
+    }
+
+    /// V3 系列一律不展示（V3.1 / V3.2 / V3.5 / `deepseek-v3.2` / `v3-32b` … 同一族写法）。
+    ///
+    /// 判定口径：把 `id label note` 合起来转小写，按非字母数字切 token，
+    /// 出现 `v3` 或 `v3` + 纯数字（`v32` / `v35`）就算 V3 —— `v4` / `v2` / `qwen3` 都不会误伤。
+    var isLegacyV3: Bool {
+        let hay = "\(id) \(label) \(note)".lowercased()
+        let tokens = hay.split { !($0.isLetter || $0.isNumber) }
+        for t in tokens {
+            if t == "v3" { return true }
+            if t.hasPrefix("v3"), t.count > 2 {
+                let rest = t.dropFirst(2).drop { $0 == "0" }
+                if !rest.isEmpty, rest.allSatisfy({ $0.isNumber }) { return true }
+            }
+        }
+        return false
+    }
+
+    /// 官方直连的 V4 档：id / label / note 里出现 `v4` 或 `fly`。
+    /// 这是「只用官方直连」之后唯一保留的一档模型。
+    var isV4Fly: Bool {
+        let hay = "\(id) \(label) \(note)".lowercased()
+        return hay.contains("v4") || hay.contains("fly")
+    }
+
+    /// 是否官方直连通道：后端显式标了 `official` / `direct` / `官方`，
+    /// 或者本身就是 V4 Fly（这一档只有官方直连）。行上给一个小胶囊，避免和转发的混在一起。
+    var isOfficialDirect: Bool {
+        let hay = "\(id) \(label) \(note)".lowercased()
+        return isV4Fly || hay.contains("official") || hay.contains("direct") || hay.contains("官方")
+    }
 
     /// 分组键：`billingMode` → 老 `billing` → `modes` 只有一种时用它；
     /// 三者都没有就返回空串，页面据此退化成**不分组的平铺列表**。

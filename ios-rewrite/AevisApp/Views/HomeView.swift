@@ -800,31 +800,22 @@ struct HomeView: View {
         let key: String
         /// 显示名（可被 `hotcfg.homeUi.services[].label` 覆盖）
         let label: String
-        let symbol: String
         let color: Color
         /// 用 key 当稳定 id：`serviceItems` 是计算属性，用 UUID 会让每次重绘都重建格子。
         var id: String { key }
 
-        /// 小狗矢量图标（2026-12-12）：和安卓 `ui/DogIcons.kt` 是同一套坐标。
+        /// 宫格图标：**自绘狗头矢量**（`Views/DogIcons.swift`），每个 key 一个不同变体。
         ///
-        /// ⚠️ 2026-12-12 调整用途：宫格图标**不再**默认用它，只在 `symbol` 为空时兜底。
-        /// 原因见 `gridCell`：九个图案共用同一张狗脸，26pt 下六个入口看着完全一样
-        /// （用户：「都是同一个狗头」）。宫格改用每个入口各自的 SF Symbol 保证可区分。
-        /// 这里保留映射，是为了云端下发一个本地没有的 key、又没带 symbol 时不至于空白格。
-        var dog: DogIcon? {
-            switch key {
-            case "shop":            return .shop
-            case "member":          return .member
-            case "plaza":           return .plaza
-            case "qq":              return .qq
-            case "tools":           return .tools
-            case "emojiPack":       return .emoji
-            case "invite":          return .invite
-            case "deepseekImport":  return .importDeepSeek
-            case "music":           return .music
-            default:                return nil
-            }
-        }
+        /// 2026-12-13 用户原话：「我们主页画的那些都没了」—— 上一轮为了「可区分」把宫格换成了
+        /// SF Symbol，狗头只剩在 symbol 缺失时兜底，结果手绘图标全从主页消失。这一轮改回来：
+        ///   shop → .shop（购物袋比脸大）      member → .member（皇冠加高）
+        ///   plaza → .plaza（两个狗头并排）    qq → .qq（气泡）
+        ///   tools → .tools（齿轮）            emojiPack → .emoji（吐舌 + 大星）
+        ///   invite → .invite（信封在前）      promo → .promo（礼物盒）
+        ///   deepseekImport → .importDeepSeek（大下箭头）  music → .music（耳机横跨头顶）
+        /// 云端下发的未知 key 走 `DogIcon.variant(forKey:)`：关键词优先，再按 key 的稳定哈希取，
+        /// 同一个 key 每次都是同一个图标（不同 key 大概率不同）。
+        var dog: DogIcon { DogIcon.variant(forKey: key) }
     }
 
     /// 只放真正能跳的入口，且逐项受服务端开关约束：
@@ -834,42 +825,42 @@ struct HomeView: View {
     private var defaultServiceItems: [HomeEntry] {
         var items: [HomeEntry] = []
         if AevisHosts.featureEnabled("shop") {
-            items.append(HomeEntry(key: "shop", label: "商城", symbol: "bag.fill", color: Color.hex(0xE8913F)))
+            items.append(HomeEntry(key: "shop", label: "商城", color: Color.hex(0xE8913F)))
         }
         if AevisHosts.featureEnabled("member") {
-            items.append(HomeEntry(key: "member", label: "会员", symbol: "crown.fill", color: Color.hex(0xE5484D)))
+            items.append(HomeEntry(key: "member", label: "会员", color: Color.hex(0xE5484D)))
         }
         // 广场（2026-12-11）：人设广场 + 表情包合并成一个入口，进去顶部胶囊切 tab。
         // 两个开关只要开一个，入口就出现；两个都关才收起来。
         if AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers") {
-            items.append(HomeEntry(key: "plaza", label: "广场", symbol: "square.grid.2x2.fill", color: Color.hex(0x6C7BC4)))
+            items.append(HomeEntry(key: "plaza", label: "广场", color: Color.hex(0x6C7BC4)))
         }
         // 群聊：后台配了邀请链接/群号才出现，点一下直接跳 QQ 进群（不做群管理）
         if !qqGroup.isEmpty {
-            items.append(HomeEntry(key: "qq", label: "群聊", symbol: "person.3.fill", color: Color.hex(0x2C9FD8)))
+            items.append(HomeEntry(key: "qq", label: "群聊", color: Color.hex(0x2C9FD8)))
         }
         // 工具（2026-12-11 用户要求）：**全局**开关（对所有角色 + QQ 回复统一生效），
         // 所以单独一个主页入口、push 进二级页。服务端没有对应功能开关，就固定显示。
-        items.append(HomeEntry(key: "tools", label: "工具", symbol: "wrench.and.screwdriver.fill", color: Color.hex(0x8C7BC4)))
+        items.append(HomeEntry(key: "tools", label: "工具", color: Color.hex(0x8C7BC4)))
         // 音乐（2026-12-12 用户要求）：网易云模块，客户端直连 music.163.com。
         // **固定显示，不吃 `featureEnabled("music")`** —— 服务端 `features` 里目前没有 music 这个键，
         // 一旦按开关判断，后台下发的 flags 里查不到就等于 false，入口会直接消失（「和工具一样」的处理）。
         // 想隐藏的话，后台在 `hotcfg.homeUi.services` 里不下发 music 这个 key 即可
         // （云端下发列表时是白名单语义，没列的就不显示）。
-        items.append(HomeEntry(key: "music", label: "音乐", symbol: "music.note", color: Color.hex(0xE15C6B)))
+        items.append(HomeEntry(key: "music", label: "音乐", color: Color.hex(0xE15C6B)))
         // 2026-12-11 第三批（用户原话：「有些功能可以在主页那个服务那里去加」）：
         // 这四个都是**后台开关可关**的入口，页面本轮先给占位页（能进能返回、不写假数据）。
         if AevisHosts.featureEnabled("stickers") {
-            items.append(HomeEntry(key: "emojiPack", label: "表情包", symbol: "face.smiling", color: Color.hex(0xE8913F)))
+            items.append(HomeEntry(key: "emojiPack", label: "表情包", color: Color.hex(0xE8913F)))
         }
         if AevisHosts.featureEnabled("invite") {
-            items.append(HomeEntry(key: "invite", label: "邀请好友", symbol: "person.2.badge.plus", color: Color.hex(0x2C9FD8)))
+            items.append(HomeEntry(key: "invite", label: "邀请好友", color: Color.hex(0x2C9FD8)))
         }
         if AevisHosts.featureEnabled("growth") {
-            items.append(HomeEntry(key: "promo", label: "宣传活动", symbol: "sparkles", color: Color.hex(0xE5484D)))
+            items.append(HomeEntry(key: "promo", label: "宣传活动", color: Color.hex(0xE5484D)))
         }
         if AevisHosts.featureEnabled("chat") {
-            items.append(HomeEntry(key: "deepseekImport", label: "导入 DeepSeek", symbol: "square.and.arrow.down", color: Color.hex(0x6C7BC4)))
+            items.append(HomeEntry(key: "deepseekImport", label: "导入 DeepSeek", color: Color.hex(0x6C7BC4)))
         }
         return items
     }
@@ -908,7 +899,7 @@ struct HomeView: View {
             usedKeys.insert(key)
             guard let styled = base ?? Self.fallbackEntry(for: key) else { continue }
             let label = svc.label.isEmpty ? styled.label : svc.label
-            items.append(HomeEntry(key: key, label: label, symbol: styled.symbol, color: styled.color))
+            items.append(HomeEntry(key: key, label: label, color: styled.color))
         }
         return items.isEmpty ? defaults : items
     }
@@ -953,58 +944,50 @@ struct HomeView: View {
         return serviceKeyAliases[k] ?? k
     }
 
-    /// 云端新增、本地还没有的入口：给个中性图标，点进去只提示「即将上线」（不写假数据）。
+    /// 云端新增、本地还没有的入口：点进去只提示「即将上线」（不写假数据），
+    /// 图标/颜色按 key 稳定取一个 —— 同一个 key 每次都是同一格。
     ///
     /// 2026-12-12：原来**所有**未知 key 都发同一个 `square.grid.2x2.fill` + 同一个紫色 ——
-    /// 后台一次配两三个新入口，宫格里就又是一排「长得一样的格子」（用户投诉的第 3 件事）。
-    /// 现在先按 key 里的关键词猜语义，猜不到再按 key 的稳定哈希从池子里取一个，
-    /// 同一个 key 每次都是同一个图标 + 颜色（不会每次重绘换脸），不同 key 大概率不同。
+    /// 后台一次配两三个新入口，宫格里就又是一排「长得一样的格子」。
+    /// 2026-12-13：图标交回给 `DogIcon.variant(forKey:)`（关键词 → 稳定哈希），
+    /// 这里只负责挑一个底板色。
     private static func fallbackEntry(for key: String) -> HomeEntry? {
         guard !key.isEmpty else { return nil }
-        let (symbol, color) = fallbackStyle(for: key)
-        return HomeEntry(key: key, label: key, symbol: symbol, color: color)
+        return HomeEntry(key: key, label: key, color: fallbackColor(for: key))
     }
 
-    /// 未知入口的图标 / 颜色：关键词优先，哈希兜底（两者都只看 key，纯函数）。
-    private static func fallbackStyle(for key: String) -> (String, Color) {
+    /// 未知入口的底板色：关键词优先，哈希兜底（只看 key，纯函数）。
+    private static func fallbackColor(for key: String) -> Color {
         let k = key.lowercased()
-        let keywords: [(String, String, UInt32)] = [
-            ("voice",   "waveform",                  0x2C9FD8),
-            ("audio",   "waveform",                  0x2C9FD8),
-            ("music",   "music.note",                0xE15C6B),
-            ("image",   "photo",                     0xE8913F),
-            ("photo",   "photo",                     0xE8913F),
-            ("wall",    "photo.on.rectangle",        0xE8913F),
-            ("persona", "person.crop.circle",        0x6C7BC4),
-            ("role",    "person.crop.circle",        0x6C7BC4),
-            ("chat",    "bubble.left.and.bubble.right", 0x2C9FD8),
-            ("msg",     "bubble.left",               0x2C9FD8),
-            ("pay",     "creditcard",                0xE5484D),
-            ("wallet",  "wallet.pass",               0xE5484D),
-            ("order",   "list.bullet.rectangle",     0x8C7BC4),
-            ("stat",    "chart.bar",                 0x2C9FD8),
-            ("data",    "chart.bar",                 0x2C9FD8),
-            ("task",    "checkmark.circle",          0x43A047),
-            ("sign",    "calendar",                  0x43A047),
-            ("invite",  "person.2.badge.plus",       0x2C9FD8),
-            ("game",    "gamecontroller",            0xE15C6B),
-            ("set",     "gearshape",                 0x8C7BC4)
+        let keywords: [(String, UInt32)] = [
+            ("voice",   0x2C9FD8),
+            ("audio",   0x2C9FD8),
+            ("music",   0xE15C6B),
+            ("image",   0xE8913F),
+            ("photo",   0xE8913F),
+            ("wall",    0xE8913F),
+            ("persona", 0x6C7BC4),
+            ("role",    0x6C7BC4),
+            ("chat",    0x2C9FD8),
+            ("msg",     0x2C9FD8),
+            ("pay",     0xE5484D),
+            ("wallet",  0xE5484D),
+            ("order",   0x8C7BC4),
+            ("stat",    0x2C9FD8),
+            ("data",    0x2C9FD8),
+            ("task",    0x43A047),
+            ("sign",    0x43A047),
+            ("invite",  0x2C9FD8),
+            ("game",    0xE15C6B),
+            ("set",     0x8C7BC4)
         ]
-        for (needle, symbol, hex) in keywords where k.contains(needle) {
-            return (symbol, Color.hex(hex))
+        for (needle, hex) in keywords where k.contains(needle) {
+            return Color.hex(hex)
         }
         // 关键词都不中：按 key 的稳定哈希取池子里的一个（不用 hashValue —— 它每次启动都变）
-        let pool: [(String, UInt32)] = [
-            ("sparkles",          0x8C7BC4),
-            ("star.fill",         0xE8913F),
-            ("bolt.fill",         0xE5484D),
-            ("leaf.fill",         0x43A047),
-            ("paperplane.fill",   0x2C9FD8),
-            ("bookmark.fill",     0xE15C6B)
-        ]
+        let pool: [UInt32] = [0x8C7BC4, 0xE8913F, 0xE5484D, 0x43A047, 0x2C9FD8, 0xE15C6B]
         let seed = k.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        let pick = pool[seed % pool.count]
-        return (pick.0, Color.hex(pick.1))
+        return Color.hex(pool[seed % pool.count])
     }
 
     /// 服务宫格上方的一行公告（`hotcfg.homeUi.notice`）。关掉后本次运行不再显示；
@@ -1101,26 +1084,15 @@ struct HomeView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(item.color.opacity(0.16))
-                        .frame(width: 44, height: 44)
-                    // 2026-12-12 用户：「六个入口的图标长得一模一样，都是同一个狗头」。
-                    //
-                    // 根因：`DogIconView` 的九个图案**共用同一张狗脸**（`DogPainter.face`），
-                    // 各入口的差别只有挂在角落的小配件 —— 耳机一道弧、皇冠、购物袋、扳手、箭头…
-                    // 96 画布里这些配件只有 10~24，投到宫格的 26pt 上就是 3~6pt：
-                    // 脸占满整格，配件肉眼几乎看不见，六个格子读起来完全一样。
-                    // 描边 / 脸 / 腮红的坐标是和安卓 `ui/DogIcons.kt` 逐位对齐的，**不能在这里动**。
-                    //
-                    // 所以宫格这一处改用 `entry.symbol` 的 SF Symbol：每个入口一个**不同形状**，
-                    // 一眼可分；颜色仍是各自的 `entry.color`（底板 `color.opacity(0.16)` 不变）。
-                    // 小狗矢量没有删，大尺寸场合（≥40pt）仍然可用 `DogIconView`，
-                    // 云端下发的未知入口如果连 symbol 都没有，才回落到它。
-                    if !item.symbol.isEmpty {
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(item.color)
-                    } else if let dog = item.dog {
-                        DogIconView(icon: dog, size: 26)
-                    }
+                        .frame(width: 46, height: 46)
+                    // 2026-12-13 用户：「我们主页画的那些都没了」。
+                    // 上一轮因为「九个图案共用同一张狗脸、26pt 下看着一样」把这里换成了 SF Symbol，
+                    // 手绘狗头就从主页消失了。这一轮的正确解法不是换图标库，而是**把变体做出轮廓差异**
+                    // （见 `DogIcons.swift` 每个 case 的注释：耳机横跨头顶 / 双狗头 / 购物袋放大 /
+                    // 皇冠加高 / 齿轮 / 气泡 / 大箭头 / 信封在前 / 礼物盒）。
+                    // 底板 46pt、图标 28pt（仍是同一套描边 + 线宽 + 品牌色），宫格里一眼可分。
+                    // 分派和配色仍走 `item.key` / `item.color`，这里只画图。
+                    DogIconView(icon: item.dog, size: 28)
                 }
                 Text(item.label)
                     .font(.system(size: 11))

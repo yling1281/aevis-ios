@@ -17,21 +17,99 @@ import SwiftUI
 //   五官跟描边同色，腮红 55%，点缀色提亮一档，皇冠 90%。
 //   对比度（卡片 #1E2028 底）：描边 13.7:1、脸 1.35:1、五官 vs 脸 10.2:1。
 //
-// ⚠️ 安卓 `ui/DogIcons.kt` 用的是同一套坐标，改动请两边同步（否则两端图标会走形）。
-// ⚠️ 九个图标共用同一张狗脸（`DogPainter.face(...)`），别在单个图标里复制一份。
+// ⚠️ 2026-12-13：这一版把每个变体的**大配件**全部放大重排（耳机/双狗头/购物袋/皇冠/齿轮/
+// 气泡/大箭头/信封/礼物盒），目的是「26pt 宫格也一眼可分」。安卓 `ui/DogIcons.kt` 还是
+// 2026-12-12 那套小配件坐标，**两端现在不再逐位一致** —— 下次动安卓的图标时请照这份重画。
 
 /// 图标种类：与主页宫格 / 账户页入口一一对应。
+///
+/// 2026-12-13 返工（用户：「我们主页画的那些都没了」）：
+/// 之前宫格被换成 SF Symbol，理由是「九个图案共用同一张脸，26pt 下看着一样」。
+/// 这次不再靠 SF Symbol 顶替 —— 而是把每个变体的**大配件做大、做成轮廓级差异**
+/// （耳机横跨头顶 / 双狗头 / 购物袋比脸还大 / 皇冠加高 / 齿轮 / 气泡 / 大箭头 / 信封在前 /
+/// 礼物盒），26pt 下也能一眼分开。脸、描边、线宽、配色仍走同一套规范。
 enum DogIcon: String, CaseIterable {
-    case music           // 音乐：耳机
+    case music           // 音乐：耳机（横跨头顶 + 两侧耳罩）
     case emoji           // 表情包：吐舌 + 星
-    case plaza           // 人设广场：三颗星
-    case shop            // 商城：购物袋
+    case plaza           // 人设广场：两个狗头并排
+    case shop            // 商城：购物袋（右下，比脸醒目）
     case member          // 会员：皇冠
-    case tools           // 工具：扳手
+    case tools           // 工具：齿轮
     case qq              // QQ：对话气泡里的小狗
     case importDeepSeek  // 导入 DeepSeek：下箭头
     case invite          // 邀请：信封
+    case promo           // 宣传活动：礼物盒
+    case chat            // 未知入口兜底：圆气泡 + 三个点（没有狗脸，圆形轮廓）
     case avatar          // 头像占位：渐变圆底
+}
+
+// MARK: - 入口 key → 变体（主页宫格 / 后台下发 key 共用一套口径）
+
+extension DogIcon {
+
+    /// 主页宫格当前的映射（同一张表也写在 `HomeView.HomeEntry.dog` 上的注释里）：
+    ///
+    /// | key             | 变体               |
+    /// |-----------------|--------------------|
+    /// | shop            | .shop              |
+    /// | member          | .member            |
+    /// | plaza           | .plaza             |
+    /// | qq              | .qq                |
+    /// | tools           | .tools             |
+    /// | emojiPack       | .emoji             |
+    /// | invite          | .invite            |
+    /// | promo / growth  | .promo             |
+    /// | deepseekImport  | .importDeepSeek    |
+    /// | music           | .music             |
+    ///
+    /// 云端下发一个本地没有的 key 时，先按关键词猜语义，再按 key 的**稳定哈希**从池子里挑：
+    /// 同一个 key 每次冷启动都是同一个图标（不用 `hashValue` —— 它每次启动都变）。
+    static func variant(forKey key: String) -> DogIcon {
+        let k = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let exact: [String: DogIcon] = [
+            "shop": .shop, "mall": .shop, "store": .shop,
+            "member": .member, "vip": .member,
+            "plaza": .plaza, "square": .plaza,
+            "qq": .qq, "group": .qq, "qqgroup": .qq,
+            "tools": .tools, "tool": .tools, "toolbox": .tools,
+            "emojipack": .emoji, "emoji": .emoji, "sticker": .emoji, "stickers": .emoji,
+            "invite": .invite, "referral": .invite,
+            "promo": .promo, "growth": .promo, "activity": .promo, "campaign": .promo,
+            "deepseekimport": .importDeepSeek, "importds": .importDeepSeek,
+            "dsimport": .importDeepSeek, "import": .importDeepSeek,
+            "music": .music, "netease": .music, "cloudmusic": .music
+        ]
+        if let hit = exact[k] { return hit }
+
+        let keywords: [(String, DogIcon)] = [
+            ("music", .music), ("audio", .music), ("voice", .music), ("song", .music),
+            ("emoji", .emoji), ("sticker", .emoji), ("face", .emoji),
+            ("shop", .shop), ("mall", .shop), ("order", .shop), ("goods", .shop),
+            ("vip", .member), ("member", .member), ("crown", .member),
+            ("tool", .tools), ("util", .tools), ("skill", .tools),
+            ("invite", .invite), ("friend", .invite), ("mail", .invite), ("letter", .invite),
+            ("promo", .promo), ("growth", .promo), ("gift", .promo), ("activity", .promo),
+            ("import", .importDeepSeek), ("deepseek", .importDeepSeek),
+            ("chat", .chat), ("msg", .chat), ("message", .chat), ("im", .chat),
+            ("plaza", .plaza), ("persona", .plaza), ("role", .plaza), ("square", .plaza)
+        ]
+        for (needle, icon) in keywords where k.contains(needle) { return icon }
+
+        // 稳定哈希池：只放**轮廓互不相同**的变体（去掉和 .emoji 撞脸的「脸 + 星」那种），
+        // 顺序就是「稀有度」，改顺序会让老 key 换图标。
+        let pool: [DogIcon] = [.chat, .promo, .tools, .invite, .music, .shop, .member, .emoji]
+        let h = stableHash(k)
+        return pool[Int(h % UInt32(pool.count))]
+    }
+
+    /// FNV-1a：跨进程稳定（`String.hashValue` 每个进程随机加盐，不能用）。
+    static func stableHash(_ s: String) -> UInt32 {
+        var h: UInt32 = 2_166_136_261
+        for b in s.utf8 {
+            h = (h ^ UInt32(b)) &* 16_777_619
+        }
+        return h
+    }
 }
 
 /// 用法：`DogIconView(icon: .music)`，默认 26pt；宫格/列表里改 `size` 即可。
@@ -116,124 +194,131 @@ private enum DogPainter {
     static func paint(_ icon: DogIcon, into ctx: inout GraphicsContext, s: CGFloat, dark: Bool = false) {
         switch icon {
         case .music:
-            drawFace(&ctx, face(), s: s)
-            // 耳机：跨过头顶的一道弧（墨紫）+ 两端实心耳罩
+            // 耳机：跨头顶的大弧 + 两侧实心耳罩（比脸更宽）—— 轮廓「上宽下窄」，
+            // 和别的变体一眼分开（原来那道 2pt 细弧在 26pt 下根本看不见）。
             var band = Path()
-            band.move(to: P(30, 32))
-            band.addQuadCurve(to: P(66, 32), control: P(48, 21))
-            stroke(&ctx, band, s: s, color: DogInk.purple)
-            fill(&ctx, Path(ellipseIn: R(24.6, 26.6, 10.8, 10.8)), s: s, color: DogInk.purple)
-            fill(&ctx, Path(ellipseIn: R(60.6, 26.6, 10.8, 10.8)), s: s, color: DogInk.purple)
+            band.move(to: P(22, 46))
+            band.addQuadCurve(to: P(74, 46), control: P(48, 8))
+            stroke(&ctx, band, s: s, width: 5.4, color: DogInk.purple)
+            drawFace(&ctx, face(), s: s, k: 0.92)
+            fill(&ctx, Path(ellipseIn: R(16, 38, 13, 22)), s: s, color: DogInk.purple)
+            fill(&ctx, Path(ellipseIn: R(67, 38, 13, 22)), s: s, color: DogInk.purple)
 
         case .emoji:
-            // 嘴换成吐舌，右上角一颗星
-            drawFace(&ctx, face(tongue: true), s: s)
-            fill(&ctx, star(at: CGPoint(x: 78, y: 14), k: 0.8), s: s, color: DogInk.purple)
+            // 吐舌脸（舌头是真实形状差异）+ 右上角大星
+            drawFace(&ctx, face(tongue: true), s: s, k: 0.94)
+            fill(&ctx, star(at: CGPoint(x: 81, y: 15), k: 1.05), s: s, color: DogInk.purple)
+            fill(&ctx, star(at: CGPoint(x: 15, y: 78), k: 0.62), s: s, color: DogInk.rose)
 
         case .plaza:
-            drawFace(&ctx, face(), s: s)
-            fill(&ctx, star(at: CGPoint(x: 13, y: 14), k: 0.8), s: s, color: DogInk.purple)
-            fill(&ctx, star(at: CGPoint(x: 82, y: 15), k: 0.62), s: s, color: DogInk.rose)
-            fill(&ctx, star(at: CGPoint(x: 83, y: 79), k: 0.7), s: s, color: DogInk.mint)
+            // 人设广场 = 两个狗头并排（后一个高一点、右一点），轮廓是「双头」而不是单头
+            drawFace(&ctx, face().mapped(CGAffineTransform(translationX: 15, y: -6)),
+                     s: s, k: 0.62)
+            drawFace(&ctx, face().mapped(CGAffineTransform(translationX: -15, y: 8)),
+                     s: s, k: 0.64)
+            fill(&ctx, star(at: CGPoint(x: 86, y: 80), k: 0.6), s: s, color: DogInk.mint)
 
         case .shop:
-            drawFace(&ctx, face(), s: s)
-            // 右下购物袋：白底 + 墨紫提手（画在脸上面，像挂在右下角）
-            var bag = Path()
-            bag.move(to: P(60, 62))
-            bag.addLine(to: P(86, 62))
-            bag.addLine(to: P(83, 84))
-            bag.addLine(to: P(63, 84))
-            bag.closeSubpath()
+            // 购物袋挂在右下角，32×28（26pt 下约 9pt）—— 比脸上的小配件大一个量级，
+            // 位置往下让 4，别压住下巴的嘴
+            drawFace(&ctx, face(), s: s, k: 0.84)
+            let bag = Path(roundedRect: R(58, 60, 32, 28), cornerRadius: 5)
             fill(&ctx, bag, s: s, color: DogInk.face)
             stroke(&ctx, bag, s: s)
             var handle = Path()
-            handle.move(to: P(67, 62))
-            handle.addLine(to: P(67, 58))
-            handle.addCurve(to: P(79, 58), control1: P(67, 50), control2: P(79, 50))
-            handle.addLine(to: P(79, 62))
+            handle.move(to: P(64, 60))
+            handle.addCurve(to: P(84, 60), control1: P(64, 48), control2: P(84, 48))
             stroke(&ctx, handle, s: s, color: DogInk.purple)
 
         case .member:
-            // 皇冠要露出来，脸整体往下挪一点（头 31..67、眼睛 48、鼻 55、腮红 56）
-            drawFace(&ctx, face(headY: 31, headH: 36, eyeY: 48, noseY: 55, blushY: 56), s: s)
+            // 皇冠要露在头顶外面：脸整体往下、皇冠实测 42×22
+            drawFace(&ctx, face(headY: 33, headH: 36, eyeY: 50, noseY: 57, blushY: 58),
+                     s: s, k: 0.92)
             var crown = Path()
-            crown.move(to: P(32, 26))
-            crown.addLine(to: P(38, 34))
-            crown.addLine(to: P(48, 23))
-            crown.addLine(to: P(58, 34))
-            crown.addLine(to: P(64, 26))
-            crown.addLine(to: P(62, 38))
-            crown.addLine(to: P(34, 38))
+            crown.move(to: P(27, 37))
+            crown.addLine(to: P(33, 18))
+            crown.addLine(to: P(41, 28))
+            crown.addLine(to: P(48, 14))
+            crown.addLine(to: P(55, 28))
+            crown.addLine(to: P(63, 18))
+            crown.addLine(to: P(69, 37))
             crown.closeSubpath()
             fill(&ctx, crown, s: s, color: DogInk.crown)
+            stroke(&ctx, crown, s: s, width: 3.6)
 
         case .tools:
-            drawFace(&ctx, face(), s: s)
-            // 右下扳手：薄荷扳手头 + 一道墨色柄
-            // 2026-12-12 调整：原 `M66 70a9 9 0 1012-12l-7 7-5 5z` 的 r=9 相对弦长 16.97 太大，
-            // 主弧接近 340°，26pt 下糊成一个薄荷圆点。现改成 r=6.5、扳手头圆心 (64,68)：
-            // 即把原图绕头心 (74.12,66.12) 缩 0.7222（=6.5/9）再挪到 (64,68)，整体避开右耳。
-            // 坐标与 Android `ui/DogIcons.kt` 逐位一致，改请两边同步。
-            var wrench = Path()
-            wrench.move(to: P(58.14, 70.8))                    // 弧起点：头心左下方
-            wrench.addPath(arc(from: P(58.14, 70.8), to: P(66.8, 62.14),
-                               r: 6.5, largeArc: true, sweep: false))
-            wrench.addLine(to: P(61.5, 67.5))                  // 缺口 V（原 l-7 7 缩放后）
-            wrench.addLine(to: P(58.14, 70.8))
-            wrench.closeSubpath()
-            fill(&ctx, wrench, s: s, color: DogInk.mint)
-            var shaft = Path()
-            shaft.move(to: P(52.3, 76.6))                      // 柄：从头心往左下
-            shaft.addLine(to: P(58.14, 70.8))
-            stroke(&ctx, shaft, s: s, width: 5)
+            // 工具 = 齿轮（右下角，外径 ≈ 35 → 28pt 下约 10pt）：圆形轮廓，和所有「方块脸」都不同族
+            drawFace(&ctx, face(), s: s, k: 0.86)
+            gear(&ctx, center: CGPoint(x: 71, y: 71), r: 14.5, s: s)
 
         case .qq:
-            // 白色对话气泡（描边 + 底），小狗缩到 0.72 坐在中间
+            // 白色对话气泡（描边 + 底），小狗缩到 0.66 坐在中间
             var bubble = Path()
-            bubble.move(to: P(18, 26))
-            bubble.addLine(to: P(78, 26))
-            bubble.addPath(arc(from: P(78, 26), to: P(86, 34), r: 8, largeArc: false, sweep: true))
-            bubble.addLine(to: P(86, 62))
-            bubble.addPath(arc(from: P(86, 62), to: P(78, 70), r: 8, largeArc: false, sweep: true))
-            bubble.addLine(to: P(44, 70))
-            bubble.addLine(to: P(30, 82))
-            bubble.addLine(to: P(30, 70))
-            bubble.addLine(to: P(18, 70))
-            bubble.addPath(arc(from: P(18, 70), to: P(10, 62), r: 8, largeArc: false, sweep: true))
-            bubble.addLine(to: P(10, 34))
-            bubble.addPath(arc(from: P(10, 34), to: P(18, 26), r: 8, largeArc: false, sweep: true))
+            bubble.move(to: P(18, 24))
+            bubble.addLine(to: P(78, 24))
+            bubble.addPath(arc(from: P(78, 24), to: P(86, 32), r: 8, largeArc: false, sweep: true))
+            bubble.addLine(to: P(86, 60))
+            bubble.addPath(arc(from: P(86, 60), to: P(78, 68), r: 8, largeArc: false, sweep: true))
+            bubble.addLine(to: P(46, 68))
+            bubble.addLine(to: P(28, 84))
+            bubble.addLine(to: P(28, 68))
+            bubble.addLine(to: P(18, 68))
+            bubble.addPath(arc(from: P(18, 68), to: P(10, 60), r: 8, largeArc: false, sweep: true))
+            bubble.addLine(to: P(10, 32))
+            bubble.addPath(arc(from: P(10, 32), to: P(18, 24), r: 8, largeArc: false, sweep: true))
             bubble.closeSubpath()
             fill(&ctx, bubble, s: s, color: DogInk.face)
             stroke(&ctx, bubble, s: s)
-            drawFace(&ctx, face(), s: s, k: 0.72)
+            drawFace(&ctx, face(), s: s, k: 0.66)
 
         case .importDeepSeek:
-            drawFace(&ctx, face(), s: s)
-            // 脸下方一支墨紫下箭头
-            var arrow = Path()
-            arrow.move(to: P(48, 68))
-            arrow.addLine(to: P(48, 84))
-            stroke(&ctx, arrow, s: s, color: DogInk.purple)
+            // 脸缩小上移，正下方一支**大**下箭头（宽 22、粗 6）
+            drawFace(&ctx, face(), s: s, k: 0.8)
+            var shaft = Path()
+            shaft.move(to: P(48, 62))
+            shaft.addLine(to: P(48, 89))
+            stroke(&ctx, shaft, s: s, width: 6, color: DogInk.purple)
             var head = Path()
-            head.move(to: P(41, 78))
-            head.addLine(to: P(48, 85))
-            head.addLine(to: P(55, 78))
-            stroke(&ctx, head, s: s, color: DogInk.purple)
+            head.move(to: P(37, 78))
+            head.addLine(to: P(48, 91))
+            head.addLine(to: P(59, 78))
+            stroke(&ctx, head, s: s, width: 6, color: DogInk.purple)
 
         case .invite:
-            drawFace(&ctx, face(), s: s)
-            // 脸下方信封：白底 + 墨紫折线
-            // 2026-12-12：顶边 62 → 64（封口三角同步 +2），把嘴下沿让开 ——
-            // 原来信封上边压住嘴 1~2px，小尺寸下读成「下巴被啃了一块」，宁可留白。
-            let envelope = Path(roundedRect: R(24, 64, 48, 26), cornerRadius: 6)
+            // 狗头从信封里探出来：脸整体上移 6，信封 64×32 只盖住下巴
+            // （信封顶边 56，脸 k 0.78 时嘴落在 53 左右 —— 别让信封吃掉嘴）
+            drawFace(&ctx, face(shiftY: -6), s: s, k: 0.78)
+            let envelope = Path(roundedRect: R(16, 56, 64, 32), cornerRadius: 6)
             fill(&ctx, envelope, s: s, color: DogInk.face)
             stroke(&ctx, envelope, s: s)
             var flap = Path()
-            flap.move(to: P(24, 68))
-            flap.addLine(to: P(48, 83))
-            flap.addLine(to: P(72, 68))
+            flap.move(to: P(16, 60))
+            flap.addLine(to: P(48, 80))
+            flap.addLine(to: P(80, 60))
             stroke(&ctx, flap, s: s, color: DogInk.purple)
+
+        case .promo:
+            // 宣传活动 = 礼物盒（盒身 64×30 + 紫缎带 + 藕粉蝴蝶结），脸同样上移 6
+            drawFace(&ctx, face(shiftY: -6), s: s, k: 0.78)
+            let box = Path(roundedRect: R(16, 58, 64, 30), cornerRadius: 5)
+            fill(&ctx, box, s: s, color: DogInk.face)
+            stroke(&ctx, box, s: s)
+            var ribbon = Path()
+            ribbon.move(to: P(48, 58))
+            ribbon.addLine(to: P(48, 88))
+            stroke(&ctx, ribbon, s: s, color: DogInk.purple)
+            fill(&ctx, Path(ellipseIn: R(38, 62, 10, 8)), s: s, color: DogInk.rose)
+            fill(&ctx, Path(ellipseIn: R(48, 62, 10, 8)), s: s, color: DogInk.rose)
+
+        case .chat:
+            // 未知入口兜底：圆形气泡 + 三个点（没有狗脸，圆轮廓，和所有狗脸都不同族）
+            let bubble = Path(ellipseIn: R(10, 12, 76, 62))
+            fill(&ctx, bubble, s: s, color: DogInk.face)
+            stroke(&ctx, bubble, s: s)
+            for i in 0..<3 {
+                fill(&ctx, Path(ellipseIn: R(30 + CGFloat(i) * 13, 38, 9, 9)),
+                     s: s, color: DogInk.purple)
+            }
 
         case .avatar:
             // 头像占位：圆底渐变 + 等比缩小的狗脸
@@ -393,6 +478,26 @@ private enum DogPainter {
         let t = CGAffineTransform(translationX: target.x - 14 * k, y: target.y - 29 * k)
             .scaledBy(x: k, y: k)
         return p.applying(t)
+    }
+
+    /// 齿轮（`.tools` 用）：外圈描边 + 6 个齿 + 中心实心孔。
+    ///
+    /// 2026-12-13：原来那支扳手头只有 r 6.5（26pt 下 ≈ 1.8pt），在宫格里糊成一个薄荷圆点，
+    /// 这就是「九个入口长得一样」的一半原因。齿轮加齿后外径约 33（26pt 下 ≈ 9pt），
+    /// 圆形轮廓和所有「方块狗脸」都不同族，缩到最小尺寸也读得出。
+    private static func gear(_ ctx: inout GraphicsContext, center c: CGPoint, r: CGFloat, s: CGFloat) {
+        // 环粗 4.2、齿只探出 3.0：齿太长会和环糊成一颗「星」，26pt 下尤其明显。
+        stroke(&ctx, Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
+               s: s, width: 4.2, color: DogInk.mint)
+        for i in 0..<8 {
+            let a = CGFloat(i) * (.pi / 4)
+            var tooth = Path()
+            tooth.move(to: CGPoint(x: c.x + cos(a) * (r - 1.4), y: c.y + sin(a) * (r - 1.4)))
+            tooth.addLine(to: CGPoint(x: c.x + cos(a) * (r + 3.0), y: c.y + sin(a) * (r + 3.0)))
+            stroke(&ctx, tooth, s: s, width: 4.2, color: DogInk.mint)
+        }
+        fill(&ctx, Path(ellipseIn: CGRect(x: c.x - 2.6, y: c.y - 2.6, width: 5.2, height: 5.2)),
+             s: s, color: DogInk.mint)
     }
 
     /// SVG 的 `A/a`（椭圆弧）→ 折线 Path。
