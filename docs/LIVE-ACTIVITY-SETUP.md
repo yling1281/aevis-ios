@@ -1,12 +1,11 @@
 # 音乐灵动岛（Live Activity）接入清单
 
-> **状态：pbxproj 已经接好了（Widget target `AevisMusicWidget` 已存在）。**
+> **状态：pbxproj 已接好 + 播放器已接线（`MusicPlayer` 五个时机全挂上了）。**
 > 第 1 / 5 节保留的是「从零手动建」的步骤，**只作备查**——别再建第二个 Widget target。
-> 现在只剩两件需要人做的事：① 真机装包验证 ② 歌词数据源（见第 8 节末尾）。
+> 现在只剩一件事需要人做：**真机装包，看退到桌面后卡片是否真的弹出来**。
 >
 > 目标：Aevis 的音乐在**退出 App / 锁屏后**也能在灵动岛和锁屏上显示 —— 封面、歌名、歌手、当前歌词、进度、播放状态。
-> 这份文档是「拿到 Mac + Xcode 之后照做」的操作单。代码已经写好，**缺的只有 target / Info.plist / pbxproj 接线**。
-> 本机是 Windows，**没有编译验证过**；所有步骤做完请以云构建（第 6 节）为准。
+> 本机是 Windows，**没有 Xcode**；编译结论一律以云构建（第 6 节）为准。
 
 ## 0. 已产出的文件（不要改名）
 
@@ -213,44 +212,39 @@ python3 tools/_ios_selfcheck.py  # 静态自检
 
 ---
 
-## 8. 接线（App 端一行一调用）
+## 8. 接线（已落地在 `MusicPlayer`）
 
-控制器只暴露静态方法，不依赖 `MusicPlayer` 内部。建议接在 `MusicView.swift` 的 `MusicPlayer` 里：
+控制器只暴露静态方法，不依赖 `MusicPlayer` 内部。已按下面五个时机全部挂上（全在 `Views/MusicView.swift` 的 `MusicPlayer`）：
+
+| 时机 | 位置 | 动作 |
+| --- | --- | --- |
+| 切歌（网络歌） | `load(_:)` 成功分支 / `playLocal(_:)` | `startLiveActivity(for:)` → 先 `start`（无封面）立卡片，再补封面 + 首句歌词 `update` |
+| 恢复播放 | `resume()` | `syncLiveActivity(isPlaying: true)`，`startedAt = now − elapsed` |
+| 暂停 | `pause()` | `syncLiveActivity(isPlaying: false)` |
+| 拖进度 | `seek(to:)` | `syncLiveActivity(isPlaying:)`（进度条立刻对齐） |
+| 歌词换行 | `tick()` → `syncLiveActivityLyric()` | 行号变了 **且** 距上次 ≥5s 才 `update` |
+| 收卡片 | `load` 失败 / 队列播完 / 手动停 | `endLiveActivity()`（`.immediate`） |
+| 冷启动 | `init()` | `MusicLiveActivity.endAll()` 清残留 |
+
+**不要**在返回主页 / 退到桌面 / `onDisappear` 里 end —— 用户要的就是退出后还在。
 
 ```swift
-// 切歌成功开播后（load 成功那一刻）：
-let coverData = await MusicLiveActivity.prepareCoverData(url: target.cover)   // 48×48 JPEG Data，失败返回 nil
-await MusicLiveActivity.start(
-    songId: "\(target.id)",
-    title: target.name,
-    artist: target.artist,
-    coverData: coverData,
-    lyricLine: "",                 // 见下方「歌词」说明
-    duration: target.seconds,
-    startedAt: Date()
-)
-
-// 播放/暂停切换（toggle 里）：
-await MusicLiveActivity.update(..., coverData: coverData, isPlaying: player.isPlaying, startedAt: 恢复播放的时刻)
-
-// 歌词换行（建议 ≥5 秒一次，不要跟着 0.5s 的 timeObserver 走）：
-await MusicLiveActivity.update(..., lyricLine: 新的一句, ...)
-
-// 用户手动关歌 / 播放失败：
-await MusicLiveActivity.end(finalLyric: 最后一句)
+// 切歌（实际实现是分两步：先立卡，再补封面+歌词）
+await MusicLiveActivity.start(songId: "\(target.id)", title: target.name, artist: target.artist,
+                              coverData: nil, lyricLine: "", duration: total, startedAt: Date())
+let cover = await MusicLiveActivity.prepareCoverData(url: target.cover)   // 只下这一次
+await MusicLiveActivity.update(..., coverData: cover, lyricLine: 首句, ...)
 ```
 
 注意事项：
 
-- **进度不要 update**。播放器里那个 0.5s 的 `timeObserver` 只用来刷 App 内 UI，**绝对不要**在里面调 `update`。
-- **封面只下一次**：切歌时 `prepareCoverData` 一次，结果存起来反复用于 `start`/`update`；不要在歌词换行时重新下载或重新压缩。
+- **进度不要 update**。0.5s 的 `timeObserver` 只用来刷 App 内 UI；灵动岛进度靠 `Text(timerInterval:)` 自己走。
+- **封面只下一次**：切歌时算一次 `Data` 存进 `activityCoverData`，后续 `update` 复用；锁屏封面（`artworkCache`）已存在时用同参同步版 `prepareCoverData(image:)`，不再发 CDN 请求。
+- **歌词节流**：`activityLyricIndex`（行号）+ `lastLyricUpdateAt`（时间戳）双闸，≥5 秒才推一次。
 - 全部调用都包在 **`if #available(iOS 16.2, *) { }`** 里（枚举本身已经是 `@available(iOS 16.2, *)`）。**不要写 16.1**。
 - 为什么是 16.2 而不是 16.1：`Activity.request(attributes:content:pushType:)` / `ActivityContent(state:staleDate:)` / `update(_:)` / `end(_:dismissalPolicy:)` 全是 16.2 的 API（16.1 只有 `DynamicIsland` 那套 UI）。所以方法内部**不再有** `guard #available`，可用性一刀切在类型上。iOS 16.0 / 16.1 上不会有灵动岛，其它功能不受影响。
+- `Info.plist` 只保留 `NSSupportsLiveActivities`；**`NSSupportsLiveActivitiesFrequentUpdates` 已删**（零推送、纯本地 update，用不到，反而可能踩到需要 Apple 特批 entitlement 的分支）。
 
-### 歌词还没接（需要补）
+### 歌词（已接）
 
-当前 `MusicPlayer` 里**没有歌词字段**（截 HEAD `09f9df4`），`NeteaseAPI` 也还没有歌词接口。所以：
-
-- `MusicLiveActivityWidget.swift` 里歌词是**空串就占位一行空格**，视觉不塌；
-- 要真正显示歌词，需要两步：① `NeteaseAPI` 加 `/lyric` 取 LRC 并解析成 `[(time, line)]`；② `MusicPlayer.tick`（或单独的歌词游标）在跨行时调一次 `MusicLiveActivity.update(lyricLine:)`。
-- 建议给歌词单独一个 5 秒节流，不要跟 0.5 秒的进度回调耦合。
+`MusicPlayer.startLiveActivity` 里用 `NeteaseAPI.lyric(id:)` 取 LRC 原文，`MusicPlayer.parseLRC` 解析成 `[(time: Double, text: String)]`（只认行首 `[mm:ss.xx]`，`[ti:]` / `[ar:]` / `[offset:]` 这类元信息会被 `parseStamp` 挡掉），`tick()` 里按 `elapsed` 找当前行。取不到歌词就是空串，卡片只显示歌名 / 歌手 / 进度。

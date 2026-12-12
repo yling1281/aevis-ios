@@ -60,6 +60,27 @@ final class MusicPlayer: ObservableObject {
     /// 锁屏 / 控制中心的封面缓存（按 songId）：下载一次复用，不跟 `AsyncImage` 重复拉
     private var artworkCache: [Int64: UIImage] = [:]
 
+    // MARK: - 灵动岛（Live Activity）状态
+    //
+    // 只做「状态镜像」，不参与播放逻辑：任何一环失败都静默，歌照放。
+    // 调用约束（iOS 有预算，超了会被降频甚至整条失效）：
+    // - 切歌 / 播放暂停 / 拖动进度 → 一次 update（不跟 0.5s 的 tick 走）
+    // - 歌词只在**行号变了**且距上次 ≥5 秒时 update
+    /// 当前卡片对应的歌 id（字符串）；空 = 没有卡片
+    private var activitySongId = ""
+    /// 封面小图（48×48 JPEG）：切歌时算一次，之后所有 update 复用，绝不重下重压
+    private var activityCoverData: Data?
+    /// 解析好的歌词行（按时间升序）
+    private var activityLyrics: [(time: Double, text: String)] = []
+    /// 已经推给卡片的歌词行号（-1 = 还没推过）
+    private var activityLyricIndex = -1
+    /// 当前这一句（暂停恢复时沿用，不清空）
+    private var activityLyricLine = ""
+    /// 歌词节流时间戳
+    private var lastLyricUpdateAt = Date.distantPast
+    /// 卡片进度条的起点（暂停/拖动时按「当前时间 − 已播秒数」回推）
+    private var activityStartedAt = Date()
+
     private init() {
         player.actionAtItemEnd = .pause
         timeObserver = player.addPeriodicTimeObserver(
@@ -80,6 +101,9 @@ final class MusicPlayer: ObservableObject {
                 self.elapsed = 0
                 if let finished = self.song { MusicStore.shared.recordPlay(for: finished.id) }
                 self.next(auto: true)
+                // 队列空了（单曲播完且没有下一首）→ 收掉卡片，别留一条停在 00:00 的僵尸卡。
+                // 还有下一首的话 `next` 里会走 load → 新卡片覆盖旧的，这里不用管。
+                if self.queue.isEmpty { self.endLiveActivity(finalLyric: self.activityLyricLine) }
             }
         }
         // 打断：来电 / 闹钟 / 别的 App 抢 session。
@@ -106,6 +130,14 @@ final class MusicPlayer: ObservableObject {
                 @unknown default:
                     break
                 }
+            }
+        }
+
+        // 冷启动清一次残留卡片：上个进程可能被杀时还挂着一条灵动岛，不播歌却一直在那儿。
+        // 只清不建 —— 真正起卡片要等用户点播放（`startLiveActivity`）。
+        Task {
+            if #available(iOS 16.2, *) {
+                await MusicLiveActivity.endAll()
             }
         }
     }
@@ -236,12 +268,16 @@ final class MusicPlayer: ObservableObject {
         player.play()
         isPlaying = true
         updateNowPlaying()
+        // 灵动岛：恢复播放（startedAt 按已播秒数回推，进度条不跳）
+        syncLiveActivity(isPlaying: true)
     }
 
     func pause() {
         player.pause()
         isPlaying = false
         updateNowPlaying()
+        // 灵动岛：暂停（系统会把倒计时冻住，图标变 play）
+        syncLiveActivity(isPlaying: false)
     }
 
     /// 拖动进度条 / 点歌词跳转（spec §4.3 / §4.5）
@@ -254,6 +290,8 @@ final class MusicPlayer: ObservableObject {
         elapsed = target
         progress = total > 0 ? min(max(target / total, 0), 1) : 0
         updateNowPlaying()
+        // 灵动岛：拖动进度后进度条要跟着走，否则要等下一次 update 才对齐
+        syncLiveActivity(isPlaying: isPlaying)
     }
 
     /// 本地导入的音频（spec §11 的「+」）
@@ -279,6 +317,8 @@ final class MusicPlayer: ObservableObject {
         player.play()
         isPlaying = true
         updateNowPlaying()
+        // 灵动岛：本地音频也上岛（没有封面就音符占位）
+        startLiveActivity(for: target)
     }
 
     /// 拿地址 → 换 item → 播。失败时把原因留在 `errorText`，页面显示，不弹系统弹窗。
@@ -309,11 +349,15 @@ final class MusicPlayer: ObservableObject {
             // 队列里手动找一下当前位置，避免外面只调了 play() 时队列和当前曲对不上
             if let i = queue.firstIndex(where: { $0.id == target.id }) { queueIndex = i }
             updateNowPlaying()
+            // 灵动岛：新歌起一条卡片（封面/歌词在后台异步补齐）
+            startLiveActivity(for: target)
         } catch {
             guard token == loadToken else { return }
             isLoading = false
             isPlaying = false
             errorText = Self.message(error)
+            // 取地址失败（无版权 / 断网）→ 卡片不该继续骗人「在播」，直接收掉
+            endLiveActivity()
         }
     }
 
@@ -335,6 +379,9 @@ final class MusicPlayer: ObservableObject {
         elapsed = seconds
         let total = duration > 0 ? duration : (song?.seconds ?? 0)
         progress = total > 0 ? min(max(seconds / total, 0), 1) : 0
+
+        // 灵动岛歌词：内部自己有「行号比较 + ≥5s 节流」，这里每 0.5s 调一次是安全的（绝大多数时候第一个 guard 就返回）
+        syncLiveActivityLyric()
     }
 
     /// 首次播放时才激活（用户要求：启动不抢焦点）
@@ -391,6 +438,161 @@ final class MusicPlayer: ObservableObject {
             Task { @MainActor in self?.seek(to: e.positionTime) }
             return .success
         }
+    }
+
+    // MARK: - 灵动岛（Live Activity）接线
+    //
+    // 只做「状态镜像」，不参与播放逻辑：任何一环失败都静默，歌照放。
+    // 版本门槛：`MusicLiveActivity` 整个类型是 `@available(iOS 16.2, *)`，
+    // 所以这里每一处调用都用 `if #available(iOS 16.2, *)` 包住，16.2 以下直接跳过（不影响播放）。
+
+    /// 切歌：起一条新卡片。封面只在这里下一张 / 压一次，之后所有 update 复用 `activityCoverData`。
+    private func startLiveActivity(for target: NeteaseSong) {
+        guard #available(iOS 16.2, *) else { return }
+        let songId = "\(target.id)"
+        let startedAt = Date()
+        let total = duration > 0 ? duration : target.seconds
+
+        activitySongId = songId
+        activityCoverData = nil            // 新歌先清空，等下面异步算好再回填
+        activityLyrics = []
+        activityLyricIndex = -1
+        activityLyricLine = ""
+        lastLyricUpdateAt = startedAt
+        activityStartedAt = startedAt
+
+        // 锁屏封面可能已经下好了，直接复用，省一次 CDN 请求
+        let cachedArtwork = artworkCache[target.id]
+
+        Task { [weak self] in
+            // 第一步：先用「歌名 / 歌手 / 进度」把卡片立起来（不发网络请求，几十毫秒），
+            // 别让用户等封面下载才看到灵动岛。
+            await MusicLiveActivity.start(
+                songId: songId,
+                title: target.name,
+                artist: target.artist,
+                coverData: nil,
+                lyricLine: "",
+                duration: total,
+                startedAt: startedAt
+            )
+
+            // 第二步：封面只在这里取一次 / 压一次；锁屏封面已经下好就直接复用，省一次 CDN
+            var cover: Data?
+            if let image = cachedArtwork {
+                cover = MusicLiveActivity.prepareCoverData(image: image)
+            } else {
+                cover = await MusicLiveActivity.prepareCoverData(url: target.cover)
+            }
+            // 歌词：拿 LRC 原文自己解析（拿不到就给空串，卡片只显示歌名/歌手/进度）
+            let lrc = (try? await NeteaseAPI.lyric(id: target.id)) ?? ""
+            let lines = MusicPlayer.parseLRC(lrc)
+
+            // Task 继承 @MainActor 隔离，这里可以直接改状态；慢的那次回来时若已切歌就丢弃
+            guard let self = self, self.activitySongId == songId else { return }
+            self.activityCoverData = cover
+            self.activityLyrics = lines
+            self.activityLyricLine = lines.first?.text ?? ""
+            self.activityLyricIndex = lines.isEmpty ? -1 : 0
+
+            // 第三步：把封面 + 首句歌词补进同一条卡片
+            await MusicLiveActivity.update(
+                title: target.name,
+                artist: target.artist,
+                coverData: cover,
+                lyricLine: self.activityLyricLine,
+                isPlaying: self.isPlaying,
+                duration: total,
+                startedAt: Date().addingTimeInterval(-self.elapsed)
+            )
+        }
+    }
+
+    /// 播放 / 暂停 / 拖动进度：推一次状态。`startedAt` 按「现在 − 已播秒数」回推，
+    /// 这样系统自己的进度条不会因为暂停又恢复而跳。
+    private func syncLiveActivity(isPlaying playing: Bool) {
+        guard #available(iOS 16.2, *) else { return }
+        guard let current = song, !activitySongId.isEmpty else { return }
+        let startedAt = Date().addingTimeInterval(-elapsed)
+        activityStartedAt = startedAt
+        let cover = activityCoverData
+        let line = activityLyricLine
+        let total = duration > 0 ? duration : current.seconds
+        Task {
+            await MusicLiveActivity.update(
+                title: current.name,
+                artist: current.artist,
+                coverData: cover,
+                lyricLine: line,
+                isPlaying: playing,
+                duration: total,
+                startedAt: startedAt
+            )
+        }
+    }
+
+    /// 歌词换行：只在**行号变了**且距上次 ≥5 秒时推。
+    /// 0.5 秒的 tick 会一直调到这里，前面两个 guard 就是为了让它尽快返回。
+    private func syncLiveActivityLyric() {
+        guard #available(iOS 16.2, *) else { return }
+        guard !activityLyrics.isEmpty, !activitySongId.isEmpty, song != nil else { return }
+        let index = activityLyrics.lastIndex { $0.time <= elapsed + 0.15 } ?? 0
+        guard index != activityLyricIndex else { return }          // 行号没变 → 不刷新
+        let now = Date()
+        guard now.timeIntervalSince(lastLyricUpdateAt) >= 5 else { return }  // 节流 ≥5s
+        activityLyricIndex = index
+        activityLyricLine = activityLyrics[index].text
+        lastLyricUpdateAt = now
+        syncLiveActivity(isPlaying: isPlaying)
+    }
+
+    /// 收卡片：**只有**手动停歌 / 取地址失败 / 队列播完这几种才调。
+    /// 用户返回主页、退到桌面、切到别的 App —— 一律不调（用户要的就是退出后还在）。
+    private func endLiveActivity(finalLyric: String = "") {
+        guard #available(iOS 16.2, *) else { return }
+        guard !activitySongId.isEmpty else { return }
+        activitySongId = ""
+        activityCoverData = nil
+        activityLyrics = []
+        activityLyricIndex = -1
+        activityLyricLine = ""
+        Task {
+            await MusicLiveActivity.end(finalLyric: finalLyric)
+        }
+    }
+
+    /// LRC → `[(time, text)]`，按时间升序。
+    /// 只认行首的 `[mm:ss.xx]` 时间戳；`[ti:]` `[ar:]` `[offset:]` 这类元信息会被 `parseStamp` 挡掉；
+    /// 同一时间戳的多行（原词 / 翻译）都保留，卡片上只会显示命中时间最近的那一条。
+    static func parseLRC(_ text: String) -> [(time: Double, text: String)] {
+        guard !text.isEmpty else { return [] }
+        var rows: [(time: Double, text: String)] = []
+        for raw in text.split(separator: "\n") {
+            let line = String(raw).trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("[") else { continue }
+            var times: [Double] = []
+            var rest = Substring(line)
+            while rest.first == "[", let close = rest.firstIndex(of: "]") {
+                let inside = rest[rest.index(after: rest.startIndex)..<close]
+                if let stamp = parseStamp(String(inside)) { times.append(stamp) }
+                rest = rest[rest.index(after: close)...]
+            }
+            let lyric = rest.trimmingCharacters(in: .whitespaces)
+            guard !lyric.isEmpty, !times.isEmpty else { continue }
+            for stamp in times { rows.append((time: stamp, text: lyric)) }
+        }
+        guard !rows.isEmpty else { return [] }
+        return rows.sorted { $0.0 < $1.0 }
+    }
+
+    /// `00:12.34` / `1:02.5` / `00:12` → 秒。解析失败（元信息行）返回 nil。
+    private static func parseStamp(_ raw: String) -> Double? {
+        let parts = raw.split(separator: ":")
+        guard parts.count == 2,
+              let minutes = Double(parts[0]),
+              let seconds = Double(parts[1]),
+              minutes >= 0, seconds >= 0, seconds < 60 else { return nil }
+        return minutes * 60 + seconds
     }
 
     /// 把当前曲目推给锁屏 / 控制中心。只在换歌、播放/暂停、seek 时调，不跟 tick 每 0.5 秒刷。

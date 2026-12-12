@@ -103,7 +103,9 @@ jobs:
 
       - name: Build (Release, no signing)
         id: build
-        continue-on-error: true
+        # 2026-12-12：去掉 continue-on-error。原来编译失败也报 job 绿（la1/la2 连骗两次），
+        # 原因是后续步骤全部 if: steps.build.outcome == 'success'，失败时直接跳过，job 就没红。
+        # 错误正文仍由下面的 Collect errors（if: always()）负责打印。
         run: |
           set -o pipefail
           xcodebuild \
@@ -117,6 +119,17 @@ jobs:
           echo "--- 汇总 ---"
           grep -c "error:" build.log || true
           grep -m 5 "BUILD SUCCEEDED" build.log || true
+
+      # 2026-12-12：产物硬断言。缺失就红，不再出现「job 绿但没产出」。
+      - name: Assert appex exists
+        if: steps.build.outcome == 'success'
+        run: |
+          set -eux
+          test -d build/Release-iphoneos/AevisApp.app/PlugIns/AevisMusicWidget.appex \
+            || { echo "::error::appex 没进包：AevisApp.app/PlugIns/AevisMusicWidget.appex 不存在"; ls -R build/Release-iphoneos | head -40; exit 1; }
+          test -x build/Release-iphoneos/AevisApp.app/PlugIns/AevisMusicWidget.appex/AevisMusicWidget \
+            || { echo "::error::appex 里没有可执行文件 AevisMusicWidget"; exit 1; }
+          echo "::notice::appex OK（构建产物）: PlugIns/AevisMusicWidget.appex"
 
       - name: Collect errors
         if: always()

@@ -192,6 +192,18 @@ enum MusicLiveActivity {
         }
     }
 
+    /// 同上的同步版本：播放器里锁屏封面（`artworkCache`）已经下过一张 `UIImage`，
+    /// 直接拿它压，省掉第二次 CDN 请求（灵动岛封面和锁屏封面本来就是同一张）。
+    static func prepareCoverData(image: UIImage, maxEdge: CGFloat = 48) -> Data? {
+        compress(image, maxEdge: maxEdge)
+    }
+
+    /// 冷启动 / 退出账号时清理残留卡片：进程被杀后系统可能还挂着上次那条，
+    /// 不及时收掉会出现「没在放歌却一直有卡片」。`start` 里也会清，但那要等用户再播一次。
+    static func endAll() async {
+        await endAllImmediately()
+    }
+
     /// 等比缩到 `maxEdge` 见方（只缩不放）+ 质量阶梯。
     /// `format.scale = 1`：按**像素**算，48 就是 48px，不跟屏幕倍率走
     /// （否则 @3x 会变成 144px，字节数直接翻好几倍）。
