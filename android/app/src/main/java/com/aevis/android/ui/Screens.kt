@@ -2176,7 +2176,7 @@ private fun HomeTab(
             // 所以「后台没动过」= 现在这排样子，一点不变。
             val serviceItems = mutableListOf<HomeServiceItem>()
             if (Api.featureEnabled("shop"))
-                serviceItems.add(HomeServiceItem("shop", tr("商城"), R.drawable.ic_tab_contacts) { onOpenPage("mall") })
+                serviceItems.add(HomeServiceItem("shop", tr("商城"), R.drawable.ic_tab_contacts, dog = DogIcon.Shop) { onOpenPage("mall") })
             // 2026-12-12：用户「头像框啥的你就先去掉，因为这个功能我们现在不上」——
             // 首页「装扮」（`look` → chatlook）整块入口删除。气泡外观属于**聊天内**，
             // 仍在「我 → 聊天配置」「设置 → 气泡与配色」里，不算个人资料装扮。
@@ -2185,22 +2185,22 @@ private fun HomeTab(
                 serviceItems.add(HomeServiceItem("models", tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
             serviceItems.add(HomeServiceItem("cloud", tr("云空间"), R.drawable.ic_row_layers) { onOpenPage("cloud") })
             // 2026-12-11：用户「在我们主页就是单独做一个工具，这个东西它是所有全局的」
-            serviceItems.add(HomeServiceItem("tools", tr("工具"), R.drawable.ic_set_sliders) { onOpenPage("tools") })
+            serviceItems.add(HomeServiceItem("tools", tr("工具"), R.drawable.ic_set_sliders, dog = DogIcon.Tools) { onOpenPage("tools") })
             // 「会员」跟「商城」进同一个页面（商城第一段就是会员）
             if (Api.featureEnabled("member"))
-                serviceItems.add(HomeServiceItem("member", tr("会员"), R.drawable.ic_row_persona) { onOpenPage("mall") })
+                serviceItems.add(HomeServiceItem("member", tr("会员"), R.drawable.ic_row_persona, dog = DogIcon.Member) { onOpenPage("mall") })
             serviceItems.add(HomeServiceItem("font", tr("字体"), R.drawable.ic_row_emoji) { onOpenPage("font") })
             // 2026-12-11 用户：「有些功能可以在主页那个服务那里去加，知道吗？」
             // 四项都放在原有项**之后**，不打乱上面已经习惯了的位置；
             // 每项各挂自己的开关，后台关掉就自动补位（HomeIconGrid 会重排）。
             if (Api.featureEnabled("stickers"))
-                serviceItems.add(HomeServiceItem("emojiPack", tr("表情包"), R.drawable.ic_row_emoji) { onOpenPage("emojipack") })
+                serviceItems.add(HomeServiceItem("emojiPack", tr("表情包"), R.drawable.ic_row_emoji, dog = DogIcon.Emoji) { onOpenPage("emojipack") })
             if (Api.featureEnabled("invite"))
-                serviceItems.add(HomeServiceItem("invite", tr("邀请好友"), R.drawable.ic_row_addfriend) { onOpenPage("invite") })
+                serviceItems.add(HomeServiceItem("invite", tr("邀请好友"), R.drawable.ic_row_addfriend, dog = DogIcon.Invite) { onOpenPage("invite") })
             if (Api.featureEnabled("growth"))
                 serviceItems.add(HomeServiceItem("promo", tr("宣传活动"), R.drawable.ic_row_bolt) { onOpenPage("promotion") })
             if (Api.featureEnabled("chat"))
-                serviceItems.add(HomeServiceItem("deepseekImport", tr("导入 DeepSeek"), R.drawable.ic_import) { onOpenPage("importdeepseek") })
+                serviceItems.add(HomeServiceItem("deepseekImport", tr("导入 DeepSeek"), R.drawable.ic_import, dog = DogIcon.ImportDeepSeek) { onOpenPage("importdeepseek") })
             // 「更多」是基础设置入口，保持可达（里面有线路状态）
             serviceItems.add(HomeServiceItem("more", tr("更多"), R.drawable.ic_row_status) { onOpenPage("settingsmore") })
             HomeIconGrid(applyHomeUi(serviceItems))
@@ -2216,7 +2216,7 @@ private fun HomeTab(
             // 2026-12-12：跟「服务」一样叠一层 `homeUi.services`（`plaza` / `group` 就在后端默认表里）
             val discoverItems = mutableListOf<HomeServiceItem>()
             if (Api.featureEnabled("plaza"))
-                discoverItems.add(HomeServiceItem("plaza", tr("广场"), R.drawable.ic_tab_contacts) { onOpenPage("plaza") })
+                discoverItems.add(HomeServiceItem("plaza", tr("广场"), R.drawable.ic_tab_contacts, dog = DogIcon.Plaza) { onOpenPage("plaza") })
             discoverItems.add(HomeServiceItem("moments", tr("朋友圈"), R.drawable.ic_tab_chat) { onOpenPage("moments") })
             if (Api.featureEnabled("growth"))
                 discoverItems.add(HomeServiceItem("checkin", tr("签到"), R.drawable.ic_row_bell) { onOpenPage("checkin") })
@@ -2358,6 +2358,16 @@ private data class HomeServiceItem(
     val key: String,
     val label: String,
     val icon: Int,
+    /**
+     * 2026-12-12：这一格改画**小狗矢量图标**（见 `DogIcons.kt`）。
+     * 非空时 [HomeIcon] 优先走 `DogIconView`，[icon]（本地 drawable）只作为兜底/占位保留 ——
+     * 这样后端 `homeUi.services[].icon` 将来要下发图片也不会跟这里的字段打架。
+     * 没指定的项（日记 / 模型 / 云空间 / 字体 / 更多…）继续用原 drawable，先不动。
+     *
+     * 位置刻意放在 [action] **前面**：这样 `HomeServiceItem(..., dog = DogIcon.Shop) { ... }`
+     * 的尾随 lambda 仍然落到 `action` 上，二十几处老调用一行都不用改。
+     */
+    val dog: DogIcon? = null,
     val action: () -> Unit
 )
 
@@ -2397,7 +2407,7 @@ private fun HomeIconGrid(items: List<HomeServiceItem>) {
     items.chunked(4).forEach { row ->
         Row(Modifier.fillMaxWidth()) {
             row.forEach { item ->
-                HomeIcon(item.label, item.icon, Modifier.weight(1f), item.action)
+                HomeIcon(item.label, item.icon, Modifier.weight(1f), item.dog, item.action)
             }
             // 2026-12-11：不足 4 个的末行补**等宽空位**。以前末行只有 1 项时
             // 它会撑满整行（图标孤零零居中），加了四个服务入口后正好碰到这种情况。
@@ -2412,6 +2422,7 @@ private fun HomeIcon(
     label: String,
     icon: Int,
     modifier: Modifier = Modifier,
+    dog: DogIcon? = null,
     onClick: () -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
@@ -2424,10 +2435,17 @@ private fun HomeIcon(
         modifier = modifier.heightIn(min = 56.dp).tapable { onClick() }
             .padding(vertical = 6.dp)
     ) {
-        Icon(
-            painterResource(icon), null,
-            tint = ink.copy(alpha = 0.82f), modifier = Modifier.size(22.dp)
-        )
+        // 2026-12-12：有狗图标的格子画狗，没有的继续用原 drawable。
+        // 狗是描边矢量、自带墨蓝/腮红/点缀色，所以**不 tint**（tint 会毁掉设计稿）；
+        // 原来那 22dp 的 Icon 统一灰一档，狗给到 26dp 才和它视觉配平。
+        if (dog != null) {
+            DogIconView(dog, size = 26.dp)
+        } else {
+            Icon(
+                painterResource(icon), null,
+                tint = ink.copy(alpha = 0.82f), modifier = Modifier.size(22.dp)
+            )
+        }
         Spacer(Modifier.height(5.dp))
         Text(
             label, fontSize = 11.sp, color = ink.copy(alpha = 0.62f),
