@@ -550,11 +550,15 @@ class MainActivity : ComponentActivity() {
 
     /**
      * 签名校验（2026-11-16，106）：APK 签名证书的 **MD5** 必须是
-     * `ec4cd9b1ebedda734618f706c7503eae`（team-lead 用 apksigner 从 release 包读出来的），
+     * `9fe3dbf9837aef3b76362f997efc9ab0`（team-lead 用 apksigner 从 release 包读出来的），
      * 不匹配 → 直接退出（防二次打包的最低成本手段）。
+     *
+     * ⚠️ 2026-12-12 第十三轮：正式签名密钥丢失，已换新钥匙（1.1.133 起）。
+     * 旧值 `EC4CD9B1EBEDDA734618F706C7503EAE` 是 1.1.132 及以前的证书；
+     * 换了钥匙就必须同步改这里，否则新包一启动就会自我了断。
      */
     private fun verifySignature(): Boolean {
-        val expect = "EC4CD9B1EBEDDA734618F706C7503EAE"
+        val expect = "9FE3DBF9837AEF3B76362F997EFC9AB0"
         return runCatching {
             val sig = packageManager.getPackageInfo(
                 packageName,

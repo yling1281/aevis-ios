@@ -155,13 +155,14 @@ jobs:
           # 2026-12-04：**签名门禁**。必须是线上正式证书（用户装不上就是因为这条没人管）。
           # 证书 MD5 期望值来自 team-lead 用 apksigner 从线上 release 包读出来的结果。
           # ⚠️ 这里刻意用 md5，和 iOS/历史记录同一口径；换 keystore 时必须同步改这里。
-          EXPECT_MD5="EC4CD9B1EBEDDA734618F706C7503EAE"
+          # 🔴 2026-12-12 第十三轮：旧密钥丢失，1.1.133 起换新钥匙，MD5 已同步更新。
+          EXPECT_MD5="9FE3DBF9837AEF3B76362F997EFC9AB0"
           SIGOUT=$("$BT/apksigner" verify --print-certs "$APK" 2>&1 || true)
           echo "$SIGOUT"
-          # 正式证书（2026-12-04 用 keytool+openssl 实测确认）：
+          # 正式证书（2026-12-12 用 keytool+openssl 实测确认）：
           #   DN: CN=Aevis, OU=Mobile, O=Aevis, L=Beijing, ST=Beijing, C=CN
-          #   MD5: ec4cd9b1ebedda734618f706c7503eae
-          #   SHA-256: 999d9c4f73a7923ea19fc13c9c940241df8ba26bd3016db7cdc954d36d6b6b1f
+          #   MD5: 9fe3dbf9837aef3b76362f997efc9ab0
+          #   SHA-256: 2525d8d4e1279dfa3237230addec4be90fb85cd4781c5351f1fd7a4030905637
           GOT_MD5=$(echo "$SIGOUT" | grep -i "MD5" | head -1 | awk '{print $NF}' | tr 'a-f' 'A-F' | tr -d ':')
           echo "signature MD5: ${GOT_MD5:-<空>} (期望 $EXPECT_MD5)"
           if [ "${GOT_MD5:-}" != "$EXPECT_MD5" ]; then
@@ -198,7 +199,7 @@ jobs:
             - versionCode: `${{ steps.ver.outputs.VCODE }}`
             - 大小: ${{ steps.ver.outputs.SIZE }} 字节
             - sha256: `${{ steps.ver.outputs.SHA }}`
-            - 签名 MD5: `EC4CD9B1EBEDDA734618F706C7503EAE`（与线上正式包一致）
+            - 签名 MD5: `9FE3DBF9837AEF3B76362F997EFC9AB0`（与线上正式包一致）
             - 提交: `${{ github.sha }}`
             - 资产: `Aevis-android.apk`（新名）与 `Aevis-android-debug.apk`（旧链接兼容，内容相同）
           files: |
