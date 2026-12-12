@@ -972,7 +972,8 @@ fun Shell(onSignOut: () -> Unit) {
                                 onOpenDiary = { goLater("diary") },
                                 onOpenFont = { goLater("font") },
                                 onOpenModels = { goLater("models") },
-                                onOpenRecharge = { goLater("recharge") }
+                                onOpenRecharge = { goLater("recharge") },
+                                onOpenPage = { goLater(it) }
                             )
                         }
                         }
@@ -1787,6 +1788,8 @@ private fun HomeTab(
     var persons by remember { mutableStateOf<List<Api.Persona>>(emptyList()) }
     // 群聊入口：后台配了群号/群链接就直接跳，没配才弹说明（2026-11-28 接上）
     var qqGroupAsk by remember { mutableStateOf(false) }
+    // 主页公告（2026-12-12，热配置 `homeUi.notice` / `welcome`）：关掉只在**本次运行**生效
+    var noticeClosed by remember { mutableStateOf(false) }
     val qqScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
@@ -1878,6 +1881,45 @@ private fun HomeTab(
                     tint = ink.copy(alpha = 0.62f), modifier = Modifier.size(18.dp))
             }
         }
+        }
+
+        // ---------- 公告条（热配置 homeUi.notice / welcome，2026-12-12）----------
+        // 后台填了就显示一行，右上角 ✕ 关掉只在本次运行生效（不写盘，重启再出现）。
+        // 两段都空 → 整条不渲染，位置回到原来的间距，不影响老布局。
+        run {
+            val notice = com.aevis.android.core.HotConfig.homeNotice()
+            val welcome = com.aevis.android.core.HotConfig.homeWelcome()
+            if (!noticeClosed && (notice.isNotBlank() || welcome.isNotBlank())) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = V2.gutter, vertical = 6.dp)
+                        .clip(squircle(14.dp))
+                        .background(ink.copy(alpha = 0.045f))
+                        .padding(start = 14.dp, top = 10.dp, end = 6.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        if (notice.isNotBlank()) Text(
+                            notice, fontSize = 12.5.sp, lineHeight = 18.sp,
+                            color = ink.copy(alpha = 0.78f)
+                        )
+                        if (welcome.isNotBlank()) {
+                            if (notice.isNotBlank()) Spacer(Modifier.height(3.dp))
+                            Text(
+                                welcome, fontSize = 11.5.sp, lineHeight = 17.sp,
+                                color = ink.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier.size(28.dp).tapable { noticeClosed = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        // 用字形当关闭键：既不加资源、也不会被各家 ROM 描边成方块
+                        Text("✕", fontSize = 13.sp, color = ink.copy(alpha = 0.45f))
+                    }
+                }
+            }
         }
 
         // ---------- 用量额度卡（2026-11-24 对标参考图重做）----------
@@ -2023,8 +2065,10 @@ private fun HomeTab(
                     Modifier.fillMaxWidth().tapable { onOpenPage("mallpt") },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 2026-12-12：货币名走热配置 `texts.pointsName`，后台改名这里跟着改
                     Text(
-                        tr("墨点余额"), fontSize = V2.tiny, color = ink.copy(alpha = 0.55f)
+                        tr("%s 余额", com.aevis.android.core.HotConfig.pointsName()),
+                        fontSize = V2.tiny, color = ink.copy(alpha = 0.55f)
                     )
                     Spacer(Modifier.weight(1f))
                     // 2026-12-11：「小鱼干」改「墨点」，数字旁边统一挂那颗小墨点
@@ -2054,35 +2098,39 @@ private fun HomeTab(
             // 2026-12-11：先按功能开关过滤出可见项，再交给 HomeIconGrid 自动重排。
             // 关闭任意项后剩余项自动前移补位、均分整行，不留空洞。
             // 路由口径：`mall` = 商城、`plaza` = 广场、`cloud` = 云空间。
-            val serviceItems = mutableListOf<Triple<String, Int, () -> Unit>>()
+            //
+            // 2026-12-12：**再叠一层后台热配置**（`hotcfg.homeUi.services`）。
+            // key 必须与后端一致；后端没配这一段时 [applyHomeUi] 原样返回默认，
+            // 所以「后台没动过」= 现在这排样子，一点不变。
+            val serviceItems = mutableListOf<HomeServiceItem>()
             if (Api.featureEnabled("shop"))
-                serviceItems.add(Triple(tr("商城"), R.drawable.ic_tab_contacts) { onOpenPage("mall") })
+                serviceItems.add(HomeServiceItem("shop", tr("商城"), R.drawable.ic_tab_contacts) { onOpenPage("mall") })
             if (Api.featureEnabled("stickers"))
-                serviceItems.add(Triple(tr("装扮"), R.drawable.ic_row_emoji) { onOpenPage("chatlook") })
-            serviceItems.add(Triple(tr("日记"), R.drawable.ic_row_diary) { onOpenPage("diary") })
+                serviceItems.add(HomeServiceItem("look", tr("装扮"), R.drawable.ic_row_emoji) { onOpenPage("chatlook") })
+            serviceItems.add(HomeServiceItem("diary", tr("日记"), R.drawable.ic_row_diary) { onOpenPage("diary") })
             if (Api.featureEnabled("modelStatus"))
-                serviceItems.add(Triple(tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
-            serviceItems.add(Triple(tr("云空间"), R.drawable.ic_row_layers) { onOpenPage("cloud") })
+                serviceItems.add(HomeServiceItem("models", tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
+            serviceItems.add(HomeServiceItem("cloud", tr("云空间"), R.drawable.ic_row_layers) { onOpenPage("cloud") })
             // 2026-12-11：用户「在我们主页就是单独做一个工具，这个东西它是所有全局的」
-            serviceItems.add(Triple(tr("工具"), R.drawable.ic_set_sliders) { onOpenPage("tools") })
+            serviceItems.add(HomeServiceItem("tools", tr("工具"), R.drawable.ic_set_sliders) { onOpenPage("tools") })
             // 「会员」跟「商城」进同一个页面（商城第一段就是会员）
             if (Api.featureEnabled("member"))
-                serviceItems.add(Triple(tr("会员"), R.drawable.ic_row_persona) { onOpenPage("mall") })
-            serviceItems.add(Triple(tr("字体"), R.drawable.ic_row_emoji) { onOpenPage("font") })
+                serviceItems.add(HomeServiceItem("member", tr("会员"), R.drawable.ic_row_persona) { onOpenPage("mall") })
+            serviceItems.add(HomeServiceItem("font", tr("字体"), R.drawable.ic_row_emoji) { onOpenPage("font") })
             // 2026-12-11 用户：「有些功能可以在主页那个服务那里去加，知道吗？」
             // 四项都放在原有项**之后**，不打乱上面已经习惯了的位置；
             // 每项各挂自己的开关，后台关掉就自动补位（HomeIconGrid 会重排）。
             if (Api.featureEnabled("stickers"))
-                serviceItems.add(Triple(tr("表情包"), R.drawable.ic_row_emoji) { onOpenPage("emojipack") })
+                serviceItems.add(HomeServiceItem("emojiPack", tr("表情包"), R.drawable.ic_row_emoji) { onOpenPage("emojipack") })
             if (Api.featureEnabled("invite"))
-                serviceItems.add(Triple(tr("邀请好友"), R.drawable.ic_row_addfriend) { onOpenPage("invite") })
+                serviceItems.add(HomeServiceItem("invite", tr("邀请好友"), R.drawable.ic_row_addfriend) { onOpenPage("invite") })
             if (Api.featureEnabled("growth"))
-                serviceItems.add(Triple(tr("宣传活动"), R.drawable.ic_row_bolt) { onOpenPage("promotion") })
+                serviceItems.add(HomeServiceItem("promo", tr("宣传活动"), R.drawable.ic_row_bolt) { onOpenPage("promotion") })
             if (Api.featureEnabled("chat"))
-                serviceItems.add(Triple(tr("导入 DeepSeek"), R.drawable.ic_import) { onOpenPage("importdeepseek") })
+                serviceItems.add(HomeServiceItem("deepseekImport", tr("导入 DeepSeek"), R.drawable.ic_import) { onOpenPage("importdeepseek") })
             // 「更多」是基础设置入口，保持可达（里面有线路状态）
-            serviceItems.add(Triple(tr("更多"), R.drawable.ic_row_status) { onOpenPage("settingsmore") })
-            HomeIconGrid(serviceItems)
+            serviceItems.add(HomeServiceItem("more", tr("更多"), R.drawable.ic_row_status) { onOpenPage("settingsmore") })
+            HomeIconGrid(applyHomeUi(serviceItems))
         }
         }
 
@@ -2092,14 +2140,15 @@ private fun HomeTab(
         SectionTitle(tr("发现"))
         V2Card(Modifier.padding(horizontal = V2.gutter)) {
             // 2026-12-11：同样按开关过滤后自动重排，关闭项不留空缺。
-            val discoverItems = mutableListOf<Triple<String, Int, () -> Unit>>()
+            // 2026-12-12：跟「服务」一样叠一层 `homeUi.services`（`plaza` / `group` 就在后端默认表里）
+            val discoverItems = mutableListOf<HomeServiceItem>()
             if (Api.featureEnabled("plaza"))
-                discoverItems.add(Triple(tr("广场"), R.drawable.ic_tab_contacts) { onOpenPage("plaza") })
-            discoverItems.add(Triple(tr("朋友圈"), R.drawable.ic_tab_chat) { onOpenPage("moments") })
+                discoverItems.add(HomeServiceItem("plaza", tr("广场"), R.drawable.ic_tab_contacts) { onOpenPage("plaza") })
+            discoverItems.add(HomeServiceItem("moments", tr("朋友圈"), R.drawable.ic_tab_chat) { onOpenPage("moments") })
             if (Api.featureEnabled("growth"))
-                discoverItems.add(Triple(tr("签到"), R.drawable.ic_row_bell) { onOpenPage("checkin") })
+                discoverItems.add(HomeServiceItem("checkin", tr("签到"), R.drawable.ic_row_bell) { onOpenPage("checkin") })
             // 群聊：2026-11-28 接上后台配置的官方群（群号 → mqqapi，链接 → 浏览器）
-            discoverItems.add(Triple(tr("群聊"), R.drawable.ic_tab_chat) {
+            discoverItems.add(HomeServiceItem("group", tr("群聊"), R.drawable.ic_tab_chat) {
                 qqScope.launch {
                     val g = withContext(Dispatchers.IO) {
                         runCatching { Api.qqStatus()?.qqGroup }.getOrNull().orEmpty()
@@ -2124,7 +2173,7 @@ private fun HomeTab(
                     }
                 }
             })
-            HomeIconGrid(discoverItems)
+            HomeIconGrid(applyHomeUi(discoverItems))
         }
 
         Spacer(Modifier.height(16.dp))
@@ -2222,13 +2271,59 @@ private fun HomeTab(
  * 每行用 weight(1f) 均分。关闭任意项后剩余项自动前移补位、填满整行，
  * 不留中间空洞或边缘空缺。用户原话：「藏入口后自动优化当前页面，别显得怪」。
  */
+/**
+ * 首页宫格里的一项（2026-12-12）。
+ *
+ * `key` 与后端热配置 `hotcfg.homeUi.services[].key` **一一对应**：
+ * `shop` / `member` / `plaza` / `emojiPack` / `tools` / `invite` / `promo` /
+ * `deepseekImport` / `qq` / `group` 是后端默认表里已有的；`look`（装扮）、`diary`、
+ * `models`、`cloud`、`font`、`more`、`moments`、`checkin` 是客户端本地项，
+ * 后端哪天想管它们，按这些 key 下发就会生效。
+ */
+private data class HomeServiceItem(
+    val key: String,
+    val label: String,
+    val icon: Int,
+    val action: () -> Unit
+)
+
+/**
+ * 用热配置 `homeUi.services` 调整默认宫格（2026-12-12）。
+ *
+ * 规则（与后端 `aevis_hotcfg` 的 homeUi 契约一致）：
+ * 1. 后端声明过、客户端也认识的项：按 `sort` 升序排在前；`enabled=false` 直接不显示；
+ *    `label` 非空就覆盖默认文案（图标仍用本地 drawable，`icon` 字段先不收 URL）。
+ * 2. 后端没声明的项：保持默认相对顺序接在后面 —— 后端漏配一项也不会把功能弄丢。
+ * 3. `homeUi` 整段缺失 / `services` 为空 / 解析炸了：**原样返回默认列表**，
+ *    即「后台没动过」时这排宫格跟以前一模一样。
+ * 4. 全部被后端关掉（算出空表）：仍旧回落到默认，绝不出现空宫格。
+ */
+private fun applyHomeUi(defaults: List<HomeServiceItem>): List<HomeServiceItem> {
+    val declared = runCatching { com.aevis.android.core.HotConfig.homeServices() }
+        .getOrElse { emptyList() }
+    if (declared.isEmpty()) return defaults
+
+    val byKey = defaults.associateBy { it.key }
+    val touched = HashSet<String>(declared.size)
+    val head = ArrayList<HomeServiceItem>(declared.size)
+    declared.sortedBy { it.sort }.forEach { s ->
+        val d = byKey[s.key] ?: return@forEach      // 客户端不认识的 key：跳过，不崩
+        if (!touched.add(d.key)) return@forEach     // 后端重复下发同一个 key：只认第一条
+        if (!s.enabled) return@forEach              // 关掉的不显示
+        head.add(d.copy(label = s.label.ifBlank { d.label }))
+    }
+    val tail = defaults.filter { it.key !in touched }
+    val out = head + tail
+    return out.ifEmpty { defaults }
+}
+
 @Composable
-private fun HomeIconGrid(items: List<Triple<String, Int, () -> Unit>>) {
+private fun HomeIconGrid(items: List<HomeServiceItem>) {
     if (items.isEmpty()) return
     items.chunked(4).forEach { row ->
         Row(Modifier.fillMaxWidth()) {
-            row.forEach { (label, icon, onClick) ->
-                HomeIcon(label, icon, Modifier.weight(1f), onClick)
+            row.forEach { item ->
+                HomeIcon(item.label, item.icon, Modifier.weight(1f), item.action)
             }
             // 2026-12-11：不足 4 个的末行补**等宽空位**。以前末行只有 1 项时
             // 它会撑满整行（图标孤零零居中），加了四个服务入口后正好碰到这种情况。
@@ -3038,7 +3133,10 @@ private fun MeTab(
     onOpenFont: () -> Unit,
     onOpenModels: () -> Unit,
     // 「积分」那一行点进充值页（2026-11-16，95）
-    onOpenRecharge: () -> Unit
+    onOpenRecharge: () -> Unit,
+    // 2026-12-12：配置 / 系统两组里有些入口是二级页路由（存储、主题、工具、服务器、SDK 清单…），
+    // 直接复用首页同一个 `goLater`，不在这里再包一层专用回调。
+    onOpenPage: (String) -> Unit
 ) {
     // 「我」页自己的 Context（函数后面那个 `val ctx` 声明得太晚，这里要提前用）
     val mctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -3234,12 +3332,20 @@ private fun MeTab(
         if (uid.isNotBlank()) parts.add("UID " + uid.take(10))
         if (parts.isEmpty()) tr("未登录") else parts.joinToString(" · ")
     }
+    // 2026-12-12：货币名走热配置（后台把「墨点」改成别的字，这里立刻跟着变）
+    val pointsName = com.aevis.android.core.HotConfig.pointsName()
+
     // 2026-11-16 修：真机上头像 /「当前余额」被状态栏压掉 —— 这一页原来没吃状态栏 inset
     // （HomeTab / ChatTab 的 Header 自己处理了，MeTab 用的是同一套 Header 但外层漏了 padding）。
     //
     // 2026-11-16（95）重做：原来是一长条 11 行的平铺列表 + emoji 图标，
-    // 现在按「账号 / 功能 / 聊天记录 / 其他」拆成四张分组卡片（圆角 18、组间 12），
     // 图标全部换成 24dp 线条矢量图（不再是彩色方块 + 图形字符）。
+    //
+    // 2026-12-12 重排：按产品口径收成**三组**「账号 / 配置 / 系统」——
+    //   账号 = 我是谁、我的钱、绑了哪些第三方；
+    //   配置 = 聊天 / 存储 / 主题 / 工具 + 通知、权限、模型、字体这些偏好；
+    //   系统 = 线路、版本、合规清单，以及导出导入这类数据级操作。
+    // 条目本身一行都没删（只是换组、换顺序），退出登录保持最底部红字。
     Column(
         Modifier.fillMaxSize()
             .statusBarsPadding()
@@ -3280,20 +3386,53 @@ private fun MeTab(
                 )
             }
             MeDivider()
+            MeRow(R.drawable.ic_set_person, "个人资料", tr("头像、昵称、简介、会员")) {
+                onOpenAccount()
+            }
+            MeDivider()
+            // 「我的墨点」：名字取自热配置 texts.pointsName，右值就是余额数字
             MeRow(
-                R.drawable.ic_points, "积分",
+                R.drawable.ic_points, tr("我的%s", pointsName),
                 sub = if (balance == null) tr("正在读取…") else tr("当前余额"),
                 value = NativeCore.formatPointsSafe(balance?.toLong()),
                 onClick = { onOpenRecharge() }
             )
+            MeDivider()
+            MeRow(R.drawable.ic_set_shield, "第三方账号", tr("微信 / QQ / 邮箱绑定与解绑")) {
+                onOpenPage("account")
+            }
+            MeDivider()
+            // 多语言（2026-11-14）：点一下在中文 / English 之间切，选完会记住
+            MeRow(
+                R.drawable.ic_globe, "语言", null,
+                value = I18n.label(),
+                onClick = { I18n.setLang(ctx, if (I18n.lang == "zh") "en" else "zh") }
+            )
         }
 
-        // ---------- 组 2：功能 ----------
+        // ---------- 组 2：配置 ----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("功能")
+        MeGroupLabel("配置")
         MeCard {
-            MeRow(R.drawable.ic_scan, "扫一扫", tr("扫电脑上的登录码，给网页授权")) {
-                scanLauncher.launch(Intent(ctx, CameraScanActivity::class.java))
+            // 聊天配置：聊天模式/回复风格都在**角色设置**里，所以优先直接进角色设置；
+            // 本地还没有任何角色时退到「聊天外观」页（那里也能调气泡/字号/背景）。
+            MeRow(R.drawable.ic_chat_mode, "聊天配置", tr("聊天模式、回复风格、外观")) {
+                val pid = runCatching {
+                    com.aevis.android.core.PersonaLib.localList().firstOrNull()?.id
+                }.getOrNull()
+                onOpenPage(if (pid.isNullOrBlank()) "chatlook" else "roleset:$pid")
+            }
+            MeDivider()
+            MeRow(R.drawable.ic_set_layers, "存储配置", tr("云空间、清理云端备份")) {
+                onOpenPage("cloud")
+            }
+            MeDivider()
+            MeRow(R.drawable.ic_set_sliders, "主题配置", tr("主题、背景、弹窗")) {
+                onOpenPage("settings2")
+            }
+            MeDivider()
+            MeRow(R.drawable.ic_set_sliders, "工具", tr("所有角色 + QQ 回复统一生效")) {
+                onOpenPage("tools")
             }
             MeDivider()
             MeRow(
@@ -3303,18 +3442,13 @@ private fun MeTab(
                 onClick = { onOpenInbox() }
             )
             MeDivider()
-            // 多语言（2026-11-14）：点一下在中文 / English 之间切，选完会记住
-            MeRow(
-                R.drawable.ic_globe, "语言", null,
-                value = I18n.label(),
-                onClick = { I18n.setLang(ctx, if (I18n.lang == "zh") "en" else "zh") }
-            )
-            MeDivider()
-            MeRow(R.drawable.ic_shield, "账号与安全", tr("邮箱、设备、会员")) {
-                onOpenAccount()
+            MeRow(R.drawable.ic_scan, "扫一扫", tr("扫电脑上的登录码，给网页授权")) {
+                scanLauncher.launch(Intent(ctx, CameraScanActivity::class.java))
             }
             MeDivider()
-            MeRow(R.drawable.ic_diary, "日记", tr("它每天自己写的那一篇")) { onOpenDiary() }
+            MeRow(R.drawable.ic_permission, "权限", tr("通知、相机、麦克风、位置等")) {
+                onOpenPermission()
+            }
             // 2026-11-25：模型状态区按 flag 门禁
             if (Api.featureEnabled("modelStatus")) {
                 MeDivider()
@@ -3323,18 +3457,25 @@ private fun MeTab(
             MeDivider()
             MeRow(R.drawable.ic_font, "字体", tr("日记用哪个字体，可导入")) { onOpenFont() }
             MeDivider()
-            MeRow(R.drawable.ic_permission, "权限", tr("通知、相机、麦克风、位置等")) {
-                onOpenPermission()
+            MeRow(R.drawable.ic_diary, "日记", tr("它每天自己写的那一篇")) { onOpenDiary() }
+        }
+
+        // ---------- 组 3：系统 ----------
+        Spacer(Modifier.height(12.dp))
+        MeGroupLabel("系统")
+        MeCard {
+            MeRow(R.drawable.ic_set_monitor, "服务器", tr("线路延迟、模型成功率")) {
+                onOpenPage("serverstatus")
             }
             MeDivider()
             MeRow(R.drawable.ic_info, "关于 Aevis", tr("版本与协议")) { onOpenAbout() }
-        }
-
-        // ---------- 组 3：聊天记录（2026-11-16）----------
-        // 导出所有人都能用；导入**不限会员**（原来挂过会员标，现在放开了）。
-        Spacer(Modifier.height(12.dp))
-        MeGroupLabel("聊天记录")
-        MeCard {
+            MeDivider()
+            // 合规清单（2026-12-03 起在 App 内 WebView 渲染）
+            MeRow(R.drawable.ic_shield, "第三方 SDK 清单", tr("用了哪些 SDK、各自能关能开")) {
+                onOpenPage("legal:sdk")
+            }
+            MeDivider()
+            // 聊天记录导出所有人都能用；导入**不限会员**（原来挂过会员标，现在放开了）。
             MeRow(R.drawable.ic_export, "导出聊天记录", tr("打包成 zip，图片也一起带走")) {
                 exportChats(mctx, scope)
             }
@@ -3357,11 +3498,10 @@ private fun MeTab(
             }
         }
 
-        // ---------- 组 4：其他 ----------
+        // ---------- 退出登录（保持最下、红字）----------
         // 退出登录原来是卡片里的一行红字，被底部 Dock 压住了 —— 现在放进列表内容里，
         // 并在整页末尾补 96dp 内边距，任何机型都不会再被 Dock 盖住。
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("其他")
         MeCard {
             Row(
                 Modifier.fillMaxWidth()

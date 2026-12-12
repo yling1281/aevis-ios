@@ -166,4 +166,81 @@ object HotConfig {
         if (tabs.isEmpty() && currency == null && banners.isEmpty() && sort.isEmpty()) return null
         return ShopUi(tabs = tabs, currency = currency, banners = banners, sort = sort)
     }
+
+    // ------------------------------------------------------------------ 主页 UI
+    // 2026-12-12：后台「主页/文案热更」上线后，客户端必须真的读得到，否则改了无感。
+    // 契约（后端 `GET /v1/app/hotcfg` 的 `homeUi` / `texts` 两段）：
+    //   "homeUi": {
+    //     "services":[{"key":"shop","label":"商城","icon":"","enabled":true,"sort":10}, …],
+    //     "notice":"", "welcome":""
+    //   }
+    //   "texts": {"pointsName":"墨点","pointsRate":100,"pointsRateText":"1 元 = 100 墨点","coinIcon":""}
+    // ⚠️ 字段名一个都不能改（后端按这个名字下发）。
+    // 规则：`homeUi()` / `texts()` 读不到就是 null，**不在这里编默认 UI**；
+    // 只有 [pointsName] / [pointsRateText] 这两个「文案取值」给缺省值（用户看到的字不能是空的）。
+
+    /** 主页服务宫格里的一项（`homeUi.services[]` 的一项）。*/
+    data class HomeService(
+        val key: String,
+        val label: String,
+        val icon: String = "",
+        val enabled: Boolean = true,
+        val sort: Int = 0
+    )
+
+    /** `homeUi` 整段；没配返回 null。*/
+    fun homeUi(): JSONObject? =
+        runCatching { payload()?.optJSONObject("homeUi") }.getOrNull()
+
+    /** `texts` 整段；没配返回 null。*/
+    fun texts(): JSONObject? =
+        runCatching { payload()?.optJSONObject("texts") }.getOrNull()
+
+    /**
+     * 后端声明的服务宫格顺序。
+     *
+     * 注意：这里**只返回后端真配了的东西**，不拼客户端默认值 ——
+     * 「后端没配 / 解析失败」时返回空列表，调用方（主页）整段回落到自己的默认宫格。
+     */
+    fun homeServices(): List<HomeService> {
+        val arr = runCatching { homeUi()?.optJSONArray("services") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val key = o.optString("key").orEmpty()
+            if (key.isBlank()) null else HomeService(
+                key = key,
+                label = o.optString("label").orEmpty(),
+                icon = o.optString("icon").orEmpty(),
+                // 没写 enabled 就当开（后台省略字段不该把功能藏掉）
+                enabled = o.optBoolean("enabled", true),
+                sort = o.optInt("sort", 0)
+            )
+        }
+    }
+
+    /** 主页顶部公告（`homeUi.notice`）；没配返回空串。*/
+    fun homeNotice(): String =
+        runCatching { homeUi()?.optString("notice").orEmpty() }.getOrDefault("")
+
+    /** 主页欢迎语（`homeUi.welcome`）；没配返回空串。*/
+    fun homeWelcome(): String =
+        runCatching { homeUi()?.optString("welcome").orEmpty() }.getOrDefault("")
+
+    // ------------------------------------------------------------------ 文案
+    // 「墨点」这类货币名后台可以随时改（例如改叫「星尘」），客户端所有展示文案都得跟着变。
+
+    /** 货币名（`texts.pointsName`），缺省「墨点」。*/
+    fun pointsName(): String =
+        runCatching { texts()?.optString("pointsName") }
+            .getOrNull()?.takeIf { it.isNotBlank() } ?: "墨点"
+
+    /** 换算说明（`texts.pointsRateText`），缺省「1 元 = 100 墨点」。*/
+    fun pointsRateText(): String =
+        runCatching { texts()?.optString("pointsRateText") }
+            .getOrNull()?.takeIf { it.isNotBlank() } ?: "1 元 = 100 墨点"
+
+    /** 换算比例（`texts.pointsRate`），缺省 100。*/
+    fun pointsRate(): Int =
+        runCatching { texts()?.optInt("pointsRate", 100) }
+            .getOrNull()?.takeIf { it > 0 } ?: 100
 }
