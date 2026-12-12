@@ -107,19 +107,28 @@ struct ShopView: View {
     }
 
     var body: some View {
+        // 2026-12-12：包一层 ZStack 只为了「会员」能同层覆盖（见下方 `if showMember`）。
+        // 内层 VStack 保持原缩进，避免整块缩进产生无意义 diff。
+        ZStack {
         VStack(spacing: 0) {
             // 顶部标题 + 返回
             HStack {
+                // 2026-12-12：「点击返回页做不了」—— 原来只有 17pt 图标本身可点，
+                // 手指稍偏就点不中。这里撑到 44pt 命中区（Apple 最小可点尺寸），
+                // 并用 `.contentShape` 让整块透明区域都接手势。
                 Button { close() } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(AE.accent)
+                        .frame(width: 44, height: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Spacer()
                 Text("商城").font(.system(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
                 Spacer()
-                Color.clear.frame(width: 24, height: 24)
+                // 右侧占位同宽 44：否则左边加宽后标题会被推向右边、不再居中。
+                Color.clear.frame(width: 44, height: 44)
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
@@ -175,12 +184,13 @@ struct ShopView: View {
         // 底部固定支付栏（2026-11-25）：按钮**不跟着滚**，永远贴底。
         // 用 safeAreaInset 而不是把按钮塞进 ScrollView —— 塞进去滚两屏就找不到了。
         .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar }
+        // 2026-12-12 用户：「商城点击返回页做不了」+ 没手势。整屏跟手右滑返回，
+        // 位移加在 `safeAreaInset` 之后 → 底部支付栏也一起跟着走，不是只有内容区动。
+        .aeSwipeBack { close() }
         .task { await load() }
         .sheet(isPresented: $showChannelPicker) { channelPicker }
         .sheet(isPresented: $showWeChatQR) { weChatQRSheet }
         .sheet(isPresented: $showSuccess) { successSheet }
-        // 会员：从商城四类入口进来时全屏打开（独立页面，不和商城抢 sheet）
-        .fullScreenCover(isPresented: $showMember) { MemberView() }
         // 回跳确认到账 → 复用本页已有的成功卡（不新开第二个 sheet，
         // 同一个视图上挂两个 `.sheet` 会互相顶掉，只弹得出来一个）。
         .onChange(of: payReturn.successTick) { _ in
@@ -192,7 +202,7 @@ struct ShopView: View {
             withAnimation { showSuccess = true }
             Task { await load() }
         }
-        // 等待弹窗：商城是 fullScreenCover，会盖住根视图那一层，必须自己挂一份。
+        // 等待弹窗：商城是整页覆盖（会盖住根视图那一层），必须自己挂一份。
         // 用 `Color.clear` 承载，不和本页已有的 4 个 `.sheet` 抢 presenter。
         // 同一个 ShopView 实例再次被拉起时，`init` 里的 State 不会重跑 ——
         // 必须显式跟随 `initialTab`，否则第二次点「按次计费」还停在上一个 tab。
@@ -204,6 +214,22 @@ struct ShopView: View {
         .background(PayWaitingSheetHost(who: "shop"))
         // 用户关掉商城时把 owner 交回根视图 —— 否则他在首页等，卡片永远不出现
         .onDisappear { payReturn.demoteOwner("shop") }
+
+        // 会员（2026-12-12 改）：以前是 `.fullScreenCover`（从下往上全屏弹出），
+        // 用户说的「商城那些之前从下往上的那个」就是它。按项目口径
+        // **进页面 = 从右往左、开面板 = 从下往上**（见 `MainTabView` 的转场说明），
+        // 会员是更深一层的**页面**，所以改成同层 ZStack 覆盖 + 弹栈转场。
+        // 注意：同层覆盖**不继承** present 出来的 environment，`session` 必须显式传。
+        // 4 个 `.sheet` 与 `Color.clear` 等待弹窗**仍挂在上面的 VStack 链上**，没动挂载点
+        // （同一个视图挂两个 sheet 会互相顶掉，别把它们搬到这里合并）。
+        if showMember {
+            MemberView(onClose: { withAnimation(AEMotion.pageAnimation) { showMember = false } })
+                .environmentObject(session)
+                .transition(AEMotion.pagePopTransition)
+                .zIndex(2)
+        }
+        }
+        .animation(AEMotion.pageAnimation, value: showMember)
     }
 
     /// 贴底支付栏：按当前 tab 决定按钮文案与可用性；重置卡 tab 无支付，整条不出现。

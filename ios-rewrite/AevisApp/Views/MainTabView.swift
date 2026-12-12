@@ -31,10 +31,10 @@ struct MainTabView: View {
     /// 商城初始 tab：主页「按次计费」进来时直接落到按次 tab（index 2）
     @State private var shopInitialTab = 0
     /// 会员独立页（2026-11-23 拆页）：与商城各自一张整页覆盖，返回层级不串。
-    /// 2026-12-12 起改成同层 ZStack + pageTransition（从右往左），不再用 fullScreenCover。
+    /// 2026-12-12 起改成同层 ZStack + pagePopTransition（从右往左进、返回往右退），不再用 fullScreenCover。
     @State private var showMember = false
     /// 广场（2.8）：改成从右往左滑出的**全屏二级菜单**，不用上下滑 sheet。
-    /// 用同层 ZStack 覆盖，连底部 Dock 一起盖住；转场统一走 AEMotion.pageTransition。
+    /// 用同层 ZStack 覆盖，连底部 Dock 一起盖住；转场统一走 AEMotion.pagePopTransition。
     @State private var showPlaza = false
     @State private var plazaTab = 0
     /// 二级页是否要求收起 Dock（由被 push 的页面通过 preference 上报）。
@@ -102,14 +102,15 @@ struct MainTabView: View {
         // 口径：**进页面 = 从右往左**，**开面板 = 从下往上**。
         // 商城 / 会员是「更深一层」的页面，以前用 `fullScreenCover`（从下往上全屏），
         // 和广场（同层 ZStack + pageTransition）方向不一致 —— 用户反馈「一会儿左右一会儿上下」。
-        // 现在三者统一：同层 ZStack 覆盖 + `AEMotion.pageTransition`（新页右侧进、旧页左侧出），
+        // 现在三者统一：同层 ZStack 覆盖 + `AEMotion.pagePopTransition`（新页右侧进、
+        // 旧页**也往右**退场 —— 返回是弹栈，不能像前进那样往左走），
         // 连底部胶囊 Dock 一起盖住（与 PlazaView 完全一致的做法）。
         if showShop {
             ShopView(initialTab: shopInitialTab, onClose: {
                 withAnimation(AEMotion.pageAnimation) { showShop = false }
             })
             .environmentObject(session)
-            .transition(AEMotion.pageTransition)
+            .transition(AEMotion.pagePopTransition)
             .zIndex(1)
         }
         if showMember {
@@ -117,7 +118,7 @@ struct MainTabView: View {
                 withAnimation(AEMotion.pageAnimation) { showMember = false }
             })
             .environmentObject(session)
-            .transition(AEMotion.pageTransition)
+            .transition(AEMotion.pagePopTransition)
             .zIndex(1)
         }
 
@@ -126,7 +127,7 @@ struct MainTabView: View {
                 withAnimation(AEMotion.pageAnimation) { showPlaza = false }
             })
             .environmentObject(session)
-            .transition(AEMotion.pageTransition)
+            .transition(AEMotion.pagePopTransition)
             .zIndex(1)
         }
         }

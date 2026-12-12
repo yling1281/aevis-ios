@@ -139,15 +139,20 @@ struct MemberView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
+                // 2026-12-12：返回按钮 44pt 命中区（原来只有 17pt 图标可点，容易点不中）。
                 Button { close() } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(AE.accent)
+                        .frame(width: 44, height: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Spacer()
                 Text("AEVIS 会员").font(.system(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
                 Spacer()
+                // 右侧占位同宽 44：左右等宽标题才真的居中。
+                Color.clear.frame(width: 44, height: 44)
                 // 2026-12-04：折扣已在后端彻底关闭（member-discount → enabled:false, rate:1.0），
                 // 这里不再有任何「九折 / 限时」入口，价格一律用接口返回的最终价。
             }
@@ -173,6 +178,8 @@ struct MemberView: View {
         .background(AppBackground())
         // 贴底支付栏（2026-11-25）：开通按钮不跟着滚。
         .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar }
+        // 2026-12-12：整屏跟手右滑返回（位移在 safeAreaInset 之后 → 底部开通栏也一起走）。
+        .aeSwipeBack { close() }
         .navigationTitle("AEVIS 会员")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

@@ -152,17 +152,9 @@ struct PlazaView: View {
             }
         }
         .background(AppBackground())
-        // 右滑关闭兜底：跟 iOS 原生返回手势一个方向。
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onEnded { v in
-                    if v.translation.width > 90,
-                       abs(v.translation.height) < abs(v.translation.width) {
-                        close()
-                    }
-                }
-        )
+        // 2026-12-12 重做：整屏跟手右滑返回（原来只在抬手时判一次阈值，滑动过程中页面不动、
+        // 还容易被内部 ScrollView 吃掉手势导致「卡住」）。实现见 `AEScreenSwipeBack`。
+        .aeSwipeBack { close() }
         .task {
             normalizeTab()
             await load()
