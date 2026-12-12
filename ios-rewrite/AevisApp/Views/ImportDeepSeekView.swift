@@ -394,16 +394,12 @@ struct ImportDeepSeekView: View {
         personas = list
     }
 
-    /// 默认选中：按「新的在前」取前 20 个，且总消息数不超过 `DSLimit.messages`。
+    /// 默认选中：按「新的在前」取前 `DSLimit.defaultPick` 个（只是默认勾选，不是上限）。
     private func defaultSelection(_ list: [DSSessionRef]) -> Set<String> {
         var out: Set<String> = []
-        var messages = 0
         for ref in list {
             if out.count >= DSLimit.defaultPick { break }
-            let add = ref.messageCount ?? 0
-            if messages + add > DSLimit.messages { break }
             out.insert(ref.id)
-            messages += add
         }
         return out
     }
@@ -547,7 +543,7 @@ struct ImportDeepSeekView: View {
     }
 
     /// 解析 zip：先读目录（不解压）→ 找 `chat_session_index.json` → 生成会话清单。
-    /// 只有**旧格式没有索引**时才逐个 entry 试解（最多扫 120 个，只留元信息，不留正文）。
+    /// 只有**旧格式没有索引**时才逐个 entry 试解（上限 `DSLimit.scanCeiling`，只留元信息，不留正文）。
     @MainActor
     private func loadZip(_ url: URL) async throws {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
@@ -633,7 +629,7 @@ struct ImportDeepSeekView: View {
         showSessions = true
     }
 
-    /// 落地：只解析被选中的会话（最多 60 个），按时间从旧到新拼进同一个角色。
+    /// 落地：解析被选中的**全部**会话（不设条数/会话数上限），按时间从旧到新拼进同一个角色。
     @MainActor
     private func land(_ picked: [DSSessionRef], into persona: Persona) async {
         guard !importing else { return }
@@ -655,7 +651,6 @@ struct ImportDeepSeekView: View {
 
         var rows: [[String: Any]] = []
         var skipped = 0
-        var overCap = 0
         var imported = 0
         var singleTitle = ""
         var newest = ""
@@ -670,10 +665,6 @@ struct ImportDeepSeekView: View {
             }
             guard let conv, !conv.messages.isEmpty else {
                 skipped += 1
-                continue
-            }
-            if rows.count + conv.messages.count > DSLimit.messages {
-                overCap += 1
                 continue
             }
             let mapped: [[String: Any]] = conv.messages.map { m in
@@ -701,7 +692,8 @@ struct ImportDeepSeekView: View {
             at: Date()
         )
         packs.insert(pack, at: 0)
-        if packs.count > 30 { packs = Array(packs.prefix(30)) }
+        // 2026-12-12：这里原来 `if packs.count > 30 { prefix(30) }`，会把导入历史静默截断。
+        // 纯本地场景下没理由丢记录，直接全留（单条 ~100 字节，几百次导入也就几十 KB）。
         ImportedPack.save(packs)
 
         var parts: [String] = [
@@ -710,7 +702,6 @@ struct ImportDeepSeekView: View {
         ]
         if added != rows.count { parts.append("新增 \(added) 条") }
         if skipped > 0 { parts.append("跳过 \(skipped) 个空会话") }
-        if overCap > 0 { parts.append("\(overCap) 个会话超出 \(DSLimit.messages) 条总上限，未导入") }
         summaryText = parts.joined(separator: " · ")
 
         if added > 0 {
@@ -739,26 +730,23 @@ struct ImportDeepSeekView: View {
     }
 }
 
-// MARK: - 上限 / 输入判定 / 文件工具
+// MARK: - 输入判定 / 文件工具
 
-/// 一次导入的硬上限（与安卓对齐）。
+/// 只保留**内存保护**类的阈值：会话数 / 消息条数**不设上限**。
+///
+/// 2026-12-12 用户明确要求：聊天数据是纯本地存储、不上传服务器，本地没有存储成本，
+/// 任何「一次最多导 N 个会话 / M 条消息」都是在无理由地丢用户的对话 —— 全部删掉。
+/// 下面两项是「不设就没法读」的保护，性质不同，保留：
 private enum DSLimit {
     /// 单文件上限 128MB（旧代码 43MB 的包就被卡住）
     static let fileBytes = 128 * 1024 * 1024
     /// 单个 json 上限 32MB（导出的单会话 json 一般 < 2MB）
     static let jsonBytes = 32 * 1024 * 1024
-    /// 一次最多导入的会话数
-    static let sessions = 60
-    /// 一次最多导入的消息条数（合计）。
-    ///
-    /// 2026-12-12 由 5000 提到 20000：真实包「最新 60 个会话」合计 5,215 条，
-    /// 5000 会把最后一个会话从中间截断，用户看到半个对话。~40k 条纯文本在本地
-    /// SQLite 里也就 20MB 量级，宁可多存一点也不截断（超了仍然红字明说）。
-    static let messages = 20000
-    /// 默认勾选数量（新的在前）
+    /// 默认勾选数量（新的在前）。**只是默认勾选，不是上限**，用户可以全选。
     static let defaultPick = 20
-    /// 无索引时最多扫多少个 json（够挑 60 个就够了）
-    static let scanCeiling = 120
+    /// 无索引的包里最多试解多少个 json（只影响「识别」这一步，不丢已识别的会话；
+    /// 510 个会话的包如果只扫 120 个就等于隐性截断，所以放宽到 2000）。
+    static let scanCeiling = 2000
 }
 
 private extension ImportDeepSeekView {
@@ -1169,7 +1157,6 @@ private struct DSSessionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Set<String>
     @State private var asking = false
-    @State private var limitText = ""
 
     init(refs: [DSSessionRef],
          emptyCount: Int,
@@ -1187,7 +1174,7 @@ private struct DSSessionSheet: View {
         refs.filter { selected.contains($0.id) }
     }
 
-    /// 已选会话的条数合计（未知条数的按 0 算，导入时还会再兜一次上限）
+    /// 已选会话的条数合计（未知条数的按 0 算，只是给用户看个量级）
     private var pickedMessages: Int {
         picked.reduce(0) { $0 + ($1.messageCount ?? 0) }
     }
@@ -1201,16 +1188,6 @@ private struct DSSessionSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 10) {
                     summaryBlock
-                    if !limitText.isEmpty {
-                        Text(limitText)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AE.warm)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(AE.warm.opacity(0.12),
-                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
                     LazyVStack(spacing: 8) {
                         ForEach(refs) { ref in
                             row(ref)
@@ -1256,13 +1233,12 @@ private struct DSSessionSheet: View {
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                Text("已选 \(picked.count) / \(DSLimit.sessions) 个 · \(pickedMessages) 条")
+                Text("已选 \(picked.count) 个 · \(pickedMessages) 条")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 0)
                 Button {
                     selected = []
-                    limitText = ""
                 } label: {
                     Text("全不选")
                         .font(.system(size: 11))
@@ -1279,7 +1255,7 @@ private struct DSSessionSheet: View {
     private var headerText: String {
         var text = "共识别 \(refs.count + emptyCount) 个会话"
         if emptyCount > 0 { text += "，跳过 \(emptyCount) 个空会话" }
-        text += "。一次最多导入 \(DSLimit.sessions) 个会话 / \(DSLimit.messages) 条消息，"
+        text += "。会话数和消息条数都不设上限（只存本机，不上传服务器），"
         text += "默认按最新的往后勾选（最多 \(DSLimit.defaultPick) 个）。"
         return text
     }
@@ -1339,23 +1315,12 @@ private struct DSSessionSheet: View {
         .background(.ultraThinMaterial)
     }
 
-    /// 勾选：超过会话数上限 / 消息总数上限就**明说**，不静默截断。
+    /// 勾选 / 取消勾选。**没有任何上限**（纯本地存储），勾多少导多少。
     private func toggle(_ ref: DSSessionRef) {
         if selected.contains(ref.id) {
             selected.remove(ref.id)
-            limitText = ""
-            return
-        }
-        if selected.count >= DSLimit.sessions {
-            limitText = "一次最多导入 \(DSLimit.sessions) 个会话，超出部分不会导入，先取消几个再选。"
-            return
-        }
-        let add = ref.messageCount ?? 0
-        if pickedMessages + add > DSLimit.messages {
-            limitText = "一次最多导入 \(DSLimit.messages) 条消息，这个会话加上就超了，超出部分不会导入。"
             return
         }
         selected.insert(ref.id)
-        limitText = ""
     }
 }
