@@ -215,7 +215,7 @@ enum SilentPrefetch {
     /// 取消能让 URLSession 那侧一起断（`URLError.cancelled`），不会继续占带宽。
     private static func budgeted<T>(_ seconds: TimeInterval,
                                     _ work: @escaping () async -> T?) async -> T? {
-        let job = Task<T?> { await work() }
+        let job = Task<T?, Never> { await work() }
         let deadline = Task<Void, Never> {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             job.cancel()
