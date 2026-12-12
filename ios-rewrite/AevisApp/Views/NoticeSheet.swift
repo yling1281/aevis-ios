@@ -255,25 +255,35 @@ struct NoticeSheet: View {
     private var canClose: Bool { remain <= 0 }
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottom) {
-                // MARK: 真磨砂整屏底 —— 统一走 `GlassBackdrop`（.thin + 0.34 白 / 0.44 黑），
-                // 把下面真实的页面模糊掉；**不是** `Color.black.opacity(0.4)` 那种黑幕。
-                GlassBackdrop()
+        // 全屏铺满（不是底部卡片）：背景磨砂 → 头部 → 正文（占满剩余、自己滚）→ 底部按钮。
+        ZStack {
+            noticeBackdrop
 
-                // 可关时才允许点空白处关闭（倒计时没走完，点了也不响应）
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { if canClose { onClose() } }
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                    .padding(.top, 8)
 
-                card(maxBodyHeight: max(120, geo.size.height * 0.30))
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-                    .offset(y: entered ? 0 : 48)
-                    .opacity(entered ? 1 : 0)
+                // 正文占满剩余高度；全屏形态不再限高，长文自己滚。
+                ScrollView(showsIndicators: false) {
+                    Text(bodyText)
+                        .font(.system(size: 15))
+                        .lineSpacing(8)
+                        .foregroundStyle(AE.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 24)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                confirmButton
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
+            .offset(y: entered ? 0 : 40)
+            .opacity(entered ? 1 : 0)
         }
+        // 全屏形态：宿主的 overlay 没给尺寸时也要铺满，不然磨砂底会缩成内容高度。
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await runCountdown() }
         .onAppear {
             guard !entered else { return }
@@ -281,78 +291,72 @@ struct NoticeSheet: View {
         }
     }
 
-    // MARK: - 卡片
+    // MARK: - 全屏三块（背景 / 头部 / 按钮）
+    //
+    // 2026-12-12 用户口径（这一天改了两次，以最新这条为准）：
+    // 「公告文字可以展现，但是它必须得是全屏，不是像苹果那样子的弹窗」。
+    // 所以底部卡片、圆角、拖拽短横线全部去掉，改成整屏铺满。
 
-    private func card(maxBodyHeight: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // 1. 顶部短横线（drag indicator）—— 用语义色，不写死白/黑
-            Capsule()
-                .fill(AE.textSecondary.opacity(0.35))
-                .frame(width: 36, height: 5)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
-
-            // 2. 吉祥物 + 标题 + 时间
-            HStack(alignment: .center, spacing: 12) {
-                AevisMascotMark(pose: .front, size: 40, tint: AE.brandInk)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(titleText)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .foregroundStyle(AE.textPrimary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.9)
-
-                    if !item.updatedAt.isEmpty {
-                        Text(item.updatedAt)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(AE.textSecondary)
-                            .monospacedDigit()
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.bottom, 14)
-
-            // 3. 正文（可滚，段间空行保留）
-            ScrollView(showsIndicators: false) {
-                Text(bodyText)
-                    .font(.system(size: 14))
-                    .lineSpacing(7)
-                    .foregroundStyle(AE.textPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxHeight: maxBodyHeight)
-            .padding(.bottom, 18)
-
-            // 4. 通栏「确定」：走统一玻璃底座 + 深墨靛蓝 tint（半透明胶状，不是实色板）；
-            // 倒计时没走完时 fillOpacity 降到 0.30（≈ 底色 35% 观感），文字一起降透明度。
-            Button {
-                if canClose { onClose() }
-            } label: {
-                Text(buttonTitle)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .glassSurface(
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous),
-                        tint: AE.accentDeep,
-                        fillOpacity: canClose ? 0.80 : 0.30,
-                        darkFillOpacity: canClose ? 0.78 : 0.30
-                    )
-                    .opacity(canClose ? 1 : 0.50)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canClose)
-            .animation(.easeInOut(duration: 0.2), value: canClose)
+    /// 全屏磨砂底。**比 `GlassBackdrop` 薄一档**：
+    /// 原来是 `.thin` + 白 0.34，浅色模式下整屏叠加后接近一片白，把用户选的背景图糊没了
+    /// （用户原话「那个公告它直接就是全部都是白的」）。现在 `.ultraThin` + 白 0.10。
+    private var noticeBackdrop: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            Color.adaptive(
+                dark: Color.black.opacity(0.42),
+                light: Color.white.opacity(0.10)
+            )
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 20)
-        // 卡片本体：统一玻璃底座（iOS 26 液态玻璃 / 其它版本 ultraThin + 0.16 膜）
-        .glassSurface(cornerRadius: AEGlass.cardRadius)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    /// 头部：吉祥物 + 标题 + 时间。全屏形态不需要手柄线。
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            AevisMascotMark(pose: .front, size: 44, tint: AE.brandInk)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(titleText)
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(AE.textPrimary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.9)
+
+                if !item.updatedAt.isEmpty {
+                    Text(item.updatedAt)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .monospacedDigit()
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.bottom, 18)
+    }
+
+    /// 底部通栏「确定」。倒计时没走完时降到 0.30 透明度并禁用。
+    private var confirmButton: some View {
+        Button {
+            if canClose { onClose() }
+        } label: {
+            Text(buttonTitle)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .glassSurface(
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                    tint: AE.accentDeep,
+                    fillOpacity: canClose ? 0.88 : 0.30,
+                    darkFillOpacity: canClose ? 0.86 : 0.30
+                )
+                .opacity(canClose ? 1 : 0.50)
+        }
+        .buttonStyle(.plain)
+        .disabled(!canClose)
+        .animation(.easeInOut(duration: 0.2), value: canClose)
     }
 
     // MARK: - 文案
