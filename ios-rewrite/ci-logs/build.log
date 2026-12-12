@@ -1,0 +1,449 @@
+Command line invocation:
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/xcodebuild -project AevisApp.xcodeproj -target AevisApp -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= SYMROOT=build build
+
+Build settings from command line:
+    CODE_SIGN_IDENTITY = 
+    CODE_SIGNING_ALLOWED = NO
+    CODE_SIGNING_REQUIRED = NO
+    SDKROOT = iphoneos18.5
+    SYMROOT = build
+
+note: Using codesigning identity override: 
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (2 targets)
+    Target 'AevisApp' in project 'AevisApp'
+        ➜ Explicit dependency on target 'AevisMusicWidget' in project 'AevisApp'
+    Target 'AevisMusicWidget' in project 'AevisApp' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version
+
+ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -v -E -dM -isysroot /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -x c -c /dev/null
+
+ExecuteExternalTool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
+
+Build description signature: f61764fea292b45c958f7c012ea543e3
+Build description path: /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/XCBuildData/f61764fea292b45c958f7c012ea543e3.xcbuilddata
+ClangStatCache /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp.xcodeproj
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -o /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache
+
+CreateBuildDirectory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp.xcodeproj
+    builtin-create-build-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build
+
+CreateBuildDirectory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp.xcodeproj
+    builtin-create-build-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp-1878088e2f12fe954ee5501bc2fa8196-VFS-iphoneos/all-product-headers.yaml
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp.xcodeproj
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp-1878088e2f12fe954ee5501bc2fa8196-VFS-iphoneos/all-product-headers.yaml
+
+CreateBuildDirectory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/EagerLinkingTBDs/Release-iphoneos
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp.xcodeproj
+    builtin-create-build-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/EagerLinkingTBDs/Release-iphoneos
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget_const_extract_protocols.json (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget_const_extract_protocols.json
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftFileList (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftConstValuesFileList (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftConstValuesFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.LinkFileList (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.LinkFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-OutputFileMap.json (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-OutputFileMap.json
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.hmap (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.DependencyStaticMetadataFileList (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.DependencyStaticMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.DependencyMetadataFileList (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.DependencyMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-project-headers.hmap (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-project-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-own-target-headers.hmap (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-own-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-generated-files.hmap (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-generated-files.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-all-target-headers.hmap (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-all-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-all-non-framework-target-headers.hmap (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-all-non-framework-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp_const_extract_protocols.json (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp_const_extract_protocols.json
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftFileList (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftConstValuesFileList (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftConstValuesFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.LinkFileList (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.LinkFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-OutputFileMap.json (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-OutputFileMap.json
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.hmap (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.DependencyStaticMetadataFileList (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.DependencyStaticMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.DependencyMetadataFileList (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.DependencyMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-project-headers.hmap (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-project-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-own-target-headers.hmap (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-own-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-generated-files.hmap (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-generated-files.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-all-target-headers.hmap (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-all-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-all-non-framework-target-headers.hmap (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    write-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-all-non-framework-target-headers.hmap
+
+MkDir /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /bin/mkdir -p /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex
+
+MkDir /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PlugIns (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /bin/mkdir -p /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PlugIns
+
+MkDir /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /bin/mkdir -p /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app
+
+ProcessInfoPlistFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/Info.plist /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisMusicWidget/Info.plist (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-infoPlistUtility /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisMusicWidget/Info.plist -producttype com.apple.product-type.app-extension -expandbuildsettings -format binary -platform iphoneos -requiredArchitecture arm64 -o /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/Info.plist
+
+SwiftDriver AevisMusicWidget normal arm64 com.apple.xcode.tools.swift.compiler (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-SwiftDriver -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name AevisMusicWidget -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios16.1 -g -Xfrontend -serialize-debugging-options -application-extension -swift-version 5 -I /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -F /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -emit-localized-strings -emit-localized-strings-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64 -c -num-threads 3 -Xcc -ivfsstatcache -Xcc /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-generated-files.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-own-target-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-project-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/include -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-Swift.h -working-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite -no-emit-module-separately-wmo
+
+SwiftCompile normal arm64 Compiling\ MusicLiveActivityWidget.swift,\ MusicActivityAttributes.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/MusicLiveActivityWidget.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/MusicActivityAttributes.swift (in target 'AevisMusicWidget' from project 'AevisApp')
+
+CompileSwift normal arm64 (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    
+
+SwiftDriver\ Compilation AevisMusicWidget normal arm64 com.apple.xcode.tools.swift.compiler (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-Swift-Compilation -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name AevisMusicWidget -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios16.1 -g -Xfrontend -serialize-debugging-options -application-extension -swift-version 5 -I /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -F /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -emit-localized-strings -emit-localized-strings-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64 -c -num-threads 3 -Xcc -ivfsstatcache -Xcc /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-generated-files.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-own-target-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-project-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/include -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-Swift.h -working-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite -no-emit-module-separately-wmo
+
+SwiftDriverJobDiscovery normal arm64 Compiling MusicLiveActivityWidget.swift, MusicActivityAttributes.swift (in target 'AevisMusicWidget' from project 'AevisApp')
+
+SwiftDriver\ Compilation\ Requirements AevisMusicWidget normal arm64 com.apple.xcode.tools.swift.compiler (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name AevisMusicWidget -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios16.1 -g -Xfrontend -serialize-debugging-options -application-extension -swift-version 5 -I /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -F /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -emit-localized-strings -emit-localized-strings-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64 -c -num-threads 3 -Xcc -ivfsstatcache -Xcc /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-generated-files.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-own-target-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget-project-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/include -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-Swift.h -working-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite -no-emit-module-separately-wmo
+
+SwiftMergeGeneratedHeaders /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources/AevisMusicWidget-Swift.h /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-Swift.h (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-swiftHeaderTool -arch arm64 /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget-Swift.h -o /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/DerivedSources/AevisMusicWidget-Swift.h
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.swiftmodule/arm64-apple-ios.swiftmodule /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftmodule (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftmodule /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.swiftmodule/arm64-apple-ios.swiftmodule
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.swiftmodule/arm64-apple-ios.swiftdoc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftdoc (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftdoc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.swiftmodule/arm64-apple-ios.swiftdoc
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.swiftmodule/arm64-apple-ios.abi.json /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.abi.json (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.abi.json /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.swiftmodule/arm64-apple-ios.abi.json
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftsourceinfo (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftsourceinfo /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo
+
+Ld /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/AevisMusicWidget normal (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-ios16.1 -isysroot /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -Os -L/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/EagerLinkingTBDs/Release-iphoneos -L/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -F/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/EagerLinkingTBDs/Release-iphoneos -F/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -filelist /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.LinkFileList -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -rpath -Xlinker @executable_path/../../Frameworks -dead_strip -Xlinker -object_path_lto -Xlinker /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget_lto.o -Xlinker -dependency_info -Xlinker /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget_dependency_info.dat -e _NSExtensionMain -fapplication-extension -fobjc-link-runtime -L/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphoneos -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.swiftmodule -o /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/AevisMusicWidget
+
+SwiftDriver AevisApp normal arm64 com.apple.xcode.tools.swift.compiler (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-SwiftDriver -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name AevisApp -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios16.0 -g -Xfrontend -serialize-debugging-options -swift-version 5 -I /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -F /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -emit-localized-strings -emit-localized-strings-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64 -c -num-threads 3 -Xcc -ivfsstatcache -Xcc /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-generated-files.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-own-target-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-project-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/include -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-Swift.h -working-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite -no-emit-module-separately-wmo
+
+SwiftCompile normal arm64 Compiling\ AdminRoot.swift,\ AdminAPI.swift,\ AdminTheme.swift,\ AdminLoginView.swift,\ AdminDashboardView.swift,\ AdminPricingView.swift,\ AdminQuotaView.swift,\ AdminNoticeView.swift,\ AdminWebPage.swift,\ AevisApp.swift,\ APIClient.swift,\ Session.swift,\ Models.swift,\ LoginView.swift,\ PairLoginView.swift,\ ChatListView.swift,\ ChatView.swift,\ SettingsView.swift,\ CloudBackup.swift,\ LocalStoreExt.swift,\ AppUpdate.swift,\ PaperIcons.swift,\ UpdateSheet.swift,\ UpdateWebView.swift,\ UpdatePageBuilder.swift,\ UpdateManifest.swift,\ AevisMascot.swift,\ GlassComponents.swift,\ PayQRView.swift,\ SegmentedTabs.swift,\ HomeView.swift,\ MainTabView.swift,\ AppBackground.swift,\ ShopView.swift,\ PaySuccessView.swift,\ AnimatedNumber.swift,\ AccountCenterView.swift,\ QQBindView.swift,\ QQAccountBindView.swift,\ BindEmailView.swift,\ PushCenter.swift,\ ProactiveCenter.swift,\ BackgroundKeepAlive.swift,\ ServerStatusView.swift,\ ThemeSettingsView.swift,\ CharacterSettingsView.swift,\ AevisMascotMark.swift,\ RegisterView.swift,\ AgreementContentStore.swift,\ MemberView.swift,\ PlazaView.swift,\ PlazaDetailViews.swift,\ PlazaCacheStore.swift,\ PersonaCreateView.swift,\ AevisHosts.swift,\ Motion.swift,\ WeatherText.swift,\ BrandMarks.swift,\ HardCache.swift,\ HotConfig.swift,\ ChatArchiveZip.swift,\ ChatConfigView.swift,\ FilePorter.swift,\ FontStore.swift,\ FontSettingsView.swift,\ SilentPrefetch.swift,\ AppBootstrap.swift,\ PersonaStore.swift,\ PersonaAvatar.swift,\ EnvContext.swift,\ GrowthAPI.swift,\ CheckInView.swift,\ GrowthView.swift,\ ChatLogsView.swift,\ NoticeSheet.swift,\ AppGate.swift,\ GateBlockerView.swift,\ ChangelogView.swift,\ NetPathMonitor.swift,\ ContextMemoryView.swift,\ ContextLastSheet.swift,\ ToolsView.swift,\ EmojiPackView.swift,\ InviteView.swift,\ PromotionView.swift,\ ImportDeepSeekView.swift,\ NeteaseAPI.swift,\ MusicView.swift,\ PersonaCloudSync.swift,\ DogIcons.swift,\ AccountInfoView.swift,\ MusicStore.swift,\ MusicPlayerView.swift,\ MusicSheets.swift,\ MusicLibraryView.swift,\ MusicActivityAttributes.swift,\ MusicLiveActivityController.swift,\ NeteaseLoginSheet.swift,\ NeteaseWebLoginView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminRoot.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminAPI.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminTheme.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminLoginView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminDashboardView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminPricingView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminQuotaView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminNoticeView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Admin/AdminWebPage.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/AevisApp.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/APIClient.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/Session.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Models/Models.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/LoginView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/PairLoginView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ChatListView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ChatView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/SettingsView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/CloudBackup.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Models/LocalStoreExt.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/AppUpdate.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/DesignSystem/PaperIcons.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/UpdateSheet.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/UpdateWebView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/UpdatePageBuilder.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/UpdateManifest.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/AevisMascot.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/GlassComponents.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/PayQRView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/SegmentedTabs.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/HomeView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/MainTabView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/AppBackground.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ShopView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/PaySuccessView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/AnimatedNumber.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/AccountCenterView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/QQBindView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/QQAccountBindView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/BindEmailView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/PushCenter.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/ProactiveCenter.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/BackgroundKeepAlive.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ServerStatusView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ThemeSettingsView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/CharacterSettingsView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/AevisMascotMark.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/RegisterView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/AgreementContentStore.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/MemberView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/PlazaView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/PlazaDetailViews.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/PlazaCacheStore.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/PersonaCreateView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/AevisHosts.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/Motion.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/WeatherText.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/BrandMarks.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/HardCache.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/HotConfig.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/ChatArchiveZip.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ChatConfigView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/FilePorter.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/FontStore.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/FontSettingsView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/SilentPrefetch.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/AppBootstrap.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/PersonaStore.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/PersonaAvatar.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/EnvContext.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/GrowthAPI.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/CheckInView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/GrowthView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ChatLogsView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/NoticeSheet.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/AppGate.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/GateBlockerView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ChangelogView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/NetPathMonitor.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ContextMemoryView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ContextLastSheet.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ToolsView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/EmojiPackView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/InviteView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/PromotionView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ImportDeepSeekView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/NeteaseAPI.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/MusicView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/PersonaCloudSync.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/DogIcons.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/AccountInfoView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/MusicStore.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/MusicPlayerView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/MusicSheets.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/MusicLibraryView.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/MusicActivityAttributes.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/MusicLiveActivityController.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/NeteaseLoginSheet.swift /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/NeteaseWebLoginView.swift (in target 'AevisApp' from project 'AevisApp')
+CompileSwift normal arm64 (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/LoginView.swift:599:13: warning: no 'async' operations occur within 'await' expression
+            await startResendCountdown()
+            ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/LoginView.swift:605:17: warning: no 'async' operations occur within 'await' expression
+                await startResendCountdown()
+                ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/LoginView.swift:923:13: warning: no 'async' operations occur within 'await' expression
+            await startResendCountdown()
+            ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/LoginView.swift:928:17: warning: no 'async' operations occur within 'await' expression
+                await startResendCountdown()
+                ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/LoginView.swift:1359:13: warning: no 'async' operations occur within 'await' expression
+            await startResendCountdown()
+            ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/LoginView.swift:1364:17: warning: no 'async' operations occur within 'await' expression
+                await startResendCountdown()
+                ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ChatView.swift:460:24: warning: no 'async' operations occur within 'await' expression
+                Task { await reloadPersonaConfig() }
+                       ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/ChatView.swift:1562:13: warning: no 'async' operations occur within 'await' expression
+            await reportFailure(error, assistantID: assistantID, partial: buffer.text)
+            ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/UpdateSheet.swift:74:13: warning: result of 'try?' is unused
+            try? UpdateManifest.write(version: content.latestVersion, build: build)
+            ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/RegisterView.swift:337:13: warning: no 'async' operations occur within 'await' expression
+            await startResendCountdown()
+            ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/RegisterView.swift:342:17: warning: no 'async' operations occur within 'await' expression
+                await startResendCountdown()
+                ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/MemberView.swift:325:22: warning: no calls to throwing functions occur within 'try' expression
+        let qState = try? await q
+                     ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/SilentPrefetch.swift:92:14: warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+        lock.lock()
+             ^
+Foundation.NSLock.lock:2:11: note: 'lock()' declared here
+open func lock()}
+          ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/SilentPrefetch.swift:95:18: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+            lock.unlock()
+                 ^
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+open func unlock()}
+          ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/SilentPrefetch.swift:100:18: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+            lock.unlock()
+                 ^
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+open func unlock()}
+          ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/SilentPrefetch.swift:105:14: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+        lock.unlock()
+             ^
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+open func unlock()}
+          ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/SilentPrefetch.swift:109:14: warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+        lock.lock()
+             ^
+Foundation.NSLock.lock:2:11: note: 'lock()' declared here
+open func lock()}
+          ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/SilentPrefetch.swift:113:14: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+        lock.unlock()
+             ^
+Foundation.NSLock.unlock:2:11: note: 'unlock()' declared here
+open func unlock()}
+          ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/EnvContext.swift:210:23: warning: capture of 'self' with non-sendable type 'OneShotLocation' in a '@Sendable' closure
+                guard self.continuation == nil else {
+                      ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/EnvContext.swift:168:13: note: class 'OneShotLocation' does not conform to the 'Sendable' protocol
+final class OneShotLocation: NSObject, CLLocationManagerDelegate {
+            ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/GrowthView.swift:168:21: warning: switch must be exhaustive
+                    switch phase {
+                    ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/GrowthView.swift:168:21: note: add missing case: '.empty'
+                    switch phase {
+                    ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/NeteaseAPI.swift:983:9: warning: 'CC_MD5' was deprecated in iOS 13.0: This function is cryptographically broken and should not be used in security contexts. Clients should migrate to SHA256 (or stronger).
+        CC_MD5(data, CC_LONG(data.count), &digest)
+        ^
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/AccountInfoView.swift:813:42: warning: string interpolation produces a debug description for a function value; did you mean to make this explicit?
+                row(.messages, value: "\(LocalUsageStats.totalMessages) 条 · \(convs.count) 个会话")
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Views/AccountInfoView.swift:813:42: note: use 'String(describing:)' to silence this warning
+                row(.messages, value: "\(LocalUsageStats.totalMessages) 条 · \(convs.count) 个会话")
+/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Core/MusicLiveActivityController.swift:73:32: warning: no 'async' operations occur within 'await' expression
+            let activity = try await Activity.request(
+                               ^
+
+SwiftDriver\ Compilation AevisApp normal arm64 com.apple.xcode.tools.swift.compiler (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-Swift-Compilation -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name AevisApp -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios16.0 -g -Xfrontend -serialize-debugging-options -swift-version 5 -I /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -F /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -emit-localized-strings -emit-localized-strings-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64 -c -num-threads 3 -Xcc -ivfsstatcache -Xcc /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-generated-files.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-own-target-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-project-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/include -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-Swift.h -working-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite -no-emit-module-separately-wmo
+
+ExtractAppIntentsMetadata (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name AevisMusicWidget --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 16.1 --bundle-identifier com.aevis.app.AevisMusicWidget --output /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex --target-triple arm64-apple-ios16.1 --binary-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/AevisMusicWidget --dependency-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget_dependency_info.dat --stringsdata-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftFileList --metadata-file-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/Objects-normal/arm64/AevisMusicWidget.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-12 19:00:57.853 appintentsmetadataprocessor[1924:9711] Starting appintentsmetadataprocessor export
+2026-12-12 19:00:57.951 appintentsmetadataprocessor[1924:9711] Extracted no relevant App Intents symbols, skipping writing output
+
+GenerateDSYMFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex.dSYM /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/AevisMusicWidget (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/dsymutil /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/AevisMusicWidget -o /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex.dSYM
+
+AppIntentsSSUTraining (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/Info.plist --temp-dir-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/ssu --bundle-id com.aevis.app.AevisMusicWidget --product-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex --extracted-metadata-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex/Metadata.appintents --metadata-file-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisMusicWidget.build/AevisMusicWidget.DependencyMetadataFileList --archive-ssu-assets
+2026-12-12 19:00:58.042 appintentsnltrainingprocessor[1928:9729] Parsing options for appintentsnltrainingprocessor
+2026-12-12 19:00:58.045 appintentsnltrainingprocessor[1928:9729] No AppShortcuts found - Skipping.
+
+RegisterExecutionPolicyException /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-RegisterExecutionPolicyException /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex
+
+Touch /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex (in target 'AevisMusicWidget' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /usr/bin/touch -c /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex
+
+CopyPNGFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/brand-wechatpay.png /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Resources/brand-wechatpay.png (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/copypng -compress -strip-PNG-text /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Resources/brand-wechatpay.png /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/brand-wechatpay.png
+
+CopyPNGFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/brand-wechat.png /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Resources/brand-wechat.png (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/copypng -compress -strip-PNG-text /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Resources/brand-wechat.png /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/brand-wechat.png
+
+CopyPNGFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/brand-qq.png /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Resources/brand-qq.png (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/copypng -compress -strip-PNG-text /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Resources/brand-qq.png /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/brand-qq.png
+
+CopyPNGFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/brand-alipay.png /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Resources/brand-alipay.png (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/copypng -compress -strip-PNG-text /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Resources/brand-alipay.png /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/brand-alipay.png
+
+SwiftDriverJobDiscovery normal arm64 Compiling AdminRoot.swift, AdminAPI.swift, AdminTheme.swift, AdminLoginView.swift, AdminDashboardView.swift, AdminPricingView.swift, AdminQuotaView.swift, AdminNoticeView.swift, AdminWebPage.swift, AevisApp.swift, APIClient.swift, Session.swift, Models.swift, LoginView.swift, PairLoginView.swift, ChatListView.swift, ChatView.swift, SettingsView.swift, CloudBackup.swift, LocalStoreExt.swift, AppUpdate.swift, PaperIcons.swift, UpdateSheet.swift, UpdateWebView.swift, UpdatePageBuilder.swift, UpdateManifest.swift, AevisMascot.swift, GlassComponents.swift, PayQRView.swift, SegmentedTabs.swift, HomeView.swift, MainTabView.swift, AppBackground.swift, ShopView.swift, PaySuccessView.swift, AnimatedNumber.swift, AccountCenterView.swift, QQBindView.swift, QQAccountBindView.swift, BindEmailView.swift, PushCenter.swift, ProactiveCenter.swift, BackgroundKeepAlive.swift, ServerStatusView.swift, ThemeSettingsView.swift, CharacterSettingsView.swift, AevisMascotMark.swift, RegisterView.swift, AgreementContentStore.swift, MemberView.swift, PlazaView.swift, PlazaDetailViews.swift, PlazaCacheStore.swift, PersonaCreateView.swift, AevisHosts.swift, Motion.swift, WeatherText.swift, BrandMarks.swift, HardCache.swift, HotConfig.swift, ChatArchiveZip.swift, ChatConfigView.swift, FilePorter.swift, FontStore.swift, FontSettingsView.swift, SilentPrefetch.swift, AppBootstrap.swift, PersonaStore.swift, PersonaAvatar.swift, EnvContext.swift, GrowthAPI.swift, CheckInView.swift, GrowthView.swift, ChatLogsView.swift, NoticeSheet.swift, AppGate.swift, GateBlockerView.swift, ChangelogView.swift, NetPathMonitor.swift, ContextMemoryView.swift, ContextLastSheet.swift, ToolsView.swift, EmojiPackView.swift, InviteView.swift, PromotionView.swift, ImportDeepSeekView.swift, NeteaseAPI.swift, MusicView.swift, PersonaCloudSync.swift, DogIcons.swift, AccountInfoView.swift, MusicStore.swift, MusicPlayerView.swift, MusicSheets.swift, MusicLibraryView.swift, MusicActivityAttributes.swift, MusicLiveActivityController.swift, NeteaseLoginSheet.swift, NeteaseWebLoginView.swift (in target 'AevisApp' from project 'AevisApp')
+
+SwiftDriver\ Compilation\ Requirements AevisApp normal arm64 com.apple.xcode.tools.swift.compiler (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name AevisApp -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios16.0 -g -Xfrontend -serialize-debugging-options -swift-version 5 -I /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -F /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -emit-localized-strings -emit-localized-strings-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64 -c -num-threads 3 -Xcc -ivfsstatcache -Xcc /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/com.apple.DeveloperTools/16.4-16F6/Xcode/SDKStatCaches.noindex/iphoneos18.5-22F76-a529daf784b3616c7c04a36aeb7f5c05.sdkstatcache -output-file-map /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/h1/3fttc54x7z3g2knkcdc1ckch0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-generated-files.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-own-target-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp-project-headers.hmap -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/include -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources -emit-objc-header -emit-objc-header-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-Swift.h -working-directory /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite -no-emit-module-separately-wmo
+
+SwiftMergeGeneratedHeaders /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources/AevisApp-Swift.h /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-Swift.h (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-swiftHeaderTool -arch arm64 /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp-Swift.h -o /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/DerivedSources/AevisApp-Swift.h
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.swiftmodule/arm64-apple-ios.swiftdoc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftdoc (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftdoc /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.swiftmodule/arm64-apple-ios.swiftdoc
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.swiftmodule/arm64-apple-ios.swiftmodule /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftmodule (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftmodule /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.swiftmodule/arm64-apple-ios.swiftmodule
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.swiftmodule/arm64-apple-ios.abi.json /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.abi.json (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.abi.json /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.swiftmodule/arm64-apple-ios.abi.json
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftsourceinfo (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftsourceinfo /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.swiftmodule/Project/arm64-apple-ios.swiftsourceinfo
+
+Ld /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/AevisApp normal (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-ios16.0 -isysroot /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -Os -L/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/EagerLinkingTBDs/Release-iphoneos -L/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -F/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/EagerLinkingTBDs/Release-iphoneos -F/Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos -filelist /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.LinkFileList -Xlinker -rpath -Xlinker @executable_path/Frameworks -dead_strip -Xlinker -object_path_lto -Xlinker /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp_lto.o -Xlinker -dependency_info -Xlinker /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphoneos -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.swiftmodule -o /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/AevisApp
+
+Copy /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PlugIns/AevisMusicWidget.appex /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -exclude Headers -exclude PrivateHeaders -exclude Modules -exclude \*.tbd -resolve-src-symlinks -remove-static-executable /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisMusicWidget.appex /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PlugIns
+
+ProcessInfoPlistFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/Info.plist /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Info.plist (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-infoPlistUtility /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/AevisApp/Info.plist -producttype com.apple.product-type.application -genpkginfo /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PkgInfo -expandbuildsettings -format binary -platform iphoneos -scanforprivacyfile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PlugIns/AevisMusicWidget.appex -requiredArchitecture arm64 -o /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/Info.plist
+
+ExtractAppIntentsMetadata (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --module-name AevisApp --sdk-root /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk --xcode-version 16F6 --platform-family iOS --deployment-target 16.0 --bundle-identifier com.aevis.app --output /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app --target-triple arm64-apple-ios16.0 --binary-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/AevisApp --dependency-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp_dependency_info.dat --stringsdata-file /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftFileList --metadata-file-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/Objects-normal/arm64/AevisApp.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-12 19:04:43.057 appintentsmetadataprocessor[7361:25063] Starting appintentsmetadataprocessor export
+2026-12-12 19:04:43.067 appintentsmetadataprocessor[7361:25063] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+
+CopySwiftLibs /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-swiftStdLibTool --copy --verbose --scan-executable /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/AevisApp --scan-folder /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/Frameworks --scan-folder /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PlugIns --scan-folder /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/SystemExtensions --scan-folder /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/Extensions --platform iphoneos --toolchain /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/Frameworks --strip-bitcode --strip-bitcode-tool /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+Ignoring --strip-bitcode because --sign was not passed
+
+ValidateEmbeddedBinary /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PlugIns/AevisMusicWidget.appex (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/embeddedBinaryValidationUtility /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/PlugIns/AevisMusicWidget.appex -info-plist-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/Info.plist
+
+GenerateDSYMFile /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app.dSYM /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/AevisApp (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/dsymutil /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/AevisApp -o /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app.dSYM
+
+AppIntentsSSUTraining (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/Info.plist --temp-dir-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/ssu --bundle-id com.aevis.app --product-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app --extracted-metadata-path /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app/Metadata.appintents --metadata-file-list /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/AevisApp.build/Release-iphoneos/AevisApp.build/AevisApp.DependencyMetadataFileList --archive-ssu-assets
+2026-12-12 19:04:43.116 appintentsnltrainingprocessor[7364:25069] Parsing options for appintentsnltrainingprocessor
+2026-12-12 19:04:43.118 appintentsnltrainingprocessor[7364:25069] No AppShortcuts found - Skipping.
+
+RegisterExecutionPolicyException /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-RegisterExecutionPolicyException /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app
+
+Validate /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    builtin-validationUtility /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app -validate-for-store -infoplist-subpath Info.plist
+warning: All interface orientations must be supported unless the app requires full screen. (in target 'AevisApp' from project 'AevisApp')
+
+Touch /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app (in target 'AevisApp' from project 'AevisApp')
+    cd /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite
+    /usr/bin/touch -c /Users/runner/work/aevis-ios/aevis-ios/ios-rewrite/build/Release-iphoneos/AevisApp.app
+
+** BUILD SUCCEEDED **
+

@@ -1,0 +1,5 @@
+=== ApiSmoke @ https://aevis.cn ===
+app config: PASS http=200 body={"code":200,"data":{"account_base":"","announcement":"","cardQuota_enabled":true,"chatConfig_enabled":true,"chatWindow_enabled":true,"chat_enabled":true,"creato
+llm models: PASS http=200 body={"code":0,"data":{"default":"deepseek-flash","models":[{"available":true,"billing":"per_token","billingMode":"per_token","billingText":"按量 0.15 墨点/千字","billing_
+recover stat: PASS http=404 body={"code":404,"data":null,"msg":"恢复码不存在"} 
+=== 3/3 passed ===
