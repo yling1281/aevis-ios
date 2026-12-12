@@ -556,7 +556,8 @@ struct ChatView: View {
         // 半屏 + 清底：`presentationBackground(.clear)` 才能让上面的 GlassBackdrop 透出后面的聊天页
         .presentationDetents([.height(400)])
         .presentationDragIndicator(.visible)
-        .presentationBackground(.clear)
+        // `.presentationBackground` 是 iOS 16.4+，走工程里的兼容包装，禁止裸调用（run 173 炸过）
+        .sheetClearBackground()
         .task { await loadStickerPacks() }
         // 相册选完图：立刻上传，成功就落一条图片消息；失败只在面板里写一行提示，不打断
         .onChange(of: photoItem) { item in

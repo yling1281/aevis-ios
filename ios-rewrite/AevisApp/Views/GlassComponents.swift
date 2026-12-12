@@ -286,6 +286,19 @@ extension View {
             self
         }
     }
+
+    /// 同上的「清底」版本：sheet 背景设成透明，让自绘的 `GlassBackdrop()` 透出后面的真实页面
+    /// （聊天加号半屏面板用）。同样 `.presentationBackground` 是 iOS 16.4+，
+    /// **禁止裸调用** —— 部署目标是 16.0，裸调用会 `error: only available in iOS 16.4 or newer`
+    /// （run 173 就是这么挂的：ChatView.swift:559）。
+    @ViewBuilder
+    func sheetClearBackground() -> some View {
+        if #available(iOS 16.4, *) {
+            self.presentationBackground(Color.clear)
+        } else {
+            self
+        }
+    }
 }
 
 // MARK: - 墨点图标
