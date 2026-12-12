@@ -191,6 +191,19 @@ private func appendU32(_ v: UInt32, to data: inout Data) {
 
 // MARK: - 读
 
+/// 中央目录里的一条记录（**只定位，不解压**）。
+///
+/// 2026-12-12 新增：DeepSeek 官方导出包实测 45MB / 582 个 entry，
+/// 用 `ZipReader.entries` 一次性解全会产生几百 MB 峰值，iOS 必然被杀；
+/// 所以拆出 `entryNames` / `entryData` 两个按需接口，只解当前要用的那一个 entry。
+struct ZipEntryMeta {
+    let name: String
+    let method: UInt16
+    let compressedSize: Int
+    let uncompressedSize: Int
+    let localOffset: Int
+}
+
 enum ZipReader {
     /// 解出全部文件（顺序 = 中央目录顺序）。
     ///
@@ -244,6 +257,89 @@ enum ZipReader {
             out.append((name: name, data: payload))
         }
         return out
+    }
+
+    // MARK: 按需读（大包用这两个，别调 `entries`）
+
+    /// 只读中央目录拿全部条目名，**不解压任何 entry**。
+    ///
+    /// 开销 ≈ 条目名总量（几百个名字，几 KB），与包大小基本无关。
+    static func entryNames(_ data: Data) throws -> [String] {
+        try centralDirectory(data).map { $0.name }
+    }
+
+    /// 只解压**指定名字**的那一个 entry（名字不命中返回 nil）。
+    ///
+    /// 调用方建议先 `entryNames` 拿名单，再逐个 `entryData`；每个 entry 用完就释放。
+    static func entryData(_ data: Data, name: String) throws -> Data? {
+        let all = try centralDirectory(data)
+        guard let meta = all.first(where: { $0.name == name })
+                ?? all.first(where: { $0.name.lowercased() == name.lowercased() })
+        else { return nil }
+        return try payload(data, meta: meta)
+    }
+
+    /// 中央目录解析（只定位，不解压）。`entries` 与按需接口共用同一套偏移规则：
+    /// 只信中央目录里的 compSize / local 偏移，local header 的 size 在 data descriptor
+    /// 模式下是 0，不能用来切数据。
+    private static func centralDirectory(_ data: Data) throws -> [ZipEntryMeta] {
+        guard data.count >= 22 else { throw ChatArchiveZipError.notZip }
+        guard let eocd = findEOCD(data) else { throw ChatArchiveZipError.noCentralDirectory }
+
+        let total = Int(u16(data, eocd + 10))
+        let cdOffset = Int(u32(data, eocd + 16))
+        guard cdOffset <= data.count else {
+            throw ChatArchiveZipError.truncated("目录越界")
+        }
+
+        var out: [ZipEntryMeta] = []
+        out.reserveCapacity(total)
+        var p = cdOffset
+        for _ in 0..<total {
+            guard p + 46 <= data.count else { throw ChatArchiveZipError.truncated("中央目录") }
+            guard u32(data, p) == 0x0201_4B50 else { throw ChatArchiveZipError.noCentralDirectory }
+            let method = u16(data, p + 10)
+            let compSize = Int(u32(data, p + 20))
+            let uncompSize = Int(u32(data, p + 24))
+            let nameLen = Int(u16(data, p + 28))
+            let extraLen = Int(u16(data, p + 30))
+            let commentLen = Int(u16(data, p + 32))
+            let localOffset = Int(u32(data, p + 42))
+            guard p + 46 + nameLen <= data.count else { throw ChatArchiveZipError.truncated("条目名") }
+            let nameStart = p + 46
+            let name = String(
+                decoding: data[(data.startIndex + nameStart)..<(data.startIndex + nameStart + nameLen)],
+                as: UTF8.self)
+            p += 46 + nameLen + extraLen + commentLen
+            out.append(ZipEntryMeta(name: name,
+                                    method: method,
+                                    compressedSize: compSize,
+                                    uncompressedSize: uncompSize,
+                                    localOffset: localOffset))
+        }
+        return out
+    }
+
+    /// 按中央目录里记的偏移解一个 entry。
+    private static func payload(_ data: Data, meta: ZipEntryMeta) throws -> Data {
+        let lo = meta.localOffset
+        guard lo + 30 <= data.count else { throw ChatArchiveZipError.truncated("local header") }
+        guard u32(data, lo) == 0x0403_4B50 else { throw ChatArchiveZipError.truncated("local 签名") }
+        let lNameLen = Int(u16(data, lo + 26))
+        let lExtraLen = Int(u16(data, lo + 28))
+        let dataStart = lo + 30 + lNameLen + lExtraLen
+        guard dataStart + meta.compressedSize <= data.count else {
+            throw ChatArchiveZipError.truncated("条目数据")
+        }
+        let raw = Data(data[(data.startIndex + dataStart)..<(data.startIndex + dataStart + meta.compressedSize)])
+        switch meta.method {
+        case 0:
+            return raw
+        case 8:
+            return try inflate(raw, expected: meta.uncompressedSize, name: meta.name)
+        default:
+            throw ChatArchiveZipError.unsupportedMethod(entry: meta.name, method: meta.method)
+        }
     }
 
     /// deflate（raw，无 zlib 头）解压。`Compression` 的 `.zlib` 算法就是 raw deflate。
