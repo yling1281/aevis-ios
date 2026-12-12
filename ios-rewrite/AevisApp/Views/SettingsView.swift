@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 ///
 /// 结构（顺序与截图一致）:
 /// - 顶部用户卡（圆头像 + 昵称 + 「账号 xxx」+ 会员小标签 + 右箭头）→ 账号中心（全屏）
-/// - 分组「账号」：个人信息 / 个人资料 / 我的墨点（右值真实余额）/ 账号与安全
+/// - 分组「账号」：个人信息（账号信息页 `AccountInfoView`）/ 个人资料（`ProfileEditView`）/ 我的墨点（右值真实余额）/ 账号与安全
 /// - 分组「配置」：聊天配置（整页 ChatConfigView）/ 存储配置 / 主题配置 / 通知与推送 / 外观与显示
 /// - 分组「系统」：服务器（右值「主服务器」）/ 关于（右值版本号）/ 福利与记录
 /// - 底部红色「退出登录」（居中，无卡片底）
@@ -236,16 +236,25 @@ struct SettingsView: View {
     // MARK: - 分组卡片（照截图：白底圆角 16 / 行高 52 / 发丝线）
 
     /// 账号组：个人信息 / 个人资料 / 我的墨点 / 账号与安全
+    ///
+    /// 2026-12-12 拆页（用户：「个人信息，它其实弹出都是一个账号那个账号内容」）：
+    /// - 「个人信息」→ `AccountInfoView`（账号信息：用户名 / 用户 ID / 邮箱 / 第三方绑定数 / 退出·注销）
+    /// - 「个人资料」→ `ProfileEditView`（头像 / 名称 / 我的人设 / 用户状态，与点头像同一个页面）
+    /// 两行**必须是两个不同的页面**，且都用 NavigationLink push（从右往左），不再走 sheet。
     private var accountCard: some View {
         listCard {
-            // 个人信息：独立整页（`PersonalInfoView`）由另一位 worker 建，本页先放行到账号中心，
-            // 等那个页面落地后把这里的 destination 换掉即可（其余代码无需改动）。
-            Button { showAccount = true } label: {
+            NavigationLink {
+                AccountInfoView()
+                    .environmentObject(session)
+            } label: {
                 rowLabel(icon: "cat.fill", title: "个人信息")
             }
             .buttonStyle(.plain)
             hairline
-            Button { showAccount = true } label: {
+            NavigationLink {
+                ProfileEditView()
+                    .environmentObject(session)
+            } label: {
                 rowLabel(icon: "square.and.pencil", title: "个人资料")
             }
             .buttonStyle(.plain)
@@ -603,6 +612,12 @@ struct SettingsView: View {
                     hint("人设正文与聊天记录会推送到云端，供 QQ 机器人使用；云端只读不改本机，删掉的会话不会被合回来。")
                     }
 
+                    // 2026-12-12 用户要求：存储设置里除了导出/导入，还要能看到
+                    // 本机人设 / 本机媒体文件 / 一共聊了多少条消息 / 记忆文件。
+                    // 这一块是**只读统计**，数字全部真读本机文件（`LocalUsageStats`），
+                    // 每行点进去是真列表；读不到的项显示「—」+ 原因，不写死 0。
+                    LocalStorageUsageCard()
+
 
                 case .benefit:
                     sectionCard(title: "福利与记录", icon: "gift") {
@@ -655,8 +670,13 @@ struct SettingsView: View {
     /// 头像下角的小标签只放**真实字段**（会员剩余天数）；截图里的「恶魔用户」这类身份标签
     /// 后端没有对应字段，按用户要求**不硬编、不显示**。
     private var userCard: some View {
-        Button { showAccount = true } label: {
-            HStack(spacing: 14) {
+        HStack(spacing: 14) {
+            // 头像 → 个人资料（用户原话：「默认我们点开我们的头像应该是个人资料」）。
+            // 与「个人信息」分开：头像是「我怎么被看见」，账号信息是「我是谁、绑了什么」。
+            NavigationLink {
+                ProfileEditView()
+                    .environmentObject(session)
+            } label: {
                 ZStack(alignment: .bottom) {
                     userAvatar
                     if memberActive {
@@ -664,35 +684,45 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.bottom, memberActive ? 4 : 0)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(displayName)
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AE.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.9)
-
-                    Text(accountLine)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(AE.textSecondary)
-                        .lineLimit(1)
-                        // 邮箱长了从中间截断，保留域名，别把 @ 后面切没
-                        .truncationMode(.middle)
-                }
-
-                Spacer(minLength: 6)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(AE.textSecondary.opacity(0.42))
+                .contentShape(Circle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(cornerRadius: 16, material: .regular, tintOpacity: 0.20)
-            .shadow(color: AE.shadowColor, radius: 8, y: 3)
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开个人资料")
+
+            // 昵称 / 账号 → 账号中心（绑定邮箱、修改密码都还在这页，别断入口）
+            Button { showAccount = true } label: {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(displayName)
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AE.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.9)
+
+                        Text(accountLine)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineLimit(1)
+                            // 邮箱长了从中间截断，保留域名，别把 @ 后面切没
+                            .truncationMode(.middle)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary.opacity(0.42))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(AevisPressStyle(scale: 0.985))
         }
-        .buttonStyle(AevisPressStyle(scale: 0.985))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 16, material: .regular, tintOpacity: 0.20)
+        .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 
     /// 头像 52pt：本机选的（`local://`）直接读文件；老服务端路径走硬缓存（磁盘 + 304），

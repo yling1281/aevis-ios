@@ -800,6 +800,32 @@ struct ProfileEditView: View {
     let currentAvatarPath: String
     let onSaved: () -> Void
 
+    /// 三处入口（首页问候区头像 / 设置页顶部用户卡头像 / 设置「个人资料」）都用这个空参 init。
+    ///
+    /// 为什么要它（2026-12-12 拆页）：用户要求「点头像 / 点个人资料」打开的是**同一个**个人资料页，
+    /// 而不是各入口各写一个包装页。空参打开时昵称 / UID / 账号 / 会员由本页自己拉一次 `/v1/me`
+    /// （`loadMeIfNeeded`），头像直接读 `Session.avatar`（纯本地），不新增任何接口。
+    init(onSaved: @escaping () -> Void = {}) {
+        self.initialNickname = ""
+        self.accountText = ""
+        self.uidText = ""
+        self.memberText = ""
+        self.currentAvatarPath = ""
+        self.onSaved = onSaved
+    }
+
+    /// 账号中心用的完整 init：它已经拉过 `/v1/me`，直接把值带进来，省一次请求。
+    init(initialNickname: String, accountText: String, uidText: String,
+         memberText: String, currentAvatarPath: String,
+         onSaved: @escaping () -> Void) {
+        self.initialNickname = initialNickname
+        self.accountText = accountText
+        self.uidText = uidText
+        self.memberText = memberText
+        self.currentAvatarPath = currentAvatarPath
+        self.onSaved = onSaved
+    }
+
     // MARK: 真接口字段（nickname / avatar）
     @State private var nickname = ""
     @State private var pickerItem: PhotosPickerItem?
@@ -807,6 +833,14 @@ struct ProfileEditView: View {
     @State private var saving = false
     @State private var tip = ""
     @State private var avatarPath = ""
+
+    // MARK: 空参打开时自己补的只读字段（有外部传入时以传入为准）
+    @State private var liveAccount = ""
+    @State private var liveUid = ""
+    @State private var liveMember = ""
+    @State private var liveNote = ""
+    /// 本机已聊消息条数：`LocalStore.exportAll()` 的真实统计；nil = 读不到（显示「—」）
+    @State private var localMsgCount: Int? = nil
 
     // MARK: 本地字段（后端无列，只存本机）
     /// 用户自己的人设长文本（喂给 AI 用，需 ChatView 侧拼 prompt）；**不限字数**，不截断
@@ -853,6 +887,8 @@ struct ProfileEditView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 avatarBlock
+                // 2026-12-12 用户要求「个人资料里要有用户状态」：只读展示区（真实数据，取不到显示「—」）
+                statusReadout
                 nameBlock
                 personaBlock
                 galleryBlock
@@ -877,12 +913,18 @@ struct ProfileEditView: View {
         .appBackground()
         .navigationTitle("个人资料")
         .navigationBarTitleDisplayMode(.inline)
+        // 2026-12-12：从设置页 push 进来时要收起底部 Dock（首页/账号中心打开时无副作用）
+        .hidesCapsuleDock()
         // 底部悬浮「保存」：不随内容滚走，也不铺整条实底（只一条很淡的渐隐）
         .safeAreaInset(edge: .bottom, spacing: 0) { saveBar }
         .onAppear {
             if nickname.isEmpty { nickname = initialNickname }
             if avatarPath.isEmpty { avatarPath = currentAvatarPath }
+            // 本机消息条数：直接读 convs.json，不联网
+            localMsgCount = LocalUsageStats.totalMessages()
         }
+        // 空参入口（首页头像 / 设置头像 / 设置「个人资料」）自己补一次 `/v1/me`
+        .task { await loadMeIfNeeded() }
         .onChange(of: pickerItem) { item in
             guard let item else { return }
             Task { await upload(item) }
@@ -961,6 +1003,84 @@ struct ProfileEditView: View {
         let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let c = name.first else { return "A" }
         return String(c)
+    }
+
+    // MARK: - 用户状态（只读展示区，2026-12-12）
+
+    /// 只读的「用户状态」区。
+    ///
+    /// 拆页背景：以前「个人信息 / 个人资料 / 点头像」三处都是同一个账号页，用户看不到自己
+    /// 现在的状态。这里只把**已经存在**的三样东西摆出来，一项都不编：
+    /// - 状态标签：本机 `aevisUserStatus`（就是下面那块可编辑的「用户状态」，同一份数据；
+    ///   没写 / 已过期 → 「未设置」）
+    /// - 已聊消息：`LocalStore.exportAll()` 统计的真实条数（`LocalUsageStats.totalMessages`）
+    /// - 会员：`/v1/me` 的 `membership`（不是会员 → 「普通用户」）
+    /// 任何一项读不到都显示「—」并在末尾补一句原因，不写死 0 / 不写假人设。
+    private var statusReadout: some View {
+        cardBlock("用户状态") {
+            VStack(spacing: 0) {
+                readoutRow("当前状态", statusValue, tint: statusActive ? AE.accent : AE.textSecondary)
+                readoutDivider
+                readoutRow("已聊消息", msgValue)
+                readoutDivider
+                readoutRow("会员", memberValue)
+                if !liveNote.isEmpty {
+                    readoutDivider
+                    Text(liveNote)
+                        .font(.system(size: 11))
+                        .foregroundStyle(AE.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                }
+            }
+        }
+    }
+
+    private func readoutRow(_ title: String, _ value: String, tint: Color? = nil) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 14.5))
+                .foregroundStyle(AE.textPrimary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 13))
+                .foregroundStyle(tint ?? AE.textSecondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 50)
+    }
+
+    private var readoutDivider: some View {
+        Rectangle()
+            .fill(AE.textSecondary.opacity(0.12))
+            .frame(height: 0.7)
+            .padding(.leading, 16)
+    }
+
+    /// 状态是否还在有效期内（与下面可编辑块同一个判断口径）
+    private var statusActive: Bool {
+        !statusText.isEmpty && statusExp > Date().timeIntervalSince1970
+    }
+
+    private var statusValue: String {
+        guard statusActive else { return "未设置" }
+        let left = Int(max(0, statusExp - Date().timeIntervalSince1970))
+        let tail = left >= 3600 ? "剩 \(left / 3600) 小时" : "剩 \(max(1, left / 60)) 分"
+        return "\(statusText) · \(tail)"
+    }
+
+    private var msgValue: String {
+        guard let n = localMsgCount else { return "—（读不到本机聊天记录）" }
+        return n > 0 ? "\(n) 条" : "还没有聊天记录"
+    }
+
+    private var memberValue: String {
+        let m = memberText.isEmpty ? liveMember : memberText
+        return m.isEmpty ? "—（账号信息没取到）" : m
     }
 
     // MARK: - 名称（真接口，0/16）
@@ -1299,10 +1419,60 @@ struct ProfileEditView: View {
     }
 
     private var accountFooterText: String {
-        var parts = [accountText]
-        if !uidText.isEmpty { parts.append("UID \(uidText)") }
-        if !memberText.isEmpty { parts.append(memberText) }
-        return parts.joined(separator: " · ")
+        // 三个字段都可能是空的：账号中心带值进来就用带进来的，空参打开就用本页自己拉的
+        let acct = accountText.isEmpty ? liveAccount : accountText
+        let uid = uidText.isEmpty ? liveUid : uidText
+        let mem = memberText.isEmpty ? liveMember : memberText
+        var parts: [String] = []
+        if !acct.isEmpty { parts.append(acct) }
+        if !uid.isEmpty { parts.append("UID \(uid)") }
+        if !mem.isEmpty { parts.append(mem) }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+    }
+
+    // MARK: - 空参入口：自己补一次 `/v1/me`
+
+    /// 只有空参打开（三处入口）时才需要：拉一次 `/v1/me` 补昵称 / UID / 脱敏邮箱 / 会员。
+    ///
+    /// 账号状态类错误（4113 注销 / 4114 封禁 / 4115 冻结）走统一登出，让用户回登录页看到真实原因；
+    /// 其它失败只在末尾提示一行「账号信息没取到」，界面照旧可用（头像 / 人设 / 状态全在本机）。
+    private func loadMeIfNeeded() async {
+        guard initialNickname.isEmpty else { return }
+        guard let token = session.token, !token.isEmpty else { return }
+        do {
+            let json = try await APIClient.me(token: token)
+            var nick = (json["nickname"] as? String) ?? ""
+            if nick.isEmpty {
+                let d = (json["data"] as? [String: Any]) ?? json
+                nick = (d["nickname"] as? String) ?? ""
+            }
+            var uid = ""
+            if let n = json["uid"] as? NSNumber { uid = n.stringValue }
+            else if let s = json["uid"] as? String { uid = s }
+            let mail = (json["email"] as? String) ?? ""
+            var member = ""
+            if let mm = json["membership"] as? [String: Any] {
+                let active = (mm["active"] as? Bool) ?? false
+                let days = (mm["days_left"] as? NSNumber)?.intValue ?? 0
+                if active { member = days > 0 ? "会员 · \(days) 天" : "会员" }
+                else { member = "普通用户" }
+            }
+            await MainActor.run {
+                if nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !nick.isEmpty {
+                    nickname = nick
+                }
+                liveAccount = mail.isEmpty ? AccountMask.email(session.email) : mail
+                liveUid = uid
+                liveMember = member
+                liveNote = ""
+            }
+        } catch {
+            await MainActor.run {
+                // 账号状态类先登出（本地邮箱也可能被清），再留一行原因
+                _ = session.signOutIfAccountStatusBlocked(error)
+                liveNote = "账号信息没取到（\(error.localizedDescription)）；头像、人设、状态都存在这台手机上，仍可编辑。"
+            }
+        }
     }
 
     // MARK: - 底部悬浮保存
