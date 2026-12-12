@@ -1,5 +1,6 @@
 import Foundation
 import CommonCrypto
+import UIKit
 
 // MARK: - 网易云音乐（客户端本地直连 music.163.com）
 //
@@ -21,8 +22,16 @@ import CommonCrypto
 // 6. 头：iPhone Safari UA + `Referer: https://music.163.com/` +
 //    `Cookie: os=ios; appver=8.10.90`，body 里再带一组公开的设备头（os/deviceId/appver/…）
 //
-// ⚠️ 这套 `os=ios; appver=8.10.90` 是**公开的游客头**，不是任何人的账号 Cookie，
-//    这里不存、也不要存 MUSIC_U / __csrf。
+// ⚠️ 这套 `os=ios; appver=8.10.90` 是**公开的游客头**，不是任何人的账号 Cookie。
+//
+// 7. 登录（2026-12-12 加）：用户原话「APP 内就是本地那个…等于就是直接去获取登录态，
+//    这里面的所有东西都是本地的，不经过服务器」。所以四种登录全部**客户端直连**：
+//    · App 内 WKWebView 打开网易官方登录页（移动 UA）→ 读 cookie 里的 `MUSIC_U`
+//    · App 内 WKWebView 打开 PC 版登录页（桌面 UA）→ 页面自己出二维码
+//    · 原生手机号 + 短信验证码（`/weapi/sms/captcha/sent` + `/weapi/login/cellphone`）
+//    · 原生扫码（`/weapi/login/qrcode/unikey` + `client/login` 轮询，自己画二维码）
+//    登录态只落本机 `UserDefaults`（`activeCookie`），**永远不经过我们自己的后端**。
+//    没登录时 `activeCookie == guestCookie`，游客路径一字未变。
 //
 // 实测（2026-12-12，`_netease_ios_verify.py` / `_netease_ios_play.py`）：
 //   · cloudsearch        → code=200，5 条，songCount=270，分页 offset 生效
@@ -51,6 +60,11 @@ enum NeteaseError: LocalizedError, Equatable {
     case changed
     /// 解析成功但内容是空的
     case empty
+    /// 接口明确回了业务码（登录相关最常见：400 参数错 / 503 操作频繁 / -460 风控）
+    ///
+    /// `message` 是网易云**原样**的提示语，界面直接显示，**不许糊成「网络错误」**
+    /// （用户原话：「必须把服务端 msg 原样显示给用户」）。
+    case server(code: Int, message: String)
 
     var errorDescription: String? {
         switch self {
@@ -66,6 +80,8 @@ enum NeteaseError: LocalizedError, Equatable {
             return "网易云接口变了，等更新后再试"
         case .empty:
             return "这里暂时没有内容"
+        case .server(_, let message):
+            return message.isEmpty ? "网易云拒绝了这次请求" : message
         }
     }
 }
@@ -114,6 +130,129 @@ struct NeteasePlaylist: Identifiable, Equatable {
     }
 }
 
+// MARK: - 歌词文档（逐行 + 词曲信息）
+
+/// 一条「作词 / 作曲 / 编曲 …」。
+///
+/// 用户原话：「你也没有搞」+ 截图里只有「作词：熊珂珂 / 作曲：熊珂珂」——
+/// 那两行本来就是网易云 LRC 开头的**无时间戳文本行**（`作词 : X`），
+/// 旧解析只认 `[mm:ss]`，于是把它们连同正文一起丢了。
+/// 这里把它们单独抽出来，**绝不拿歌手名兜底**：没有就空着，界面不显示这一行。
+struct MusicLyricCredit: Equatable, Identifiable {
+    let role: String
+    let text: String
+    var id: String { role + "|" + text }
+}
+
+/// 一首歌的歌词文档：LRC 里 `[ti:]` / `[ar:]` 头 + 词曲信息 + 逐行歌词。
+struct MusicLyricDocument: Equatable {
+    /// `[ti:…]`
+    var title: String = ""
+    /// `[ar:…]`
+    var artist: String = ""
+    var credits: [MusicLyricCredit] = []
+    var lines: [MusicLyricLine] = []
+
+    var isEmpty: Bool { lines.isEmpty }
+
+    /// `作词 熊珂珂 · 作曲 熊珂珂`（只拼真实解析到的；没有就空串，界面不显示）
+    var creditSummary: String {
+        credits.prefix(3).map { "\($0.role) \($0.text)" }.joined(separator: " · ")
+    }
+
+    /// 只取用户最关心的两行：作词 / 作曲
+    var writerLine: String {
+        let wanted = ["作词", "作曲"]
+        let rows = wanted.compactMap { role in credits.first { $0.role == role } }
+        return rows.map { "\($0.role)：\($0.text)" }.joined(separator: "　")
+    }
+}
+
+// MARK: - 封面本地缓存（Caches/aevis-music/<key>.jpg）
+
+/// 封面只下一次，之后**永远读本地**。
+///
+/// 用户原话：「这个图片你应该是本地有缓存的，实时向那边拉取是有点麻烦的」。
+/// 旧版每行一个 `AsyncImage`：列表一滚就重发请求、断网直接空块。
+/// 这里三层：内存 `NSCache` → 磁盘 `Caches/aevis-music/<key>.jpg` → 网络（成功即落盘）。
+/// 锁屏封面 / 灵动岛小图也走这里，避免同一张图下三次。
+final class MusicArtworkCache {
+    static let shared = MusicArtworkCache()
+
+    private let memory = NSCache<NSString, UIImage>()
+    private let io = DispatchQueue(label: "aevis.music.artwork", qos: .utility)
+    private let dir: URL
+
+    private init() {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        dir = caches.appendingPathComponent("aevis-music", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        memory.countLimit = 80
+    }
+
+    /// 文件名只允许字母 / 数字 / 短横；其余一律转 `_`（key 由我们生成，这里只是保险）
+    private func safeKey(_ key: String) -> String {
+        let allowed = key.map { ch -> Character in
+            (ch.isLetter || ch.isNumber || ch == "-") ? ch : "_"
+        }
+        return String(allowed).prefix(64).isEmpty ? "cover" : String(allowed.prefix(64))
+    }
+
+    private func fileURL(_ key: String) -> URL {
+        dir.appendingPathComponent(safeKey(key) + ".jpg")
+    }
+
+    /// 同步内存命中：列表滚动复用最先走这里，不打磁盘、不发请求。
+    func memoryImage(for key: String) -> UIImage? {
+        guard !key.isEmpty else { return nil }
+        return memory.object(forKey: key as NSString)
+    }
+
+    /// 磁盘 → 内存（异步，不卡主线程）
+    func storedImage(for key: String) async -> UIImage? {
+        if let hit = memoryImage(for: key) { return hit }
+        guard !key.isEmpty else { return nil }
+        let url = fileURL(key)
+        let image: UIImage? = await withCheckedContinuation { cont in
+            io.async { cont.resume(returning: UIImage(contentsOfFile: url.path)) }
+        }
+        if let image { memory.setObject(image, forKey: key as NSString) }
+        return image
+    }
+
+    /// 网络 → 落盘 → 内存。失败返回 nil（调用方用占位，不报错）。
+    func remoteImage(for key: String, url: URL?) async -> UIImage? {
+        guard let url, !key.isEmpty else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let image = UIImage(data: data) else { return nil }
+        memory.setObject(image, forKey: key as NSString)
+        let path = fileURL(key)
+        io.async { try? data.write(to: path, options: .atomic) }
+        return image
+    }
+
+    /// 统一入口：内存 → 磁盘 → 网络（网络挂了就退回磁盘旧图）
+    func image(for key: String, url: URL?) async -> UIImage? {
+        if let hit = memoryImage(for: key) { return hit }
+        if let disk = await storedImage(for: key) { return disk }
+        return await remoteImage(for: key, url: url)
+    }
+
+    /// 每首歌一个稳定 key
+    static func songKey(_ id: Int64) -> String { "song-\(id)" }
+    /// 歌单封面（和歌曲 id 不混）
+    static func playlistKey(_ id: Int64) -> String { "pl-\(id)" }
+    /// 只有 URL 没有 id 时（例如搜到的歌单封面）用 djb2 摘要做 key：跨进程稳定，不用 Swift 随机化 hash
+    static func urlKey(_ url: URL) -> String {
+        var hash: UInt64 = 5381
+        for byte in url.absoluteString.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
+        return "url-" + String(hash, radix: 16)
+    }
+}
+
 // MARK: - 缓存
 
 /// 两个短 TTL 缓存（都在 actor 里，跨线程安全）。
@@ -130,6 +269,8 @@ actor NeteaseCache {
     private var details: [Int64: (at: Date, songs: [NeteaseSong])] = [:]
     /// 歌词基本不变，缓存一天；只留最近 30 首，别让缓存无限长。
     private var lyrics: [Int64: (at: Date, text: String)] = [:]
+    /// 解析好的歌词文档（含词曲信息），同样缓存一天
+    private var documents: [Int64: (at: Date, doc: MusicLyricDocument)] = [:]
 
     private let searchTTL: TimeInterval = 600
     private let urlTTL: TimeInterval = 300
@@ -180,9 +321,30 @@ actor NeteaseCache {
             for k in lyrics.keys.prefix(10) { lyrics.removeValue(forKey: k) }
         }
     }
+
+    func docHit(_ id: Int64) -> MusicLyricDocument? {
+        guard let row = documents[id], Date().timeIntervalSince(row.at) < 86_400 else { return nil }
+        return row.doc
+    }
+
+    func putDoc(_ id: Int64, _ doc: MusicLyricDocument) {
+        documents[id] = (Date(), doc)
+        if documents.count > 30 {
+            for k in documents.keys.prefix(10) { documents.removeValue(forKey: k) }
+        }
+    }
 }
 
 // MARK: - 接口
+
+/// 一次登录成功后的账号信息（只用于界面展示；真凭据在 `NeteaseAPI.sessionCookie`）。
+struct NeteaseLoginProfile: Equatable {
+    var nickname: String = ""
+    var avatar: String = ""
+    var uid: String = ""
+
+    var isEmpty: Bool { nickname.isEmpty && uid.isEmpty }
+}
 
 /// 网易云客户端直连封装。四个接口，全部 `async throws`，**View 里不碰 JSON**。
 ///
@@ -202,6 +364,68 @@ enum NeteaseAPI {
     private static let guestCookie = "os=ios; appver=8.10.90"
     private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
         + "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+
+    // MARK: 登录态（只在本机 UserDefaults，绝不经过自家后端）
+
+    private enum StoreKey {
+        static let cookie = "aevisNeteaseCookie"
+        static let nickname = "aevisNeteaseNickname"
+        static let avatar = "aevisNeteaseAvatar"
+        static let uid = "aevisNeteaseUID"
+    }
+
+    /// `MUSIC_U=…; __csrf=…` 整串 cookie。**空串 = 游客态**。
+    ///
+    /// 四种登录（网页 / 手机号 / PC 扫码 / 直接出码）最终都落到这一个 key 上，
+    /// 谁先登录成功都算数（WKWebView 与 URLSession 读的是同一个域的同一批 cookie）。
+    static var sessionCookie: String {
+        get { UserDefaults.standard.string(forKey: StoreKey.cookie) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: StoreKey.cookie) }
+    }
+
+    /// 昵称（顶部「网易云」标题旁显示用）
+    static var profileNickname: String {
+        get { UserDefaults.standard.string(forKey: StoreKey.nickname) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: StoreKey.nickname) }
+    }
+
+    /// 头像 URL（字符串，当前只存展示）
+    static var profileAvatar: String {
+        get { UserDefaults.standard.string(forKey: StoreKey.avatar) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: StoreKey.avatar) }
+    }
+
+    /// 网易云 userId
+    static var profileUID: String {
+        get { UserDefaults.standard.string(forKey: StoreKey.uid) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: StoreKey.uid) }
+    }
+
+    static var isLoggedIn: Bool { !sessionCookie.isEmpty }
+
+    /// 真请求用的 cookie。
+    ///
+    /// 未登录 → **原样返回 `guestCookie`**（游客路径一个字节都没变）；
+    /// 已登录 → 登录态在前，末尾仍补 `os=ios; appver=8.10.90`，
+    /// 因为 eapi 的服务端会按 cookie 里的 `os` 决定返回哪套数据结构。
+    private static var activeCookie: String {
+        sessionCookie.isEmpty ? guestCookie : sessionCookie + "; " + guestCookie
+    }
+
+    /// 退出登录：清掉四个 key，并把 cookie 罐里 163 域的 cookie 一起扔掉，
+    /// 否则下次打开网页登录页还认着上一个号。
+    static func signOut() {
+        let d = UserDefaults.standard
+        [StoreKey.cookie, StoreKey.nickname, StoreKey.avatar, StoreKey.uid].forEach {
+            d.removeObject(forKey: $0)
+        }
+        if let host = URL(string: "https://music.163.com"),
+           let all = HTTPCookieStorage.shared.cookies(for: host) {
+            for c in all { HTTPCookieStorage.shared.deleteCookie(c) }
+        }
+        // WKWebView 那份 cookie 存在另一个罐子里，交给 WebKit 那边清（同一个模块，不额外引依赖）
+        NeteaseWebCookies.purge()
+    }
 
     /// 独立 session：网易云不认我们自家线路/证书锁定那一套，不能复用 `APIClient` 的 session。
     private static let session: URLSession = {
@@ -300,15 +524,173 @@ enum NeteaseAPI {
     static func lyric(id: Int64) async throws -> String {
         if let hit = await NeteaseCache.shared.lyricHit(id) { return hit }
 
-        let json = try await eapi("/api/song/lyric", ["id": id, "lv": -1, "kv": -1, "tv": -1])
-        if let flag = number(json["nolyric"]), flag == 1 { return "" }
-        guard let lrc = json["lrc"] as? [String: Any] else {
-            // `uncollected`（未收录歌词）也走到这里
-            return ""
+        // ① eapi（和搜索 / 取地址同一套加密通道）
+        var text = ""
+        if let json = try? await eapi("/api/song/lyric", ["id": id, "lv": -1, "kv": -1, "tv": -1]) {
+            if let flag = number(json["nolyric"]), flag == 1 { return "" }
+            if let lrc = json["lrc"] as? [String: Any] {
+                text = (lrc["lyric"] as? String) ?? ""
+            }
         }
-        let text = (lrc["lyric"] as? String) ?? ""
+        // ② eapi 拿不到（被限流 / 参数被拒 / 偶发空）→ 退回公开的普通 GET 接口。
+        //    实测这条 `api/song/lyric?os=pc` 不需要加密，纯 JSON。**歌词是用户明确要的**，
+        //    多一条兜底比"暂无歌词"强。
+        if text.isEmpty { text = (try? await lyricByGET(id: id)) ?? "" }
         if !text.isEmpty { await NeteaseCache.shared.putLyric(id, text) }
         return text
+    }
+
+    /// `api/song/lyric` 的普通 GET 版（无加密）。失败返回空串。
+    private static func lyricByGET(id: Int64) async throws -> String {
+        guard let url = URL(string: "\(base)/api/song/lyric?os=pc&id=\(id)&lv=-1&kv=-1&tv=-1") else {
+            return ""
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(activeCookie, forHTTPHeaderField: "Cookie")
+        let (data, _) = try await session.data(for: req)
+        guard let obj = try? JSONSerialization.jsonObject(with: data),
+              let dict = obj as? [String: Any] else { return "" }
+        guard let lrc = dict["lrc"] as? [String: Any] else { return "" }
+        return (lrc["lyric"] as? String) ?? ""
+    }
+
+    /// 歌词文档：逐行歌词 + `[ti:]` / `[ar:]` / `作词 作曲` 这些头信息。
+    ///
+    /// 播放页真正用的是这一份（不是 `lyric(id:)` 的裸文本）——
+    /// 裸文本里 `作词 : 熊珂珂` 是**没有时间戳**的普通行，旧解析直接丢了，
+    /// 所以用户只看到光秃秃一句「作词/作曲」。
+    static func lyricDocument(id: Int64) async throws -> MusicLyricDocument {
+        if let hit = await NeteaseCache.shared.docHit(id) { return hit }
+        let raw = try await lyric(id: id)
+        let doc = parseLyricDocument(raw)
+        // 空文档不缓存：下次进来还能重试（网易云偶发几次空响应）
+        if !doc.isEmpty || !doc.credits.isEmpty || !doc.title.isEmpty {
+            await NeteaseCache.shared.putDoc(id, doc)
+            // 顺手把裸文本塞进 short cache，别让两个调用各打一次接口
+            if !raw.isEmpty { await NeteaseCache.shared.putLyric(id, raw) }
+        }
+        return doc
+    }
+
+    /// LRC → 文档。规则：
+    /// - `[ti:…]` 歌名、`[ar:…]` 歌手、`[by:…]` 忽略（那是 LRC 作者，不是词曲）；
+    /// - `作词 : X` / `作曲：X` / `编曲 : X` … 这类**无时间戳**的头部行收进 `credits`，不进歌词正文；
+    /// - 正文只认 `[mm:ss.xx]` / `[mm:ss:xx]`，一行多标签展开，按时间升序；
+    /// - 拿不到就是空文档，界面显示「暂无歌词」，**不造假**。
+    static func parseLyricDocument(_ raw: String) -> MusicLyricDocument {
+        var doc = MusicLyricDocument()
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return doc }
+
+        var rows: [(time: Double, text: String)] = []
+        var seenCreditRoles: [String: Int] = [:]
+        // 头部最多认 40 行：正文里偶尔也会出现「某某：」这种句子，别误收
+        var headBudget = 40
+
+        for rawLine in raw.split(separator: "\n", omittingEmptySubsequences: false) {
+            var line = String(rawLine).trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            headBudget = max(headBudget - 1, 0)
+
+            // 先剥掉行首连续的 [xxx] 标签
+            var stamps: [Double] = []
+            var meta: [(String, String)] = []
+            while line.hasPrefix("["), let close = line.firstIndex(of: "]") {
+                let inside = String(line[line.index(after: line.startIndex)..<close])
+                line = String(line[line.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+                if let t = lyricTime(inside) {
+                    stamps.append(t)
+                } else if let colon = inside.firstIndex(of: ":") {
+                    let tag = inside[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                    let value = inside[inside.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    meta.append((tag, String(value)))
+                }
+            }
+
+            for (tag, value) in meta {
+                guard !value.isEmpty else { continue }
+                switch tag {
+                case "ti": doc.title = value
+                case "ar": doc.artist = value
+                // `[al:]`（专辑）/ `[by:]`（LRC 作者）/ `[offset:]` 都不参与词曲展示
+                default: break
+                }
+            }
+
+            guard !line.isEmpty else { continue }
+            if stamps.isEmpty {
+                // 无时间戳 = 头部信息行。只在头部预算内认，并且只认明确的白名单角色
+                if headBudget > 0, let credit = parseCreditLine(line) {
+                    if let index = seenCreditRoles[credit.role] {
+                        // 同一角色多个人（两个作词人分两行）→ 合并
+                        doc.credits[index] = MusicLyricCredit(
+                            role: credit.role,
+                            text: doc.credits[index].text + "/" + credit.text
+                        )
+                    } else {
+                        seenCreditRoles[credit.role] = doc.credits.count
+                        doc.credits.append(credit)
+                    }
+                }
+                continue
+            }
+            for stamp in stamps { rows.append((stamp, line)) }
+        }
+
+        rows.sort { $0.0 < $1.0 }
+        var out: [MusicLyricLine] = []
+        for row in rows {
+            if let last = out.last, last.text == row.text, abs(last.time - row.time) < 0.01 { continue }
+            out.append(MusicLyricLine(id: out.count, time: row.time, text: row.text))
+        }
+        doc.lines = out
+        return doc
+    }
+
+    /// `作词 : 熊珂珂` / `作曲：熊珂珂` / `Lyricist: X` → credit。只认白名单角色。
+    private static func parseCreditLine(_ line: String) -> MusicLyricCredit? {
+        guard line.count <= 60 else { return nil }
+        guard let sep = line.firstIndex(where: { $0 == ":" || $0 == "：" || $0 == "｜" }) else { return nil }
+        let role = line[..<sep].trimmingCharacters(in: .whitespaces)
+        let value = line[line.index(after: sep)...].trimmingCharacters(in: .whitespaces)
+        guard !role.isEmpty, role.count <= 8, !value.isEmpty, value.count <= 48 else { return nil }
+        let canonical: String
+        switch role.lowercased() {
+        case "作词", "词", "lyricist", "lyrics by", "词作者": canonical = "作词"
+        case "作曲", "曲", "composer", "music by", "曲作者": canonical = "作曲"
+        case "编曲", "arranger", "arranged by": canonical = "编曲"
+        case "制作人", "producer", "produced by": canonical = "制作人"
+        case "监制", "supervisor": canonical = "监制"
+        case "混音", "mix", "mixing", "mixed by": canonical = "混音"
+        case "母带", "mastering", "mastered by": canonical = "母带"
+        case "吉他", "guitar", "guitars": canonical = "吉他"
+        case "和声", "backing vocal", "chorus": canonical = "和声"
+        case "录音", "recording", "recorded by": canonical = "录音"
+        case "弦乐", "strings": canonical = "弦乐"
+        case "出品", "presented by": canonical = "出品"
+        case "发行", "op", "sp": canonical = "发行"
+        default: return nil
+        }
+        // 值里不能又带时间戳（说明这不是头行）
+        guard !value.contains("[") else { return nil }
+        return MusicLyricCredit(role: canonical, text: value)
+    }
+
+    /// `00:12.34` / `1:02.5` / `00:12:34` → 秒。不是时间戳返回 nil。
+    private static func lyricTime(_ tag: String) -> Double? {
+        let parts = tag.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2 || parts.count == 3 else { return nil }
+        guard let m = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+              let s = Double(parts[1].trimmingCharacters(in: .whitespaces)),
+              m >= 0, s >= 0, s < 60 else { return nil }
+        var fraction = 0.0
+        if parts.count == 3 {
+            let tail = parts[2].trimmingCharacters(in: .whitespaces)
+            if !tail.isEmpty, let f = Double("0." + tail) { fraction = f }
+        }
+        return m * 60 + s + fraction
     }
 
     // MARK: - eapi 传输
@@ -340,7 +722,7 @@ enum NeteaseAPI {
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
-        req.setValue(guestCookie, forHTTPHeaderField: "Cookie")
+        req.setValue(activeCookie, forHTTPHeaderField: "Cookie")
         req.setValue("ios", forHTTPHeaderField: "os")
         req.setValue("8.10.90", forHTTPHeaderField: "appver")
         req.setValue("2081090", forHTTPHeaderField: "versioncode")
@@ -416,6 +798,32 @@ enum NeteaseAPI {
         return out.prefix(moved).map { String(format: "%02X", $0) }.joined()
     }
 
+    /// AES-128-**CBC** + PKCS7 → base64（weapi 用）。
+    ///
+    /// 与上面的 ECB 版是两套：eapi 用 ECB，weapi 用 CBC + IV `0102030405060708`。
+    /// CryptoKit 也没有 CBC（只有 AES.GCM），所以继续走 CommonCrypto。
+    private static func aesCBCBase64(_ text: String, key: String) -> String? {
+        let keyBytes = Array(key.utf8)
+        let ivBytes = Array(weapiIV.utf8)
+        let data = Array(text.utf8)
+        guard !data.isEmpty,
+              keyBytes.count == kCCKeySizeAES128,
+              ivBytes.count == kCCBlockSizeAES128 else { return nil }
+
+        var out = [UInt8](repeating: 0, count: data.count + kCCBlockSizeAES128)
+        var moved = 0
+        let status = CCCrypt(CCOperation(kCCEncrypt),
+                             CCAlgorithm(kCCAlgorithmAES),
+                             CCOptions(kCCOptionPKCS7Padding),   // CBC 是默认模式，别再叠 ECBMode
+                             keyBytes, keyBytes.count,
+                             ivBytes,
+                             data, data.count,
+                             &out, out.count,
+                             &moved)
+        guard status == kCCSuccess else { return nil }
+        return Data(out.prefix(moved)).base64EncodedString()
+    }
+
     /// 小写 md5 hex（签名用）
     ///
     /// `CC_MD5` 在 iOS 13+ 被标了 deprecated（"use CryptoKit"），但 CryptoKit 没有 MD5；
@@ -425,6 +833,240 @@ enum NeteaseAPI {
         var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
         CC_MD5(data, CC_LONG(data.count), &digest)
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - 登录（weapi：手机号 / 扫码；网页登录见 `NeteaseWebLoginView`）
+    //
+    // 登录这套走**网页版**的 weapi（AES-128-CBC + RSA），因为短信发码 / 二维码只有网页版接口才有；
+    // 拿到 `MUSIC_U` 之后，搜索 / 播放地址那套 eapi 直接复用同一个 cookie，行为不变。
+    //
+    // 2026-12-12 实测（`build_user/_nc_probe2.py`，Python + openssl 复刻同一套算法）：
+    //   POST /weapi/login/qrcode/unikey       → {"code":200,"unikey":"a03aaa47-e099-4d77-b38d-7ab4e7fa734f"}
+    //   POST /weapi/login/qrcode/client/login → {"code":801,"message":"等待扫码"}
+    //   （假 key）                            → {"code":800,"message":"二维码不存在或已过期"}
+    //   POST /weapi/sms/captcha/sent（空号）  → {"code":400,"message":"手机号码不符合规范"}
+    //   POST /weapi/sms/captcha/sent（本机 IP）→ {"code":400,"message":"当天发送验证码的条数超过限制"}
+    //   POST /weapi/login/cellphone（假号）   → {"code":-460,"message":"检测到您的网络环境存在风险，请稍后再试"}
+    // 加密串不对时服务端的回应是 **200 + 空 body**（实测），所以「能拿到 JSON」本身就证明加密是对的。
+
+    private static let weapiPresetKey = "0CoJUm6Qyw8W8jud"
+    private static let weapiIV = "0102030405060708"
+    private static let weapiPubKey = "010001"
+    /// RSA 模数（公开的，网页版 JS 里写死的同一个值）
+    private static let weapiModulus = "00e0b509f6259df8642dbc35662901477df22677ec152b5ff68ace615bb7b725152b3ab17a876aea8a5aa76d2e417629ec4ee341f56135fccf695280104e0312ecbda92557c93870114af6c9d05c4f7f0c3685b7a46bee255932575cce10b424d813cfe4875d3e82047b97ddef52741d546b8e289dc6935b3ece0462db0a22b8e7"
+    /// ⚠️ 必须桌面 UA：移动 UA 会被网易云导向「下载 App」页，登录表单/二维码都不出来
+    private static let weapiUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    /// weapi 的游客 cookie：`os=pc` 才会命中网页版协议。**不带 MUSIC_U**（这一步还没登录）
+    private static let weapiCookie = "os=pc; appver=2.9.7; osver=Mac%20OS%20X"
+
+    /// 扫码状态（网易云自己的四档，数字就是接口回的业务码）
+    enum QRStatus: Int {
+        case expired = 800
+        case waiting = 801
+        case scanned = 802
+        case confirmed = 803
+    }
+
+    /// 发短信验证码。失败时抛出的 `.server` 里就是服务端原话（「操作频繁」「手机号码不符合规范」…）。
+    static func sendLoginCode(phone: String, ctcode: String = "86") async throws {
+        let (json, _) = try await weapiRaw("/sms/captcha/sent",
+                                           ["cellphone": phone, "ctcode": ctcode, "secret": "weapi"])
+        try throwIfFailed(json)
+    }
+
+    /// 手机号 + 验证码登录。成功时响应头 `Set-Cookie` 里带 `MUSIC_U`。
+    static func loginBySMSCode(phone: String, ctcode: String = "86",
+                               captcha: String) async throws -> NeteaseLoginProfile {
+        let (json, headers) = try await weapiRaw("/login/cellphone",
+                                                 ["phone": phone, "countrycode": ctcode,
+                                                  "captcha": captcha, "rememberLogin": "true"])
+        try throwIfFailed(json)
+        return saveLogin(headers: headers, profile: json["profile"] as? [String: Any])
+    }
+
+    /// 扫码第 1 步：拿 unikey。二维码内容 = `https://music.163.com/login?codekey=<unikey>`
+    static func qrcodeUnikey() async throws -> String {
+        let (json, _) = try await weapiRaw("/login/qrcode/unikey", ["type": 1])
+        try throwIfFailed(json)
+        guard let key = json["unikey"] as? String, !key.isEmpty else { throw NeteaseError.changed }
+        return key
+    }
+
+    /// 扫码第 2 步：轮询一次。`confirmed` 时顺手把 cookie 落盘。
+    static func qrcodeCheck(key: String) async throws -> QRStatus {
+        let (json, headers) = try await weapiRaw("/login/qrcode/client/login", ["key": key, "type": 1])
+        let code = Int(number(json["code"]) ?? 0)
+        guard let status = QRStatus(rawValue: code) else {
+            throw NeteaseError.server(code: code,
+                                      message: (json["message"] as? String) ?? (json["msg"] as? String) ?? "")
+        }
+        if status == .confirmed {
+            saveLogin(headers: headers, profile: json["profile"] as? [String: Any])
+        }
+        return status
+    }
+
+    /// 网页登录 / PC 扫码读到 `MUSIC_U` 后：把整串 cookie 存下来（昵称稍后异步补）。
+    @discardableResult
+    static func adoptCookie(_ cookie: String) -> NeteaseLoginProfile {
+        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return NeteaseLoginProfile() }
+        sessionCookie = trimmed
+        return NeteaseLoginProfile(nickname: profileNickname, avatar: profileAvatar, uid: profileUID)
+    }
+
+    /// 拉一次自己的资料（昵称 / 头像 / uid）。失败静默——只影响顶部那行字，不影响听歌。
+    @discardableResult
+    static func refreshProfile() async -> NeteaseLoginProfile {
+        guard !sessionCookie.isEmpty else { return NeteaseLoginProfile() }
+        do {
+            let (json, _) = try await weapiRaw("/user/account", ["csrf_token": ""],
+                                               cookie: sessionCookie + "; " + weapiCookie)
+            try throwIfFailed(json)
+            applyProfile(json["profile"] as? [String: Any])
+        } catch {
+            // 静默：没网 / 风控 / 接口改字段都不该把「已登录」变成报错
+        }
+        return NeteaseLoginProfile(nickname: profileNickname, avatar: profileAvatar, uid: profileUID)
+    }
+
+    /// 打一次 weapi 端点。返回值除了 JSON 还要**响应头**——登录成功后 `MUSIC_U` 只在 `Set-Cookie` 里。
+    private static func weapiRaw(_ path: String, _ payload: [String: Any],
+                                 cookie: String? = nil) async throws -> (json: [String: Any], headers: [AnyHashable: Any]) {
+        let jsonData: Data
+        do {
+            jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        } catch {
+            throw NeteaseError.changed
+        }
+        guard let text = String(data: jsonData, encoding: .utf8) else { throw NeteaseError.changed }
+
+        // 明文 → presetKey 加密一次 → 每次随机的 secretKey 再加密一次；
+        // encSecKey 让服务端能解出 secretKey（RSA 明文就是 secretKey 本身）。
+        let secret = randomSecretKey()
+        guard let stage1 = aesCBCBase64(text, key: weapiPresetKey),
+              let stage2 = aesCBCBase64(stage1, key: secret) else { throw NeteaseError.changed }
+
+        guard let url = URL(string: base + "/weapi" + path + "?csrf_token=") else { throw NeteaseError.changed }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue(weapiUserAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://music.163.com", forHTTPHeaderField: "Referer")
+        req.setValue(cookie ?? weapiCookie, forHTTPHeaderField: "Cookie")
+        req.httpBody = Data(("params=" + formEncode(stage2)
+                             + "&encSecKey=" + rsaEncSecKey(secret)).utf8)
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw mapError(error)
+        }
+        let http = response as? HTTPURLResponse
+        if let http, !(200...299).contains(http.statusCode) { throw NeteaseError.http(http.statusCode) }
+        // 加密串不对时网易云的回应是 **200 + 空 body**（实测），别伪装成「网络错误」
+        guard let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+              let dict = obj as? [String: Any] else { throw NeteaseError.changed }
+        return (dict, http?.allHeaderFields ?? [:])
+    }
+
+    /// `code != 200` 一律抛 `.server`，把服务端原话带出去（界面直接显示）。
+    private static func throwIfFailed(_ json: [String: Any]) throws {
+        let code = Int(number(json["code"]) ?? 200)
+        guard code != 200 else { return }
+        let message = (json["message"] as? String) ?? (json["msg"] as? String) ?? ""
+        throw NeteaseError.server(code: code, message: message)
+    }
+
+    /// 16 位随机字母数字（每次请求都换，服务端靠它解第二层 AES）
+    private static func randomSecretKey() -> String {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        var out = ""
+        for _ in 0..<16 { out += String(alphabet.randomElement() ?? "a") }
+        return out
+    }
+
+    /// 表单值转义：base64 里的 `+ / =` 不转会被服务端解成另一串（`+` 还会被当成空格）
+    private static func formEncode(_ s: String) -> String {
+        var out = ""
+        for ch in s {
+            switch ch {
+            case "+": out += "%2B"
+            case "/": out += "%2F"
+            case "=": out += "%3D"
+            default: out += String(ch)
+            }
+        }
+        return out
+    }
+
+    /// `encSecKey` = `(reverse(secretKey) 的字节 → 大整数) ^ 65537 mod n`，左补 0 到 256 位十六进制。
+    ///
+    /// ⚠️ 2026-12-12 实测纠正：网上流传的 Python 版把「每个字符转 ASCII 再拼成十进制」当大整数，
+    ///    那串数**不是同一个数**（字符 `a` 的 97 ≠ 字节 0x61），服务端解出来是乱码 →
+    ///    回 `200` + **空 body**。换成「字节拼接」后 unikey 立刻返回 `{"code":200,...}`。
+    ///
+    /// 没有 BigInt：自己写了个只够用的大整数（`NeteaseBigUInt`，见文件末尾）。
+    private static func rsaEncSecKey(_ secretKey: String) -> String {
+        let reversedBytes = Array(String(secretKey.reversed()).utf8)
+        let cipher = NeteaseBigUInt.modPow(
+            base: NeteaseBigUInt.limbs(from: reversedBytes),
+            exponent: NeteaseBigUInt.limbs(from: NeteaseBigUInt.hexBytes(weapiPubKey)),
+            modulus: NeteaseBigUInt.limbs(from: NeteaseBigUInt.hexBytes(weapiModulus))
+        )
+        let hex = NeteaseBigUInt.hexString(cipher)
+        return String(repeating: "0", count: max(0, 256 - hex.count)) + hex
+    }
+
+    /// 从响应头 / cookie 罐里捞出 `MUSIC_U`，存整串 cookie + 昵称头像。
+    @discardableResult
+    private static func saveLogin(headers: [AnyHashable: Any], profile: [String: Any]?) -> NeteaseLoginProfile {
+        let host = URL(string: "https://music.163.com")
+        var musicU = ""
+        if let host {
+            // ① 这次响应的 `Set-Cookie` 里直接挑（最准，就是刚发的那个）
+            var fields: [String: String] = [:]
+            for (k, v) in headers where (k as? String)?.caseInsensitiveCompare("Set-Cookie") == .orderedSame {
+                if let s = v as? String { fields["Set-Cookie"] = s }
+            }
+            if !fields.isEmpty {
+                musicU = HTTPCookie.cookies(withResponseHeaderFields: fields, for: host)
+                    .first { $0.name == "MUSIC_U" && !$0.value.isEmpty }?.value ?? ""
+            }
+        }
+        // ② 响应头被合并 / 被 URLSession 直接吃进 cookie 罐时，从罐里捞一次
+        if musicU.isEmpty, let host {
+            musicU = HTTPCookieStorage.shared.cookies(for: host)?
+                .first { $0.name == "MUSIC_U" && !$0.value.isEmpty }?.value ?? ""
+        }
+        if !musicU.isEmpty { sessionCookie = cookieString(musicU: musicU, host: host) }
+        applyProfile(profile)
+        return NeteaseLoginProfile(nickname: profileNickname, avatar: profileAvatar, uid: profileUID)
+    }
+
+    /// `music.163.com` 域下所有 cookie 拼成 `a=b; c=d`（同名只留一个，`MUSIC_U` 排第一）
+    private static func cookieString(musicU: String, host: URL?) -> String {
+        var pairs: [String: String] = [:]
+        if let host, let all = HTTPCookieStorage.shared.cookies(for: host) {
+            for c in all where !c.value.isEmpty && pairs[c.name] == nil { pairs[c.name] = c.value }
+        }
+        pairs["MUSIC_U"] = musicU
+        let rest = pairs.keys.filter { $0 != "MUSIC_U" }.sorted()
+        return (["MUSIC_U=\(musicU)"] + rest.map { "\($0)=\(pairs[$0] ?? "")" }).joined(separator: "; ")
+    }
+
+    /// 昵称 / 头像 / uid 落盘。接口偶尔回 `null`，一律当没有。
+    private static func applyProfile(_ dict: [String: Any]?) {
+        guard let dict else { return }
+        if let nick = dict["nickname"] as? String, !nick.isEmpty { profileNickname = nick }
+        if let avatar = dict["avatarUrl"] as? String, !avatar.isEmpty { profileAvatar = avatar }
+        if let uid = dict["userId"] {
+            profileUID = String(describing: uid)
+            if profileUID == "<null>" { profileUID = "" }
+        }
     }
 
     // MARK: - 解析
@@ -492,5 +1134,199 @@ enum NeteaseAPI {
         default:
             return .http(urlError.errorCode)
         }
+    }
+}
+
+// MARK: - 大整数（只为 RSA 服务；1024 位模幂，纯 Swift，不引第三方）
+//
+// 为什么自己写：`encSecKey` 要做 `m ^ 65537 mod n`，n 是 1024 位。
+// Swift 标准库里没有 BigInt，为了这一处引第三方包不值得（工程至今没有第三方依赖）。
+//
+// 表示法：`[UInt32]` 小端（limbs[0] 是最低 32 位），高位 0 一律裁掉。
+// 只实现用得到的几个运算：比较 / 加 / 减 / 左移一位 / 取模 / 加模 / 乘模 / 模幂。
+// 量级：1024 位下一次 modPow ≈ 17 次 modMul，实测毫秒级，放主线程也不卡。
+fileprivate enum NeteaseBigUInt {
+    typealias Limbs = [UInt32]
+
+    /// 大端字节串 → limbs
+    static func limbs(from bytes: [UInt8]) -> Limbs {
+        guard !bytes.isEmpty else { return [0] }
+        var out: Limbs = []
+        var end = bytes.count
+        while end > 0 {
+            let start = max(0, end - 4)
+            var v: UInt32 = 0
+            for i in start..<end { v = (v << 8) | UInt32(bytes[i]) }
+            out.append(v)
+            end = start
+        }
+        return trim(out)
+    }
+
+    /// 十六进制串（可带前导 0）→ 大端字节串
+    static func hexBytes(_ hex: String) -> [UInt8] {
+        var out: [UInt8] = []
+        var high: UInt8?
+        for ch in hex.unicodeScalars {
+            guard let d = digit(ch) else { continue }
+            if let h = high {
+                out.append((h << 4) | d)
+                high = nil
+            } else {
+                high = d
+            }
+        }
+        if let h = high { out.append(h << 4) }
+        return out
+    }
+
+    private static func digit(_ s: Unicode.Scalar) -> UInt8? {
+        switch s {
+        case "0"..."9": return UInt8(s.value - 48)
+        case "a"..."f": return UInt8(s.value - 87)
+        case "A"..."F": return UInt8(s.value - 55)
+        default: return nil
+        }
+    }
+
+    static func trim(_ a: Limbs) -> Limbs {
+        var a = a
+        while a.count > 1, a.last == 0 { a.removeLast() }
+        return a.isEmpty ? [0] : a
+    }
+
+    static func compare(_ a: Limbs, _ b: Limbs) -> Int {
+        if a.count != b.count { return a.count < b.count ? -1 : 1 }
+        var i = a.count - 1
+        while i >= 0 {
+            if a[i] != b[i] { return a[i] < b[i] ? -1 : 1 }
+            i -= 1
+        }
+        return 0
+    }
+
+    static func add(_ a: Limbs, _ b: Limbs) -> Limbs {
+        let n = max(a.count, b.count)
+        var out = Limbs(repeating: 0, count: n + 1)
+        var carry: UInt64 = 0
+        for i in 0..<n {
+            let x = i < a.count ? UInt64(a[i]) : 0
+            let y = i < b.count ? UInt64(b[i]) : 0
+            let s = x + y + carry
+            out[i] = UInt32(truncatingIfNeeded: s)
+            carry = s >> 32
+        }
+        out[n] = UInt32(truncatingIfNeeded: carry)
+        return trim(out)
+    }
+
+    /// 要求 `a >= b`
+    static func subtract(_ a: Limbs, _ b: Limbs) -> Limbs {
+        var out = a
+        var borrow: UInt64 = 0
+        for i in 0..<out.count {
+            let y = (i < b.count ? UInt64(b[i]) : 0) + borrow
+            let x = UInt64(out[i])
+            if x >= y {
+                out[i] = UInt32(x - y)
+                borrow = 0
+            } else {
+                out[i] = UInt32(truncatingIfNeeded: x &+ (UInt64(1) << 32) &- y)
+                borrow = 1
+            }
+        }
+        return trim(out)
+    }
+
+    static func shiftLeft1(_ a: Limbs) -> Limbs {
+        var out = Limbs(repeating: 0, count: a.count + 1)
+        var carry: UInt32 = 0
+        for i in 0..<a.count {
+            out[i] = (a[i] << 1) | carry
+            carry = a[i] >> 31
+        }
+        out[a.count] = carry
+        return trim(out)
+    }
+
+    static func bitLength(_ a: Limbs) -> Int {
+        var i = a.count - 1
+        while i >= 0, a[i] == 0 { i -= 1 }
+        if i < 0 { return 0 }
+        var v = a[i]
+        var bits = 0
+        while v > 0 {
+            bits += 1
+            v >>= 1
+        }
+        return i * 32 + bits
+    }
+
+    static func bit(_ a: Limbs, _ index: Int) -> Bool {
+        let limb = index / 32
+        guard limb >= 0, limb < a.count else { return false }
+        return (a[limb] >> UInt32(index % 32)) & 1 == 1
+    }
+
+    /// `a mod m`：二进制长除法（逐位左移一位，够减就减）
+    static func mod(_ a: Limbs, _ m: Limbs) -> Limbs {
+        let bits = bitLength(a)
+        guard bits > 0 else { return [0] }
+        var r: Limbs = [0]
+        var i = bits - 1
+        while i >= 0 {
+            r = shiftLeft1(r)
+            if bit(a, i) { r[0] |= 1 }
+            if compare(r, m) >= 0 { r = subtract(r, m) }
+            i -= 1
+        }
+        return r
+    }
+
+    /// `(x + y) mod m`，前提 `x < m`、`y < m`（最多只需减一次）
+    static func addMod(_ x: Limbs, _ y: Limbs, _ m: Limbs) -> Limbs {
+        let s = add(x, y)
+        return compare(s, m) >= 0 ? subtract(s, m) : s
+    }
+
+    /// `(a * b) mod m`：逐位「加两倍再按需加 a」，只用 addMod，不建大乘积
+    static func mulMod(_ a: Limbs, _ b: Limbs, _ m: Limbs) -> Limbs {
+        let bits = bitLength(b)
+        guard bits > 0 else { return [0] }
+        var r: Limbs = [0]
+        var i = bits - 1
+        while i >= 0 {
+            r = addMod(r, r, m)
+            if bit(b, i) { r = addMod(r, a, m) }
+            i -= 1
+        }
+        return r
+    }
+
+    static func modPow(base: Limbs, exponent: Limbs, modulus: Limbs) -> Limbs {
+        let b = mod(base, modulus)
+        let bits = bitLength(exponent)
+        guard bits > 0 else { return [1] }
+        var r: Limbs = [1]
+        if compare(r, modulus) >= 0 { r = mod(r, modulus) }
+        var i = bits - 1
+        while i >= 0 {
+            r = mulMod(r, r, modulus)
+            if bit(exponent, i) { r = mulMod(r, b, modulus) }
+            i -= 1
+        }
+        return r
+    }
+
+    /// limbs → 小写十六进制（不带前导 0；补到 256 位由调用方做）
+    static func hexString(_ a: Limbs) -> String {
+        guard let top = a.last else { return "0" }
+        var out = String(top, radix: 16)
+        if a.count > 1 {
+            for i in stride(from: a.count - 2, through: 0, by: -1) {
+                out += String(format: "%08x", a[i])
+            }
+        }
+        return out
     }
 }

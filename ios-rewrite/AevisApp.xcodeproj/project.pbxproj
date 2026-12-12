@@ -90,6 +90,8 @@
 		A100000000000000000000FD /* MusicPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FD /* MusicPlayerView.swift */; };
 		A100000000000000000000FE /* MusicSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FE /* MusicSheets.swift */; };
 		A100000000000000000000FF /* MusicLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FF /* MusicLibraryView.swift */; };
+		A10000000000000000000107 /* NeteaseLoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000106 /* NeteaseLoginSheet.swift */; };
+		A10000000000000000000108 /* NeteaseWebLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000107 /* NeteaseWebLoginView.swift */; };
 		A20000000000000000000001 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* AppIcon60x60@2x.png */; };
 		A20000000000000000000002 /* AppIcon60x60@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* AppIcon60x60@3x.png */; };
 		A20000000000000000000003 /* AppIcon1024.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* AppIcon1024.png */; };
@@ -222,6 +224,8 @@
 		B100000000000000000000FD /* MusicPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayerView.swift; sourceTree = "<group>"; };
 		B100000000000000000000FE /* MusicSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSheets.swift; sourceTree = "<group>"; };
 		B100000000000000000000FF /* MusicLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLibraryView.swift; sourceTree = "<group>"; };
+		B10000000000000000000106 /* NeteaseLoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseLoginSheet.swift; sourceTree = "<group>"; };
+		B10000000000000000000107 /* NeteaseWebLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseWebLoginView.swift; sourceTree = "<group>"; };
 		B10000000000000000000039 /* NetPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPathMonitor.swift; sourceTree = "<group>"; };
 		B20000000000000000000011 /* brand-qq.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-qq.png"; sourceTree = "<group>"; };
 		B20000000000000000000012 /* brand-wechat.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-wechat.png"; sourceTree = "<group>"; };
@@ -386,6 +390,8 @@
 				B100000000000000000000FE /* MusicSheets.swift */,
 				B100000000000000000000FF /* MusicLibraryView.swift */,
 				B10000000000000000000103 /* MusicLiveActivityWidget.swift */,
+				B10000000000000000000106 /* NeteaseLoginSheet.swift */,
+				B10000000000000000000107 /* NeteaseWebLoginView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -646,6 +652,8 @@
 				A100000000000000000000FF /* MusicLibraryView.swift in Sources */,
 				A10000000000000000000101 /* MusicActivityAttributes.swift in Sources */,
 				A10000000000000000000103 /* MusicLiveActivityController.swift in Sources */,
+				A10000000000000000000107 /* NeteaseLoginSheet.swift in Sources */,
+				A10000000000000000000108 /* NeteaseWebLoginView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

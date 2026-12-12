@@ -56,6 +56,8 @@ final class MusicPlayer: ObservableObject {
     private var remoteReady = false
     /// 来电 / 其它 App 抢音频时的打断通知（spec §10：打断结束要接着放）
     private var interruptionObserver: NSObjectProtocol?
+    /// 回前台对账（灵动岛 / 锁屏 / 系统暂停都可能在我们不在前台时改状态）
+    private var foregroundObserver: NSObjectProtocol?
     private var wasPlayingBeforeInterruption = false
     /// 锁屏 / 控制中心的封面缓存（按 songId）：下载一次复用，不跟 `AsyncImage` 重复拉
     private var artworkCache: [Int64: UIImage] = [:]
@@ -139,6 +141,15 @@ final class MusicPlayer: ObservableObject {
             if #available(iOS 16.2, *) {
                 await MusicLiveActivity.endAll()
             }
+        }
+
+        // 回前台对账：用户原话「从灵动岛点进去会暂停音乐，但是你显示的还是在播放，然后系统那些也没有」。
+        // 灵动岛 / 锁屏 / 系统回收都能在 App 不在前台时改播放状态，回前台必须按**播放器真实状态**
+        // 把 UI + 锁屏（NowPlaying）+ 灵动岛一起刷一遍，界面不许再骗人。
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.syncPlaybackState() }
         }
     }
 
@@ -503,7 +514,8 @@ final class MusicPlayer: ObservableObject {
                 lyricLine: self.activityLyricLine,
                 isPlaying: self.isPlaying,
                 duration: total,
-                startedAt: Date().addingTimeInterval(-self.elapsed)
+                startedAt: Date().addingTimeInterval(-self.elapsed),
+                elapsed: self.elapsed
             )
         }
     }
@@ -518,6 +530,7 @@ final class MusicPlayer: ObservableObject {
         let cover = activityCoverData
         let line = activityLyricLine
         let total = duration > 0 ? duration : current.seconds
+        let now = elapsed
         Task {
             await MusicLiveActivity.update(
                 title: current.name,
@@ -526,7 +539,8 @@ final class MusicPlayer: ObservableObject {
                 lyricLine: line,
                 isPlaying: playing,
                 duration: total,
-                startedAt: startedAt
+                startedAt: startedAt,
+                elapsed: now
             )
         }
     }
@@ -619,28 +633,75 @@ final class MusicPlayer: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    /// 锁屏封面：**下载一次就进缓存**，之后切回同一首直接复用，不再打网易云的 CDN。
-    /// 拉不到（没封面 / 网络断了）就不塞 artwork —— 锁屏会退回系统默认音符，不会卡住。
+    /// 把「界面 / 锁屏 / 灵动岛」全部对齐到 `AVPlayer` 的**真实状态**。
+    ///
+    /// 播放 / 暂停 / 切歌 / 拖进度这四条路径各自已经同步过了；这里兜的是
+    /// 「App 不在前台时被别人改了状态」：从灵动岛点进来、锁屏暂停、来电打断、系统回收。
+    /// 不对账就会出现用户说的「显示还在播放，其实已经暂停」。
+    func syncPlaybackState() {
+        if player.currentItem != nil {
+            switch player.timeControlStatus {
+            case .playing:
+                if !isPlaying { isPlaying = true }
+            case .paused:
+                if isPlaying { isPlaying = false }
+            case .waitingToPlayAtSpecifiedRate:
+                break
+            @unknown default:
+                break
+            }
+            let seconds = CMTimeGetSeconds(player.currentTime())
+            if seconds.isFinite, seconds >= 0 {
+                elapsed = seconds
+                let total = duration > 0 ? duration : (song?.seconds ?? 0)
+                progress = total > 0 ? min(max(seconds / total, 0), 1) : 0
+            }
+        } else if isPlaying {
+            isPlaying = false
+        }
+        updateNowPlaying()
+        syncLiveActivity(isPlaying: isPlaying)
+    }
+
+    /// 锁屏封面：**先读本地缓存**（`Caches/aevis-music/song-<id>.jpg`），没有再下一次并落盘。
+    /// 拉不到（没封面 / 断网且本地也没有）就不塞 artwork —— 锁屏会退回系统默认音符，不会卡住。
     private func loadArtwork(for song: NeteaseSong) {
         if artworkCache[song.id] != nil {
             updateNowPlaying()
             return
         }
-        guard let url = song.cover else {
+        guard song.id > 0 else {
+            updateNowPlaying()
+            return
+        }
+        let key = MusicArtworkCache.songKey(song.id)
+        if let disk = MusicArtworkCache.shared.memoryImage(for: key) {
+            artworkCache[song.id] = disk
             updateNowPlaying()
             return
         }
         Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: data) else { return }
+            // 磁盘命中 → 直接出图，不再碰网络
+            if let disk = await MusicArtworkCache.shared.storedImage(for: key) {
+                await MainActor.run {
+                    guard let self = self else { return }
+                    self.storeArtwork(disk, for: song.id)
+                }
+                return
+            }
+            guard let image = await MusicArtworkCache.shared.remoteImage(for: key, url: song.cover) else { return }
             await MainActor.run {
                 guard let self = self else { return }
-                // 只留最近 24 张：锁屏封面是大图，别让缓存无限涨
-                if self.artworkCache.count >= 24 { self.artworkCache.removeAll() }
-                self.artworkCache[song.id] = image
-                if self.song?.id == song.id { self.updateNowPlaying() }
+                self.storeArtwork(image, for: song.id)
             }
         }
+    }
+
+    /// 内存里只留最近 24 张：锁屏封面是大图，别让缓存无限涨（磁盘那份不删，下次还能秒出）
+    private func storeArtwork(_ image: UIImage, for songID: Int64) {
+        if artworkCache.count >= 24 { artworkCache.removeAll() }
+        artworkCache[songID] = image
+        if song?.id == songID { updateNowPlaying() }
     }
 
     /// 统一取错误文案：第三方接口走 `NeteaseError`，不套自家后端的错误码表。
@@ -674,6 +735,92 @@ enum MusicTime {
     static func remaining(total: Double, elapsed: Double) -> String {
         guard total.isFinite, total > 0 else { return "-0:00" }
         return "-" + short(max(total - max(elapsed, 0), 0))
+    }
+}
+
+// MARK: - 屏幕左边缘右滑返回（音乐模块专用）
+
+/// 只在**屏幕左边缘 24pt 内**起手、且水平位移明显压过纵向时才返回的音乐模块返回手势。
+///
+/// 为什么不直接用 `aeSwipeBack`（整屏跟手）：用户原话是
+/// 「你直接进去的话，在这里它可以往右滑，容易往下滑，你这白做了」——
+/// 音乐页整页都是纵向滚动（歌单 / 搜索结果 / 逐行歌词），整屏跟手会把「上下滚」
+/// 判成「右滑返回」，手指一斜就退出去。这里三条硬规则：
+///
+/// 1. **起手区**：`startLocation.x <= 24` 才接管，页面中间怎么滑都不返回；
+/// 2. **轴锁**：水平位移必须大于纵向的 2 倍（`abs(tx) > abs(ty) * 2`），否则本次手势彻底放弃，
+///    完全交给内部 `ScrollView`（纵向手势一律不返回）；
+/// 3. **阈值**：水平位移 > 60pt（或预测终点甩得够快）才关，避免轻碰就退。
+struct AEEdgeSwipeBack: ViewModifier {
+    var enabled: Bool = true
+    /// 起手区宽度（屏幕最左侧）
+    var edge: CGFloat = 24
+    /// 关闭阈值（水平位移，pt）
+    var threshold: CGFloat = 60
+    let onClose: () -> Void
+
+    @State private var dx: CGFloat = 0
+    /// 本次手势已做过方向判定
+    @State private var decided = false
+    /// 本次手势已锁定为横向
+    @State private var locked = false
+
+    private var width: CGFloat { UIScreen.main.bounds.width }
+
+    /// 跟手阶段必须无动画，否则每帧插值 → 手指后面拖残影
+    private func follow(_ x: CGFloat) {
+        var t = Transaction()
+        t.animation = nil
+        withTransaction(t) { dx = x }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: dx)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .onChanged { v in
+                        guard enabled else { return }
+                        // ① 不是边缘起手 → 完全不接管（内部滚动 / 点击都不受影响）
+                        guard v.startLocation.x <= edge else { return }
+
+                        if !decided {
+                            guard abs(v.translation.width) + abs(v.translation.height) >= 10 else { return }
+                            decided = true
+                            // ② 轴锁：水平要压过纵向 2 倍；否则本次手势判给 ScrollView
+                            locked = abs(v.translation.width) > abs(v.translation.height) * 2
+                            if !locked { return }
+                        }
+                        guard locked else { return }
+
+                        let tx = v.translation.width
+                        // 右滑 1:1 跟手，左滑只给 0.12 的橡皮筋
+                        follow(tx >= 0 ? tx : tx * 0.12)
+                    }
+                    .onEnded { v in
+                        guard enabled else { return }
+                        let wasLocked = decided && locked
+                        decided = false
+                        locked = false
+                        guard wasLocked else { return }
+
+                        let tx = v.translation.width
+                        let predicted = v.predictedEndTranslation.width
+                        if tx > threshold || predicted > threshold * 1.6 {
+                            withAnimation(.easeOut(duration: 0.18)) { dx = width }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { onClose() }
+                        } else {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) { dx = 0 }
+                        }
+                    }
+            )
+    }
+}
+
+extension View {
+    /// 音乐模块的边缘右滑返回：`.aeEdgeSwipeBack { dismiss() }`
+    func aeEdgeSwipeBack(enabled: Bool = true, onClose: @escaping () -> Void) -> some View {
+        modifier(AEEdgeSwipeBack(enabled: enabled, onClose: onClose))
     }
 }
 
@@ -738,9 +885,11 @@ struct MusicView: View {
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .hidesCapsuleDock()
-        .aeSwipeBack { dismiss() }
+        .aeEdgeSwipeBack { dismiss() }
         .onAppear {
             player.musicScreenVisible = true
+            // 进音乐页先对一次账：从灵动岛 / 锁屏回来时状态可能已经变了
+            player.syncPlaybackState()
             personas = PersonaStore.all()
             if personaID.isEmpty { personaID = personas.first?.id ?? "" }
         }
@@ -770,20 +919,29 @@ struct MusicView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
+            // 标准导航返回：圆形浅底 + `chevron.left` + 44×44 命中区。
+            // 旧版是 34×34、和头像挤在一起，用户原话「那个左上角返回键是没有的，就只有一个这种的」。
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
-                    .frame(width: 34, height: 34)
-                    .glassSurface(in: Circle(), material: .ultraThinMaterial)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        Circle().fill(AE.textPrimary.opacity(0.06))
+                    )
+                    .overlay(
+                        Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5)
+                    )
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .frame(width: 44, height: 44)
             .accessibilityLabel("返回主页")
 
             Button { showPersonaPicker = true } label: {
                 HStack(spacing: 7) {
                     if let p = persona {
-                        PersonaAvatar(persona: p, size: 28)
+                        PersonaAvatar(persona: p, size: 26)
                     }
                     Text(personaName)
                         .font(.system(size: 15, weight: .semibold))
@@ -793,6 +951,7 @@ struct MusicView: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(AE.textSecondary)
                 }
+                .padding(.leading, 2)
             }
             .buttonStyle(.plain)
 
@@ -806,7 +965,7 @@ struct MusicView: View {
                 .accessibilityLabel("我的音乐库")
         }
         .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .padding(.top, 4)
     }
 
     private func circleIcon(_ name: String) -> some View {
@@ -824,18 +983,23 @@ struct MusicView: View {
     private var duoAvatarBlock: some View {
         VStack(spacing: 10) {
             HStack(spacing: 0) {
-                DuoAvatar(raw: persona?.avatar ?? "",
-                          personaID: persona?.id,
-                          initial: persona?.name ?? "",
-                          size: 56)
+                // 两个头像错相位呼吸（差 0.6s）——用户说「到一起听的时候，它那个动效是没有的」
+                BreathingAvatar(isPlaying: player.isPlaying, delay: 0) {
+                    DuoAvatar(raw: persona?.avatar ?? "",
+                              personaID: persona?.id,
+                              initial: persona?.name ?? "",
+                              size: 56)
+                }
                 SoundWaveLine(width: 76, height: 26, isPlaying: player.isPlaying)
-                DuoAvatar(raw: Session.shared.avatar,
-                          personaID: nil,
-                          initial: Session.shared.email,
-                          size: 56)
+                BreathingAvatar(isPlaying: player.isPlaying, delay: 0.6) {
+                    DuoAvatar(raw: Session.shared.avatar,
+                              personaID: nil,
+                              initial: Session.shared.email,
+                              size: 56)
+                }
             }
 
-            Text("正在一起听")
+            Text(player.isPlaying ? "正在一起听" : "一起听 · 已暂停")
                 .font(.system(size: 11))
                 .foregroundStyle(AE.textSecondary)
         }
@@ -889,10 +1053,10 @@ struct MusicView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             } else if lines.isEmpty {
-                Text("这首歌还没有歌词")
+                Text("暂无歌词")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
-                Text("绑定 LRC 歌词后，播放时会逐行滚动，唱到哪一句亮到哪一句。")
+                Text("网易云这首没有给歌词。点进播放页可以手动贴一份 LRC。")
                     .font(.system(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .multilineTextAlignment(.center)
@@ -923,7 +1087,8 @@ struct MusicView: View {
 
     private func neighbor(_ index: Int?, _ offset: Int) -> String {
         guard let i = index else {
-            return offset == 0 ? (player.song?.name ?? "") : ""
+            // 还没唱到第一句：中间那行给第一句，**不给歌名**（拿歌名当歌词就是造假）
+            return offset == 0 ? (lines.first?.text ?? "") : ""
         }
         let j = i + offset
         return lines.indices.contains(j) ? lines[j].text : ""
@@ -942,8 +1107,12 @@ struct MusicView: View {
 
     private var entriesRow: some View {
         HStack(spacing: 10) {
-            entryPill(title: "网易云", note: "排行榜 · 搜索", icon: "cloud") { showBrowser = true }
-            entryPill(title: "我的音乐库", note: "\(store.localTracks.count) 首本地", icon: "music.note.list") {
+            // 两个入口**严格分开**（用户原话：「那个本地音乐库是本地上传的，不是网易云，谢谢」）：
+            // 左边=网易云的在线内容，右边=本机导入的音频文件，互不混。
+            entryPill(title: "网易云", note: "排行榜 · 搜索 · 歌单", icon: "cloud") { showBrowser = true }
+            entryPill(title: "我的音乐库",
+                      note: store.localTracks.isEmpty ? "还没有导入本地音乐" : "本机导入 · \(store.localTracks.count) 首",
+                      icon: "music.note.list") {
                 showLibrary = true
             }
         }
@@ -993,7 +1162,8 @@ struct MusicView: View {
             }
 
             HStack(spacing: 11) {
-                CoverImage(url: player.song?.cover, size: 52, radius: 10)
+                CoverImage(url: player.song?.cover, size: 52, radius: 10,
+                           cacheKey: player.song.map { MusicArtworkCache.songKey($0.id) })
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(player.song?.name ?? "还没有选歌")
@@ -1121,6 +1291,11 @@ struct MusicView: View {
 struct MusicCloudBrowser: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = MusicPlayer.shared
+    /// 网易云登录态（本机 cookie，只在这里读昵称/是否登录）
+    @ObservedObject private var ncSession = NeteaseSession.shared
+
+    @State private var showLogin = false
+    @State private var confirmSignOut = false
 
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
@@ -1143,34 +1318,52 @@ struct MusicCloudBrowser: View {
     private var searchMode: Bool { !trimmed.isEmpty }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
+        // ⚠️ 布局 bug 修复（用户截图 1：整页内容被挤在右侧约 40% 宽的一条，左边一大片空白）。
+        // 之前的写法只有 `VStack + ScrollView + padding`，没有一处显式声明「撑满整宽」；
+        // 里面最宽的子视图是 132pt 的歌单卡片，某些系统版本会据此把整页算成窄条。
+        // 现在：背景与内容分层，内容每一层都写死 `maxWidth: .infinity`，任何子视图都挤不窄它。
+        ZStack {
+            AppBackground().ignoresSafeArea()
 
-            searchField
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
+            VStack(spacing: 0) {
+                topBar
 
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    if searchMode {
-                        searchBlock
-                    } else if let opened = opened {
-                        playlistBlock(opened)
-                    } else {
-                        recommendBlock
+                searchField
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if searchMode {
+                            searchBlock
+                        } else if let opened = opened {
+                            playlistBlock(opened)
+                        } else {
+                            recommendBlock
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
+                    .padding(.bottom, 24)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 24)
-            }
+                .frame(maxWidth: .infinity)
 
-            if player.song != nil { miniBar }
+                if player.song != nil { miniBar }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .background(AppBackground())
-        .aeSwipeBack { dismiss() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .aeEdgeSwipeBack { dismiss() }
         .onChange(of: query) { value in scheduleSearch(value) }
         .onDisappear { searchTask?.cancel() }
+        .sheet(isPresented: $showLogin) { NeteaseLoginSheet() }
+        .confirmationDialog("退出网易云登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) { ncSession.signOut() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("退出后回到游客态：搜索和免费曲照常能听，会员曲会变灰。")
+        }
         .task {
             if playlists.isEmpty { await loadPlaylists() }
         }
@@ -1179,37 +1372,52 @@ struct MusicCloudBrowser: View {
     // MARK: 顶栏
 
     private var topBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 10) {
             Button { dismiss() } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
-                    Text("网易云")
-                        .font(.system(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(AE.textPrimary)
-                .frame(minWidth: 64, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(AE.textPrimary.opacity(0.06)))
+                    .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("返回")
 
+            Text("网易云")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+
             Spacer(minLength: 0)
 
-            // 数据来源标一下，避免用户以为这是我们自己的曲库
-            HStack(spacing: 4) {
-                Image(systemName: "music.note")
-                    .font(.system(size: 10, weight: .bold))
-                Text("网易云")
-                    .font(.system(size: 11, weight: .medium))
+            // 登录态：未登录可点（打开登录面板），已登录显示昵称，点进去是「退出登录？」。
+            // 网易云的搜索 / 播放仍然**匿名可用**，登录只是让会员曲、「我喜欢的」这些能用上。
+            Button {
+                if ncSession.loggedIn { confirmSignOut = true } else { showLogin = true }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(ncSession.loggedIn
+                         ? (ncSession.nickname.isEmpty ? "已登录" : ncSession.nickname)
+                         : "未登录 · 点这里登录")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(ncSession.loggedIn ? AE.accent : AE.textSecondary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary.opacity(0.7))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(AE.textSecondary.opacity(0.10)))
+                .contentShape(Capsule())
             }
-            .foregroundStyle(AE.textSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .glassSurface(in: Capsule(), material: .ultraThinMaterial)
+            .buttonStyle(.plain)
+            .accessibilityLabel(ncSession.loggedIn ? "网易云已登录，点此退出" : "登录网易云")
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .padding(.top, 4)
     }
 
     // MARK: 搜索框
@@ -1277,7 +1485,8 @@ struct MusicCloudBrowser: View {
 
     private func playlistCard(_ list: NeteasePlaylist) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            CoverImage(url: list.cover, size: 132, radius: 18)
+            CoverImage(url: list.cover, size: 132, radius: 18,
+                       cacheKey: MusicArtworkCache.playlistKey(list.id))
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: 3) {
                         Image(systemName: "play.fill").font(.system(size: 8, weight: .bold))
@@ -1327,7 +1536,8 @@ struct MusicCloudBrowser: View {
             .buttonStyle(.plain)
 
             HStack(alignment: .center, spacing: 12) {
-                CoverImage(url: list.cover, size: 76, radius: 14)
+                CoverImage(url: list.cover, size: 76, radius: 14,
+                           cacheKey: MusicArtworkCache.playlistKey(list.id))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(list.name)
                         .font(.system(size: 15.5, weight: .semibold))
@@ -1399,7 +1609,8 @@ struct MusicCloudBrowser: View {
     private func songRow(_ song: NeteaseSong) -> some View {
         let current = player.song?.id == song.id
         return HStack(spacing: 11) {
-            CoverImage(url: song.cover, size: 46, radius: 10)
+            CoverImage(url: song.cover, size: 46, radius: 10,
+                       cacheKey: MusicArtworkCache.songKey(song.id))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
@@ -1468,7 +1679,8 @@ struct MusicCloudBrowser: View {
             }
 
             HStack(spacing: 11) {
-                CoverImage(url: player.song?.cover, size: 42, radius: 10)
+                CoverImage(url: player.song?.cover, size: 42, radius: 10,
+                           cacheKey: player.song.map { MusicArtworkCache.songKey($0.id) })
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(player.song?.name ?? "")
@@ -1672,28 +1884,27 @@ struct MusicCloudBrowser: View {
 
 // MARK: - 封面
 
-/// 封面图：`AsyncImage` 够用（网易云 CDN 不需要我们那套自签线路，走系统默认 session 就行）。
-/// 加载中 / 失败都回落成一个音符占位，不留一块空白。
+/// 封面图：**本地缓存优先**（`Caches/aevis-music/<key>.jpg`），只有第一次才发请求。
+///
+/// 用户原话：「这个图片你应该是本地有缓存的，实时向那边拉取是有点麻烦的」。
+/// 旧版每行一个 `AsyncImage`：列表一滚就重新拉、断网就空块、切回同一首歌又拉一次。
+/// 现在内存 → 磁盘 → 网络三层，视图销毁重建也只是读一次内存。
 struct CoverImage: View {
     let url: URL?
     let size: CGFloat
     var radius: CGFloat = 12
+    /// 缓存 key：歌曲传 `MusicArtworkCache.songKey(id)`，歌单传 `playlistKey(id)`；
+    /// 都不传就按 URL 摘要缓存（同一张图不会重复拉）。
+    var cacheKey: String? = nil
+
+    @State private var image: UIImage?
 
     var body: some View {
         Group {
-            if let url = url {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.18))) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    case .failure:
-                        placeholder
-                    case .empty:
-                        placeholder
-                    @unknown default:
-                        placeholder
-                    }
-                }
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
             } else {
                 placeholder
             }
@@ -1704,6 +1915,30 @@ struct CoverImage: View {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .stroke(AE.textSecondary.opacity(0.12), lineWidth: 0.5)
         }
+        .task(id: key) { await load() }
+    }
+
+    private var key: String {
+        if let cacheKey, !cacheKey.isEmpty { return cacheKey }
+        if let url { return MusicArtworkCache.urlKey(url) }
+        return ""
+    }
+
+    private func load() async {
+        let key = self.key
+        guard !key.isEmpty, url != nil else {
+            image = nil
+            return
+        }
+        if let memory = MusicArtworkCache.shared.memoryImage(for: key) {
+            image = memory
+            return
+        }
+        if let disk = await MusicArtworkCache.shared.storedImage(for: key) {
+            image = disk
+            return
+        }
+        image = await MusicArtworkCache.shared.image(for: key, url: url)
     }
 
     private var placeholder: some View {
@@ -1716,67 +1951,89 @@ struct CoverImage: View {
     }
 }
 
-// MARK: - 一起听的声波连线（spec §9.2）
+// MARK: - 一起听的声波（spec §9.2）
 
-/// 网易云一起听房间页那条「横向声波」：76×26，1pt 中线打底 + 4 段正弦。
+/// 网易云一起听房间页那条「横向声波」，重做成**真·跳动的柱状波**。
 ///
-/// 播放时整条轻轻呼吸（纵向 0.92 ↔ 1.06），暂停冻结。
-/// 用 `TimelineView(.animation(paused:))` 驱动 —— 暂停时 SwiftUI 直接把时间线停掉，
-/// 不自己开 Timer，也不在暂停时白烧 CPU。
+/// 用户原话「到一起听的时候，它那个动效是没有的」——旧版只用 `scaleEffect(y:)` 整条
+/// 0.92↔1.06 呼吸 6.6fps，幅度只有 ±7%，在真机上几乎看不出来，而且
+/// `TimelineView(.animation(paused:))` 一旦以 `paused: true` 建过一次就容易被上层
+/// 重建吃掉。这一版：
+/// - **每根柱子独立振幅**（相位错开 0.9rad），从 18% 到 100% 高度上下跳，肉眼一眼能看出在动；
+/// - 播放时才挂 `TimelineView`，**暂停直接走静态分支**（没有任何 timer / 时间线在跑，完全冻结）；
+/// - 15fps 足够顺滑，也不烧电。
 struct SoundWaveLine: View {
     var width: CGFloat = 76
     var height: CGFloat = 26
     var isPlaying: Bool = true
 
+    private let barCount = 7
+    /// 暂停时的静态形状（高低错落，不是一条直线）
+    private let frozen: [CGFloat] = [0.34, 0.62, 0.92, 0.55, 0.80, 0.48, 0.28]
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.15, paused: !isPlaying)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            // 0.99 ± 0.07 → 0.92…1.06，一个来回约 4 秒，够轻
-            let breath: CGFloat = isPlaying ? 0.99 + 0.07 * CGFloat(sin(t * 1.6)) : 1
-            ZStack {
-                // 打底中线：1pt、很淡，波形围着它上下摆
-                Capsule()
-                    .fill(AE.textSecondary.opacity(0.25))
-                    .frame(height: 1)
-                SoundWaveShape()
-                    .stroke(AE.textSecondary.opacity(0.55),
-                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                    .frame(height: height)
-                    .scaleEffect(y: breath)
+        Group {
+            if isPlaying {
+                TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { context in
+                    bars(t: context.date.timeIntervalSinceReferenceDate)
+                }
+            } else {
+                bars(t: nil)
             }
-            .frame(width: width, height: height)
         }
         .frame(width: width, height: height)
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func bars(t: Double?) -> some View {
+        let spacing: CGFloat = 3
+        let barWidth = max((width - spacing * CGFloat(barCount - 1)) / CGFloat(barCount), 1.5)
+        HStack(alignment: .center, spacing: spacing) {
+            ForEach(0..<barCount, id: \.self) { i in
+                let amp = amplitude(i, t)
+                Capsule()
+                    .fill(AE.textSecondary.opacity(0.55))
+                    .frame(width: barWidth, height: max(3, height * amp))
+            }
+        }
+        .frame(width: width, height: height)
+    }
+
+    /// 振幅：0.18…1.0。`t == nil`（暂停）时用固定形状。
+    private func amplitude(_ index: Int, _ t: Double?) -> CGFloat {
+        guard let t else { return frozen[index % frozen.count] }
+        let phase = Double(index) * 0.9
+        // 两个不同频率叠一下，避免 7 根柱子整齐地一起上下（那样像整体缩放，不像波形）
+        let slow = sin(t * 2.2 + phase)
+        let fast = sin(t * 4.7 + phase * 1.7) * 0.35
+        let v = (slow + fast) * 0.5 + 0.5          // 0…1
+        return CGFloat(0.18 + 0.82 * min(max(v, 0), 1))
     }
 }
 
-/// 4 段振幅 12 / 5 / 14 / 7 的波形（中间两段最大、两端收小）。
+/// 头像呼吸缩放：两个头像**错相位**（调用方传 `delay`，第二个传 0.6s）。
 ///
-/// 每段用一条三次曲线画一个「拱」，相邻段上下交错 —— 观感就是一段音频波形，
-/// 不是正弦连续曲线（那样两端收不干净，不像网易云那张图）。
-struct SoundWaveShape: Shape {
-    var amplitudes: [CGFloat] = [12, 5, 14, 7]
+/// 同样只在播放时挂时间线；暂停时是恒等缩放，视图完全静止（不跑 timer）。
+struct BreathingAvatar<Content: View>: View {
+    var isPlaying: Bool
+    var delay: Double = 0
+    /// 呼吸幅度（±3%，再大就晃眼了）
+    var amplitude: CGFloat = 0.03
+    @ViewBuilder var content: () -> Content
 
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let mid = rect.midY
-        let count = max(amplitudes.count, 1)
-        let segment = rect.width / CGFloat(count)
-        path.move(to: CGPoint(x: rect.minX, y: mid))
-        for (i, raw) in amplitudes.enumerated() {
-            let x0 = rect.minX + segment * CGFloat(i)
-            let x1 = x0 + segment
-            let sign: CGFloat = i % 2 == 0 ? -1 : 1
-            // 别画到框外：留 1pt 给描边本身
-            let amp = min(raw, max(rect.height / 2 - 1, 1))
-            path.addCurve(
-                to: CGPoint(x: x1, y: mid),
-                control1: CGPoint(x: x0 + segment * 0.28, y: mid + sign * amp),
-                control2: CGPoint(x: x1 - segment * 0.28, y: mid + sign * amp)
-            )
+    var body: some View {
+        Group {
+            if isPlaying {
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate - delay
+                    content().scaleEffect(1 + amplitude * CGFloat(sin(t * 1.9)))
+                }
+            } else {
+                content()
+            }
         }
-        return path
     }
 }
 
