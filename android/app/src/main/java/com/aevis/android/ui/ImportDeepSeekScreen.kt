@@ -1412,9 +1412,18 @@ private fun dsSessionOf(text: String, base: String): DsRaw? {
 /**
  * DeepSeek 的 `messages[]` → 消息行。
  *
- * 正文在 `fragments[]` 里 `type == "RESPONSE"` 的 `content`；`role` 是**大写** `USER` / `ASSISTANT`
- * （也兼容小写）。`type == "FILE"` 只是附件元数据（`export_path` 常为 null，包里没有文件本体）
- * → **跳过，不算失败**。`SYSTEM` / `TOOL` 这类角色也丢。
+ * ★ 正文藏在 `fragments[]` 里，而且**两种角色用的 type 不一样**（实测 43MB 导出包：
+ * `USER` 19,469 条全是 `REQUEST`，`ASSISTANT` 19,923 条全是 `RESPONSE`）：
+ *   · `USER`   → `REQUEST`
+ *   · `ASSISTANT` → `RESPONSE`，另有少量 `TEMPLATE_RESPONSE`（官方兜底话术，也算正文）
+ * `THINK`（思考）、`CONTENT_RISK` / `TIP`（免责声明）**不进正文**，`FILE` 只是附件元数据
+ * （`export_path` 常为 null，包里没有文件本体）。
+ *
+ * 纯附件轮分两种，**不能一律丢**：
+ *   · **USER** 只发了图 / 文件（没有 REQUEST）→ 留一条 `user` 占位消息（`[图片] 文件名`），
+ *     否则后面那条 assistant 回答就成了「无源之水」；
+ *   · **ASSISTANT** 没有正文（只有 THINK / FILE）→ 跳过，那是纯思考。
+ * `SYSTEM` / `TOOL` 这类角色也丢。
  */
 private fun dsDsMessages(arr: JSONArray): List<DsLine> {
     val out = ArrayList<DsLine>(arr.length())
@@ -1426,11 +1435,24 @@ private fun dsDsMessages(arr: JSONArray): List<DsLine> {
             else -> continue
         }
         val sb = StringBuilder()
+        val files = ArrayList<String>()
         val frs = o.optJSONArray("fragments")
         if (frs != null) {
             for (j in 0 until frs.length()) {
                 val f = frs.optJSONObject(j) ?: continue
-                if (!f.optString("type").equals("RESPONSE", true)) continue
+                val type = f.optString("type")
+                if (type.equals("FILE", true)) {
+                    val fa = f.optJSONArray("files")
+                    if (fa != null) {
+                        for (k in 0 until fa.length()) {
+                            files.add(fa.optJSONObject(k)?.optString("file_name").orEmpty().trim())
+                        }
+                    } else {
+                        files.add(f.optString("file_name").trim())
+                    }
+                    continue
+                }
+                if (!DS_TEXT_FRAGMENTS.any { it.equals(type, true) }) continue
                 val c = dsContentOf(f.opt("content")).trim()
                 if (c.isEmpty()) continue
                 if (sb.isNotEmpty()) sb.append("\n\n")
@@ -1440,7 +1462,11 @@ private fun dsDsMessages(arr: JSONArray): List<DsLine> {
         var content = sb.toString()
         // 分享接口里偶尔是裸 content 字符串，兜一下
         if (content.isBlank()) content = dsContentOf(o.opt("content")).trim()
-        if (content.isBlank()) continue
+        if (content.isBlank()) {
+            // 纯附件轮：只给 USER 留占位（占位也是普通消息，照样算进 5000 条上限）
+            if (role != "user" || files.isEmpty()) continue
+            content = dsFilePlaceholder(files)
+        }
         out.add(
             DsLine(
                 Api.Msg(role = role, content = content.take(8000), who = o.optString("who")),
@@ -1449,6 +1475,24 @@ private fun dsDsMessages(arr: JSONArray): List<DsLine> {
         )
     }
     return out
+}
+
+/** 能进正文的 fragment 类型（大小写不敏感比较）。*/
+private val DS_TEXT_FRAGMENTS = setOf("RESPONSE", "REQUEST", "TEMPLATE_RESPONSE")
+
+/**
+ * 纯附件 USER 轮的占位文案：
+ *   · 一个 → `[图片] 《剥离计划》.docx`
+ *   · 多个 → `[图片] a.png、b.webp（共 3 个）`
+ *   · 拿不到文件名 → `[图片]`
+ */
+private fun dsFilePlaceholder(files: List<String>): String {
+    val named = files.filter { it.isNotBlank() }
+    return when {
+        named.isEmpty() -> "[图片]"
+        named.size == 1 -> "[图片] ${named[0]}"
+        else -> "[图片] ${named.take(2).joinToString("、")}（共 ${named.size} 个）"
+    }
 }
 
 /** 会话级时间：`updated_at` 优先（排序用），其次 `inserted_at` / `created_at`。*/
