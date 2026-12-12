@@ -56,6 +56,9 @@
 		A10000000000000000000060 /* HotConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000060 /* HotConfig.swift */; };
 		A100000000000000000000F1 /* ChatArchiveZip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F1 /* ChatArchiveZip.swift */; };
 		A100000000000000000000F2 /* ChatConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F2 /* ChatConfigView.swift */; };
+		A100000000000000000000F4 /* FilePorter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F4 /* FilePorter.swift */; };
+		A100000000000000000000F5 /* FontStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F5 /* FontStore.swift */; };
+		A100000000000000000000F6 /* FontSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F6 /* FontSettingsView.swift */; };
 		A10000000000000000000071 /* SilentPrefetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000071 /* SilentPrefetch.swift */; };
 		A10000000000000000000070 /* AppBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000070 /* AppBootstrap.swift */; };
 		A10000000000000000000061 /* PlazaDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000061 /* PlazaDetailViews.swift */; };
@@ -148,6 +151,9 @@
 		B10000000000000000000060 /* HotConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotConfig.swift; sourceTree = "<group>"; };
 		B100000000000000000000F1 /* ChatArchiveZip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatArchiveZip.swift; sourceTree = "<group>"; };
 		B100000000000000000000F2 /* ChatConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatConfigView.swift; sourceTree = "<group>"; };
+		B100000000000000000000F4 /* FilePorter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePorter.swift; sourceTree = "<group>"; };
+		B100000000000000000000F5 /* FontStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FontStore.swift; sourceTree = "<group>"; };
+		B100000000000000000000F6 /* FontSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FontSettingsView.swift; sourceTree = "<group>"; };
 		B10000000000000000000071 /* SilentPrefetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentPrefetch.swift; sourceTree = "<group>"; };
 		B10000000000000000000070 /* AppBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrap.swift; sourceTree = "<group>"; };
 		B10000000000000000000061 /* PlazaDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlazaDetailViews.swift; sourceTree = "<group>"; };
@@ -243,6 +249,8 @@
 				B1000000000000000000003D /* BackgroundKeepAlive.swift */,
 				B10000000000000000000040 /* PersonaStore.swift */,
 				B10000000000000000000042 /* EnvContext.swift */,
+				B100000000000000000000F4 /* FilePorter.swift */,
+				B100000000000000000000F5 /* FontStore.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -305,6 +313,7 @@
 				B100000000000000000000EB /* InviteView.swift */,
 				B100000000000000000000EC /* PromotionView.swift */,
 				B100000000000000000000ED /* ImportDeepSeekView.swift */,
+				B100000000000000000000F6 /* FontSettingsView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -491,6 +500,9 @@
 				A10000000000000000000060 /* HotConfig.swift in Sources */,
 				A100000000000000000000F1 /* ChatArchiveZip.swift in Sources */,
 				A100000000000000000000F2 /* ChatConfigView.swift in Sources */,
+				A100000000000000000000F4 /* FilePorter.swift in Sources */,
+				A100000000000000000000F5 /* FontStore.swift in Sources */,
+				A100000000000000000000F6 /* FontSettingsView.swift in Sources */,
 				A10000000000000000000071 /* SilentPrefetch.swift in Sources */,
 				A10000000000000000000070 /* AppBootstrap.swift in Sources */,
 				A10000000000000000000040 /* PersonaStore.swift in Sources */,
