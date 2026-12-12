@@ -29,6 +29,13 @@ final class MusicSubtitleSettings: ObservableObject {
     @Published var opacity: Double = 1 { didSet { save() } }
     @Published var position: MusicSubtitlePosition = .top { didSet { save() } }
     @Published var pinned: Bool = false { didSet { save() } }
+    /// 浮层位置：相对「预设位置」的位移（pt，x 向右 / y 向下）。
+    ///
+    /// 2026-12-13 用户原话：「那个是可以拖动的知道吧，那个不是固定的，就是我们那个推出来的话，
+    /// 那个就是那个歌词它是可以拖动的」。音乐页里的浮层和全 App 的浮层共用这**一份**位移，
+    /// 所以拖一次两边都在同一个位置（键：`aevisSubtitleOffsetX` / `aevisSubtitleOffsetY`）。
+    @Published var offsetX: Double = 0 { didSet { save() } }
+    @Published var offsetY: Double = 0 { didSet { save() } }
 
     /// 起始色板（spec §10「一排 7 个色点」）
     static let palette: [(name: String, hex: UInt32)] = [
@@ -45,6 +52,14 @@ final class MusicSubtitleSettings: ObservableObject {
         if d.object(forKey: Keys.opacity) != nil { opacity = d.double(forKey: Keys.opacity) }
         if let raw = d.string(forKey: Keys.position), let p = MusicSubtitlePosition(rawValue: raw) { position = p }
         if d.object(forKey: Keys.pinned) != nil { pinned = d.bool(forKey: Keys.pinned) }
+        if d.object(forKey: Keys.offsetX) != nil { offsetX = d.double(forKey: Keys.offsetX) }
+        if d.object(forKey: Keys.offsetY) != nil { offsetY = d.double(forKey: Keys.offsetY) }
+    }
+
+    /// 浮层回到预设位置（拖乱了 / 换了预设位置时用）
+    func resetOffset() {
+        offsetX = 0
+        offsetY = 0
     }
 
     var startColor: Color { Color.hex(startHex) }
@@ -78,6 +93,8 @@ final class MusicSubtitleSettings: ObservableObject {
         static let opacity = "aevisSubtitleOpacity"
         static let position = "aevisSubtitlePosition"
         static let pinned = "aevisSubtitlePinned"
+        static let offsetX = "aevisSubtitleOffsetX"
+        static let offsetY = "aevisSubtitleOffsetY"
     }
 
     private func save() {
@@ -89,6 +106,8 @@ final class MusicSubtitleSettings: ObservableObject {
         d.set(opacity, forKey: Keys.opacity)
         d.set(position.rawValue, forKey: Keys.position)
         d.set(pinned, forKey: Keys.pinned)
+        d.set(offsetX, forKey: Keys.offsetX)
+        d.set(offsetY, forKey: Keys.offsetY)
     }
 }
 
@@ -97,136 +116,125 @@ final class MusicSubtitleSettings: ObservableObject {
 /// 放歌时三行歌词浮在 App 各个页面上（音乐模块自己的页面除外）。
 /// 挂在 `AevisApp` 根视图最上层，**只读**播放器状态。
 ///
-/// 2026-12-12 用户要求：「显示字幕如果位置是不固定的话懂吗？就是可以拖动的」。
-/// 所以这一版：
-/// - 字幕卡**可以拖**（想放哪放哪），松手后把**归一化坐标**存进 `UserDefaults`
-///   （`aevis.lyricOverlay.pos`），下次启动 / 换页面都按存的位置显示；
-/// - 拖出安全区会被**夹回来**（`safeAreaInsets` + 卡片自身尺寸），不会跑到刘海或 Dock 下面；
-/// - 面板里选「顶部/中间/底部」预设 → 清掉记忆位置，回到预设；
-/// - 面板里打开「位置固定」→ 禁止拖动（只是锁住，不改已存坐标）。
-///
-/// 同一层里还挂了**全 App 悬浮迷你播放器**（`MusicMiniPlayerBar`）：
-/// 用户在主页 / 聊天 / 设置里也能看到当前这首歌、点一下进播放页。
+/// 2026-12-13：浮层本体抽成 `MusicSubtitleFloatLayer` —— 音乐页里挂的是同一个组件，
+/// 位置记忆只有一份（`aevisSubtitleOffsetX/Y`），拖哪边另一边都跟着走。
 struct MusicSubtitleOverlay: View {
+    @ObservedObject private var settings = MusicSubtitleSettings.shared
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            MusicSubtitleFloatLayer(hidesOnMusicScreen: true)
+            MusicMiniPlayerBar()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .onChange(of: settings.position) { _ in
+            // 用户选了预设位置 → 清掉拖拽记忆，立刻按预设走
+            settings.resetOffset()
+        }
+    }
+}
+
+// MARK: - 可拖动的歌词浮层（音乐页 / 其它页共用同一份位置）
+
+/// 三行歌词浮层：**可以拖**，松手把位移写进 `MusicSubtitleSettings.offsetX/Y`
+/// （UserDefaults `aevisSubtitleOffsetX` / `aevisSubtitleOffsetY`），下次打开还在上次的位置；
+/// 拖出安全区会被夹回来。
+///
+/// 为什么不用 `.sheet`：sheet 的下滑关闭会和拖动抢手势。这里是纯 `.overlay`，
+/// `GeometryReader` 里只放一个 `position` 过的卡片 —— 空白区域没有视图、不拦截点击，
+/// 所以不会挡住页面自己的按钮（拖动只发生在卡片上）。
+///
+/// 收起浮层不用点空白：齿轮 →「字幕」→「显示字幕」就是总闸。
+struct MusicSubtitleFloatLayer: View {
+    /// true = 音乐模块自己的页面里不显示（全局浮层用；音乐页里挂的是 false）
+    var hidesOnMusicScreen: Bool = false
+
     @ObservedObject private var player = MusicPlayer.shared
     @ObservedObject private var settings = MusicSubtitleSettings.shared
     @ObservedObject private var store = MusicStore.shared
 
-    /// 归一化坐标（0…1）。nil = 还没拖过 → 用面板里的预设位置。
-    @State private var pos: CGPoint? = MusicSubtitleOverlay.loadPosition()
-    /// 本次拖动中的位移
-    @State private var drag: CGSize = .zero
-
-    private static let posKey = "aevis.lyricOverlay.pos"
+    /// 拖动中的瞬时位移；松手后写回 `settings.offsetX/Y` 并清 0
+    @State private var live: CGSize = .zero
 
     private var lines: [MusicLyricLine] { store.lines(for: player.song?.id) }
     private var index: Int? { MusicLRC.index(in: lines, at: player.elapsed) }
 
     private var visible: Bool {
-        guard settings.enabled, player.song != nil, !player.musicScreenVisible else { return false }
-        guard !lines.isEmpty else { return false }
+        guard settings.enabled, player.song != nil, !lines.isEmpty else { return false }
+        if hidesOnMusicScreen, player.musicScreenVisible { return false }
         return player.isPlaying || player.elapsed > 0
     }
 
     var body: some View {
         GeometryReader { geo in
-            let cardWidth = min(max(geo.size.width - 56, 200), 460)
-            ZStack(alignment: .bottom) {
-                if visible {
-                    card
-                        .frame(width: cardWidth)
-                        .position(center(geo, cardWidth: cardWidth))
-                        .gesture(dragGesture(geo, cardWidth: cardWidth))
-                        .disabled(settings.pinned)
-                        .opacity(settings.opacity)
-                        .transition(.opacity)
-                }
-                MusicMiniPlayerBar()
+            let cardWidth = min(max(geo.size.width - 56, 180), 460)
+            if visible {
+                card
+                    .frame(width: cardWidth)
+                    .position(center(geo, cardWidth: cardWidth))
+                    .gesture(drag(geo, cardWidth: cardWidth))
+                    .disabled(settings.pinned)
+                    .opacity(settings.opacity)
+                    .transition(.opacity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.22), value: visible)
-        .onChange(of: settings.position) { _ in
-            // 用户选了预设位置 → 清掉拖拽记忆，立刻按预设走
-            pos = nil
-            MusicSubtitleOverlay.clearPosition()
-        }
     }
 
     // MARK: 位置
 
-    private static func loadPosition() -> CGPoint? {
-        guard let raw = UserDefaults.standard.string(forKey: posKey) else { return nil }
-        let parts = raw.split(separator: ",")
-        guard parts.count == 2,
-              let x = Double(parts[0]), let y = Double(parts[1]),
-              x.isFinite, y.isFinite else { return nil }
-        return CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
-    }
-
-    private static func savePosition(_ p: CGPoint) {
-        UserDefaults.standard.set("\(p.x),\(p.y)", forKey: posKey)
-    }
-
-    private static func clearPosition() {
-        UserDefaults.standard.removeObject(forKey: posKey)
-    }
-
-    /// 基准中心点（未拖动时）
-    private func basePoint(_ geo: GeometryProxy) -> CGPoint {
-        if let pos {
-            return CGPoint(x: pos.x * geo.size.width, y: pos.y * geo.size.height)
-        }
+    /// 预设中心（没拖过时的位置）
+    private func presetCenter(_ geo: GeometryProxy) -> CGPoint {
         switch settings.position {
-        case .top: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.17)
-        case .middle: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.5)
-        case .bottom: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.78)
+        case .top: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.20)
+        case .middle: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.50)
+        case .bottom: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.80)
         }
     }
 
     private func center(_ geo: GeometryProxy, cardWidth: CGFloat) -> CGPoint {
-        clamped(
-            CGPoint(x: basePoint(geo).x + drag.width, y: basePoint(geo).y + drag.height),
-            geo: geo,
-            cardWidth: cardWidth
-        )
+        let base = presetCenter(geo)
+        let raw = CGPoint(x: base.x + CGFloat(settings.offsetX) + live.width,
+                          y: base.y + CGFloat(settings.offsetY) + live.height)
+        return clamped(raw, geo: geo, cardWidth: cardWidth)
     }
 
-    /// 夹在安全区内：左右留 12pt，顶部避开状态栏 / 返回键，底部避开迷你播放器 + Dock。
+    /// 夹在安全区内：左右各留 12pt，顶部避开状态栏，底部避开控制条 / Dock
     private func clamped(_ point: CGPoint, geo: GeometryProxy, cardWidth: CGFloat) -> CGPoint {
         let inset = geo.safeAreaInsets
-        let halfWidth = cardWidth / 2
-        let minX = halfWidth + 12
-        let maxX = max(geo.size.width - halfWidth - 12, minX)
+        let half = cardWidth / 2
+        let minX = half + 12
+        let maxX = max(geo.size.width - half - 12, minX)
         let minY = inset.top + 56
-        let maxY = max(geo.size.height - 168, minY)
-        return CGPoint(
-            x: min(max(point.x, minX), maxX),
-            y: min(max(point.y, minY), maxY)
-        )
+        let maxY = max(geo.size.height - inset.bottom - 120, minY)
+        return CGPoint(x: min(max(point.x, minX), maxX),
+                       y: min(max(point.y, minY), maxY))
     }
 
-    private func dragGesture(_ geo: GeometryProxy, cardWidth: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+    private func drag(_ geo: GeometryProxy, cardWidth: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 2)
             .onChanged { value in
-                drag = value.translation
+                guard !settings.pinned else { return }
+                live = value.translation
             }
             .onEnded { value in
-                let base = basePoint(geo)
+                guard !settings.pinned else { live = .zero; return }
+                let base = presetCenter(geo)
                 let target = clamped(
-                    CGPoint(x: base.x + value.translation.width, y: base.y + value.translation.height),
+                    CGPoint(x: base.x + CGFloat(settings.offsetX) + value.translation.width,
+                            y: base.y + CGFloat(settings.offsetY) + value.translation.height),
                     geo: geo,
                     cardWidth: cardWidth
                 )
-                let normalized = CGPoint(
-                    x: min(max(target.x / max(geo.size.width, 1), 0), 1),
-                    y: min(max(target.y / max(geo.size.height, 1), 0), 1)
-                )
-                pos = normalized
-                MusicSubtitleOverlay.savePosition(normalized)
-                drag = .zero
+                // 存「相对预设位置」的位移：换机型 / 横竖屏都不会跑出安全区
+                settings.offsetX = Double(target.x - base.x)
+                settings.offsetY = Double(target.y - base.y)
+                live = .zero
             }
     }
+
+    // MARK: 卡片
 
     private var card: some View {
         VStack(spacing: 4) {
@@ -253,6 +261,14 @@ struct MusicSubtitleOverlay: View {
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            // 右上角一个小握把：告诉用户「这个能拖」
+            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(settings.startColor.opacity(0.5))
+                .padding(5)
+                .allowsHitTesting(false)
+        }
     }
 
     private var currentText: String {
@@ -802,11 +818,26 @@ struct MusicSubtitleSheet: View {
                             Spacer(minLength: 0)
                             Toggle("", isOn: $settings.pinned).labelsHidden().tint(AE.accentDeep)
                         }
+
+                        // 拖动位移存在本机（aevisSubtitleOffsetX/Y）；拖乱了可以一键回到预设位置
+                        HStack(spacing: 8) {
+                            Text("重置字幕位置")
+                                .font(.system(size: 13))
+                                .foregroundStyle(AE.textPrimary)
+                            Spacer(minLength: 0)
+                            Button { settings.resetOffset() } label: {
+                                Text("回到预设")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(AE.accent)
+                                    .frame(minHeight: 24)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(12)
                     .glassCard(cornerRadius: 16)
 
-                    Text("也可以直接在 App 里拖动字幕：松手后位置会记住，下次打开还在那儿；拖出屏幕边缘会自动夹回安全区。选了上面三个预设位置会清掉拖拽记忆。")
+                    Text("也可以直接在 App 里拖动字幕（播放页里也能拖，两个位置是同一份记忆）：松手后位置会记住，下次打开还在那儿；拖出屏幕边缘会自动夹回安全区。选了上面三个预设位置会清掉拖拽记忆。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -885,5 +916,164 @@ struct MusicSubtitleSheet: View {
             get: { Color.hex(settings[keyPath: keyPath]) },
             set: { settings[keyPath: keyPath] = MusicSubtitleSettings.hex(from: $0) }
         )
+    }
+}
+
+// MARK: - 选择角色（一起听 / 播放页顶部那个「切换角色」）
+
+/// 用户 2026-12-13 原话：「都说了点击切换角色应该是这个界面。」（截图：底部双列卡片 sheet）
+///
+/// 以前是 `confirmationDialog`（系统列表）：一屏最多塞五六行、没头像没简介，看不出选的是谁。
+/// 现在严格按截图做：
+/// - 底部 sheet + 顶部灰条（`presentationDragIndicator(.visible)` 由调用方挂）；
+/// - 标题「选择角色」17pt semibold 居中，右上角 32pt 圆形 X；
+/// - 副标题 13pt `AE.textSecondary`；
+/// - 内容 `LazyVGrid` 双列，每卡：72pt 圆头像 → 名字 15pt bold → 简介 11pt 两行截断；
+/// - 选中态 2pt 描边 + 右上角圆形勾；点卡片**立刻选中并关闭**。
+///
+/// 颜色全部走 `AE` / `Color.adaptive`（浅色近白 `#F7F5F8`、深色跟着卡面走），不写死白 / 黑。
+struct MusicPersonaPickerSheet: View {
+    let personas: [Persona]
+    let selectedID: String
+    /// 选中即生效：调用方写 `personaID`，本页负责把自己关掉
+    let onPick: (Persona) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+
+            if personas.isEmpty {
+                emptyState
+            } else {
+                ScrollView(showsIndicators: false) {
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(personas) { p in
+                            Button {
+                                onPick(p)
+                                dismiss()
+                            } label: {
+                                card(p)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+                }
+            }
+        }
+        .padding(.top, 18)
+        .glassSheetBackground()
+    }
+
+    // MARK: 头部
+
+    private var header: some View {
+        ZStack(alignment: .topTrailing) {
+            VStack(spacing: 5) {
+                Text("选择角色")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Text("选一位陪你听歌，TA 会知道你们在听什么")
+                    .font(.system(size: 13))
+                    .foregroundStyle(AE.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 56)
+
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(AE.textSecondary.opacity(0.12)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 16)
+            .accessibilityLabel("关闭")
+        }
+        .padding(.bottom, 16)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 6) {
+            Text("还没有角色")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Text("先去设置里建一个角色，回来就能一起听。")
+                .font(.system(size: 12))
+                .foregroundStyle(AE.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 40)
+    }
+
+    // MARK: 卡片
+
+    private func card(_ p: Persona) -> some View {
+        let selected = !selectedID.isEmpty && p.id == selectedID
+        return VStack(spacing: 8) {
+            PersonaAvatar(persona: p, size: 72)
+
+            Text(p.name)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(AE.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+
+            if !brief(p).isEmpty {
+                Text(brief(p))
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 152, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color.adaptive(dark: Color.hex(0x1E2028), light: Color.hex(0xF7F5F8)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(selected ? AE.textPrimary : AE.textSecondary.opacity(0.16),
+                        lineWidth: selected ? 2 : 0.5)
+        )
+        .overlay(alignment: .topTrailing) {
+            if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AE.card)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(AE.textPrimary))
+                    .padding(8)
+            }
+        }
+    }
+
+    /// 简介：先用 `tagline`（一句话人设），没有就取人设正文第一句，都没有就不显示这行
+    private func brief(_ p: Persona) -> String {
+        let tag = p.tagline.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tag.isEmpty { return tag }
+        let body = p.persona.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return "" }
+        guard let firstSentence = body.split(whereSeparator: { $0 == "\n" || $0 == "。" || $0 == "；" }).first
+        else { return "" }
+        return String(firstSentence.prefix(40))
     }
 }
