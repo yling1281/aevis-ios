@@ -184,6 +184,16 @@ jobs:
           echo "AppIcon 条目数：$N"
           unzip -l Aevis-rewrite-unsigned.ipa | grep "AppIcon" || true
           if [ "$N" -lt 3 ]; then echo "::warning::ipa 里只有 $N 个 AppIcon（先不阻断，人工核验）"; fi
+          # 2026-12-12：灵动岛 Widget 扩展必须真的嵌进 PlugIns，否则装上去永远不出现。
+          # 日志正文在 API 里拿不到（403），所以结论打成 annotation，公开 API 可直接读。
+          E=$(unzip -l Aevis-rewrite-unsigned.ipa | grep -c "AevisMusicWidget.appex/AevisMusicWidget$" || true)
+          echo "appex 可执行文件条目数：$E"
+          unzip -l Aevis-rewrite-unsigned.ipa | grep -i "AevisMusicWidget" | head -20 || true
+          if [ "$E" -ge 1 ]; then
+            echo "::notice::appex OK: Payload/AevisApp.app/PlugIns/AevisMusicWidget.appex 已打包"
+          else
+            echo "::error::appex 缺失：ipa 里没有 AevisMusicWidget.appex 可执行文件"
+          fi
 
       - name: Read marketing version
         id: ver
@@ -269,7 +279,13 @@ jobs:
       - name: Build for simulator
         run: |
           set -o pipefail
-          xcodebuild             -project AevisApp.xcodeproj             -scheme AevisApp             -sdk iphonesimulator             -configuration Debug             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""             build 2>&1 | tee sim-build.log
+          xcodebuild             -project AevisApp.xcodeproj             -scheme AevisApp             -sdk iphonesimulator             -configuration Debug             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""             build 2>&1 | tee sim-build.log || {
+            echo "===== sim build 错误摘要 ====="
+            grep -nE "error:|BUILD FAILED|Cycle inside|Multiple commands produce|Cannot|doesn't contain" sim-build.log | head -40 || true
+            # 日志正文（API 拿不到，403）→ 打成 annotation，公开 API 可读
+            grep -m 15 "error:" sim-build.log | while IFS= read -r L; do echo "::error::$L"; done || true
+            exit 1
+          }
 
       - name: Boot simulator & install
         run: |
