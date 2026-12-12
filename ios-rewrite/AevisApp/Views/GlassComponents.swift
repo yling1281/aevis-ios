@@ -102,6 +102,10 @@ enum AEGlass {
 //   ⚠️ 这一支被 `#if compiler(>=6.2)` 包着 —— 用 Xcode 16（Swift 6.1）编译时整段会被**剥掉**，
 //   不会因为「找不到 glassEffect 符号」而编译失败；等 CI 换成 Xcode 26 自动生效，不用再改代码。
 // - **其他版本** → `Material` 做模糊 + 极薄同色膜提亮（`AEGlass.cardFillOpacity`，已降到 0.10）。
+//
+// 2026-12-13（液态玻璃补全）：iOS 26 分支不再写死 `.regular`，改由 `liquidGlass` 逐级构造：
+// `.regular` →（可选）`.tint(glassTint)` 着色 →（可选）`.interactive(true)` 按压反馈。
+// 两个新参数都有默认值，**现有几十个调用点一个字都不用改**，行为与上一版完全一致。
 struct AEGlassSurface<S: Shape>: ViewModifier {
     /// 玻璃形状。传 `RoundedRectangle(cornerRadius:style:)` 就是圆角卡，传 `Capsule()` 就是果冻胶囊。
     var shape: S
@@ -120,6 +124,19 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
     /// 于是「选中的商品卡描边变紫」这个交互在真机上完全看不出来（一直画白边）。
     var strokeColor: Color = .white
     var shadowOpacity: Double = AEGlass.shadowOpacity
+    /// 2026-12-13 **液态玻璃着色**：iOS 26 分支传给 `Glass.tint(_:)`。
+    ///
+    /// 为什么单独开一个参数、不复用上面的 `tint`：`tint` 是**静态磨砂**那套的「提亮膜颜色」，
+    /// 传进去会按 `fillOpacity` 铺一层纯色膜；而 `Glass.tint` 是系统接口，只给玻璃**染色**
+    /// （保留折射和高光）。两者语义不同，混用会让老系统上一个参数变出两种观感。
+    /// `nil` = 不上色，就是系统标准 `.regular` 玻璃（绝大多数卡片都该是 nil）。
+    var glassTint: Color? = nil
+    /// 2026-12-13 **可交互玻璃**：iOS 26 分支传 `Glass.interactive(_:)`。
+    ///
+    /// 要开这个的是「本身能点、且要按压反馈」的玻璃（胶囊按钮、选中态），
+    /// 系统会在按下时做缩放/高光响应；纯展示用的卡片必须留 `false`，
+    /// 否则整张卡片会跟着手势抖动，看起来像是可点的。
+    var interactive: Bool = false
     @Environment(\.colorScheme) private var scheme
 
     @ViewBuilder
@@ -129,7 +146,7 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
             // 液态玻璃：系统自己处理模糊、折射、边缘高光，**不要再叠任何白膜**，
             // 叠了就成了用户说的「纯色」。阴影留着做分离。
             content
-                .glassEffect(.regular, in: shape)
+                .glassEffect(liquidGlass, in: shape)
                 .clipShape(shape)
                 .shadow(color: Color.black.opacity(shadowOpacity),
                         radius: AEGlass.shadowRadius, x: 0, y: AEGlass.shadowY)
@@ -140,6 +157,21 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
         legacy(content)
         #endif
     }
+
+    #if compiler(>=6.2)
+    /// 2026-12-13：把「着色 / 可交互」两个开关合成一个 `Glass` 值。
+    ///
+    /// 逐级赋值而不是写成 `.regular.tint(t).interactive(i)` 的一长串：
+    /// 着色参数是可选的，`nil` 时那一档根本不该参与构造；用 var 逐级覆盖，
+    /// 既不会因为「给 nil 传进 tint」把系统默认玻璃染成透明色，也不依赖可选链的求值顺序。
+    @available(iOS 26.0, *)
+    private var liquidGlass: Glass {
+        var g: Glass = .regular
+        if let glassTint = glassTint { g = g.tint(glassTint) }
+        if interactive { g = g.interactive(true) }
+        return g
+    }
+    #endif
 
     /// iOS 15–18：模糊靠 Material，颜色只靠一层很薄的膜。
     ///
@@ -265,6 +297,9 @@ extension View {
 
 extension View {
     /// 玻璃底座。`corner` 传 `nil` 且想要胶囊就自己传 `Capsule()`（用 `glassSurface(in:)`）。
+    ///
+    /// 2026-12-13：新增 `glassTint` / `interactive`（都带默认值，老调用点不受影响）——
+    /// 只有 iOS 26 的液态玻璃会用到它们，老系统继续走静态磨砂。
     func glassSurface(
         cornerRadius: CGFloat = AEGlass.cardRadius,
         material: Material = .ultraThinMaterial,
@@ -272,7 +307,9 @@ extension View {
         fillOpacity: Double? = nil,
         darkFillOpacity: Double? = nil,
         strokeOpacity: Double = AEGlass.strokeOpacity,
-        strokeColor: Color = .white
+        strokeColor: Color = .white,
+        glassTint: Color? = nil,
+        interactive: Bool = false
     ) -> some View {
         modifier(AEGlassSurface(
             shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
@@ -281,7 +318,9 @@ extension View {
             fillOpacity: fillOpacity,
             darkFillOpacity: darkFillOpacity,
             strokeOpacity: strokeOpacity,
-            strokeColor: strokeColor))
+            strokeColor: strokeColor,
+            glassTint: glassTint,
+            interactive: interactive))
     }
 
     /// 任意形状的玻璃底座（胶囊、圆形都用它）。
@@ -292,7 +331,9 @@ extension View {
         fillOpacity: Double? = nil,
         darkFillOpacity: Double? = nil,
         strokeOpacity: Double = AEGlass.strokeOpacity,
-        strokeColor: Color = .white
+        strokeColor: Color = .white,
+        glassTint: Color? = nil,
+        interactive: Bool = false
     ) -> some View {
         modifier(AEGlassSurface(
             shape: shape,
@@ -301,7 +342,84 @@ extension View {
             fillOpacity: fillOpacity,
             darkFillOpacity: darkFillOpacity,
             strokeOpacity: strokeOpacity,
-            strokeColor: strokeColor))
+            strokeColor: strokeColor,
+            glassTint: glassTint,
+            interactive: interactive))
+    }
+}
+
+// MARK: - 液态玻璃「合并容器」（2026-12-13）
+//
+// iOS 26 的液态玻璃有个老材质没有的特性：**相邻的玻璃会互相吸附、融合**（像水珠并在一起）。
+// 但这个效果不是自动的 —— 必须把彼此靠近的那几块玻璃放进 `GlassEffectContainer`，
+// 系统才知道「它们是一个组」，才会在拖拽/滚动时算融合形状。
+// 不包的话，每块玻璃各自采样背景，边贴边的时候会看到一条硬缝。
+//
+// 用法（**只包真正相邻的那几块**，不要整页包一层，包太大反而丢性能）：
+// ```swift
+// AEGlassMerge(spacing: 8) {
+//     chip("全部"); chip("会员"); chip("按次")
+// }
+// ```
+// - 老系统 / 老工具链：直接 `content()`，布局一模一样，只是没有融合（本来就是静态磨砂）。
+// - `spacing` 是系统算融合的距离阈值（点），不是布局间距 —— 布局间距仍由你自己的 HStack 决定。
+struct AEGlassMerge<Content: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content() }
+        } else {
+            content()
+        }
+        #else
+        // 老工具链（Swift < 6.2）：`GlassEffectContainer` 这个符号根本不存在，
+        // 整段被剥掉后必须还能编过 —— 所以这里一定要有 else 分支兜底。
+        content()
+        #endif
+    }
+}
+
+// MARK: - 圆形玻璃图标按钮（2026-12-13）
+//
+// 背景：顶栏那些返回 / 更多 / 关闭按钮以前是各页面手搓的
+// `Circle().fill(.ultraThinMaterial)` + 一道细描边 —— 几十处复制，质感还对不齐。
+// 这里收敛成**唯一入口**：
+// - iOS 26：真液态玻璃 + `.interactive(true)`（按下有系统级的缩放/高光响应）；
+// - 老系统：`AEGlassSurface.legacy` 那套「超薄磨砂 + 薄膜 + 细描边 + 内高光」，与原手搓版本同源。
+//
+// `active == true`（选中/开启态）时给玻璃**染色**（品牌墨靛蓝）并把图标转白，
+// 这样「亮着的按钮」和「普通按钮」一眼能分开，不用额外画描边。
+struct AEGlassCircleButton: View {
+    let systemName: String
+    /// 直径（点）。图标字号按 0.42 倍自动推，改尺寸不用再调字号。
+    var size: CGFloat = 40
+    /// 选中 / 开启态：玻璃染色 + 图标转白。
+    var active: Bool = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(active
+                                 ? Color.white
+                                 : Color.adaptive(dark: AE.textPrimary.opacity(0.92),
+                                                  light: AE.textPrimary.opacity(0.86)))
+                .frame(width: size, height: size)
+                // 染色只走 iOS 26 的 `glassTint`；老系统靠 accent 厚膜（0.88）做出同样的「亮着」观感。
+                .glassSurface(
+                    in: Circle(),
+                    tint: active ? AE.accent : nil,
+                    fillOpacity: active ? 0.88 : nil,
+                    darkFillOpacity: active ? 0.88 : nil,
+                    glassTint: active ? AE.accent : nil,
+                    interactive: true)
+        }
+        .buttonStyle(.plain)
+        .contentShape(Circle())
     }
 }
 

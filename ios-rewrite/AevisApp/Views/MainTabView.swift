@@ -3,9 +3,11 @@ import UIKit
 
 /// 主界面 TabBar（3 tab：主页 / 聊天 / 设置）。
 ///
-/// Dock 完全用苹果原生的，不自己画：
-/// - iOS 26+：系统自动给 Liquid Glass 玻璃 Dock；
-/// - iOS 16–18：标准 tab bar（`.tint` 跟随品牌墨靛蓝）。
+/// Dock 是**自绘的浮动胶囊**（2026-12-06 起，系统 bar 全部藏掉），不是系统原生 tab bar：
+/// - iOS 26+：胶囊底走 `AEGlassSurface` → 系统液态玻璃（`glassEffect`），有折射和高光；
+/// - iOS 16–18：同一入口回落静态磨砂（`Material` + 极薄膜 + 细描边 + 内高光）。
+/// 2026-12-13：以前 Dock 是手搓材质、注释还写着「CI 没有 glassEffect API」，那条已过期 ——
+/// 详见文件末尾「Dock 玻璃底」那段说明。
 ///
 /// 背景只在**这一层**挂一次（`AppBackground()` 放在 ZStack 最底层）：
 /// 以前各 tab 页各挂一份，切 tab / 关 sheet / 回前台时会有一块重绘空窗（用户看到「背景没了/闪白」）。
@@ -208,7 +210,12 @@ struct MainTabView: View {
     }
 
     /// 浮动胶囊：选中项展开成实底胶囊，未选中只有图标。
-    /// 材质用 `.ultraThinMaterial`，背景图再花也能透出一点，但不会像系统 tab bar 那样整条变透明。
+    ///
+    /// 2026-12-13（液态玻璃补全）：整条 Dock 是**一块**胶囊，所以背景直接走 `AEGlassSurface`
+    /// （`glassSurface(in: Capsule())`）—— iOS 26 上就是系统液态玻璃（折射 / 边缘高光系统自己画），
+    /// 老系统仍是原来那套「超薄磨砂 + 薄膜 + 细描边 + 内高光」（同一个 `legacy`，不再有第二份实现）。
+    /// ⚠️ 这里**不**包 `AEGlassMerge`：三个图标不是各自独立的玻璃块（只有选中项是一块品牌色实底胶囊，
+    /// 那是填充不是玻璃），没有可融合的相邻玻璃；硬包一层只会多一次离屏合成，白掉帧。
     private var capsuleDock: some View {
         HStack(spacing: 12) {
             ForEach(dockItems) { item in
@@ -217,7 +224,7 @@ struct MainTabView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .modifier(GlassDockBackground())
+        .glassSurface(in: Capsule(style: .continuous))
         .padding(.horizontal, 34)
         .padding(.top, 6)
         .padding(.bottom, 8)
@@ -302,65 +309,18 @@ private struct ClearTabBarBackground: ViewModifier {
     }
 }
 
-/// Dock 玻璃底（2026-12-06 用户要「iOS 26 那种玻璃型」）。
-/// - iOS 26+：直接用系统的 Liquid Glass（`.glassEffect`），有折射和高光；
-/// - iOS 16–18：用超薄材质 + 顶部高光 + 细描边模拟，视觉尽量靠近。
-private struct GlassDockBackground: ViewModifier {
-    // 2026-12-06：当前 CI 的 Xcode 还没有 iOS 26 的 .glassEffect API
-    // （编译报 "has no member 'glassEffect'"），所以全版本统一用
-    // 「超薄材质 + 顶部高光 + 渐变描边」模拟玻璃，视觉上接近 Liquid Glass。
-    // 等 SDK 支持后再加 `#available(iOS 26.0, *)` 分支换系统实现。
-    //
-    // ⚠️ 2026-12-12 暗色修复：高光/描边原本是写死的白（0.55 / 0.70），深色下
-    // 描边 vs Dock 底 **5.96:1** —— 像在深色胶囊上贴了一圈白胶带。现在按模式分开：
-    // 深色 高光 0.28/0.06、描边 0.34/0.08（实测描边落差 5.96 → 2.65）；浅色数值一字未改。
-    private var highlightTop: Color {
-        Color.adaptive(dark: Color.white.opacity(0.28), light: Color.white.opacity(0.55))
-    }
-    private var highlightMid: Color {
-        Color.adaptive(dark: Color.white.opacity(0.06), light: Color.white.opacity(0.10))
-    }
-    private var strokeTop: Color {
-        Color.adaptive(dark: Color.white.opacity(0.34), light: Color.white.opacity(0.70))
-    }
-    private var strokeBottom: Color {
-        Color.adaptive(dark: Color.white.opacity(0.08), light: Color.white.opacity(0.15))
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                ZStack {
-                    Capsule(style: .continuous).fill(.ultraThinMaterial)
-                    Capsule(style: .continuous).fill(Color.white.opacity(0.10))
-                }
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [highlightTop,
-                                     highlightMid,
-                                     Color.clear],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .allowsHitTesting(false)
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [strokeTop, strokeBottom],
-                            startPoint: .top, endPoint: .bottom
-                        ),
-                        lineWidth: 1
-                    )
-            )
-            .shadow(color: Color.black.opacity(0.18), radius: 16, y: 6)
-    }
-}
+// MARK: - Dock 玻璃底（2026-12-13 收口到 AEGlassSurface）
+//
+// 这里原来有一个手搓的 `GlassDockBackground`：`.ultraThinMaterial` + 白膜 + 渐变高光
+// + 渐变描边 + 自算阴影，一整套材质自己画。它当时的理由是「CI 的 Xcode 还没有 iOS 26 的
+// `.glassEffect` API，编译报 has no member」—— **这条结论已经过期**：
+// 2026-12-13 起 CI 改为优先选 Xcode 26（iOS 26 SDK / Swift 6.2），
+// 证据就是 `.github/workflows/build-ipa-rewrite.yml` 里的 `Select Xcode 26 (Liquid Glass SDK)`。
+//
+// 现在 Dock 直接走 `AEGlassSurface`（见 `capsuleDock`）：
+// - 工具链是 26 → 自动就是系统液态玻璃，Dock 和系统其他地方一个质感；
+// - 哪天真退回老工具链 → `#if compiler(>=6.2)` 把液态玻璃整段剥掉，自动回落静态磨砂，代码不用再动。
+// 手搓那套材质已删除：全 App 只允许有一个玻璃实现，否则用户又会看到「只有音乐页是玻璃」。
 
 /// 二级页声明「收起 Dock」的通道（2026-12-06）。
 /// 被 push 的页面挂 `.hidesCapsuleDock()`，MainTabView 收到后把胶囊收起来。
