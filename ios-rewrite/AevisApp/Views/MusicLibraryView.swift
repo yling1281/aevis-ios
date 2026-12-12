@@ -3,9 +3,12 @@ import UniformTypeIdentifiers
 
 // MARK: - 我的音乐库（spec §11）
 //
-// 整页覆盖（从 `MusicView` 的「我的音乐库」入口进来）。
-// 左侧「×」关，右侧「+」从文件导入音频（m4a / mp3 / aac / wav / flac）。
-// 列表里当前播放那首 → 歌名红色 + 声波；右侧胶囊：有歌词「歌词」（浅绿）/ 无歌词「绑定歌词」（浅蓝）。
+// ⚠️ 这一页**只有本机导入的音频**，和网易云的收藏 / 歌单 / 排行榜是两个世界。
+// 用户原话：「那个本地音乐库是本地上传的，不是网易云，谢谢」——
+// 旧版把 `player.queue`（网易云的歌）也混进这个列表，所以里面出现了「0 首本地」
+// 却还列着网易云歌曲的怪状态。现在只读 `MusicStore.localTracks`。
+//
+// 入口：音乐首页右下「我的音乐库」；列表行右侧「+」从文件导入（m4a / mp3 / aac / wav / flac）。
 
 struct MusicLibraryView: View {
     @Environment(\.dismiss) private var dismiss
@@ -14,43 +17,28 @@ struct MusicLibraryView: View {
 
     @State private var query = ""
     @State private var importing = false
-    @State private var bindSong: NeteaseSong?
+    @State private var bindTrack: LocalAudioTrack?
     @State private var showBind = false
     @State private var importError = ""
 
-    /// 列表行：本地音频和队列里的网易云歌混在一起展示
-    private struct Row: Identifiable {
-        let song: NeteaseSong
-        let local: LocalAudioTrack?
-        var id: Int64 { song.id }
+    /// 只有本机导入的这几种格式，**并且文件真的还在**
+    ///
+    /// `MusicStore.load()` 已经会自愈剔除失效条目；这里再兜一层：万一文件是
+    /// 本次启动之后才被清掉的（系统清沙盒 / iCloud 回收 / 用户在「文件」里删了），
+    /// 界面也不该冒出点了没反应的幽灵行。
+    private var alive: [LocalAudioTrack] {
+        store.localTracks.filter { store.url(for: $0) != nil }
     }
 
-    private var localIDs: Set<Int64> { Set(store.localTracks.map { $0.id }) }
-
-    private var allRows: [Row] {
-        var rows: [Row] = store.localTracks.map { track in
-            Row(song: NeteaseSong(id: track.id, name: track.name, artist: track.artist,
-                                  album: "本地音频", durationMs: track.durationMs, cover: nil, fee: 0),
-                local: track)
-        }
-        for song in player.queue where !localIDs.contains(song.id) {
-            if rows.contains(where: { $0.id == song.id }) { continue }
-            rows.append(Row(song: song, local: nil))
-        }
-        return rows
-    }
-
-    private var filtered: [Row] {
+    private var tracks: [LocalAudioTrack] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return allRows }
-        return allRows.filter {
-            $0.song.name.lowercased().contains(q) || $0.song.artist.lowercased().contains(q)
+        guard !q.isEmpty else { return alive }
+        return alive.filter {
+            $0.name.lowercased().contains(q) || $0.artist.lowercased().contains(q)
         }
     }
 
-    private var lyricCount: Int {
-        allRows.filter { store.hasLyrics($0.id) }.count
-    }
+    private var lyricCount: Int { alive.filter { store.hasLyrics($0.id) }.count }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,51 +46,56 @@ struct MusicLibraryView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("我的音乐库")
-                            .font(.system(size: 28, weight: .bold))
-                            .foregroundStyle(AE.textPrimary)
-                        Text("\(allRows.count) 首歌 · \(lyricCount) 首有歌词")
-                            .font(.system(size: 12))
-                            .foregroundStyle(AE.textSecondary)
+                    header
+                    // 启动时自愈剔掉过幽灵条目 → 明说一句，别让用户以为列表「自己少了东西」
+                    if store.prunedCount > 0 {
+                        Text("已自动隐藏 \(store.prunedCount) 条失效记录（文件不在这台设备上）")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(AE.textSecondary.opacity(0.85))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-
-                    searchField
-
                     if !importError.isEmpty {
                         Text(importError)
                             .font(.system(size: 11.5))
                             .foregroundStyle(AE.warm)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    if filtered.isEmpty {
-                        Text(query.isEmpty ? "还没有歌。右上角「+」从文件导入本地音频，或先去网易云挑几首。"
-                                           : "没搜到，换个关键词试试")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(AE.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 30)
+                    if alive.isEmpty {
+                        emptyState
                     } else {
-                        VStack(spacing: 0) {
-                            ForEach(filtered.indices, id: \.self) { index in
-                                rowView(filtered[index], index: index)
-                                if index != filtered.count - 1 {
-                                    Divider().opacity(0.35).padding(.leading, 66)
+                        searchField
+                        if tracks.isEmpty {
+                            Text("没搜到，换个关键词试试")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(AE.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 30)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(tracks.indices, id: \.self) { index in
+                                    rowView(tracks[index])
+                                    if index != tracks.count - 1 {
+                                        Divider().opacity(0.35).padding(.leading, 66)
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .glassCard(cornerRadius: 20)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .glassCard(cornerRadius: 20)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
                 .padding(.bottom, 30)
             }
+            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppBackground())
-        .aeSwipeBack { dismiss() }
+        .aeEdgeSwipeBack { dismiss() }
         .fileImporter(
             isPresented: $importing,
             allowedContentTypes: [.audio],
@@ -123,37 +116,91 @@ struct MusicLibraryView: View {
                 importError = error.localizedDescription
             }
         }
-        .sheet(isPresented: $showBind) { MusicLyricBindSheet(song: bindSong) }
+        .sheet(isPresented: $showBind) {
+            MusicLyricBindSheet(song: bindTrack.map(Self.song(from:)))
+        }
     }
 
     // MARK: 顶栏
 
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 10) {
+            // 真正的返回箭头（不是「×」）：圆形浅底 + chevron.left + 44×44 命中区
             Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
-                    .frame(width: 34, height: 34)
-                    .glassSurface(in: Circle(), material: .ultraThinMaterial)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(AE.textPrimary.opacity(0.06)))
+                    .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("关闭")
+            .accessibilityLabel("返回")
+
+            Text("我的音乐库")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
 
             Spacer(minLength: 0)
 
             Button { importing = true } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
-                    .frame(width: 34, height: 34)
-                    .glassSurface(in: Circle(), material: .ultraThinMaterial)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(AE.textPrimary.opacity(0.06)))
+                    .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("导入本地音频")
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 4)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("本机导入")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(AE.textPrimary)
+            Text("\(alive.count) 首 · \(lyricCount) 首绑了歌词 · 只存在这台设备上")
+                .font(.system(size: 12))
+                .foregroundStyle(AE.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "music.note.list")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(AE.textSecondary.opacity(0.55))
+            Text("还没有导入本地音乐")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Text("从「文件」里挑一个音频（m4a / mp3 / aac / wav / flac），拷进 App 后就能离线听。网易云的歌请去「网易云」那个入口。")
+                .font(.system(size: 12))
+                .foregroundStyle(AE.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+            Button { importing = true } label: {
+                Text("从文件导入")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(AE.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 34)
+        .padding(.horizontal, 12)
+        .glassCard(cornerRadius: 20)
     }
 
     private var searchField: some View {
@@ -182,13 +229,13 @@ struct MusicLibraryView: View {
 
     // MARK: 行
 
-    private func rowView(_ row: Row, index: Int) -> some View {
-        let current = player.song?.id == row.id
+    private func rowView(_ track: LocalAudioTrack) -> some View {
+        let current = player.song?.id == track.id
         return HStack(spacing: 11) {
-            cover(for: row)
+            cover(for: track)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.song.name)
+                Text(track.name)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(current ? Color.hex(0xE15C6B) : AE.textPrimary)
                     .lineLimit(1)
@@ -197,7 +244,7 @@ struct MusicLibraryView: View {
                     if current {
                         WaveformIcon()
                     }
-                    Text(subtitle(row.song))
+                    Text(subtitle(track))
                         .font(.system(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
@@ -206,7 +253,7 @@ struct MusicLibraryView: View {
 
             Spacer(minLength: 4)
 
-            if store.hasLyrics(row.id) {
+            if store.hasLyrics(track.id) {
                 Text("歌词")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(Color.hex(0x2E7D52))
@@ -214,7 +261,7 @@ struct MusicLibraryView: View {
                     .padding(.vertical, 4)
                     .background(Color.hex(0x87D9A9).opacity(0.28), in: Capsule())
             } else {
-                Button { bindSong = row.song; showBind = true } label: {
+                Button { bindTrack = track; showBind = true } label: {
                     Text("绑定歌词")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Color.hex(0x2F5E9E))
@@ -227,34 +274,35 @@ struct MusicLibraryView: View {
         }
         .padding(.vertical, 9)
         .contentShape(Rectangle())
-        .onTapGesture { play(row: row) }
+        .onTapGesture { player.playLocal(track) }
         .contextMenu {
-            Button("下一首播放") { player.enqueueNext(row.song) }
-            if let local = row.local {
-                Button("删除本地文件", role: .destructive) { store.removeLocal(local) }
+            Button("下一首播放") { player.enqueueNext(Self.song(from: track)) }
+            Button("删除本地文件", role: .destructive) { store.removeLocal(track) }
+        }
+    }
+
+    private func subtitle(_ track: LocalAudioTrack) -> String {
+        let dur = track.durationMs > 0
+            ? String(format: "%02d:%02d", Int(track.durationMs / 1000) / 60, Int(track.durationMs / 1000) % 60)
+            : "--:--"
+        return "本地音频 · \(dur)"
+    }
+
+    @ViewBuilder private func cover(for track: LocalAudioTrack) -> some View {
+        // 本地音频没有封面：按文件名 hash 生成柔和渐变块（歌曲行看起来不空）
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Self.gradient(for: track.name))
+            .frame(width: 44, height: 44)
+            .overlay {
+                Image(systemName: "music.note")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.9))
             }
-        }
     }
 
-    private func subtitle(_ song: NeteaseSong) -> String {
-        let dur = song.durationMs > 0 ? song.durationText : "--:--"
-        return "\(song.artist) · \(dur)"
-    }
-
-    @ViewBuilder private func cover(for row: Row) -> some View {
-        if let url = row.song.cover {
-            CoverImage(url: url, size: 44, radius: 10)
-        } else {
-            // 无封面：按歌名 hash 生成柔和渐变块（截图里就是这种彩色模糊块）
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Self.gradient(for: row.song.name))
-                .frame(width: 44, height: 44)
-                .overlay {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.9))
-                }
-        }
+    private static func song(from track: LocalAudioTrack) -> NeteaseSong {
+        NeteaseSong(id: track.id, name: track.name, artist: track.artist,
+                    album: "本地音频", durationMs: track.durationMs, cover: nil, fee: 0)
     }
 
     private static func gradient(for name: String) -> LinearGradient {
@@ -270,18 +318,5 @@ struct MusicLibraryView: View {
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
-    }
-
-    // MARK: 动作
-
-    @MainActor
-    private func play(row: Row) {
-        if let local = row.local {
-            player.playLocal(local)
-            return
-        }
-        let songs = filtered.filter { $0.local == nil }.map { $0.song }
-        let index = songs.firstIndex { $0.id == row.id } ?? 0
-        Task { await player.playInQueue(songs, startAt: index) }
     }
 }

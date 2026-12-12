@@ -98,6 +98,8 @@ final class MusicStore: ObservableObject {
     @Published private(set) var totalListenSeconds: Double = 0
     /// 本地导入的音频
     @Published private(set) var localTracks: [LocalAudioTrack] = []
+    /// 启动时自愈剔掉的「文件已不在」条目数（只给界面提示一次，不写盘）
+    @Published private(set) var prunedCount: Int = 0
 
     /// 解析缓存（不进 @Published：避免每 0.5 秒 tick 都把整页刷一遍）
     private var parsedLyrics: [Int64: [MusicLyricLine]] = [:]
@@ -267,7 +269,8 @@ final class MusicStore: ObservableObject {
         }
 
         let track = LocalAudioTrack(
-            id: -Int64(Date().timeIntervalSince1970 * 1000),
+            // 同一毫秒连点两次导入会撞 id（旧版就是纯毫秒时间戳）：末尾再乘 1000 加随机尾数
+            id: -(Int64(Date().timeIntervalSince1970 * 1000) * 1000 + Int64.random(in: 0..<1000)),
             name: raw.deletingPathExtension().lastPathComponent,
             artist: "本地音频",
             durationMs: ms,
@@ -308,7 +311,24 @@ final class MusicStore: ObservableObject {
         playCounts = Self.map(snap.playCounts)
         lyricText = Self.map(snap.lyricText)
         totalListenSeconds = snap.totalListenSeconds.isFinite ? max(snap.totalListenSeconds, 0) : 0
-        localTracks = snap.localTracks
+
+        // 自愈：磁盘上找不到文件的条目直接丢弃。
+        //
+        // 用户报障：「我本地明明没有音乐，它直接给我硬塞了 180 个。」
+        // 那 180 条就是**文件早已不在的历史残留**（旧版本迁移 / 沙盒被清 / 手动删过文件），
+        // 旧版这里 `localTracks = snap.localTracks` 原样信任 UserDefaults，列表照列不误，
+        // 点进去还播不了。现在加载即剔除，并立刻回写，别让脏数据留在盘上。
+        let dir = folder
+        let alive = snap.localTracks.filter { track in
+            FileManager.default.fileExists(atPath: dir.appendingPathComponent(track.fileName).path)
+        }
+        let dropped = snap.localTracks.count - alive.count
+        localTracks = alive
+        prunedCount = dropped
+        if dropped > 0 {
+            print("[music] pruned \(dropped) missing local tracks")
+            saveNow()   // 立刻回写（这里不是防抖路径，别用 saveSoon）
+        }
     }
 
     /// 合并写盘（0.6 秒防抖）：批注输入时每个字都会调一次，不能每次都序列化整包。
