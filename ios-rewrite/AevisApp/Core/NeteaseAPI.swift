@@ -88,8 +88,9 @@ enum NeteaseError: LocalizedError, Equatable {
         case .server(_, let message):
             return message.isEmpty ? "网易云拒绝了这次请求" : message
         case .risk(let code, let message):
-            // `-2` 是本地判定的「过了验证但没拿到登录态」，文案已经写好了，别再套风控话术
-            if code == -2 { return message }
+            // -2 = 本地判定「过了验证但没拿到登录态」；429 = 我们后端已经写好的人话
+            // （「网易云判定这次登录环境有风险」）。这两种文案直接用，别再套一层风控话术。
+            if code == -2 || code == 429 { return message }
             // 人话先说清楚「不是你的号有问题」，再给唯一有效的出路。
             // 服务端原话（「检测到您的网络环境存在风险」）附在后面，不隐藏。
             let tail = message.isEmpty ? "" : "（网易云原话：\(message)）"
@@ -973,15 +974,11 @@ enum NeteaseAPI {
         return json
     }
 
-    /// 打一次 eapi 端点，额外把**响应头**带出来（登录成功时 `MUSIC_U` 只在 `Set-Cookie` 里）。
+    /// 打一次 eapi 端点，额外把**响应头**带出来。
     ///
-    /// 短信发码 / 手机号登录的**主通道就是这里**：App 指纹这条路上风控闸门是放行的
-    /// （实测 `login/cellphone` 回 `503 验证码错误`，而不是网页版的 `-460 网络环境存在风险`）。
-    ///
-    /// `businessErrorToCaller`：登录类接口要看 `code` 的**原话**（`-460` 风险 / `-462` 行为验证 /
-    /// `406` 频繁 / `503` 验证码错），所以不在这里压成 `.http(code)`，交给调用方 `throwIfFailed` 判。
-    private static func eapiRaw(_ path: String, _ payload: [String: Any],
-                                businessErrorToCaller: Bool = false)
+    /// 手机号登录已经搬到服务端（见 `sendLoginCode`），这里现在只服务
+    /// 搜索 / 播放地址 / 账号资料这些读接口。
+    private static func eapiRaw(_ path: String, _ payload: [String: Any])
         async throws -> (json: [String: Any], headers: [AnyHashable: Any]) {
         var body = payload
         body["header"] = headerBlock()
@@ -1031,7 +1028,7 @@ enum NeteaseAPI {
             throw NeteaseError.changed
         }
         // 顶层 code 不为 200 只有几种：登录态失效（这里没登录）、被限流、参数不对
-        if !businessErrorToCaller, let code = number(dict["code"]), code != 200, code != 0 {
+        if let code = number(dict["code"]), code != 200, code != 0 {
             throw NeteaseError.http(Int(code))
         }
         return (dict, http?.allHeaderFields ?? [:])
@@ -1163,59 +1160,111 @@ enum NeteaseAPI {
 
     /// 发短信验证码。
     ///
-    /// 主通道 eapi（App 指纹，实测能过风控）；eapi 通道本身坏了才回落 weapi。
-    /// 抛出的 `.risk` 是风控（`-460` / `-462` / `8821`），`.server` 是业务码（号码不规范…）。
-    static func sendLoginCode(phone: String, ctcode: String = "86") async throws {
+    /// **2026-12-13 用户拍板换方案**：手机号登录这一步改由我们自己的服务端做
+    /// （`POST /v1/netease/sms/send`），服务端在国内节点发码、持有网易云会话；
+    /// 客户端只拿一个 `ticket`（发码那一轮的游客 cookie 签名），登录时带回去。
+    /// 这么做的原因：客户端直连发码在我们这台机器/这条出口上会被网易云记成
+    /// 「操作频繁」甚至「环境有风险」，服务器出口是干净的（实测 200）。
+    ///
+    /// - Returns: 服务端给的一次性 `ticket`，登录时原样带回去（保证同一个 cookie jar）。
+    /// - Throws: `.risk` = 网易云风控（界面引导去官方网页登录）；`.server` = 业务错误。
+    static func sendLoginCode(phone: String, ctcode: String = "86",
+                              token: String) async throws -> String {
         let trimmed = phone.trimmingCharacters(in: .whitespacesAndNewlines)
-        // 客户端 60 秒闸门：宁可让用户等，也别把号刷进「需要行为验证」
+        // 客户端 60 秒闸门：界面倒计时只管按钮，退出面板再进来就归零，所以这道闸门在逻辑层
         if let left = NeteaseLoginGuard.remainingCooldown(phone: trimmed) {
             throw NeteaseError.server(code: -1, message: "同一号码 \(left) 秒内只能发一次验证码")
         }
-        let payload: [String: Any] = ["cellphone": trimmed, "ctcode": ctcode, "secret": "weapi"]
-        do {
-            let (json, _) = try await eapiRaw("/api/sms/captcha/sent", payload,
-                                              businessErrorToCaller: true)
-            try throwIfFailed(json)
-        } catch let error as NeteaseError {
-            // 风控：记一次时间戳，客户端强制冷却 60 秒（重试只会把号刷进「行为验证」）
-            if error.isRisk {
-                NeteaseLoginGuard.markSent(phone: trimmed)
-                throw error
-            }
-            // 只有「通道坏了」才换协议
-            guard error.allowsProtocolFallback else { throw error }
-            let (json, _) = try await weapiRaw("/sms/captcha/sent", payload)
-            try throwIfFailed(json)
+        guard !token.isEmpty else {
+            throw NeteaseError.server(code: 401, message: "请先登录 Aevis 账号，再连网易云")
         }
-        NeteaseLoginGuard.markSent(phone: trimmed)
+        do {
+            let json = try await APIClient.request("/v1/netease/sms/send", method: "POST",
+                                                  body: ["phone": trimmed, "countrycode": ctcode],
+                                                  token: token)
+            NeteaseLoginGuard.markSent(phone: trimmed)
+            return (json["ticket"] as? String) ?? ""
+        } catch {
+            let mapped = mapBackend(error)
+            if mapped.isRisk { NeteaseLoginGuard.markSent(phone: trimmed) }
+            throw mapped
+        }
     }
 
-    /// 手机号 + 验证码登录。成功时响应头 `Set-Cookie` 里带 `MUSIC_U`。
-    static func loginBySMSCode(phone: String, ctcode: String = "86",
-                               captcha: String) async throws -> NeteaseLoginProfile {
+    /// 手机号 + 验证码登录。
+    ///
+    /// 服务端登录成功后把整串 cookie（含 `MUSIC_U`）回给我们 → `adoptCookie` 落本机 →
+    /// **立刻用这个 cookie 直连一次 `/api/nuser/account/get` 硬校验**，拿不到昵称/uid 就报错。
+    /// 之后所有音乐请求仍是本地直连 music.163.com，不经过服务器。
+    static func loginBySMSCode(phone: String, ctcode: String = "86", captcha: String,
+                               ticket: String, token: String) async throws -> NeteaseLoginProfile {
         let trimmed = phone.trimmingCharacters(in: .whitespacesAndNewlines)
-        let payload: [String: Any] = ["phone": trimmed, "countrycode": ctcode,
-                                      "captcha": captcha, "rememberLogin": "true"]
-        let result: (json: [String: Any], headers: [AnyHashable: Any])
-        do {
-            result = try await eapiRaw("/api/login/cellphone", payload,
-                                       businessErrorToCaller: true)
-        } catch let e as NeteaseError {
-            guard e.allowsProtocolFallback else { throw e }
-            result = try await weapiRaw("/login/cellphone", payload)
+        guard !token.isEmpty else {
+            throw NeteaseError.server(code: 401, message: "请先登录 Aevis 账号，再连网易云")
         }
-        try throwIfFailed(result.json)
-        let profile = saveLogin(headers: result.headers,
-                                profile: result.json["profile"] as? [String: Any])
-        // 极端情况：接口回了 200 但 `Set-Cookie` 里没有 `MUSIC_U`（风控的软化版）。
-        // 这时不能假装登录成功——直接告诉用户走网页登录，别留一个「显示成功其实没登录」的坑。
-        guard isLoggedIn else {
+        let json: [String: Any]
+        do {
+            json = try await APIClient.request("/v1/netease/sms/login", method: "POST",
+                                              body: ["phone": trimmed, "countrycode": ctcode,
+                                                     "captcha": captcha,
+                                                     "ticket": ticket], token: token)
+        } catch {
+            throw mapBackend(error)
+        }
+        let cookie = (json["cookie"] as? String) ?? ""
+        guard cookie.contains("MUSIC_U=") else {
+            throw NeteaseError.risk(code: -2,
+                                    message: "服务端登录成功了，但没拿到 MUSIC_U，请改用官方网页登录")
+        }
+        adoptCookie(cookie)
+        // 服务端顺手回的昵称/头像先落盘（校验失败时也不算白拿）
+        if let nick = json["nickname"] as? String, !nick.isEmpty { profileNickname = nick }
+        if let avatar = json["avatarUrl"] as? String, !avatar.isEmpty { profileAvatar = avatar }
+        if let uid = json["uid"] as? String, !uid.isEmpty { profileUID = uid }
+
+        // 硬校验：真拿这个 cookie 直连一次网易云（不走我们服务器）
+        do {
+            let profile = try await accountProfile()
+            guard !profile.uid.isEmpty || !profile.nickname.isEmpty else {
+                throw NeteaseError.changed
+            }
+            return profile
+        } catch {
+            // 校验不过 = 这个 cookie 是废的，别把它留成「已登录」
+            sessionCookie = ""
             throw NeteaseError.risk(
                 code: -2,
-                message: "登录请求已通过，但网易云没有下发登录态（cookie 缺失），请改用官方网页登录"
+                message: "登录态拿到了但校验失败（拿不到昵称/uid），请改用官方网页登录"
             )
         }
-        return profile
+    }
+
+    /// 把后端错误翻成网易云语境：429 + 文案带「风险」→ `.risk`（界面给网页登录出路）；
+    /// 其余原样保留服务端人话。
+    private static func mapBackend(_ error: Error) -> NeteaseError {
+        if let e = error as? NeteaseError { return e }
+        if let api = error as? APIError {
+            switch api {
+            case .http(let code, let msg):
+                let text = msg.trimmingCharacters(in: .whitespacesAndNewlines)
+                if code == 429 && (text.contains("风险") || text.contains("验证")) {
+                    return .risk(code: 429, message: text)
+                }
+                if code == 429 {
+                    return .server(code: 429, message: text.isEmpty ? "发得太频繁了，过会儿再试" : text)
+                }
+                if code == 401 {
+                    return .server(code: 401, message: text.isEmpty ? "请先登录 Aevis 账号" : text)
+                }
+                return .server(code: code,
+                               message: text.isEmpty ? "网易云登录服务暂时不可用" : text)
+            case .offline:
+                return .offline
+            case .decode:
+                return .changed
+            }
+        }
+        return mapError(error)
     }
 
     /// 扫码第 1 步：拿 unikey。二维码内容 = `https://music.163.com/login?codekey=<unikey>`
@@ -1455,7 +1504,9 @@ enum NeteaseAPI {
             musicU = HTTPCookieStorage.shared.cookies(for: host)?
                 .first { $0.name == "MUSIC_U" && !$0.value.isEmpty }?.value ?? ""
         }
-        if !musicU.isEmpty { sessionCookie = cookieString(musicU: musicU, host: host) }
+        // 收口：四条登录通道（网页 / 手机号 / PC 扫码 / 接口出码）全部走 adoptCookie 落同一个 key，
+        // 不允许只更新内存或只弹提示——否则「网页里登上了、回 App 还是没登录」。
+        if !musicU.isEmpty { adoptCookie(cookieString(musicU: musicU, host: host)) }
         applyProfile(profile)
         return NeteaseLoginProfile(nickname: profileNickname, avatar: profileAvatar, uid: profileUID)
     }
@@ -1744,5 +1795,96 @@ fileprivate enum NeteaseBigUInt {
             }
         }
         return out
+    }
+}
+
+// MARK: - 歌曲评论（2026-12-13 追加，**只读**）
+//
+// 播放页「热门评论」面板要真实评论，用户明确「不许造假数据」。
+//
+// 端点：`GET https://music.163.com/api/v1/resource/comments/R_SO_4_<songId>?limit=&offset=`
+// - 公开接口，**不需要登录**（带游客 cookie 就是 code=200）；
+// - 返回 `hotComments[]`（热门，可能缺）+ `comments[]`（按时间倒序）+ `total`；
+// - 每项：`commentId` / `content` / `likedCount` / `time`(ms) / `user.nickname` / `user.avatarUrl`。
+//
+// ⚠️ 只在本文件**末尾**追加，不动上面的登录 / 风控逻辑（95e8961 刚改过手机号 eapi 那条链路）。
+
+/// 一条网易云评论（只读展示用，不带任何写操作）。
+struct NeteaseComment: Identifiable, Equatable {
+    let id: Int64
+    let nickname: String
+    let avatar: URL?
+    let content: String
+    let likedCount: Int
+    /// `2026-12-12`（只到天，评论面板不显示时分）
+    let dateText: String
+}
+
+extension NeteaseAPI {
+    /// 热门评论 + 最新评论（去重后最多 `limit` 条）。
+    ///
+    /// 失败一律抛出 `NeteaseError`，界面显示「评论加载失败 · 重试」，**不塞假数据**。
+    static func comments(id: Int64, limit: Int = 20, offset: Int = 0) async throws -> [NeteaseComment] {
+        guard id > 0 else { throw NeteaseError.empty }
+        guard let url = URL(string:
+            "\(base)/api/v1/resource/comments/R_SO_4_\(id)?limit=\(limit)&offset=\(offset)")
+        else { throw NeteaseError.changed }
+
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 12
+        req.httpMethod = "GET"
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue(activeCookie, forHTTPHeaderField: "Cookie")
+
+        let (data, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw NeteaseError.http(http.statusCode)
+        }
+        guard let obj = try? JSONSerialization.jsonObject(with: data),
+              let json = obj as? [String: Any] else { throw NeteaseError.changed }
+
+        // 业务码：200 正常；其它（含 -460 风控）原样抛给界面
+        let code = Int(int64(json["code"]) ?? 0)
+        guard code == 200 else {
+            let msg = (json["message"] as? String) ?? (json["msg"] as? String) ?? ""
+            if looksLikeRisk(code: code, message: msg) {
+                throw NeteaseError.risk(code: code, message: msg)
+            }
+            throw NeteaseError.server(code: code, message: msg)
+        }
+
+        let hot = (json["hotComments"] as? [[String: Any]]) ?? []
+        let latest = (json["comments"] as? [[String: Any]]) ?? []
+        // 一首歌确实可能一条评论都没有：这时返回空数组让界面显示「还没有评论」，不算接口坏了
+        if hot.isEmpty, latest.isEmpty, (number(json["total"]) ?? 0) == 0 { return [] }
+
+        var seen = Set<Int64>()
+        var out: [NeteaseComment] = []
+        for row in hot + latest {
+            guard let c = parseComment(row), !seen.contains(c.id) else { continue }
+            seen.insert(c.id)
+            out.append(c)
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
+    private static func parseComment(_ d: [String: Any]) -> NeteaseComment? {
+        guard let id = int64(d["commentId"]), id > 0 else { return nil }
+        let content = ((d["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { return nil }
+        let user = (d["user"] as? [String: Any]) ?? [:]
+        let nick = (user["nickname"] as? String) ?? "网易云用户"
+        let avatar = httpsURL((user["avatarUrl"] as? String) ?? "")
+        let liked = Int(int64(d["likedCount"]) ?? 0)
+        let ms = number(d["time"]) ?? 0
+        let date = Date(timeIntervalSince1970: ms / 1000)
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        fmt.locale = Locale(identifier: "zh_CN")
+        return NeteaseComment(id: id, nickname: nick, avatar: avatar,
+                              content: content, likedCount: liked,
+                              dateText: fmt.string(from: date))
     }
 }

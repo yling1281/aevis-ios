@@ -413,7 +413,27 @@ struct MusicSheetSection: View {
     }
 }
 
-// MARK: - 播放队列（spec §5）
+// MARK: - 音乐模块面板统一外观（2026-12-13）
+
+/// 三个面板（播放队列 / 热门评论 / 分享这首歌）统一的「深色圆角半屏」。
+///
+/// - `.presentationDetents([.large])`：都是接近全屏的半屏（截图 3/4/5 的高度）；
+/// - 深色底：音乐模块整页是深色的，面板再用系统浅色磨砂会和页面割裂。
+///   部署目标是 iOS 16.0，`.presentationBackground` 是 16.4+，**不能裸用**，
+///   所以自己铺一层深色底（`ignoresSafeArea`）+ 强制深色方案，圆角由系统 sheet 给。
+extension View {
+    func musicDarkSheet() -> some View {
+        ZStack {
+            Color.hex(0x13131A).ignoresSafeArea()
+            self
+        }
+        .environment(\.colorScheme, .dark)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+// MARK: - 播放队列（spec §5；2026-12-13 按截图 3 重排）
 
 struct MusicQueueSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -467,6 +487,7 @@ struct MusicQueueSheet: View {
                             Text("切换")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(AE.accent)
+                                .frame(minWidth: 44, minHeight: 28)
                         }
                         .buttonStyle(.plain)
                     }
@@ -499,18 +520,19 @@ struct MusicQueueSheet: View {
                 .padding(.bottom, 24)
             }
         }
-        .glassSheetBackground()
+        .musicDarkSheet()
     }
 
+    /// 一行：歌名 15（当前红色）+ 歌手 12 灰；当前行右侧带声波。
     private func row(_ song: NeteaseSong, index: Int, active: Bool) -> some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(song.name)
-                    .font(.system(size: 13.5, weight: active ? .semibold : .regular))
+                    .font(.system(size: 15, weight: active ? .semibold : .regular))
                     .foregroundStyle(active ? Color.hex(0xE15C6B) : AE.textPrimary)
                     .lineLimit(1)
                 Text(song.artist)
-                    .font(.system(size: 11))
+                    .font(.system(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
@@ -520,7 +542,7 @@ struct MusicQueueSheet: View {
                 WaveformIcon()
             }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 8)
         .contentShape(Rectangle())
         .onTapGesture {
             Task { await player.playInQueue(player.queue, startAt: index) }
@@ -553,6 +575,317 @@ struct WaveformIcon: View {
         let highs: [CGFloat] = [12, 8, 14]
         let lows: [CGFloat] = [5, 13, 6]
         return high ? highs[i % 3] : lows[i % 3]
+    }
+}
+
+// MARK: - 热门评论（2026-12-13，截图 4）
+
+/// 网易云真实热门评论。**不造假数据**：接口失败就是「评论加载失败 · 重试」，
+/// 一首歌真没评论就是「还没有评论」。
+///
+/// 数据来源：`NeteaseAPI.comments(id:limit:offset:)`
+/// → `GET https://music.163.com/api/v1/resource/comments/R_SO_4_<id>?limit=20&offset=0`（公开，免登录）。
+struct MusicCommentsSheet: View {
+    let songID: Int64?
+    let songName: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var comments: [NeteaseComment] = []
+    @State private var loading = false
+    @State private var failure = ""
+    /// 加载过一次没有（区分「还没加载」和「加载完是空的」）
+    @State private var loaded = false
+
+    /// 名字颜色：截图里是蓝的（深色底上取一个能读的蓝）
+    private let nameBlue = Color.hex(0x7FA6F0)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            MusicSheetHeader(title: songName.isEmpty ? "热门评论" : songName) { dismiss() }
+
+            if loading {
+                loadingState
+            } else if !failure.isEmpty {
+                failureState
+            } else if comments.isEmpty {
+                emptyState
+            } else {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(comments.enumerated()), id: \.element.id) { pair in
+                            commentRow(pair.element)
+                            if pair.offset != comments.count - 1 {
+                                Divider().opacity(0.28).padding(.leading, 52)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 28)
+                }
+            }
+        }
+        .musicDarkSheet()
+        .task(id: songID) { await load() }
+    }
+
+    private var loadingState: some View {
+        VStack(spacing: 10) {
+            ProgressView().tint(AE.textSecondary)
+            Text("正在取评论…")
+                .font(.system(size: 12))
+                .foregroundStyle(AE.textSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var failureState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "bubble.left.and.exclamationmark.bubble.right")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(AE.textSecondary)
+            Text("评论加载失败 · 重试")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Text(failure)
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 32)
+            Button {
+                Task { await load() }
+            } label: {
+                Text("重试")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 9)
+                    .background(Color.white.opacity(0.16), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "bubble.left")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(AE.textSecondary)
+            Text("还没有评论")
+                .font(.system(size: 13))
+                .foregroundStyle(AE.textSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 一项：32 圆头像 / 名字 13 蓝 / 内容 14 / 日期 11 灰 / 右侧拇指 + 赞数
+    private func commentRow(_ c: NeteaseComment) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            CachedRemoteImage(url: c.avatar, scope: "nc:\(c.id)") {
+                Circle().fill(Color.white.opacity(0.14))
+            }
+            .frame(width: 32, height: 32)
+            .clipShape(Circle())
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(c.nickname)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(nameBlue)
+                    .lineLimit(1)
+                Text(c.content)
+                    .font(.system(size: 14))
+                    .foregroundStyle(AE.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(c.dateText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+            }
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 4) {
+                Image(systemName: "hand.thumbsup")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("\(c.likedCount)")
+                    .font(.system(size: 11.5))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(AE.textSecondary)
+            .frame(minWidth: 44, alignment: .trailing)
+        }
+        .padding(.vertical, 12)
+    }
+
+    @MainActor
+    private func load() async {
+        guard let id = songID, id > 0 else {
+            failure = "这首歌没有网易云 id（本地导入的音频没有评论）"
+            comments = []
+            loaded = true
+            return
+        }
+        loading = true
+        failure = ""
+        comments = []
+        defer { loading = false; loaded = true }
+        do {
+            comments = try await NeteaseAPI.comments(id: id, limit: 20, offset: 0)
+        } catch {
+            // 错误原样展示（风控 / 业务码的文案已经在 `NeteaseError.errorDescription` 里写好人话了）
+            failure = (error as? LocalizedError)?.errorDescription ?? "网络不太稳定"
+            comments = []
+        }
+    }
+}
+
+// MARK: - 分享这首歌（2026-12-13，截图 5）
+
+/// 左「取消」+ 标题；卡片：`歌名 · 歌手` + 一句想说的话；「发给」列表＝角色名（蓝字）。
+///
+/// 站内发送：**没有现成的「往会话插一条歌曲卡片」接口**（本轮不改后端，也不碰 ChatStore），
+/// 所以按任务书给的第二条路走：点角色 = 复制这首歌的网易云链接 + 提示「去聊天里发给 TA」。
+struct MusicShareSheet: View {
+    let songName: String
+    let artist: String
+    let songID: Int64?
+    let personas: [Persona]
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var note = ""
+    @State private var toast = ""
+
+    private let nameBlue = Color.hex(0x7FA6F0)
+
+    private var songLine: String {
+        let title = songName.isEmpty ? "这首歌" : songName
+        return artist.isEmpty ? title : "\(title) · \(artist)"
+    }
+
+    private var link: String {
+        guard let id = songID, id > 0 else { return "" }
+        return "https://music.163.com/song?id=\(id)"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // 左「取消」+ 居中标题（不用 `MusicSheetHeader`：那边的按钮在右）
+            HStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Text("取消")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .frame(width: 56, height: 40, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Spacer(minLength: 0)
+                Text("分享这首歌")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 0)
+                Spacer(minLength: 0).frame(width: 56)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(songLine)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(AE.textPrimary)
+                            .lineLimit(2)
+                        Divider().opacity(0.3)
+                        TextField("想对 TA 说的话（可选）", text: $note)
+                            .font(.system(size: 14))
+                            .foregroundStyle(AE.textPrimary)
+                            .submitLabel(.done)
+                    }
+                    .padding(14)
+                    .glassCard(cornerRadius: 16)
+
+                    MusicSheetSection(title: "发给")
+                    VStack(spacing: 0) {
+                        if personas.isEmpty {
+                            Text("还没有角色，先去「角色设置」里建一个")
+                                .font(.system(size: 12))
+                                .foregroundStyle(AE.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 14)
+                        } else {
+                            ForEach(Array(personas.enumerated()), id: \.element.id) { pair in
+                                Button { send(to: pair.element) } label: {
+                                    HStack(spacing: 10) {
+                                        PersonaAvatar(persona: pair.element, size: 30)
+                                        Text(pair.element.name)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(nameBlue)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(AE.textSecondary.opacity(0.7))
+                                    }
+                                    .frame(minHeight: 48)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                if pair.offset != personas.count - 1 {
+                                    Divider().opacity(0.28).padding(.leading, 40)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .glassCard(cornerRadius: 16)
+
+                    Text("点角色会把这首歌的网易云链接复制到剪贴板，直接粘到聊天里发出去；"
+                         + "点歌卡片发送（站内消息）等聊天侧接口齐了再接。")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !toast.isEmpty {
+                        Text(toast)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(Color.white.opacity(0.14), in: Capsule())
+                            .frame(maxWidth: .infinity)
+                            .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
+            }
+        }
+        .musicDarkSheet()
+    }
+
+    private func send(to persona: Persona) {
+        if link.isEmpty {
+            show("这首歌没有网易云链接，先换成网易云的歌再分享")
+            return
+        }
+        UIPasteboard.general.string = link
+        let tail = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        show(tail.isEmpty
+             ? "已复制歌曲链接，去聊天里发给 \(persona.name) 吧"
+             : "已复制歌曲链接，去聊天里发给 \(persona.name) 吧（附言：\(tail)）")
+    }
+
+    private func show(_ text: String) {
+        withAnimation(.easeInOut(duration: 0.16)) { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            await MainActor.run {
+                withAnimation(.easeInOut(duration: 0.2)) { toast = "" }
+            }
+        }
     }
 }
 

@@ -112,6 +112,8 @@ struct NeteaseLoginSheet: View {
     @State private var phoneMessage = ""
     /// 上一次失败是不是风控（是 → 直接给「改用官方网页登录」按钮，而不是让用户再点一次）
     @State private var phoneRisk = false
+    /// 服务端发码时给的一次性票据：登录必须原样带回去，保证同一份网易云 cookie jar
+    @State private var smsTicket = ""
     @State private var timerTask: Task<Void, Never>?
 
     // 扫码登录 · 直接出码
@@ -137,7 +139,7 @@ struct NeteaseLoginSheet: View {
                     phoneSection
                     qrSection
 
-                    Text("所有请求都由这台手机直连 music.163.com，不经过我们的服务器；登录凭据只存在本机。")
+                    Text("登录这一步由我们的服务器代发验证码、代换登录态，登录完 cookie 只存在这台手机上；之后听歌、歌单、播放全部直连 music.163.com，不经过服务器。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -148,12 +150,10 @@ struct NeteaseLoginSheet: View {
             }
         }
         .fullScreenCover(isPresented: $showWeb) {
-            NeteaseWebLoginPage(mode: webMode) { _ in
-                session.refresh()
-                webNote = "登录成功，可以返回听歌了。"
-                phoneMessage = ""
-                qrTask?.cancel()
-                if qrKey.isEmpty { qrState = .idle }
+            // ⚠️ 这里**必须**用回调里的 cookie：网页登录成功后 cookie 只在那个参数里，
+            // 丢掉它就等于「网页里登上了、回 App 还是没登录」（用户点名的那个 bug）。
+            NeteaseWebLoginPage(mode: webMode) { cookie in
+                handleWebCookie(cookie)
             }
         }
         .onDisappear {
@@ -458,6 +458,38 @@ struct NeteaseLoginSheet: View {
 
     // MARK: 动作
 
+    /// 网页登录（含 PC 扫码）成功回调：**落库 → 硬校验 → 再报成功**。
+    ///
+    /// 用户报「登录完浏览器清 cookie 就没登录态了」：根因是回调把 cookie 丢了。
+    /// 现在先 `adoptCookie`（写 UserDefaults 那个 key），`isLoggedIn` 为 false 就明说失败，
+    /// 然后真拿这个 cookie 直连一次网易云确认能取到昵称/uid，取不到不显示「登录成功」。
+    private func handleWebCookie(_ cookie: String) {
+        NeteaseAPI.adoptCookie(cookie)
+        guard NeteaseAPI.isLoggedIn else {
+            webNote = ""
+            phoneRisk = false
+            phoneMessage = "登录态没保存成功，请再试一次"
+            return
+        }
+        session.refresh()
+        webNote = "登录成功，可以返回听歌了。"
+        phoneMessage = ""
+        phoneRisk = false
+        qrTask?.cancel()
+        if qrKey.isEmpty { qrState = .idle }
+        Task {
+            await NeteaseAPI.refreshProfile()
+            if NeteaseAPI.profileUID.isEmpty {
+                _ = try? await NeteaseAPI.accountProfile()
+            }
+            session.refresh()
+            if NeteaseAPI.profileUID.isEmpty && NeteaseAPI.profileNickname.isEmpty {
+                // cookie 拿到了但网易云不认（极少见）→ 说清楚，别让用户以为登上了
+                webNote = "登录态已保存，但资料没拉到（可能被风控），先试着听歌，不行就退出重登"
+            }
+        }
+    }
+
     /// 打开官方网页登录（移动版登录页 = 真实浏览器指纹，风控最认这一条）
     private func openWebLogin() {
         webMode = .mobileLogin
@@ -486,10 +518,13 @@ struct NeteaseLoginSheet: View {
         phoneRisk = false
         phoneDone = false
         let phoneValue = phone
-        let code = ctcode
+        let codeValue = ctcode
+        // 手机号登录走我们自己的后端（服务端发码 + 持有网易云会话），需要 App 的登录 token
+        let appToken = Session.shared.token ?? ""
         Task {
             do {
-                try await NeteaseAPI.sendLoginCode(phone: phoneValue, ctcode: code)
+                smsTicket = try await NeteaseAPI.sendLoginCode(phone: phoneValue, ctcode: codeValue,
+                                                               token: appToken)
                 phoneMessage = "验证码已发送"
                 startCountdown(from: 60)
             } catch {
@@ -520,17 +555,20 @@ struct NeteaseLoginSheet: View {
         phoneMessage = ""
         phoneRisk = false
         let phoneValue = phone
-        let code = ctcode
+        let codeValue = ctcode
         let captchaValue = captcha
+        let ticketValue = smsTicket
+        let appToken = Session.shared.token ?? ""
         Task {
             do {
-                _ = try await NeteaseAPI.loginBySMSCode(phone: phoneValue, ctcode: code,
-                                                        captcha: captchaValue)
+                // 服务端登录 → 回 MUSIC_U cookie → 本地 adoptCookie → 直连 account/get 硬校验
+                _ = try await NeteaseAPI.loginBySMSCode(phone: phoneValue, ctcode: codeValue,
+                                                        captcha: captchaValue,
+                                                        ticket: ticketValue, token: appToken)
                 phoneDone = true
                 phoneMessage = "登录成功，可以返回听歌了。"
                 session.refresh()
-                // 昵称 / 头像 / uid 补一次（登录接口有时只回 account，不回 profile）；
-                // weapi 拿不全时 `refreshProfile()` 内部会自动回落 eapi。
+                // 昵称 / 头像 / uid 再补一次（接口有时只回 account，不回 profile）
                 await NeteaseAPI.refreshProfile()
                 if NeteaseAPI.profileAvatar.isEmpty || NeteaseAPI.profileUID.isEmpty {
                     _ = try? await NeteaseAPI.accountProfile()
