@@ -18,6 +18,11 @@ struct ShopView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: Session
 
+    /// 只为了「货币名 / 换算说明热更新 → 重绘」（`hotcfg.texts`）。
+    @ObservedObject private var bootstrap = AppBootstrap.shared
+    /// 货币名（默认「墨点」）：本页所有露出的单位名都用它。
+    private var unit: String { HotConfig.pointsName() }
+
     /// 入口可指定初始 tab：主页「按次计费」直接落到第 3 个 tab（index 2）。
     private let initialTab: Int
     @State private var tab: Int
@@ -80,7 +85,7 @@ struct ShopView: View {
     private var forward: Bool { tab >= prevTab }
 
     /// tab 文案的本地兜底（「重置卡」按用户要求缩短成「重置」）。
-    private static let fallbackTabLabels = ["墨点", "重置", "按次", "额度"]
+    private static var fallbackTabLabels: [String] { [HotConfig.pointsName(), "重置", "按次", "额度"] }
 
     /// tab 文案：热更新优先（`hotcfg.shopUi.tabs[].label`），读不到 / 数量对不上回落本地四项。
     ///
@@ -109,10 +114,10 @@ struct ShopView: View {
             .padding(.horizontal, 18)
             .padding(.top, 8)
 
-            // 墨点余额（数字滚动）—— 只出现在墨点相关处，不冒充额度
+            // 余额（数字滚动）—— 只出现在货币相关处，不冒充额度
             HStack(spacing: 6) {
                 InkIcon(size: 14)
-                Text("墨点余额")
+                Text("\(unit)余额")
                     .font(.system(size: 12))
                     .foregroundStyle(AE.textSecondary)
                 if let b = balance {
@@ -337,7 +342,7 @@ struct ShopView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 5) {
                         InkIcon(size: 15)
-                        Text("当前墨点")
+                        Text("当前\(unit)")
                             .font(.system(size: 12))
                             .foregroundStyle(AE.textSecondary)
                     }
@@ -346,9 +351,9 @@ struct ShopView: View {
                     } else {
                         Text("—").font(.system(size: 26, weight: .bold, design: .rounded))
                     }
-                    // 换算口径统一（用户 2026-12-11）：热更新给了就用它的，没有就是「1 元 = 100 墨点」，
-                    // 不再各页各写一个比例。
-                    Text(HotConfig.shopCurrencyRateText())
+                    // 换算口径统一（2026-12-12）：`hotcfg.texts.pointsRateText` 优先，
+                    // 没有才按 rate + 货币名现拼，不再各页各写一个比例。
+                    Text(HotConfig.pointsRateText())
                         .font(.system(size: 11))
                         .foregroundStyle(AE.textSecondary)
                     // R2.5：到账数字随档位切换滚动（不是硬切 Text）
@@ -360,7 +365,7 @@ struct ShopView: View {
                                 font: .system(size: 12, weight: .medium),
                                 color: AE.brandPurple
                             )
-                            Text(" 墨点")
+                            Text(" \(unit)")
                         }
                         .font(.system(size: 12))
                         .foregroundStyle(AE.brandPurple)
@@ -658,7 +663,7 @@ struct ShopView: View {
             switch self {
             case .member: return "会员"
             case .uses:   return "按次"
-            case .points: return "墨点"
+            case .points: return HotConfig.pointsName()
             case .quota:  return "额度"
             }
         }
@@ -666,7 +671,7 @@ struct ShopView: View {
             switch self {
             case .member: return "月卡 / 档位"
             case .uses:   return "次数包"
-            case .points: return "充值墨点"
+            case .points: return "充值\(HotConfig.pointsName())"
             case .quota:  return "周额度 / 加油包"
             }
         }
@@ -771,7 +776,7 @@ struct ShopView: View {
             } else if let pkg = selectedPackage {
                 order = try await APIClient.pointsRecharge(
                     package: pkg.code, payType: channel.rawValue, token: token)
-                title = "充值 \(pkg.points) 墨点"
+                title = "充值 \(pkg.points) \(unit)"
                 priceYuan = pkg.amountYuan.isEmpty
                     ? String(format: "%.2f", Double(pkg.amountCents) / 100)
                     : pkg.amountYuan
@@ -837,7 +842,7 @@ struct ShopView: View {
         switch active.order.kind {
         case .points:
             let r = try await APIClient.pointsOrderStatus(orderNo: active.order.orderID, token: token)
-            return APIClient.PayVerifyResult(paid: r.paid, amount: r.points, unit: "墨点")
+            return APIClient.PayVerifyResult(paid: r.paid, amount: r.points, unit: HotConfig.pointsName())
         case .member:
             if active.order.uses > 0 {
                 let r = try await APIClient.usesOrderStatus(orderID: active.order.orderID, token: token)
@@ -934,7 +939,7 @@ struct ShopView: View {
                     amount: r.amount,
                     unit: r.unit,
                     subtitle: isQuota ? "聊天额度已加满 · 不占每周额度"
-                        : (r.unit == "次" ? "DeepSeek 按次次数已到账" : "墨点余额已更新"),
+                        : (r.unit == "次" ? "DeepSeek 按次次数已到账" : "\(HotConfig.pointsName())余额已更新"),
                     // 跳浏览器那条路径没有 `activePay`（下完单就 return 了），
                     // 单号 / 实付都要从回跳查单的结果里取，否则成功卡上是空的。
                     orderNo: returnInfo?.orderID ?? activePay?.order.orderID ?? "",

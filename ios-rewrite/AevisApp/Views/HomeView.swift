@@ -13,6 +13,13 @@ import UIKit
 struct HomeView: View {
     @EnvironmentObject private var session: Session
 
+    /// 只为了「热配置变了 → 重绘」：`hotcfg.homeUi` / `hotcfg.texts` 是同步读的，
+    /// 没有订阅源就不刷新（`revision` 每次成功应用新快照 +1）。
+    @ObservedObject private var bootstrap = AppBootstrap.shared
+
+    /// 主页公告关掉的那一句（本次运行有效）：后台换了新公告 → 文字不同 → 重新弹出来。
+    @State private var dismissedNotice = ""
+
     /// 商城 / 会员入口回调：由 MainTabView 注入以全屏拉起对应页面；单独预览时为 nil 用内部占位。
     var onShop: (() -> Void)? = nil
     var onMember: (() -> Void)? = nil
@@ -65,6 +72,10 @@ struct HomeView: View {
                     // 开屏元素依次轻微上跳（用户要求）：0.05s 递进，不是整块一起淡入
                     greeting.staggerIn(0)
                     usageCard.staggerIn(1)
+                    // 主页公告（2026-12-12：`hotcfg.homeUi.notice`，后台配了就显示，可关）
+                    if let notice = serviceNotice {
+                        serviceNoticeBanner(notice).staggerIn(1)
+                    }
                     sectionHeader("服务", expanded: $serviceExpanded).staggerIn(2)
                     if serviceExpanded { serviceGrid.staggerIn(3) }
                     if !tip.isEmpty { tipBanner }
@@ -554,9 +565,11 @@ struct HomeView: View {
     /// 2026-11-25：余额为 0 时不再显示「约还能聊 0 条」—— 免费用户本来就是 0，
     /// 紧贴着上一行「您大约还有 15 条消息额度」写「约还能聊 0 条」，读起来自相矛盾。
     private var balanceLine: String {
-        guard let points else { return "墨点余额 —（独立单位，不计入本周额度）" }
-        guard points.points > 0 else { return "墨点余额 0（独立单位，不计入本周额度）" }
-        return "墨点余额 \(points.points.formatted()) · 约还能聊 \(points.estMessages.formatted()) 条（独立单位）"
+        // 货币名跟云端 `hotcfg.texts.pointsName`（默认「墨点」）
+        let unit = HotConfig.pointsName()
+        guard let points else { return "\(unit)余额 —（独立单位，不计入本周额度）" }
+        guard points.points > 0 else { return "\(unit)余额 0（独立单位，不计入本周额度）" }
+        return "\(unit)余额 \(points.points.formatted()) · 约还能聊 \(points.estMessages.formatted()) 条（独立单位）"
     }
 
     /// 余额行：数值走 `AnimatedNumber`，刷新时逐帧滚动；拿不到 / 为 0 时保留原文案。
@@ -565,7 +578,7 @@ struct HomeView: View {
         if let points, points.points > 0 {
             HStack(spacing: 4) {
                 InkIcon(size: 11)
-                Text("墨点余额")
+                Text("\(HotConfig.pointsName())余额")
                 AnimatedNumber(
                     value: points.points,
                     font: .system(size: 11.5, weight: .semibold, design: .rounded),
@@ -746,59 +759,147 @@ struct HomeView: View {
     // MARK: - 九宫格
 
     private struct HomeEntry: Identifiable {
+        /// 业务路由键（`shop`/`member`/...）。**点击分派只认它**，不认 label ——
+        /// 后台把「商城」改成「商店」之后跳转不能因此失效。
+        let key: String
+        /// 显示名（可被 `hotcfg.homeUi.services[].label` 覆盖）
         let label: String
         let symbol: String
         let color: Color
-        /// 用 label 当稳定 id：`serviceItems` 是计算属性，用 UUID 会让每次重绘都重建格子。
-        var id: String { label }
+        /// 用 key 当稳定 id：`serviceItems` 是计算属性，用 UUID 会让每次重绘都重建格子。
+        var id: String { key }
     }
 
     /// 只放真正能跳的入口，且逐项受服务端开关约束：
     /// 商城 → shop / 会员 → member / 广场 → plaza|stickers。
     /// 「群聊」看后台有没有配链接、「工具」是全局开关页（服务端没有对应开关，固定显示）。
     /// 默认全关（服务端不下命令），此时服务宫格只剩「工具」—— 这是预期行为。
-    private var serviceItems: [HomeEntry] {
+    private var defaultServiceItems: [HomeEntry] {
         var items: [HomeEntry] = []
         if AevisHosts.featureEnabled("shop") {
-            items.append(HomeEntry(label: "商城", symbol: "bag.fill", color: Color.hex(0xE8913F)))
+            items.append(HomeEntry(key: "shop", label: "商城", symbol: "bag.fill", color: Color.hex(0xE8913F)))
         }
         if AevisHosts.featureEnabled("member") {
-            items.append(HomeEntry(label: "会员", symbol: "crown.fill", color: Color.hex(0xE5484D)))
+            items.append(HomeEntry(key: "member", label: "会员", symbol: "crown.fill", color: Color.hex(0xE5484D)))
         }
         // 广场（2026-12-11）：人设广场 + 表情包合并成一个入口，进去顶部胶囊切 tab。
         // 两个开关只要开一个，入口就出现；两个都关才收起来。
         if AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers") {
-            items.append(HomeEntry(label: "广场", symbol: "square.grid.2x2.fill", color: Color.hex(0x6C7BC4)))
+            items.append(HomeEntry(key: "plaza", label: "广场", symbol: "square.grid.2x2.fill", color: Color.hex(0x6C7BC4)))
         }
         // 群聊：后台配了邀请链接/群号才出现，点一下直接跳 QQ 进群（不做群管理）
         if !qqGroup.isEmpty {
-            items.append(HomeEntry(label: "群聊", symbol: "person.3.fill", color: Color.hex(0x2C9FD8)))
+            items.append(HomeEntry(key: "qq", label: "群聊", symbol: "person.3.fill", color: Color.hex(0x2C9FD8)))
         }
         // 工具（2026-12-11 用户要求）：**全局**开关（对所有角色 + QQ 回复统一生效），
         // 所以单独一个主页入口、push 进二级页。服务端没有对应功能开关，就固定显示。
-        items.append(HomeEntry(label: "工具", symbol: "wrench.and.screwdriver.fill", color: Color.hex(0x8C7BC4)))
+        items.append(HomeEntry(key: "tools", label: "工具", symbol: "wrench.and.screwdriver.fill", color: Color.hex(0x8C7BC4)))
         // 2026-12-11 第三批（用户原话：「有些功能可以在主页那个服务那里去加」）：
         // 这四个都是**后台开关可关**的入口，页面本轮先给占位页（能进能返回、不写假数据）。
         if AevisHosts.featureEnabled("stickers") {
-            items.append(HomeEntry(label: "表情包", symbol: "face.smiling", color: Color.hex(0xE8913F)))
+            items.append(HomeEntry(key: "emojiPack", label: "表情包", symbol: "face.smiling", color: Color.hex(0xE8913F)))
         }
         if AevisHosts.featureEnabled("invite") {
-            items.append(HomeEntry(label: "邀请好友", symbol: "person.2.badge.plus", color: Color.hex(0x2C9FD8)))
+            items.append(HomeEntry(key: "invite", label: "邀请好友", symbol: "person.2.badge.plus", color: Color.hex(0x2C9FD8)))
         }
         if AevisHosts.featureEnabled("growth") {
-            items.append(HomeEntry(label: "宣传活动", symbol: "sparkles", color: Color.hex(0xE5484D)))
+            items.append(HomeEntry(key: "promo", label: "宣传活动", symbol: "sparkles", color: Color.hex(0xE5484D)))
         }
         if AevisHosts.featureEnabled("chat") {
-            items.append(HomeEntry(label: "导入 DeepSeek", symbol: "square.and.arrow.down", color: Color.hex(0x6C7BC4)))
+            items.append(HomeEntry(key: "deepseekImport", label: "导入 DeepSeek", symbol: "square.and.arrow.down", color: Color.hex(0x6C7BC4)))
         }
         return items
+    }
+
+    /// 服务宫格最终列表（2026-12-12：跟随云端 `hotcfg.homeUi.services`）。
+    ///
+    /// 规则：
+    /// - `homeUi` 没下发 / `services` 为空 → **完全**用本地默认列表（不出现空宫格）；
+    /// - 下发了 → 按 `sort` 升序排列、`enabled == false` 直接隐藏、`label` 覆盖默认文案；
+    /// - 云端给了本地没有的 key → 用中性图标补一项（点进去提示「即将上线」，不白屏）；
+    /// - 全都关掉（过滤后 0 项）→ 回落默认列表，避免主页出现一块空卡片。
+    private var serviceItems: [HomeEntry] {
+        let defaults = defaultServiceItems
+        guard let hot = HotConfig.homeUi(), !hot.services.isEmpty else { return defaults }
+
+        // sort 升序；同 sort 保持后台给的顺序（先按原下标排一次，`sorted` 才是稳定的）。
+        let ordered = hot.services.enumerated()
+            .sorted { a, b in
+                if a.element.sort != b.element.sort { return a.element.sort < b.element.sort }
+                return a.offset < b.offset
+            }
+            .map { $0.element }
+
+        var items: [HomeEntry] = []
+        var usedKeys = Set<String>()
+        for svc in ordered {
+            guard svc.enabled else { continue }
+            // key 是主口径；后台只写了 label 时按 label 反查本地默认项，别把整项丢掉。
+            let base = defaults.first(where: { $0.key == Self.normalizedServiceKey(svc.key) })
+                ?? defaults.first(where: { !svc.label.isEmpty && $0.label == svc.label })
+            let key = base?.key ?? Self.normalizedServiceKey(svc.key)
+            guard !key.isEmpty, !usedKeys.contains(key) else { continue }
+            usedKeys.insert(key)
+            guard let styled = base ?? Self.fallbackEntry(for: key) else { continue }
+            let label = svc.label.isEmpty ? styled.label : svc.label
+            items.append(HomeEntry(key: key, label: label, symbol: styled.symbol, color: styled.color))
+        }
+        return items.isEmpty ? defaults : items
+    }
+
+    /// 后台 key 归一：`group` 是「群聊」的老叫法，统一成 `qq`；其余原样（小写去空格）。
+    private static func normalizedServiceKey(_ raw: String) -> String {
+        let k = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return k == "group" ? "qq" : k
+    }
+
+    /// 云端新增、本地还没有的入口：给个中性图标，点进去只提示「即将上线」（不写假数据）。
+    private static func fallbackEntry(for key: String) -> HomeEntry? {
+        guard !key.isEmpty else { return nil }
+        return HomeEntry(key: key, label: key, symbol: "square.grid.2x2.fill", color: Color.hex(0x8C7BC4))
+    }
+
+    /// 服务宫格上方的一行公告（`hotcfg.homeUi.notice`）。关掉后本次运行不再显示；
+    /// 后台换了新公告（文字变了）会重新出现。
+    private var serviceNotice: String? {
+        guard let n = HotConfig.homeUi()?.notice, !n.isEmpty else { return nil }
+        return n == dismissedNotice ? nil : n
+    }
+
+    /// 服务宫格上方的一行公告（云端 `homeUi.notice`）。右侧 × 关掉，本次运行不再出现。
+    private func serviceNoticeBanner(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "megaphone.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AE.accent)
+                .padding(.top, 1)
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(AE.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { dismissedNotice = text }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary)
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭公告")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var serviceGrid: some View {
         // 入口被功能开关关掉后可能只剩 1~3 项：列数跟着「可见项数」走，自动均分整行，
         // 不留固定 4 列右侧的半行空缺（用户明确要求「关掉后 UI 自动对接、别显得怪」）。
         // 下限 1 防止 serviceItems 为空时 Grid 没有列；上限 4 保留全开时的原始密度。
-        // HomeEntry.id 是稳定 label，不做 UUID，避免列数变化时重建格子。
+        // HomeEntry.id 是稳定 key，不做 UUID，避免列数变化时重建格子。
         let items = serviceItems
         let columns = Array(
             repeating: GridItem(.flexible(), spacing: 10),
@@ -815,28 +916,29 @@ struct HomeView: View {
 
     private func gridCell(_ item: HomeEntry) -> some View {
         Button {
-            switch item.label {
-            case "商城":
+            // 分派只认 key：后台改显示名（「商城」→「商店」）不影响跳转。
+            switch item.key {
+            case "shop":
                 if let onShop { onShop() } else { showShop = true }
-            case "会员":
+            case "member":
                 if let onMember { onMember() } else { showMember = true }
-            case "广场":
+            case "plaza":
                 // 合并入口：默认人设；只有表情包功能开着时直接进表情包 tab。
                 let start = AevisHosts.featureEnabled("plaza") ? 0 : 1
                 plazaTab = start
                 if let onPlaza { onPlaza(start) } else { showPlaza = true }
-            case "群聊":
+            case "qq":
                 openQQGroup()
-            case "工具":
+            case "tools":
                 // 全局工具页：push 进二级页（不是弹窗），改完返回主页
                 showTools = true
-            case "表情包":
+            case "emojiPack":
                 showEmojiPack = true
-            case "邀请好友":
+            case "invite":
                 showInvite = true
-            case "宣传活动":
+            case "promo":
                 showPromotion = true
-            case "导入 DeepSeek":
+            case "deepseekImport":
                 showImportDeepSeek = true
             default:
                 showTip("「\(item.label)」即将上线")

@@ -859,7 +859,7 @@ struct PayReturnInfo: Identifiable {
     var unit: String {
         switch state.kind {
         case "uses":  return "次"
-        case "points": return "墨点"
+        case "points": return HotConfig.pointsName()
         case "quota": return "万 token 额度"
         default:      return "天会员"
         }
@@ -868,7 +868,7 @@ struct PayReturnInfo: Identifiable {
     var subtitle: String {
         switch state.kind {
         case "uses":  return "DeepSeek 按次次数已到账"
-        case "points": return "墨点余额已更新"
+        case "points": return "\(HotConfig.pointsName())余额已更新"
         case "quota": return "聊天额度已加满 · 不占每周额度"
         default:      return "会员已开通，每日赠送已生效"
         }

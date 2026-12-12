@@ -109,23 +109,168 @@ enum HotConfig {
         }
     }
 
+    // MARK: - 主页服务宫格模板（2026-12-12 后台新增 `hotcfg.homeUi`）
+
+    /// 主页「服务」宫格的一项。
+    ///
+    /// `key` 是业务路由（`shop`/`member`/`plaza`/`emojiPack`/`tools`/`invite`/`promo`/
+    /// `deepseekImport`/`qq`/`group`），`label` 只管显示名，`icon` 允许空串。
+    /// 字段全部容错：后台只写一半也照样能解析出这一项，不会整段失败。
+    struct HomeService: Decodable, Identifiable {
+        let key: String
+        let label: String
+        let icon: String
+        let enabled: Bool
+        let sort: Int
+
+        /// 用 key 当稳定 id（key 空就退化成 label）；用 UUID 会让每次重绘重建格子。
+        var id: String { key.isEmpty ? label : key }
+
+        private enum CodingKeys: String, CodingKey { case key, label, icon, enabled, sort }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = ((try? c.decode(String.self, forKey: .key)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            label = ((try? c.decode(String.self, forKey: .label)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            icon = (try? c.decode(String.self, forKey: .icon)) ?? ""
+            enabled = Self.flexBool(c, .enabled)
+            sort = Self.flexInt(c, .sort)
+        }
+
+        /// `enabled` 后台可能写 `true` / `1` / `"false"`；缺省 = 显示（不因为没写就整项消失）。
+        private static func flexBool(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Bool {
+            if let b = try? c.decode(Bool.self, forKey: k) { return b }
+            if let i = try? c.decode(Int.self, forKey: k) { return i != 0 }
+            if let d = try? c.decode(Double.self, forKey: k) { return d != 0 }
+            if let s = try? c.decode(String.self, forKey: k) {
+                let t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return !(t == "false" || t == "0" || t == "no" || t == "off" || t.isEmpty)
+            }
+            return true
+        }
+
+        /// `sort` 后台可能写数字或字符串数字；缺省 0。
+        private static func flexInt(_ c: KeyedDecodingContainer<CodingKeys>, _ k: CodingKeys) -> Int {
+            if let i = try? c.decode(Int.self, forKey: k) { return i }
+            if let d = try? c.decode(Double.self, forKey: k) { return Int(d) }
+            if let s = try? c.decode(String.self, forKey: k), let i = Int(s) { return i }
+            return 0
+        }
+    }
+
+    /// 主页 UI 模板：`hotcfg.homeUi:{ services, notice, welcome }`。
+    struct HomeUI: Decodable {
+        let services: [HomeService]
+        /// 服务宫格上方的一行公告（空串 = 不显示）
+        let notice: String
+        /// 问候语（本轮只解析，主页问候区口径未改，先留着给后台配）
+        let welcome: String
+
+        private enum CodingKeys: String, CodingKey { case services, notice, welcome }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            services = (try? c.decode([HomeService].self, forKey: .services)) ?? []
+            notice = ((try? c.decode(String.self, forKey: .notice)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            welcome = ((try? c.decode(String.self, forKey: .welcome)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    /// 货币文案模板：`hotcfg.texts:{ pointsName, pointsRate, pointsRateText, coinIcon }`。
+    ///
+    /// 只影响**展示文案**：接口字段名（`points`）和数据库字段一律不动。
+    struct AppTexts: Decodable {
+        /// 货币名（「墨点」）
+        let pointsName: String
+        /// 换算比例（1 元 = 100 点）
+        let pointsRate: Int
+        /// 换算说明整句（「1 元 = 100 墨点」）
+        let pointsRateText: String
+        /// 货币图标名（空串 = 用内置 `InkIcon` 兜底）
+        let coinIcon: String
+
+        /// 兜底口径：后台没下发 / 解析失败一律用这套，绝不显示空白。
+        static let fallback = AppTexts(
+            pointsName: "墨点", pointsRate: 100, pointsRateText: "1 元 = 100 墨点", coinIcon: ""
+        )
+
+        init(pointsName: String, pointsRate: Int, pointsRateText: String, coinIcon: String) {
+            self.pointsName = pointsName
+            self.pointsRate = pointsRate
+            self.pointsRateText = pointsRateText
+            self.coinIcon = coinIcon
+        }
+
+        private enum CodingKeys: String, CodingKey { case pointsName, pointsRate, pointsRateText, coinIcon }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            pointsName = ((try? c.decode(String.self, forKey: .pointsName)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            pointsRateText = ((try? c.decode(String.self, forKey: .pointsRateText)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            coinIcon = (try? c.decode(String.self, forKey: .coinIcon)) ?? ""
+            if let i = try? c.decode(Int.self, forKey: .pointsRate) {
+                pointsRate = i
+            } else if let d = try? c.decode(Double.self, forKey: .pointsRate) {
+                pointsRate = Int(d)
+            } else if let s = try? c.decode(String.self, forKey: .pointsRate), let i = Int(s) {
+                pointsRate = i
+            } else {
+                pointsRate = 0
+            }
+        }
+    }
+
+    /// 主页 UI 模板。读不到 / 全空 → `nil`，调用方（`HomeView`）完全回落本地默认宫格。
+    static func homeUi() -> HomeUI? {
+        guard let ui = decodeSection(rawSection("homeUi"), as: HomeUI.self) else { return nil }
+        if ui.services.isEmpty && ui.notice.isEmpty && ui.welcome.isEmpty { return nil }
+        return ui
+    }
+
+    /// 货币文案。任何字段缺失都逐项兜底成「墨点 / 100 / 1 元 = 100 墨点」，
+    /// 所以调用方可以**直接用**，不必再判空、不会崩、不会白屏。
+    static func texts() -> AppTexts {
+        let raw = decodeSection(rawSection("texts"), as: AppTexts.self)
+        // 名字：texts 优先 → 老商城模板的 currency.name → 本地兜底
+        var name = raw?.pointsName ?? ""
+        if name.isEmpty { name = shopUi()?.currencyName ?? "" }
+        if name.isEmpty { name = AppTexts.fallback.pointsName }
+
+        var rate = raw?.pointsRate ?? 0
+        if rate <= 0 { rate = AppTexts.fallback.pointsRate }
+
+        // 整句：texts 优先 → 老商城模板 → 按 rate + name 现拼
+        var rateText = raw?.pointsRateText ?? ""
+        if rateText.isEmpty { rateText = shopUi()?.currencyRateText ?? "" }
+        if rateText.isEmpty { rateText = "1 元 = \(rate) \(name)" }
+        if rateText.isEmpty { rateText = AppTexts.fallback.pointsRateText }
+
+        return AppTexts(
+            pointsName: name,
+            pointsRate: rate,
+            pointsRateText: rateText,
+            coinIcon: raw?.coinIcon ?? ""
+        )
+    }
+
+    /// 货币名（「墨点」）。UI 里凡是露出的单位名都走它，不要再写死。
+    static func pointsName() -> String { texts().pointsName }
+
+    /// 换算说明整句（「1 元 = 100 墨点」）。读不到也返回可用文案，绝不空白。
+    static func pointsRateText() -> String { texts().pointsRateText }
+
     /// 商城 UI 模板。读不到 / 解析失败 → `nil`，调用方走本地兜底文案（不崩、不显示空白）。
     ///
     /// 数据源顺序：① bootstrap 全量快照的 `hotcfg`（2 秒一次，后台改完 2 秒生效）；
     /// ② `/v1/app/hotcfg` 落盘的硬缓存（冷启动第一帧快照还没到，但上次的值还在）。
     static func shopUi() -> ShopUI? {
-        let section: [String: Any]? = {
-            if let live = payload()["shopUi"] as? [String: Any] { return live }
-            guard let cached = HardCache.cachedJSON(.hotcfg) else { return nil }
-            let data = (cached["data"] as? [String: Any]) ?? cached
-            if let hot = data["hotcfg"] as? [String: Any],
-               let s = hot["shopUi"] as? [String: Any] { return s }
-            return data["shopUi"] as? [String: Any]
-        }()
-        guard let section,
-              JSONSerialization.isValidJSONObject(section),
-              let raw = try? JSONSerialization.data(withJSONObject: section),
-              let ui = try? JSONDecoder().decode(ShopUI.self, from: raw) else { return nil }
+        guard let ui = decodeSection(rawSection("shopUi"), as: ShopUI.self) else { return nil }
         // 全空（后台只发了个 `{}`）等于没配：返回 nil 让 UI 用兜底，而不是显示 0 个 tab。
         if ui.tabs.isEmpty && ui.currencyName.isEmpty && ui.currencyRateText.isEmpty { return nil }
         return ui
@@ -137,14 +282,31 @@ enum HotConfig {
     }
 
     /// 墨点换算说明（「1 元 = 100 墨点」）。读不到回落这句**本地口径**，绝不显示空白。
-    static func shopCurrencyRateText() -> String {
-        let t = shopUi()?.currencyRateText ?? ""
-        return t.isEmpty ? "1 元 = 100 墨点" : t
-    }
+    /// 2026-12-12：改成跟 `texts().pointsRateText` 同源，商城 / 充值页不会再各说一套。
+    static func shopCurrencyRateText() -> String { pointsRateText() }
 
     /// 热配置四件套原样（`goods` / `channels` / `payPlan` / `payStyle`）。
     private static func payload() -> [String: Any] {
         BootstrapStore.snapshot?.hotcfg ?? [:]
+    }
+
+    /// 取一个热更新子段（对象），数据源顺序与 `shopUi()` 一致：
+    /// ① bootstrap 全量快照的 `hotcfg[key]`；② `/v1/app/hotcfg` 落盘的硬缓存里的同名段。
+    private static func rawSection(_ key: String) -> [String: Any]? {
+        if let live = payload()[key] as? [String: Any] { return live }
+        guard let cached = HardCache.cachedJSON(.hotcfg) else { return nil }
+        let data = (cached["data"] as? [String: Any]) ?? cached
+        if let hot = data["hotcfg"] as? [String: Any],
+           let s = hot[key] as? [String: Any] { return s }
+        return data[key] as? [String: Any]
+    }
+
+    /// 把 JSON 字典解成 `Decodable`。形状不对 / 不是合法 JSON 一律 `nil`（调用方兜底）。
+    private static func decodeSection<T: Decodable>(_ section: [String: Any]?, as type: T.Type) -> T? {
+        guard let section,
+              JSONSerialization.isValidJSONObject(section),
+              let raw = try? JSONSerialization.data(withJSONObject: section) else { return nil }
+        return try? JSONDecoder().decode(type, from: raw)
     }
 
     // MARK: - 轮询（已并入 AppBootstrap，这里只做转发，保持老调用点可用）

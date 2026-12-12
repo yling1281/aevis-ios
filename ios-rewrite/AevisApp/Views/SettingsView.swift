@@ -20,6 +20,9 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject private var session: Session
 
+    /// 只为了「货币名热更新 → 重绘」：`HotConfig.texts()` 是同步读快照，需要订阅源才刷新。
+    @ObservedObject private var bootstrap = AppBootstrap.shared
+
     /// 云端备份状态（只展示 push 同步结果；回灌入口已移除）
     @ObservedObject private var backup = CloudBackup.shared
     @ObservedObject private var push = PushCenter.shared
@@ -218,7 +221,7 @@ struct SettingsView: View {
             .buttonStyle(.plain)
             hairline
             Button { showMember = true } label: {
-                rowLabel(icon: "drop.fill", title: "我的墨点", value: pointsText)
+                rowLabel(icon: "drop.fill", title: "我的\(HotConfig.pointsName())", value: pointsText)
             }
             .buttonStyle(.plain)
             hairline
