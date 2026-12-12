@@ -44,6 +44,8 @@ import UIKit
 
 struct MusicPlayerView: View {
     @Environment(\.dismiss) private var dismiss
+    /// 系统「减弱动态效果」：开了就只做透明度，不做缩放（双头像/∞ 区的显隐）
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var player = MusicPlayer.shared
     @ObservedObject private var store = MusicStore.shared
 
@@ -54,6 +56,7 @@ struct MusicPlayerView: View {
     ///
     /// 用户原话：「一个是一起听切换，可以就是去从我个人听切换到一起听」。
     /// 存本机（`aevisMusicTogether`），下次进来还是上次那个模式；默认 true —— 和截图 / 上一版一致。
+    /// 注意：这个状态**只**由第 4 个按钮翻转，和「切换人物」（左上角胶囊 → `MusicPersonaPickerSheet`）是两件事。
     @AppStorage("aevisMusicTogether") private var together = true
 
     /// 沉浸播放（点卡片进入）：藏起顶栏与 ∞ 头像，歌词独占整屏
@@ -162,11 +165,16 @@ struct MusicPlayerView: View {
                 personaID = picked.id
                 if pendingTogether {
                     pendingTogether = false
-                    withAnimation(.easeInOut(duration: 0.28)) { together = true }
+                    withAnimation(headAnimation) { together = true }
                 }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+        }
+        // 面板被划走 / 点 X 关掉却没选人：把「选完就进一起听」这个意图清掉，
+        // 否则下次从左上角胶囊换人会被莫名其妙带进一起听态。
+        .onChange(of: showPersona) { shown in
+            if !shown { pendingTogether = false }
         }
         .sheet(isPresented: $showAnnotations) {
             MusicAnnotationSheet(songID: player.song?.id, songName: player.song?.name ?? "")
@@ -264,7 +272,7 @@ struct MusicPlayerView: View {
                 circleButton("gearshape", "设置") { showSubtitle = true }
                 circleButton("music.note", "网易云") { showBrowser = true }
                 circleButton(together ? "person.2.fill" : "person.fill",
-                             together ? "一起听，点一下退出回个人听" : "个人听，点一下进入一起听",
+                             together ? "一起听：已开启" : "一起听：已关闭",
                              active: together) {
                     toggleTogether()
                 }
@@ -297,14 +305,19 @@ struct MusicPlayerView: View {
         .accessibilityLabel(label)
     }
 
-    /// 第 4 个按钮：个人听 ⇄ 一起听。
+    /// 第 4 个按钮：个人听 ⇄ 一起听（**真切换模式**，不是「打开角色选择」）。
     ///
-    /// - 个人听 → 拉起角色选择，选完自动进双头像态（`pendingTogether` 负责「选完就进」）；
-    /// - 一起听 → 直接淡出回个人听（单头像）。
-    /// 两个方向都走 `withAnimation`，双头像 / ∞ 光带 / 状态文案一起淡入淡出，不硬切。
+    /// 用户原话：「一个是一起听切换，可以就是去从我个人听切换到一起听」。
+    /// - 一起听 → 个人听：直接翻转，∞ 区（双头像 / ∞ 光带 / 状态文案）淡出，只剩单头像；
+    /// - 个人听 → 一起听：先翻状态；**如果还没有「对方角色」**（本机一个角色都没有）才拉起
+    ///   `MusicPersonaPickerSheet` 选人，选完（`pendingTogether`）才进双头像态；
+    ///   已经有角色就直接进双头像，不再多弹一层面板 —— 用户要的是「切换」，不是每次都点一次人。
+    /// 两个方向都走同一个过渡动画（`headAnimation`，减弱动态效果时只做透明度）。
     private func toggleTogether() {
         if together {
-            withAnimation(.easeInOut(duration: 0.28)) { together = false }
+            withAnimation(headAnimation) { together = false }
+        } else if persona != nil {
+            withAnimation(headAnimation) { together = true }
         } else {
             pendingTogether = true
             showPersona = true
@@ -333,14 +346,26 @@ struct MusicPlayerView: View {
         Group {
             if together {
                 togetherHead
-                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .center)))
+                    .transition(headTransition)
             } else {
                 soloHead
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .center)))
+                    .transition(headTransition)
             }
         }
         .frame(maxWidth: .infinity)
-        .animation(.easeInOut(duration: 0.28), value: together)
+        .animation(headAnimation, value: together)
+    }
+
+    /// 显隐过渡：默认「淡入淡出 + 轻微缩放」；开了「减弱动态效果」就只做透明度。
+    private var headTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.92, anchor: .center))
+    }
+
+    /// 配套动画曲线：减弱动态效果时缩短时长，避免大块内容慢慢糊过去。
+    private var headAnimation: Animation {
+        .easeInOut(duration: reduceMotion ? 0.18 : 0.28)
     }
 
     /// 个人听：只有一个头像（当前角色），不显示 ∞ 光带，也不显示「在等你按下播放」那行
