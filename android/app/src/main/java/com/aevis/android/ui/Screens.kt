@@ -74,6 +74,7 @@ import com.aevis.android.core.I18n
 import com.aevis.android.core.I18n.tr
 import com.aevis.android.core.GroupStore
 import com.aevis.android.core.LocalPersonaStore
+import com.aevis.android.core.ConvOrderTick
 import com.aevis.android.core.PersonaLib
 import com.aevis.android.data.Api
 import kotlinx.coroutines.Dispatchers
@@ -2599,7 +2600,10 @@ private fun ChatTab(
         // 排序 key：有会话 → `Api.convAt(id)`（每次 saveConv 记一次）；
         //           没会话 → 群用 `group.updatedAt`、人用本地角色 `updatedAt`，垫在后面。
         val persons = list.orEmpty()
-        val mixed = remember(persons, groups, q, sortTick) {
+        // 会话顺序信号（2026-12-12）：saveConv 每写一次 ++，下面 mixed 和「最后一句」都靠它破缓存。
+        // ⚠️ 必须加进 remember 的 key，否则聊完回来 persons/groups/q 都没变 → 缓存命中 → 顺序冻住。
+        val orderTick = ConvOrderTick.value
+        val mixed = remember(persons, groups, q, sortTick, orderTick) {
             val out = ArrayList<ChatListRow>()
             // 删过的会话（2026-12-12）：读一次就够，别每行都解一遍 JSON
             val dead = Api.deletedConvPids().toSet()
@@ -2679,6 +2683,7 @@ private fun ChatTab(
                         } else {
                             PersonRow(
                                 p = row.person ?: return@EnterOnce,
+                                orderTick = orderTick,
                                 onOpen = { onOpenChat(row.id) },
                                 onLong = { askDelete = row }
                             )
@@ -2853,7 +2858,12 @@ private data class ChatListRow(
  * 长按 = 清空这个对话（跟群行同一个交互）。
  */
 @Composable
-private fun PersonRow(p: Api.Persona, onOpen: () -> Unit, onLong: () -> Unit) {
+private fun PersonRow(
+    p: Api.Persona,
+    orderTick: Int,
+    onOpen: () -> Unit,
+    onLong: () -> Unit
+) {
     val ink = MaterialTheme.colorScheme.onSurface
     Row(
         Modifier.fillMaxWidth()
@@ -2896,7 +2906,8 @@ private fun PersonRow(p: Api.Persona, onOpen: () -> Unit, onLong: () -> Unit) {
                     )
                 }
             }
-            val last = remember(p.id) {
+            // 聊天回来要更新「最后一句」：orderTick 变了（= 又落盘过一次会话）就重读一遍
+            val last = remember(p.id, orderTick) {
                 runCatching { Api.loadConv(p.id).lastOrNull() }.getOrNull()
             }
             Text(

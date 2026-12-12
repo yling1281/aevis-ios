@@ -3796,6 +3796,9 @@ object Api {
             // 顺手记「最后一次说话的时间」：聊天列表要按它混排（群 + 人一起倒序）
             .putLong(convAtKey(pid), System.currentTimeMillis())
             .apply()
+        // convAt 变了 → 通知聊天列表重算「按最近聊天时间倒序」（2026-12-12）。
+        // 列表的 remember(persons, groups, q, sortTick) 靠这个 key 才会破缓存。
+        com.aevis.android.core.ConvOrderTick.bump()
         // 又跟这个角色说话了 → 之前的「删会话」标记作废，列表里重新出现（2026-12-12）
         runCatching { unmarkConvDeleted(pid) }
         // 云备份（2026-11-16）：30 秒节流、后台线程推一次。
