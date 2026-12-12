@@ -132,7 +132,9 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
             parsed = r
             importErr = ""
             mode = "merge"
-            selected = r.convs.map { it.key }.toSet()
+            // 列表里给全部会话（不设上限），但默认只勾最新的 20 个 —— 免得一进来就把 510 个
+            // 会话全量写进本地（用户想全要可以点「全选」）。
+            selected = r.convs.take(DS_DEFAULT_PICK).map { it.key }.toSet()
             parseSummary = buildString {
                 if (r.found > 0) append(tr("共识别 %d 个对话框", r.found))
                 if (r.skippedEmpty > 0) {
@@ -187,7 +189,7 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
                 DsStep("3", tr("勾要搬的对话框 → 选角色 → 合并到现有对话框，或单开一个"))
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    tr("单个文件上限 128MB，最多 60 个对话框 / 20000 条消息。分享链接和导出 zip 两种都支持，不上传服务器。"),
+                    tr("单个文件上限 128MB。对话框和消息条数不设上限 —— 全部只解析、只存在本机，不上传服务器。"),
                     fontSize = V2.micro, lineHeight = 17.sp, color = ink.copy(alpha = 0.4f)
                 )
             }
@@ -537,20 +539,6 @@ private fun DsImportSheet(
                     fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
                 )
             }
-            if (parse.convCapped) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    tr("对话框超过 60 个，只取了最新的 60 个，其余未导入"),
-                    fontSize = V2.micro, color = V2.alert
-                )
-            }
-            if (parse.truncated) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    tr("超过 20000 条，只读了前面 20000 条，超出部分未导入"),
-                    fontSize = V2.micro, color = V2.alert
-                )
-            }
             if (parse.note.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -841,15 +829,12 @@ internal data class DsConv(
 
 internal data class DsParsed(
     val convs: List<DsConv>,
-    val truncated: Boolean = false,
-    /** 给人看的备注（比如「压缩包里 582 个条目，认出 578 个对话框，跳过 2 个空会话」）。*/
+    /** 给人看的备注（比如「压缩包里 582 个条目，认出 510 个对话框，跳过 2 个空会话」）。*/
     val note: String = "",
-    /** 包里共认出多少个对话框（含空会话、含超出上限没导入的）。*/
+    /** 包里共认出多少个对话框（含 0 条消息被跳过的空会话）。*/
     val found: Int = 0,
     /** 0 条消息被跳过的空会话数。*/
-    val skippedEmpty: Int = 0,
-    /** 对话框数超过 60，多出来的没导入。*/
-    val convCapped: Boolean = false
+    val skippedEmpty: Int = 0
 ) {
     val msgCount: Int get() = convs.sumOf { it.count }
 }
@@ -879,15 +864,16 @@ internal fun dsTimeText(ts: Long): String =
 private const val DS_MAX_BYTES = 128L * 1024L * 1024L
 
 /**
- * 单次最多 20000 条（原 5000 → 2026-12-12 提到 20000）。
- * 理由：60 个最新会话实测就有 5,215 条，5000 会把最新那个对话截掉一半；
- * 39,794 条纯文本落本地也就 ~20MB，截断对话比多存 20MB 更糟。
+ * 2026-12-12 用户拍板：**不设条数 / 会话数上限**（原 5000 条 + 60 会话已删）。
+ *
+ * 安卓的聊天记录是**纯本地**的 —— 落库只走 `Api.loadConv` / `Api.saveConv`，
+ * 整条导入链路唯一的网络请求就是拉 DeepSeek 分享链接本身。本地没有存储成本，
+ * 所以「上限」在这里没有任何正当理由，只会让用户的对话少一半。
+ *
+ * ⚠️ 下面三个 `DS_MAX_BYTES` / `DS_ENTRY_MAX` / `DS_TEXT_MAX` 性质不同：
+ * 它们是**内存保护**（一个 500MB 的 zip 整个读进来会直接 OOM 崩掉），
+ * 不是数据截断，不要一起删。
  */
-private const val DS_MAX_MSGS = 20000
-
-/** 一次最多搬 60 个对话框，超出部分在界面上明说「未导入」。*/
-private const val DS_MAX_CONVS = 60
-
 /** 单个 zip entry 最多读 8MB（会话 json 通常几十 KB，DeepSeek 最大实测 427KB）。*/
 private const val DS_ENTRY_MAX = 8L * 1024L * 1024L
 
@@ -1226,7 +1212,7 @@ private fun dsParsePlain(file: File, size: Long, fallbackTitle: String): DsParse
  * chat_sessions/<uuid>.json     [{id,title,updated_at,messages:[{role,fragments}]}, …] × 578
  * ```
  * 一次顺序扫完（不能随机访问，所以索引可能出现在会话之后 —— 先收着，扫完再补标题/时间），
- * 最后按 `updated_at` **倒序**（新的在前）排，再走 [dsCap] 收口 60 个 / 20000 条。
+ * 最后按 `updated_at` **倒序**（新的在前）排，**全部**交给用户勾选（不设条数 / 会话数上限）。
  */
 private fun dsParseZip(
     zis: ZipInputStream,
@@ -1235,10 +1221,10 @@ private fun dsParseZip(
     onProgress: (String) -> Unit
 ): DsParsed {
     /**
-     * 只保留「最新的 60 个」：510 个会话全收下来再排序会吃掉上百 MB 内存，
-     * 所以用一个小顶堆边扫边淘汰最旧的（堆顶 = `updated_at` 最小的那个）。
+     * 全部会话都收着，一个都不丢。实测这份 510 个会话的包，正文合计约 8.4M 字
+     * （UTF-16 也就 ~17MB），完全放得下 —— 原来为省内存保留「最新 60 个」的小顶堆已删。
      */
-    val keep = java.util.PriorityQueue<DsRaw>(compareBy<DsRaw> { it.updatedAt })
+    val keep = ArrayList<DsRaw>()
     val generic = ArrayList<DsConv>()
     val seen = HashSet<String>()
     var index = emptyMap<String, JSONObject>()
@@ -1286,7 +1272,6 @@ private fun dsParseZip(
             } else {
                 withMsgs++
                 keep.add(raw)
-                if (keep.size > DS_MAX_CONVS) keep.poll()
             }
             continue
         }
@@ -1333,7 +1318,10 @@ private fun dsParseZip(
     return dsCap(all, found, empty, big, failed, isZip = true, entries = entries)
 }
 
-/** 上限统一收口：60 个对话框 / 20000 条消息，并把「跳过了什么」写进 note。*/
+/** 默认勾选前 N 个（列表是新→旧，所以就是「最新 20 个」）。**不是**导入上限，全选即可全导。*/
+private const val DS_DEFAULT_PICK = 20
+
+/** 结果收口（**不截断**：本地存储，一条都不丢）：只重排 key，并把「跳过了什么」写进 note。*/
 private fun dsCap(
     convs: List<DsConv>,
     found: Int,
@@ -1351,21 +1339,11 @@ private fun dsCap(
             skippedEmpty = empty
         )
     }
-    // 有内容的对话框数 > 60 就是「超出部分未导入」（包里只留了最新的 60 个，所以看 found 而不是 convs.size）
-    val convCapped = convs.size > DS_MAX_CONVS || (found - empty) > DS_MAX_CONVS
-    val kept = if (convCapped) convs.take(DS_MAX_CONVS) else convs
-    var total = 0
-    var msgsCapped = false
-    val cut = ArrayList<DsConv>(kept.size)
-    for (c in kept) {
-        if (total >= DS_MAX_MSGS) { msgsCapped = true; break }
-        val room = DS_MAX_MSGS - total
-        val lines = if (c.lines.size <= room) c.lines else {
-            msgsCapped = true
-            c.lines.take(room)
-        }
-        total += lines.size
-        cut.add(c.copy(key = "c${cut.size}", lines = lines))
+    // 不截断：全部对话框、全部消息原样收下，只把 key 重排成 c0/c1/…（原来这里是
+    // 「超出 60 个掐掉、超出 20000 条掐掉」，本地存储没有这个必要，已删）。
+    val cut = ArrayList<DsConv>(convs.size)
+    for (c in convs) {
+        cut.add(c.copy(key = "c${cut.size}"))
     }
     val note = buildString {
         if (isZip) append("压缩包里 $entries 个条目，认出 $found 个对话框")
@@ -1383,8 +1361,8 @@ private fun dsCap(
         }
     }
     return DsParsed(
-        cut, truncated = msgsCapped, note = note,
-        found = found, skippedEmpty = empty, convCapped = convCapped
+        cut, note = note,
+        found = found, skippedEmpty = empty
     )
 }
 
@@ -1471,13 +1449,13 @@ private fun dsDsMessages(arr: JSONArray): List<DsLine> {
         // 分享接口里偶尔是裸 content 字符串，兜一下
         if (content.isBlank()) content = dsContentOf(o.opt("content")).trim()
         if (content.isBlank()) {
-            // 纯附件轮：只给 USER 留占位（占位也是普通消息，照样算进 20000 条上限）
+            // 纯附件轮：只给 USER 留占位（不设条数上限，占位就是一条普通消息）
             if (role != "user" || files.isEmpty()) continue
             content = dsFilePlaceholder(files)
         }
         out.add(
             DsLine(
-                Api.Msg(role = role, content = content.take(8000), who = o.optString("who")),
+                Api.Msg(role = role, content = content, who = o.optString("who")),
                 dsTsOf(o)
             )
         )
@@ -1574,7 +1552,7 @@ private fun dsAddGeneric(
     out: MutableList<DsConv>,
     seen: MutableSet<String>
 ) {
-    if (c.lines.isEmpty() || out.size >= DS_MAX_CONVS) return
+    if (c.lines.isEmpty()) return
     val key = c.lines.first().msg.content.take(60) + "|" + c.lines.size
     if (!seen.add(key)) return
     out.add(
@@ -1786,7 +1764,7 @@ private fun dsMsgOf(o: JSONObject): DsLine? {
     if (content.isBlank()) return null
     val who = o.optString("who").ifBlank { o.optString("w") }
     return DsLine(
-        Api.Msg(role = role, content = content.take(8000), who = who),
+        Api.Msg(role = role, content = content, who = who),
         dsTsOf(o)
     )
 }
@@ -2061,7 +2039,6 @@ private data class DsHistory(
 
 private const val DS_PREFS = "aevis_ds_import"
 private const val DS_KEY = "items"
-private const val DS_MAX = 30
 
 private fun dsHistory(ctx: Context): List<DsHistory> {
     val raw = ctx.getSharedPreferences(DS_PREFS, Context.MODE_PRIVATE)
@@ -2106,10 +2083,11 @@ private fun dsHistoryAdd(
             .put("s", if (failed) "fail" else "ok")
             .put("e", note)
     )
-    // 新的在前，最多留 30 条（本地展示用，不是业务数据）
+    // 新的在前，全部保留（2026-12-12：原来只留最近 30 条，用户说「安卓本地」——
+    // 本地记录没有容量理由去丢自己的导入历史；iOS 那边对应的 packs.prefix(30) 也已删）
     runCatching {
         val old = JSONArray(sp.getString(DS_KEY, "[]") ?: "[]")
-        for (i in 0 until minOf(old.length(), DS_MAX - 1)) arr.put(old.optJSONObject(i) ?: continue)
+        for (i in 0 until old.length()) arr.put(old.optJSONObject(i) ?: continue)
     }
     sp.edit().putString(DS_KEY, arr.toString()).apply()
 }
