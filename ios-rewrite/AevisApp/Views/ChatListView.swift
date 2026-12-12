@@ -140,10 +140,23 @@ struct ChatListView: View {
 
     // MARK: - 列表
 
-    /// 置顶的排最前，其余保持服务端给的顺序（不重排，避免列表跳来跳去）。
+    /// 置顶的排最前；同组内按「最近聊天时间」倒序（最新说过话的在最上）。
+    ///
+    /// 2026-12-12：原来这里是「保持服务端给的顺序」，等于按人设数组顺序（= 创建顺序）固定不动，
+    /// 用户反馈「聊天列表是固定排序，应该按最近聊天时间排」。时间来源用 `LocalStore.lastAt(id)`
+    /// （每次发消息写盘时都会补 `convAt_<pid>`，安卓那边叫 convAt，同一个口径）。
+    /// 从没聊过的会话 `lastAt == nil` → 0，统一垫底；时间完全相同时按 id 兜底，保证顺序稳定不抖。
     private var orderedPersonas: [Persona] {
-        let pinned = personas.filter { LocalStore.isPinned($0.id) }
-        let rest = personas.filter { !LocalStore.isPinned($0.id) }
+        func at(_ p: Persona) -> Double {
+            LocalStore.lastAt(p.id)?.timeIntervalSince1970 ?? 0
+        }
+        func recentFirst(_ a: Persona, _ b: Persona) -> Bool {
+            let x = at(a), y = at(b)
+            if x != y { return x > y }
+            return a.id < b.id
+        }
+        let pinned = personas.filter { LocalStore.isPinned($0.id) }.sorted(by: recentFirst)
+        let rest = personas.filter { !LocalStore.isPinned($0.id) }.sorted(by: recentFirst)
         return pinned + rest
     }
 
