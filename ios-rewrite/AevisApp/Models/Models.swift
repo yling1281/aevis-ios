@@ -43,7 +43,13 @@ enum AE {
     /// 主文字
     static let textPrimary = Color.adaptive(dark: Color.hex(0xF2F1EC), light: Color.hex(0x1C2231))
     /// 次文字
-    static let textSecondary = Color.adaptive(dark: Color.hex(0x9EA2AE), light: Color.hex(0x73798A))
+    ///
+    /// 2026-12-12 浅色提亮：`#73798A` → **`#6B7183`**。原值在纯白上只有 4.35:1（< 4.5），
+    /// 玻璃卡压 0.10 白膜后掉到 4.15 —— 这条灰字从来就没真正达标过。
+    /// 新值实测：纯白 **4.87**、浅色玻璃卡面 `#FBFAF7` **4.65**、页面底 `#F7F5F0` **4.47**、
+    /// `accentSoft #EAEDF4` 上 **4.15**（后两处仍差一点点，再往下压就会伤到「次要」的层级感，
+    /// 留作已知项）。深色值 `#9EA2AE` **一个字没动**（6.37 已达标）。
+    static let textSecondary = Color.adaptive(dark: Color.hex(0x9EA2AE), light: Color.hex(0x6B7183))
     /// 暖色点缀（只用于未读小圆点等极少处）
     static let warm = Color.hex(0xC9743F)
     /// 柔和阴影

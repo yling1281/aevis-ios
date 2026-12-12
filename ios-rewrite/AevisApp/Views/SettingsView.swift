@@ -41,7 +41,8 @@ struct SettingsView: View {
     @State private var barkTip = ""
     @State private var barkMasked = ""
 
-    @AppStorage("themeMode") private var themeMode = 0   // 0 跟随系统 / 1 浅色 / 2 深色
+    // 2026-12-12：暗色模式掐掉，`themeMode` 不再有 UI/判定引用，这里的 @AppStorage 一并删掉
+    // （键名本身仍留在 `LocalStoreExt` 的备份键清单里，老备份照样能还原）。
     @AppStorage("msgSize") private var msgSize = 1
     // 2.71：输出风格不再有全局开关，只按角色存 `aevisStyle_<pid>`（见 CharacterSettingsView）。
     // 旧的 chatOutputStyle 仅作为老用户没设过角色风格时的兜底，保留在 APIClient 读取，不在设置页暴露。
@@ -364,10 +365,10 @@ struct SettingsView: View {
     }
 
     /// 外观与显示右值：主题 + 字号，一眼看出当前设置。
+    /// 2026-12-12：暗色模式整个掐掉，主题固定「浅色」（不再读 `themeMode`，避免显示「深色」但实际是浅色）。
     private var appearanceText: String {
-        let theme = ["跟随系统", "浅色", "深色"][min(max(themeMode, 0), 2)]
         let size = ["小", "标准", "大"][min(max(msgSize, 0), 2)]
-        return "\(theme) · \(size)"
+        return "浅色 · \(size)"
     }
 
     /// 「关于」右值：版本 + build（截图里是 1.0.69 (69)）。
@@ -405,9 +406,25 @@ struct SettingsView: View {
                     }
 
                 case .appearance:
+                    // 2026-12-12 用户拍板：暗色模式整个掐掉，App 只跑浅色。
+                    // 原来的三档 `SettingsSegment(["跟随系统","浅色","深色"], index: $themeMode)`
+                    // 已摘掉 —— 留一个能选深色却没有任何效果的开关，是用户最恨的假功能。
+                    // 现在只留一行静态说明（不可点）。
                     sectionCard(title: "外观", icon: "paintbrush") {
-                    SettingsSegment(items: ["跟随系统", "浅色", "深色"], index: $themeMode)
-                    hint("跟随系统会适配设备的深浅模式。")
+                    HStack(spacing: 8) {
+                        Image(systemName: "sun.max.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(AE.warm)
+                        Text("浅色")
+                            .font(.system(size: 14.5))
+                            .foregroundStyle(AE.textPrimary)
+                        Spacer(minLength: 0)
+                        Text("固定")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(AE.textSecondary)
+                    }
+                    .frame(height: 44)
+                    hint("当前版本固定浅色显示。")
                     }
 
                     sectionCard(title: "消息大小", icon: "textformat.size") {

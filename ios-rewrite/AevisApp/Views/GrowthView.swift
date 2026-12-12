@@ -265,7 +265,9 @@ struct GrowthView: View {
                 } label: {
                     Text(binding ? "绑定中" : "绑定")
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        // 2026-12-12：白字 on brandPurple #9B8AF0 只有 2.88:1（< 4.5），
+                        // 与 CheckInView 主按钮同一口径：字改深墨 #1C2231 → 5.51:1，底色不动。
+                        .foregroundStyle(Color.hex(0x1C2231))
                         .padding(.horizontal, 14)
                         .frame(height: 38)
                         .background(AE.brandPurple, in: Capsule())

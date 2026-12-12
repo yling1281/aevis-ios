@@ -323,7 +323,10 @@ struct ChatView: View {
                 .background(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .fill(Color.adaptive(
-                            dark: Color.hex(0x232630).opacity(0.72),
+                            // 2026-12-12 暗色修复：0.72 压在亮照片上合成 #56565B，
+                            // 占位符（系统 secondaryLabel ≈ textSecondary #9EA2AE）只剩 **2.86:1**。
+                            // 0.90 时合成 #353740 → 4.76:1。浅色仍是白 0.72，一个像素没动。
+                            dark: Color.hex(0x232630).opacity(0.90),
                             light: Color.white.opacity(0.72)
                         ))
                 )

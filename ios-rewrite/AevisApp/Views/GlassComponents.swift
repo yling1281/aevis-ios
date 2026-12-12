@@ -55,7 +55,9 @@ enum AEGlass {
     /// 气泡上直接坐正文，不能跟着卡片一起降到 0.16，否则花背景上读不了。
     /// 0.70 → **0.52**：肉眼能看出背后图在动，字还站得住。
     static let bubbleFillOpacity: Double = 0.52
-    static let bubbleDarkFillOpacity: Double = 0.50
+    /// 2026-12-12 暗色修复：0.50 → **0.80**。气泡 0.50 压在亮照片上合成 `#7E7C7C`，
+    /// 其上 `textPrimary` 只有 **3.67:1**（要求 4.5）；0.80 时合成 `#47484E` → 8.01:1。
+    static let bubbleDarkFillOpacity: Double = 0.80
 
     /// 背景薄膜：首页。
     /// 2026-12-11（用户第 2 次纠正）：「透透的一张图就相当于原图」→ 默认 **0（不盖膜，原图直出）**。

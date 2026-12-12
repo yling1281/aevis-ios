@@ -176,7 +176,9 @@ struct PlazaPersonaDetailView: View {
             if persona.isOfficial {
                 Text("官方")
                     .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(.white)
+                    // 2026-12-12：白字 on brandPurple = 2.88:1（< 4.5），
+                    // 与 CheckInView / GrowthView 统一用深墨 #1C2231 → 5.51:1，底色不动。
+                    .foregroundStyle(Color.hex(0x1C2231))
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(AE.brandPurple, in: Capsule())
             }
