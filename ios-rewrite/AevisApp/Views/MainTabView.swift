@@ -177,12 +177,15 @@ struct MainTabView: View {
     /// 深色改用系统超薄磨砂：模糊跟着下方内容走，不再有硬切；
     /// 估算「模糊 ≈ 背景 + 黑 0.40」时名义落差 ~2.6:1（改前 11.60），
     /// 17pt semibold 标题在其上 ~3.5:1（大字号口径 3.0 ✅）。
-    @ViewBuilder
-    private var navigationBarFill: some View {
+    // 2026-12-12：`toolbarBackground(_:for:)` 的第一个参数要的是 **ShapeStyle**，
+    // 上一版这里返回 `some View`（@ViewBuilder 分支），xcodebuild 直接报
+    // "requires that 'some View' conform to 'ShapeStyle'"（run 177 编译失败）。
+    // 改成 AnyShapeStyle：分支取值一字未改，只是包一层类型。
+    private var navigationBarFill: AnyShapeStyle {
         if scheme == .dark {
-            Rectangle().fill(.ultraThinMaterial)
+            return AnyShapeStyle(.ultraThinMaterial)
         } else {
-            Color.paper.opacity(0.97)
+            return AnyShapeStyle(Color.paper.opacity(0.97))
         }
     }
 
@@ -281,13 +284,13 @@ struct MainTabView: View {
 private struct ClearTabBarBackground: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
-    @ViewBuilder
-    private var fill: some View {
+    // 同 navigationBarFill：需 ShapeStyle，不能给 View（否则 build 报错）。
+    private var fill: AnyShapeStyle {
         // 深色下与导航栏同口径：纸色 0.97 在深色里是一块死黑，换磨砂（浅色一字未改）
         if scheme == .dark {
-            Rectangle().fill(.ultraThinMaterial)
+            return AnyShapeStyle(.ultraThinMaterial)
         } else {
-            Color.paper.opacity(0.97)
+            return AnyShapeStyle(Color.paper.opacity(0.97))
         }
     }
 
