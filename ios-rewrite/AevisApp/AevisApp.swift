@@ -362,10 +362,13 @@ struct AevisApp: App {
             }
             .sheet(isPresented: updateBinding) {
                 UpdateSheet(center: update)
-                    // 半屏；强制更新不可拖拽关闭（UpdateSheet 内部还有 interactiveDismissDisabled）
-                    .presentationDetents([.medium])
+                    // 2026-12-13：弹窗内容改成内嵌 H5（`UpdateWebView`）。
+                    // 原来固定 `.medium`（半屏 ~400pt）装不下「logo + 版本行 + 强更指引 + 说明 + 双按钮」。
+                    // 0.62 屏高（iPhone 14 上约 520pt）刚好把内容包住，说明多了还能拖到 `.large`。
+                    .presentationDetents([.fraction(0.62), .large])
                     .presentationDragIndicator(.hidden)
                     // 磨砂玻璃弹窗：让 sheet 背景透明，背后聊天界面才能透出模糊感。
+                    // H5 的卡片背景是透明的，靠这层材质 + `backdrop-filter` 一起做玻璃。
                     // 强制更新仍由 binding 的空 set + interactiveDismissDisabled 双重保证关不掉。
                     .glassSheetBackground()
             }

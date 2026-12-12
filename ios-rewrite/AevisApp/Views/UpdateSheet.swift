@@ -1,209 +1,154 @@
 import SwiftUI
 
-/// 磨砂玻璃风格的半屏更新弹窗：强制模式关不掉、进不去；可选模式可「以后再说」。
+/// 更新弹窗（2026-12-13 展示层改为**内嵌 H5**）。
 ///
-/// 视觉（2026-11-22 重做，照用户给的「忆伴」更新弹窗参考图）：
-/// 左对齐「自家狗 logo + 标题 + 版本行」→ 一张磨砂说明卡（顶部【更新内容】小标题 +
-/// 正文，行距 6，内容多可滚）→ 小灰字安装提示 → 底部深藏青实心大按钮「确定」。
-/// 层次靠材质与透明度区分，不靠边框；深色模式材质与文字语义色自适应。
+/// 改动边界（重要，别把行为一起改了）：
+/// - **没动**：`AppUpdateCenter` 的检测 / 版本比较 / 强制标记 / 30 分钟节流、
+///   `AevisApp.updateBinding` 的空 set + `.interactiveDismissDisabled` 双重关闭保护、
+///   以及 `openInstall()`（全能签优先，`completion == false` 回落浏览器）。
+/// - **只换皮**：原来这一屏是原生 SwiftUI 拼的（logo / 版本行 / 磨砂说明卡 / 大按钮），
+///   现在由 `UpdatePageBuilder` 生成 `Documents/AevisUpdate/update.html`，
+///   `UpdateWebView` 加载它，页面里两个按钮通过 `aevisUpdate` 消息通道回调到这里。
 ///
-/// 行为完全保留：
-/// - 半屏由外层 `.sheet` 的 `.presentationDetents([.medium])` 决定（见 `AevisApp.swift`）；
-/// - 强制模式 `.interactiveDismissDisabled(true)`，且外层 Binding set 被忽略；
-/// - 点「确定」走 `center.openInstall()`（OTA / ipa），文案诚实说明 iOS 安装限制。
+/// 为什么保留一套原生兜底：H5 依赖 WebKit + 沙盒可写。一旦写文件失败或 webview 起不来，
+/// **强制更新必须仍然能装**（否则用户被永久锁在弹窗里）。兜底只做最小集：版本行 + 主按钮。
 struct UpdateSheet: View {
     @ObservedObject var center: AppUpdateCenter
 
-    /// 深藏青主色（参考图 #2F3A56）；浅色模式用自适应 AE.accent 保证深色模式可读。
-    private var ink: Color { AE.accent }
+    /// 已生成的 H5 路径；nil = 还没生成完（显示占位）。
+    @State private var pageURL: URL?
+    /// 页面生成失败（写盘失败等）→ 落回原生兜底界面。
+    @State private var pageFailed = false
+    /// webview 身份标识：内容重写后 +1，逼 `UpdateWebView` 重建一次（否则路径没变不会重载）。
+    @State private var pageToken = 0
+
+    private var info: AppUpdateCenter.UpdateInfo? { center.latest }
 
     var body: some View {
-        if let info = center.latest {
-            ZStack {
-                // 磨砂玻璃背板：让背后的聊天界面透出模糊感（外层 sheet 已设 presentationBackground(.clear)）
-                GlassBackdrop()
-
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        // MARK: 头部：logo + 「Aevis X.X 更新」+ 版本行（参考图左对齐版式）
-                        HStack(alignment: .center, spacing: 12) {
-                            AevisMascot(size: 46)
-                                .shadow(color: AE.shadowColor, radius: 6, y: 2)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Aevis \(info.latest) 更新")
-                                    .font(.system(size: 19, weight: .bold, design: .rounded))
-                                    .foregroundStyle(ink)
-                                    .lineLimit(2)
-                                    .minimumScaleFactor(0.85)
-
-                                Text(info.force
-                                     ? "当前版本已停止支持"
-                                     : "当前 \(info.current) · 最新 \(info.latest)")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(AE.textSecondary)
-                                    .monospacedDigit()
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.top, 2)
-
-                        // 强制更新必须写清「下一步」（2026-11-25）。
-                        // 只写「需要更新后才能继续使用」的话，用户点开发现关不掉、
-                        // 又不知道要去哪、装完要干什么，第一反应是「App 坏了」。
-                        // 这个 App 从来都是未签名 IPA + 全能签安装，所以「下载 IPA 再签名」
-                        // 就是它唯一的常规升级路径，如实写出来即可。
-                        if info.force {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("安装包已就绪（\(info.latest)）")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(ink)
-
-                                nextStep("1", info.hasOTA
-                                         ? "点下方按钮跳转系统安装页"
-                                         : "点下方按钮，在全能签中下载并安装")
-                                nextStep("2", info.hasOTA
-                                         ? "按系统提示完成安装"
-                                         : "没装全能签会自动改用浏览器下载，再用签名工具安装")
-                                nextStep("3", "装好后重新打开 App 即可继续使用")
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .glassCard(cornerRadius: 16, material: .thin, tintOpacity: 0.16)
-                        }
-
-                        // MARK: 正文：一张磨砂卡，顶部小标题 + 说明正文
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("【更新内容】")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(ink)
-
-                            if info.notes.isEmpty {
-                                Text("本次更新包含稳定性改进与问题修复。")
-                                    .font(.system(size: 14))
-                                    .lineSpacing(6)
-                                    .foregroundStyle(AE.textPrimary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            } else {
-                                ScrollView(showsIndicators: false) {
-                                    Text(info.notes)
-                                        .font(.system(size: 14))
-                                        .lineSpacing(6.5)
-                                        .foregroundStyle(AE.textPrimary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .frame(maxHeight: 168)
-                            }
-                        }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassCard(cornerRadius: 18, material: .thin, tintOpacity: 0.20)
-
-                        // MARK: 底部小灰字安装提示（小爱心弱化点缀）
-                        // 强制更新时上面已经写了分步指引，这里不再重复一遍；
-                        // 非强制更新保留，讲清「点了会发生什么」。
-                        if !info.force {
-                            HStack(alignment: .top, spacing: 5) {
-                                Heart(color: AE.textSecondary.opacity(0.5), size: 12)
-                                    .padding(.top, 2)
-                                Text(info.hasOTA
-                                     ? "将跳转到系统安装页完成更新。"
-                                     : "点更新会打开全能签下载安装；没装全能签会走浏览器下载，下载后再用签名工具安装。")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(AE.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-
-                        // MARK: 主按钮：深藏青实心大按钮
-                        // 强制 + 手动装包时按钮直接叫「下载 IPA」——「确定」不知道确定什么。
-                        Button { center.openInstall() } label: {
-                            Text(mainButtonTitle)
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 52)
-                                .background(AE.accentDeep, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .shadow(color: AE.accentDeep.opacity(0.28), radius: 10, y: 4)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 6)
-
-                        // 非强制更新保留一条低调的退出路径（强制更新必须更新完才能继续）
-                        if !info.force {
-                            Button { center.dismiss() } label: {
-                                Text("以后再说")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(AE.textSecondary)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 34)
-                            }
-                            .buttonStyle(.plain)
-                        }
+        ZStack {
+            if let info {
+                if let url = pageURL {
+                    UpdateWebView(fileURL: url) { action in
+                        handle(action, info: info)
                     }
-                    .padding(.horizontal, 22)
-                    .padding(.top, 20)
-                    .padding(.bottom, 16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // token 变了就换一个 webview 实例：`loadFileURL` 只在首次加载，
+                    // 同路径重写文件不会自动刷新（`updateUIView` 里比对的是 URL）。
+                    .id(pageToken)
+                } else if pageFailed {
+                    nativeFallback(info)
+                } else {
+                    // 生成 html 是毫秒级同步操作，这一帧基本看不到；给个占位避免白屏闪一下
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .interactiveDismissDisabled(info.force)
+        }
+        // 强制更新时禁止下滑关闭（外层 binding 的 set 也已置空，这里是第二道保险）
+        .interactiveDismissDisabled(info?.force ?? false)
+        // 版本信息一变就重写页面（`UpdateInfo` 是 Equatable，task(id:) 可直接用）
+        .task(id: info) {
+            prepare(info)
         }
     }
 
-    /// 主按钮文案。
-    /// 手动装包走全能签，按钮直接写「打开全能签更新」——「确定」两个字在这里没有信息量；
-    /// OTA 走系统安装页，叫「去更新」。
-    private var mainButtonTitle: String {
-        guard let info = center.latest else { return "确定" }
-        return info.hasOTA ? "去更新" : "打开全能签更新"
+    // MARK: - 生成页面
+
+    /// 生成 `update.html` + 顺手落一份 `manifest-<ver>.plist` 留存。
+    ///
+    /// 两者都不联网、都是 KB 级，放主线程足够（写盘用 `atomically`，不会读到半个文件）。
+    /// manifest 写失败**不影响弹窗**（它只是留存 / 分享用的存档，见 `UpdateManifest` 文件头）。
+    @MainActor
+    private func prepare(_ info: AppUpdateCenter.UpdateInfo?) {
+        guard let info else { return }
+        let build = AppGate.appBuild
+        let content = UpdatePageBuilder.Content(
+            currentVersion: info.current.isEmpty ? AppGate.appVersion : info.current,
+            latestVersion: info.latest.isEmpty ? AppGate.appVersion : info.latest,
+            build: build,
+            notes: info.notes,
+            force: info.force,
+            hasOTA: info.hasOTA
+        )
+        do {
+            let url = try UpdatePageBuilder.write(content)
+            try? UpdateManifest.write(version: content.latestVersion, build: build)
+            pageURL = url
+            pageFailed = false
+            pageToken &+= 1
+        } catch {
+            NSLog("[UpdateSheet] 更新页生成失败，回落原生界面：\(error.localizedDescription)")
+            pageFailed = true
+            pageURL = nil
+        }
     }
 
-    /// 强制更新的分步指引行：序号圆点 + 说明。
-    private func nextStep(_ index: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(index)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 16, height: 16)
-                .background(ink, in: Circle())
-            Text(text)
-                .font(.system(size: 12.5))
-                .foregroundStyle(AE.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+    // MARK: - H5 动作
+
+    /// H5 只发两个字符串：`install` / `later`（见 `UpdatePageBuilder` 模板）。
+    private func handle(_ action: String, info: AppUpdateCenter.UpdateInfo) {
+        switch action {
+        case "install":
+            // 与原生版同一个入口：全能签 `nsk-sign://web?url=<ipa>` 优先，没装回落浏览器
+            center.openInstall()
+        case "later":
+            // 强制更新时「稍后」按钮在 H5 里是隐藏的，这里再挡一道，防止被改包绕过
+            guard !info.force else { return }
+            center.dismiss()
+        default:
+            break
+        }
+    }
+
+    // MARK: - 原生兜底（H5 起不来时）
+
+    /// 最小可用界面：只保证「能看到版本 + 能点更新 + 非强制能关掉」。
+    private func nativeFallback(_ info: AppUpdateCenter.UpdateInfo) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                AevisMascot(size: 44)
+                    .shadow(color: AE.shadowColor, radius: 6, y: 2)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Aevis \(info.latest) 更新")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundStyle(AE.accent)
+                    Text("当前 \(info.current) · 最新 \(info.latest)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(info.notes.isEmpty ? "本次更新包含稳定性改进与问题修复。" : info.notes)
+                .font(.system(size: 14))
+                .lineSpacing(6)
+                .foregroundStyle(AE.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
             Spacer(minLength: 0)
+
+            Button { center.openInstall() } label: {
+                Text(info.hasOTA ? "去更新" : "打开全能签更新")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(AE.accentDeep, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            if !info.force {
+                Button { center.dismiss() } label: {
+                    Text("以后再说")
+                        .font(.system(size: 13))
+                        .foregroundStyle(AE.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                }
+                .buttonStyle(.plain)
+            }
         }
-    }
-}
-
-// MARK: - 自绘矢量（私有，仅本文件可见；全部 Canvas + Path，归一化 0~1 坐标）
-
-/// 小爱心（安装提示旁点缀，弱化）
-private struct Heart: View {
-    var color: Color
-    var size: CGFloat
-
-    var body: some View {
-        Canvas { ctx, s in
-            let w = s.width, h = s.height
-            var p = Path()
-            p.move(to: CGPoint(x: w * 0.5, y: h * 0.90))
-            p.addCurve(to: CGPoint(x: w * 0.06, y: h * 0.38),
-                       control1: CGPoint(x: w * 0.10, y: h * 0.62),
-                       control2: CGPoint(x: w * 0.02, y: h * 0.50))
-            p.addCurve(to: CGPoint(x: w * 0.5, y: h * 0.20),
-                       control1: CGPoint(x: w * 0.10, y: h * 0.16),
-                       control2: CGPoint(x: w * 0.34, y: h * 0.10))
-            p.addCurve(to: CGPoint(x: w * 0.94, y: h * 0.38),
-                       control1: CGPoint(x: w * 0.66, y: h * 0.10),
-                       control2: CGPoint(x: w * 0.90, y: h * 0.16))
-            p.addCurve(to: CGPoint(x: w * 0.5, y: h * 0.90),
-                       control1: CGPoint(x: w * 0.98, y: h * 0.50),
-                       control2: CGPoint(x: w * 0.90, y: h * 0.62))
-            p.closeSubpath()
-            ctx.fill(p, with: .color(color))
-        }
-        .frame(width: size, height: size)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
     }
 }

@@ -21,6 +21,9 @@
 		A1000000000000000000000D /* AppUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000D /* AppUpdate.swift */; };
 		A1000000000000000000000E /* PaperIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000E /* PaperIcons.swift */; };
 		A1000000000000000000000F /* UpdateSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000F /* UpdateSheet.swift */; };
+		A10900000000000000000001 /* UpdateWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10800000000000000000004 /* UpdateWebView.swift */; };
+		A10A00000000000000000002 /* UpdatePageBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10900000000000000000005 /* UpdatePageBuilder.swift */; };
+		A10B00000000000000000003 /* UpdateManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10A00000000000000000006 /* UpdateManifest.swift */; };
 		A10000000000000000000010 /* AevisMascot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000010 /* AevisMascot.swift */; };
 		A10000000000000000000011 /* GlassComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000011 /* GlassComponents.swift */; };
 		A10000000000000000000012 /* PayQRView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000012 /* PayQRView.swift */; };
@@ -156,6 +159,9 @@
 		B1000000000000000000000D /* AppUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdate.swift; sourceTree = "<group>"; };
 		B1000000000000000000000E /* PaperIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperIcons.swift; sourceTree = "<group>"; };
 		B1000000000000000000000F /* UpdateSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateSheet.swift; sourceTree = "<group>"; };
+		B10800000000000000000004 /* UpdateWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateWebView.swift; sourceTree = "<group>"; };
+		B10900000000000000000005 /* UpdatePageBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdatePageBuilder.swift; sourceTree = "<group>"; };
+		B10A00000000000000000006 /* UpdateManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateManifest.swift; sourceTree = "<group>"; };
 		B10000000000000000000010 /* AevisMascot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AevisMascot.swift; sourceTree = "<group>"; };
 		B10000000000000000000011 /* GlassComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassComponents.swift; sourceTree = "<group>"; };
 		B10000000000000000000012 /* PayQRView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayQRView.swift; sourceTree = "<group>"; };
@@ -320,6 +326,8 @@
 				B10000000000000000000042 /* EnvContext.swift */,
 				B100000000000000000000F4 /* FilePorter.swift */,
 				B100000000000000000000F5 /* FontStore.swift */,
+				B10900000000000000000005 /* UpdatePageBuilder.swift */,
+				B10A00000000000000000006 /* UpdateManifest.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -392,6 +400,7 @@
 				B10000000000000000000103 /* MusicLiveActivityWidget.swift */,
 				B10000000000000000000106 /* NeteaseLoginSheet.swift */,
 				B10000000000000000000107 /* NeteaseWebLoginView.swift */,
+				B10800000000000000000004 /* UpdateWebView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -581,6 +590,9 @@
 				A1000000000000000000000D /* AppUpdate.swift in Sources */,
 				A1000000000000000000000E /* PaperIcons.swift in Sources */,
 				A1000000000000000000000F /* UpdateSheet.swift in Sources */,
+				A10900000000000000000001 /* UpdateWebView.swift in Sources */,
+				A10A00000000000000000002 /* UpdatePageBuilder.swift in Sources */,
+				A10B00000000000000000003 /* UpdateManifest.swift in Sources */,
 				A10000000000000000000010 /* AevisMascot.swift in Sources */,
 				A10000000000000000000011 /* GlassComponents.swift in Sources */,
 				A10000000000000000000012 /* PayQRView.swift in Sources */,
