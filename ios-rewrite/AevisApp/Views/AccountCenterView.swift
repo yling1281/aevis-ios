@@ -755,27 +755,30 @@ struct AccountCenterView: View {
 /// 个人资料整页（从账号中心 push 进来）。
 ///
 /// 用户给了竞品的「个人资料」页截图，原话：「人家这是编辑他的一个整的一个界面，我们也可以整一个」，
-/// 所以这一页按截图 1:1 排：大头像 + 换头像相机按钮 + 头像下的小标签、`我的装扮`（气泡 / 头像框）、
-/// `名称`（0/16）、`我的人设`（50/800 + 五个胶囊插入键）、`我的形象图`（虚线加号）、
-/// `用户状态`（6 小时失效）、底部悬浮 `保存`。
+/// 所以这一页按截图 1:1 排：大头像 + 换头像相机按钮、`名称`（0/16）、`介绍你自己`
+/// （不限字数 + 五个胶囊插入键）、`形象图`（虚线加号）、`用户状态`（6 小时失效）、
+/// 底部悬浮 `保存`。
+///
+/// 2026-12-12 用户明确：装扮功能先不上，相关代码与页面标识已一并删掉
+/// （聊天页里的气泡渲染属于聊天本身，那一侧不动）。旧的 `aevisBubbleTheme` /
+/// `aevisAvatarFrame` 键不再读写，留在 UserDefaults 里也不会影响任何页面。
 ///
 /// ## 哪些是真接口，哪些只能存本地（别假装上传成功）
 /// 后端真的只有两个可写字段：`POST /v1/me/profile` 的实现是
 /// `srv_edit/aevis_auth.py:2911 _profile_set` → `store.update_profile(u, b.get("nickname"), b.get("avatar"))`，
 /// 落库走 `aevis_auth.py:1084 update_profile`，只 `UPDATE auth_identity SET nickname=?/avatar=?`；
-/// 表里没有 bio / intro / status / frame 这些列。所以：
+/// 表里没有 bio / intro / status 这些列。所以：
 /// - `名称` + 头像 → **真接口**（`APIClient.updateProfile`），成功 toast「已保存」。
-/// - `我的人设`、`我的装扮`、`我的形象图`、`用户状态` → **本地存**（AppStorage / 沙盒文件），
+/// - `介绍你自己`、`形象图`、`用户状态` → **本地存**（AppStorage / 沙盒文件），
 ///   界面文案也照实写「保存在本机」，不做假的「已上传」。
 ///
-/// ## `我的人设` 要生效还差一步
+/// ## `介绍你自己` 要生效还差一步
 /// 这段文字存 `aevisUserProfileNote`。用户说「下面那个是喂给 AI 的他的人设」，
 /// 但要让 AI 真的读到，得由 `ChatView` 拼 system prompt 时读这个键 —— **本轮没接 ChatView**
 /// （那个文件有别人在做），所以现在只是「存下来了」。
 ///
 /// ## AppStorage 键（全部在本页）
-/// `aevisBubbleTheme` / `aevisAvatarFrame` / `aevisUserProfileNote` / `aevisProfileImages` /
-/// `aevisUserStatus` / `aevisUserStatusExp`。
+/// `aevisUserProfileNote` / `aevisProfileImages` / `aevisUserStatus` / `aevisUserStatusExp`。
 struct ProfileEditView: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
@@ -797,13 +800,9 @@ struct ProfileEditView: View {
     @State private var avatarPath = ""
 
     // MARK: 本地字段（后端无列，只存本机）
-    /// 气泡预设 id（4 选 1）
-    @AppStorage("aevisBubbleTheme") private var bubbleTheme = "cat_blue"
-    /// 头像框预设 id（4 选 1）
-    @AppStorage("aevisAvatarFrame") private var avatarFrame = "demon"
-    /// 我的人设长文本（喂给 AI 用，需 ChatView 侧拼 prompt）
+    /// 用户自己的人设长文本（喂给 AI 用，需 ChatView 侧拼 prompt）；**不限字数**，不截断
     @AppStorage("aevisUserProfileNote") private var personaNote = ""
-    /// 我的形象图：沙盒文件名数组的 JSON 串（图片本体在 Documents/AevisProfileImages）
+    /// 形象图：沙盒文件名数组的 JSON 串（图片本体在 Documents/AevisProfileImages）
     @AppStorage("aevisProfileImages") private var galleryRaw = "[]"
     /// 用户状态文案 + 失效时间戳（秒）
     @AppStorage("aevisUserStatus") private var statusText = ""
@@ -813,41 +812,15 @@ struct ProfileEditView: View {
     @State private var importing = false
     @State private var showStatusSheet = false
     @State private var statusDraft = ""
-    @State private var decor: DecorKind?
 
     private let dangerRed = Color.hex(0xE5484D)
 
     /// 名称上限（截图里是 0/16）
     private static let nameLimit = 16
-    /// 人设上限（截图里是 50/800）
-    private static let personaLimit = 800
     /// 用户状态有效期：6 小时
     private static let statusTTL: TimeInterval = 6 * 3600
 
     // MARK: - 预设
-
-    /// 气泡 / 头像框预设。后端没有这两个字段，纯本地偏好。
-    private struct Decor: Identifiable {
-        let id: String
-        let name: String
-        let color: Color
-    }
-
-    private enum DecorKind { case bubble, frame }
-
-    private static let bubblePresets: [Decor] = [
-        Decor(id: "cat_blue", name: "猫猫趴（蓝）", color: Color.hex(0x6C8FD8)),
-        Decor(id: "cat_pink", name: "猫猫趴（粉）", color: Color.hex(0xE089A8)),
-        Decor(id: "ink",      name: "墨色",         color: Color.hex(0x2F3A56)),
-        Decor(id: "fog",      name: "雾灰",         color: Color.hex(0x9EA2AE)),
-    ]
-
-    private static let framePresets: [Decor] = [
-        Decor(id: "none",  name: "无边框",   color: .clear),
-        Decor(id: "demon", name: "恶魔用户", color: Color.hex(0x9B8AF0)),
-        Decor(id: "angel", name: "天使用户", color: Color.hex(0x6C8FD8)),
-        Decor(id: "halo",  name: "星环",     color: Color.hex(0xE0A94B)),
-    ]
 
     /// 人设的五个插入键：点了往文本框尾部补一个模板前缀。
     private struct PersonaChip: Identifiable {
@@ -856,23 +829,14 @@ struct ProfileEditView: View {
         let prefix: String
     }
 
+    /// 前缀一律用「你」：这段写的是用户自己，不是别人的私密设定。
     private static let personaChips: [PersonaChip] = [
         PersonaChip(id: "call",    label: "+ 称呼",   prefix: "希望你叫我："),
-        PersonaChip(id: "about",   label: "+ 关于我", prefix: "我是："),
+        PersonaChip(id: "about",   label: "+ 关于你", prefix: "我是："),
         PersonaChip(id: "like",    label: "+ 喜欢",   prefix: "我喜欢："),
         PersonaChip(id: "trigger", label: "+ 雷区",   prefix: "别对我："),
-        PersonaChip(id: "sleep",   label: "+ 作息",   prefix: "我的作息："),
+        PersonaChip(id: "sleep",   label: "+ 作息",   prefix: "你的作息："),
     ]
-
-    private var bubbleName: String {
-        Self.bubblePresets.first { $0.id == bubbleTheme }?.name ?? Self.bubblePresets[0].name
-    }
-    private var frameName: String {
-        Self.framePresets.first { $0.id == avatarFrame }?.name ?? Self.framePresets[0].name
-    }
-    private var frameColor: Color {
-        Self.framePresets.first { $0.id == avatarFrame }?.color ?? .clear
-    }
 
     // MARK: - 布局
 
@@ -880,7 +844,6 @@ struct ProfileEditView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
                 avatarBlock
-                dressupBlock
                 nameBlock
                 personaBlock
                 galleryBlock
@@ -921,29 +884,7 @@ struct ProfileEditView: View {
             let clipped = String(value.prefix(Self.nameLimit))
             if clipped != value { nickname = clipped }
         }
-        .onChange(of: personaNote) { value in
-            let clipped = String(value.prefix(Self.personaLimit))
-            if clipped != value { personaNote = clipped }
-        }
-        .confirmationDialog(
-            decor == .frame ? "选择头像框" : "选择气泡样式",
-            isPresented: Binding(
-                get: { decor != nil },
-                set: { if !$0 { decor = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if decor == .bubble {
-                ForEach(Self.bubblePresets) { p in
-                    Button(p.name) { bubbleTheme = p.id; decor = nil }
-                }
-            } else if decor == .frame {
-                ForEach(Self.framePresets) { p in
-                    Button(p.name) { avatarFrame = p.id; decor = nil }
-                }
-            }
-            Button("取消", role: .cancel) { decor = nil }
-        }
+        // 人设正文不做任何截断：写多长都照存（2026-12-12 用户明确要求无上限）
         .sheet(isPresented: $showStatusSheet) { statusSheet }
     }
 
@@ -964,7 +905,7 @@ struct ProfileEditView: View {
                 .frame(width: 120, height: 120)
                 .clipShape(Circle())
                 .overlay(
-                    Circle().strokeBorder(frameColor, lineWidth: avatarFrame == "none" ? 0 : 3)
+                    Circle().strokeBorder(AE.textSecondary.opacity(0.10), lineWidth: 1)
                 )
 
                 // 右下角相机 = 换头像（头像能真写库，所以这里走上传 + 落库）
@@ -987,14 +928,6 @@ struct ProfileEditView: View {
                 .accessibilityLabel("更换头像")
                 .offset(x: -2, y: -3)
             }
-
-            // 头像正下方居中小标签：当前头像框名（截图里是「恶魔用户」）
-            Text(frameName)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(AE.textSecondary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(AE.accentSoft, in: Capsule())
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 4)
@@ -1022,59 +955,6 @@ struct ProfileEditView: View {
         let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let c = name.first else { return "A" }
         return String(c)
-    }
-
-    // MARK: - 我的装扮
-
-    private var dressupBlock: some View {
-        cardBlock("我的装扮") {
-            decorRow(title: "气泡", value: bubbleName, icon: "bubble.left.and.bubble.right") {
-                decor = .bubble
-            }
-            rowLine
-            decorRow(title: "头像框", value: frameName, icon: "person.crop.circle.badge.plus") {
-                decor = .frame
-            }
-            rowLine
-            // 照实写：这两项后端没有字段，只在手机上记着
-            Text("气泡与头像框保存在本机（后端没有这两个字段），聊天里的渲染还没接。")
-                .font(.system(size: 11))
-                .foregroundStyle(AE.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 12)
-        }
-    }
-
-    private func decorRow(
-        title: String, value: String, icon: String, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(AE.accent)
-                    .frame(width: 24, alignment: .center)
-                Text(title)
-                    .font(.system(size: 15.5))
-                    .foregroundStyle(AE.textPrimary)
-                Spacer(minLength: 8)
-                Text(value)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(AE.textSecondary)
-                    .lineLimit(1)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(AE.textSecondary.opacity(0.45))
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 54)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title)，当前\(value)")
     }
 
     // MARK: - 名称（真接口，0/16）
@@ -1110,19 +990,16 @@ struct ProfileEditView: View {
 
     private var nameFull: Bool { nickname.count >= Self.nameLimit }
 
-    // MARK: - 我的人设（本地存，50/800）
+    // MARK: - 介绍你自己（本地存，不限字数）
 
     private var personaBlock: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Text("我的人设")
+                Text("介绍你自己")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 8)
-                Text("\(personaNote.count)/\(Self.personaLimit)")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(personaFull ? dangerRed : AE.textSecondary)
-                    .monospacedDigit()
+                // 不显示字数上限：正文无上限，写多长都照存
             }
             .padding(.horizontal, 4)
 
@@ -1165,7 +1042,7 @@ struct ProfileEditView: View {
                             .stroke(AE.textSecondary.opacity(0.10), lineWidth: 0.6)
                     )
                 if personaNote.isEmpty {
-                    Text("希望你叫我：宝宝，砚砚\n我是：男生\n我的作息：美国作息，中国地区\n身高：167\n别对我：说我胖，骂我")
+                    Text("介绍一下你自己：怎么称呼你、你的性别、作息、喜欢什么、不喜欢什么……")
                         .font(.system(size: 14))
                         .foregroundStyle(AE.textSecondary.opacity(0.5))
                         .lineSpacing(3)
@@ -1175,14 +1052,12 @@ struct ProfileEditView: View {
                 }
             }
 
-            Text("这段文字只存在这台手机上，发给 AI 前还需要聊天页读取它。")
+            Text("这段文字只存在这台手机上，不限字数；发给 AI 前还需要聊天页读取它。")
                 .font(.system(size: 11))
                 .foregroundStyle(AE.textSecondary)
                 .padding(.horizontal, 4)
         }
     }
-
-    private var personaFull: Bool { personaNote.count >= Self.personaLimit }
 
     private func insertPersona(_ prefix: String) {
         if personaNote.isEmpty {
@@ -1192,16 +1067,13 @@ struct ProfileEditView: View {
         } else {
             personaNote += "\n" + prefix
         }
-        if personaNote.count > Self.personaLimit {
-            personaNote = String(personaNote.prefix(Self.personaLimit))
-        }
     }
 
-    // MARK: - 我的形象图（本地文件，不上传）
+    // MARK: - 形象图（本地文件，不上传）
 
     private var galleryBlock: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("我的形象图")
+            Text("形象图")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(AE.textSecondary)
                 .padding(.leading, 4)
@@ -1235,7 +1107,7 @@ struct ProfileEditView: View {
                     .accessibilityLabel("添加形象图")
 
                     if galleryNames.isEmpty {
-                        Text("我的形象图")
+                        Text("还没有形象图，点左边加号从相册选")
                             .font(.system(size: 13.5))
                             .foregroundStyle(AE.textSecondary)
                         Spacer(minLength: 0)
@@ -1483,13 +1355,6 @@ struct ProfileEditView: View {
         }
     }
 
-    private var rowLine: some View {
-        Rectangle()
-            .fill(AE.textSecondary.opacity(0.12))
-            .frame(height: 0.7)
-            .padding(.leading, 52)
-    }
-
     // MARK: - 头像上传 / 保存
 
     /// 头像单独上传、立刻落库（不等「保存」）：换完就该看到新头像。这条是**真接口**。
@@ -1577,7 +1442,7 @@ struct ProfileEditView: View {
         }
     }
 
-    // MARK: - 我的形象图：沙盒文件
+    // MARK: - 形象图：沙盒文件
 
     /// 形象图目录：`Documents/AevisProfileImages`（App 沙盒内，卸载即清）。
     private static func galleryDir() -> URL {
