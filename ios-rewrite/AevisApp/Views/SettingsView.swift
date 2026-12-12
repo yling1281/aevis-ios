@@ -330,12 +330,11 @@ struct SettingsView: View {
             .buttonStyle(.plain)
             hairline
             // 主动升级入口（2026-12-13）：门禁没弹窗时用户也能自己更新。
-            // 走 `QualifiedSignLauncher`：先唤起全能签（nsk-sign://web?url=<IPA>），
-            // 没装再回落浏览器下载 —— 与更新弹窗里的按钮完全同一套逻辑。
+            // 2026-12-13：改成和更新弹窗同一套 —— 直接浏览器下载 IPA（全能签链路已按用户要求撤掉）。
             Button {
-                QualifiedSignLauncher.open(updateIPAURL)
+                QualifiedSignLauncher.download(updateIPAURL)
             } label: {
-                rowLabel(icon: "shippingbox", title: "在全能签中打开更新", value: "推荐")
+                rowLabel(icon: "shippingbox", title: "下载最新安装包", value: "IPA")
             }
             .buttonStyle(.plain)
             hairline

@@ -125,20 +125,19 @@ final class AppUpdateCenter: ObservableObject {
         return false
     }
 
-    /// 打开安装入口。**2026-12-13 按服务端新契约改成三级链路**（服务端 `/v1/app/update`
-    /// 现在同时下发 `ipaUrl` 与 `otaUrl`，`installHint` 变为 `ota`）：
+    /// 打开安装入口。
     ///
-    /// ① `nsk-sign://web?url=<ipa 直链>` —— 已装全能签：下载 + 签名 + 安装一步到位。
-    ///    这是线上（未签名 IPA）唯一顺滑的路径，所以永远排第一；
-    /// ② `itms-services://?action=download-manifest&url=<otaUrl>` —— ①唤起失败（没装全能签）才试；
-    /// ③ 系统浏览器打开 ipa 直链 —— 落到「文件」，再由用户拿签名工具安装。
+    /// **2026-12-13 用户实测后拍板：不再绕链路，点更新就直接下载 IPA。**
+    /// 原话：「你那个更新的不行，要不你就直接还是下载 IPA 吧」。
+    /// 之前的三级链路（全能签 → itms-services → 浏览器）在真机上没一次走通：
+    /// 全能签的 `nsk-sign://web?url=` 对未签名包不稳定，`itms-services` 又装不了未签名包，
+    /// 最后全都落到浏览器 —— 那不如一开始就打开直链，少两层失败提示。
+    ///
+    /// 现在的行为：系统浏览器打开 IPA 直链（西安国内节点），文件下完后用户丢进
+    /// 全能签 / 爱思 自己签。一个字都不多问。
     func openInstall() {
-        guard let info = latest else {
-            QualifiedSignLauncher.openChain(ipa: QualifiedSignLauncher.fallbackIPAURL, manifest: "")
-            return
-        }
-        let ipa = info.ipaURL.isEmpty ? QualifiedSignLauncher.fallbackIPAURL : info.ipaURL
-        QualifiedSignLauncher.openChain(ipa: ipa, manifest: Self.manifestURL(from: info.otaURL))
+        let ipa = (latest?.ipaURL.isEmpty == false) ? (latest?.ipaURL ?? "") : QualifiedSignLauncher.fallbackIPAURL
+        QualifiedSignLauncher.download(ipa)
     }
 
     /// 只有**真的像 OTA 清单**才允许进 `itms-services`。
@@ -172,7 +171,7 @@ enum QualifiedSignLauncher {
 
     /// 兜底 IPA 直链（`/v1/app/update` 还没拿到数据时用），与线上分发包一致。
     /// 2026-12-13：从境外节点换成西安国内节点 —— 境外下行在手机上经常中途断。
-    static let fallbackIPAURL = "https://api2.lingyan.cyou/dl/Aevis-2.85-build92-unsigned.ipa"
+    static let fallbackIPAURL = "https://api2.lingyan.cyou/dl/Aevis-2.87-build94-unsigned.ipa"
 
     /// query value 编码：`.urlQueryAllowed` **不**转义 `?` `&` `=` `+` `#` `%`，
     /// 直接用它拼参数，IPA 地址一旦带查询串就会把 `url` 参数拦腰截断。
@@ -187,55 +186,28 @@ enum QualifiedSignLauncher {
     }
 
     /// `nsk-sign://web?url=<percent-encoded>`
+    ///
+    /// 2026-12-13 起**不再使用**（用户实测走不通），保留只为兼容旧调用；新代码走 `download(_:)`。
     static func webURL(_ target: String) -> URL? {
         let t = target.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
         return URL(string: "\(scheme)://web?url=\(encoded(t))")
     }
 
-    /// 先唤起全能签；设备上没装（completion 为 `false`）→ 回落原浏览器打开 IPA 直链。
-    static func open(_ target: String) {
-        guard let nsk = webURL(target) else { return }
-        UIApplication.shared.open(nsk, options: [:]) { opened in
-            guard !opened else { return }
-            // completion 不保证在主线程回调，跳回主线程再开浏览器。
-            DispatchQueue.main.async {
-                if let direct = URL(string: target) {
-                    UIApplication.shared.open(direct)
-                }
-            }
-        }
-    }
-
-    /// 三级安装链路（2026-12-13）：①全能签 → ②`itms-services` 拉 OTA 清单 → ③浏览器下载。
+    /// **直接下载 IPA**（2026-12-13 定稿）。
     ///
-    /// - `ipa`：IPA 直链，①③用它；
-    /// - `manifest`：OTA 清单地址，**必须是公网 https 的 .plist**，空串=没有清单，直接跳过②。
+    /// 用户原话：「你那个更新的不行，要不你就直接还是下载 IPA 吧」——
+    /// 真机上 `nsk-sign://web?url=` 与 `itms-services` 两条路都没走通（未签名包 + 系统安装服务限制），
+    /// 每次失败还要多弹一层提示，体验比直接下载更糟。所以现在只有一条路：
+    /// 浏览器打开 IPA 直链（西安国内节点），下完用户自己丢进全能签。
     ///
-    /// 为什么 `itms-services` 只能吃公网清单：那个 URL 是 **iOS 系统安装服务进程**去下载的，
-    /// 它读不到 App 沙盒，喂 `file://` 或本地 `Documents` 路径一定失败
-    /// （详见 `UpdateManifest` 文件头）。
+    /// 旧的三级链路实现已按用户口径撤掉，不要再往回加。
     ///
-    /// 为什么先全能签再 itms：线上发的是未签名 IPA，`itms-services` 装不了未签名包；
-    /// 全能签能直接吃掉 IPA 链接自己签名安装，所以它永远排第一。
-    static func openChain(ipa: String, manifest: String) {
+    /// - Parameter ipa: IPA 直链（必须是 https，且最好是国内节点）
+    static func download(_ ipa: String) {
         let target = ipa.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty, let nsk = webURL(target) else { return }
-        UIApplication.shared.open(nsk, options: [:]) { opened in
-            guard !opened else { return }
-            // completion 不保证在主线程，统一跳回主线程再走下一级
-            DispatchQueue.main.async {
-                guard !manifest.isEmpty,
-                      let itms = UpdateManifest.itmsServicesURL(manifestURL: manifest) else {
-                    openInBrowser(target)
-                    return
-                }
-                UIApplication.shared.open(itms, options: [:]) { ok in
-                    guard !ok else { return }
-                    DispatchQueue.main.async { openInBrowser(target) }
-                }
-            }
-        }
+        guard !target.isEmpty else { return }
+        openInBrowser(target)
     }
 
     private static func openInBrowser(_ raw: String) {

@@ -104,11 +104,10 @@ enum UpdatePageBuilder {
         // 强制更新：隐藏「稍后」按钮 + 多一段分步指引（按钮可直接走 install）
         let laterDisplay = content.force ? "none" : "flex"
         let forceBlockDisplay = content.force ? "flex" : "none"
-        // 2026-12-13 按服务端新契约（`ipaUrl` + `otaUrl` + `installHint=ota`）改文案：
-        // 点下去先唤起全能签（能直接签名安装），没装才转系统安装页，最后才是浏览器下载。
-        let hint = content.hasOTA
-            ? "点「立即更新」优先唤起全能签自动签名安装；未安装全能签时转系统安装页，仍失败则用浏览器下载。"
-            : "点「立即更新」会唤起全能签下载并签名安装；没装全能签则改用浏览器下载，再用签名工具安装。"
+        // 2026-12-13 第二次改：用户真机实测「更新的不行」，拍板**直接下载 IPA**。
+        // 全能签 / itms-services 那两级已经撤掉（见 `AppUpdate.openInstall`），
+        // 所以文案只讲一件事：点一下 → 浏览器下载 → 丢进签名工具。
+        let hint = "点下方按钮直接用浏览器下载安装包（国内节点），下完用全能签等签名工具导入安装。"
 
         var html = template
         html = html.replacingOccurrences(of: "__CURRENT__", with: escape(content.currentVersion))
@@ -427,8 +426,8 @@ enum UpdatePageBuilder {
 
             <div class="force-block">
               <div class="force-title">安装包已就绪（__LATEST__）</div>
-              <div class="step"><span class="step-num">1</span><span>点下方「立即更新」，在全能签中下载并导入</span></div>
-              <div class="step"><span class="step-num">2</span><span>按全能签提示完成签名与安装</span></div>
+              <div class="step"><span class="step-num">1</span><span>点下方「下载安装包」，浏览器会开始下载</span></div>
+              <div class="step"><span class="step-num">2</span><span>下完在「文件」里找到它，用全能签导入签名安装</span></div>
               <div class="step"><span class="step-num">3</span><span>装好后重新打开 Aevis 即可继续使用</span></div>
             </div>
 
@@ -441,7 +440,7 @@ enum UpdatePageBuilder {
 
             <div class="foot">
               <div class="hint">__HINT__</div>
-              <button class="primary" onclick="post('install')">立即更新</button>
+              <button class="primary" onclick="post('install')">下载安装包</button>
               <button class="ghost" onclick="post('later')">稍后</button>
             </div>
           </div>
