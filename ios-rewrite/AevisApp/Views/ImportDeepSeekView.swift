@@ -52,7 +52,16 @@ struct ImportDeepSeekView: View {
     /// 导入完成后的一行汇总（常驻，别只用 toast 一闪而过）
     @State private var summaryText = ""
     /// 大包落到本机临时目录，导入时重新映射，不长期占内存
+    ///
+    /// ⚠️ 2026-12-12 修复：原来 `.onDisappear { clearStagedZip() }`。iOS 在 push 出来的页面里
+    /// **弹出 sheet 时就会触发宿主的 onDisappear**，于是「选完文件 → 弹会话勾选 sheet →
+    /// 临时 zip 被删掉 → 点导入时每个会话都解不出来」——用户看到的是一条也导不进去。
+    /// 现在只在「换文件 / 导入完成 / 进页面清陈旧文件」三处清理。
     @State private var stagedZip: URL?
+    /// 展开详情的那个包（点一条看标题 / 条数 / 时间 / 角色，并可删除）
+    @State private var expandedPack: UUID?
+    /// 上一次解析是「本地文件」还是「链接」，决定错误行的「重试」按钮干什么
+    @State private var lastInputWasLocal = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -88,15 +97,21 @@ struct ImportDeepSeekView: View {
         .toolbar(.hidden, for: .tabBar)
         .hidesCapsuleDock()
         .overlay(alignment: .bottom) { toastBar }
-        .task { loadPersonas() }
-        // 2026-12-12 入口修复 C：进页面先复位一次，绝不让上一次残留的 parsing=true 把按钮永久变灰
+        .task {
+            purgeStaleTempZips()
+            loadPersonas()
+        }
+        // 2026-12-12 入口修复 C：进页面先复位一次，绝不让上一次残留的 parsing=true 把按钮永久变灰。
+        // ⚠️ 这里**不复位 `errorText`**：弹 sheet 后回到本页也会触发 onAppear，
+        // 一复位就把刚算出来的错误文案吞掉（用户看到的就是「点了没反应」）。
         .onAppear {
             parsing = false
             importing = false
-            errorText = ""
             progress = ""
         }
-        .onDisappear { clearStagedZip() }
+        // 这里**不能**清 stagedZip：本页 push 在 NavigationStack 里，弹出会话勾选 sheet 时
+        // 宿主会收到 onDisappear，一清就等于把用户刚选的包扔掉（导入时全解不出正文）。
+        // 陈旧临时文件由 `purgeStaleTempZips()` 在进页面时按时间清。
         // 2026-12-12 入口修复 B：`.fileImporter` 不挂在这一层（和下面的 `.sheet` 同级会互相吞），
         // 挪到 `localCard` 里。这一层只留 `.sheet`。
         .sheet(isPresented: $showSessions) {
@@ -223,7 +238,7 @@ struct ImportDeepSeekView: View {
 
     private var localCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { showPicker = true } label: {
+            Button { openPicker() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "folder")
                         .font(.system(size: 14, weight: .medium))
@@ -239,29 +254,65 @@ struct ImportDeepSeekView: View {
                 .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(parsing || importing)
+            // 只被「正在解析」挡住；`importing` 不该挡选文件（那会把按钮一起变灰，像是坏了）
+            .disabled(parsing)
 
-            Text("支持 DeepSeek 导出的 zip（自动读 chat_session_index.json 列出全部会话）、"
-                 + "单个会话 json，或分享接口返回的 json。单文件上限 128MB，全程本机解析。")
+            Text("支持 DeepSeek 导出的 zip（自动列 chat_sessions/ 里的会话、用 chat_session_index.json 补标题）、"
+                 + "单个会话 json，或分享接口返回的 json。单文件上限 128MB，全程本机解析、不上传服务器。")
                 .font(.system(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        // 2026-12-12 入口修复 A+B：`allowedContentTypes: [.data]` 全放行
-        // （DeepSeek 导出包经浏览器/微信转存后常被系统判成 `public.data`，
-        // 只写 .zip/.json 时选择器里文件是灰的、手指点不动）；类型改由 `parseLocalFile`
-        // 里的魔数自己判断。挂在 localCard 这一层，避免和根层的 `.sheet` 争 presentation。
+        // 2026-12-12 修复：
+        // · `allowedContentTypes` 显式写全 zip / json，再用 `.data` / `.item` 兜底 —— DeepSeek 包经
+        //   浏览器/微信转存后常被系统判成 `public.item` / `public.data`，只写 `.zip` 时选择器里是灰的；
+        // · 取消（`CocoaError.userCancelled`）不再报错，否则用户点「取消」会看到一句看不懂的英文；
+        // · 空选择（某些文件提供方返回空数组）显式提示，不再静默什么都不发生。
         .fileImporter(
             isPresented: $showPicker,
-            allowedContentTypes: [.data],
+            allowedContentTypes: [.zip, .json, .data, .item],
             allowsMultipleSelection: false
         ) { result in
-            switch result {
-            case .success(let urls):
-                if let url = urls.first { Task { await parseLocalFile(url) } }
-            case .failure(let error):
-                errorText = "选文件失败：\(error.localizedDescription)"
+            handlePick(result)
+        }
+    }
+
+    /// 点「导入本地 zip / json」：先把状态复位，再弹选择器。
+    /// 两个真实坑都在这里兜住：
+    /// · 上一次留下 `parsing = true` → 按钮是灰的、点了没反应；
+    /// · `showPicker` 卡在 true（上次选择器没正常收场）→ 再赋 true 没有任何变化、也弹不出来。
+    private func openPicker() {
+        guard !parsing else {
+            errorText = "上一次解析还没结束。稍等几秒，或返回再进来一次。"
+            return
+        }
+        errorText = ""
+        summaryText = ""
+        lastInputWasLocal = true
+        showSessions = false
+        if showPicker {
+            showPicker = false
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                showPicker = true
             }
+            return
+        }
+        showPicker = true
+    }
+
+    private func handlePick(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else {
+                errorText = "没拿到文件（选择器返回空）。再点一次「导入本地 zip / json」试试。"
+                return
+            }
+            Task { await parseLocalFile(url) }
+        case .failure(let error):
+            // 用户点「取消」不是错误，别弹一句英文 Cocoa 错误吓人。
+            if Self.isCancelled(error) { return }
+            errorText = "打开文件选择器失败：\(Self.readablePickError(error))"
         }
     }
 
@@ -289,6 +340,25 @@ struct ImportDeepSeekView: View {
                 .foregroundStyle(AE.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            // 每种失败都给一条可重试的路：本地文件重开选择器，链接重试解析。
+            // 老版本只有一句错文案，用户只能退出去重进。
+            Button {
+                if lastInputWasLocal {
+                    openPicker()
+                } else if !link.dsTrimmed.isEmpty {
+                    Task { await parseLink() }
+                } else {
+                    errorText = ""
+                }
+            } label: {
+                Text(lastInputWasLocal ? "重选文件" : "重试")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AE.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(AE.accentSoft, in: Capsule())
+            }
+            .buttonStyle(.plain)
         }
         .padding(10)
         .background(AE.warm.opacity(0.12),
@@ -355,21 +425,89 @@ struct ImportDeepSeekView: View {
         }
     }
 
+    /// 一条导入记录：点一下展开「标题 / 条数 / 导入时间 / 目标角色」，并能在里面删掉这条记录。
+    /// 之前是不可点的静态卡片，用户点了没反应，也没法删错的记录。
     private func packRow(_ pack: ImportedPack) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(pack.title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(AE.textPrimary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-            Text(pack.subtitle)
-                .font(.system(size: 11))
-                .foregroundStyle(AE.textSecondary)
-                .lineLimit(1)
+        let open = expandedPack == pack.id
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    expandedPack = open ? nil : pack.id
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(pack.title)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(AE.textPrimary)
+                            .lineLimit(open ? 4 : 2)
+                            .multilineTextAlignment(.leading)
+                        Text(pack.subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(AE.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: open ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary)
+                        .padding(.top, 2)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if open {
+                VStack(alignment: .leading, spacing: 6) {
+                    packDetailRow("标题", pack.title)
+                    packDetailRow("消息", pack.detailCountText)
+                    packDetailRow("导入时间", pack.atText)
+                    packDetailRow("目标角色", pack.personaName.dsTrimmed.isEmpty ? "未命名角色" : pack.personaName)
+                    HStack(spacing: 8) {
+                        Button(role: .destructive) {
+                            deletePack(pack)
+                        } label: {
+                            Text("删除这条包")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 30)
+                                .background(AE.warm, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Text("只删这条导入记录，聊天记录里已导入的消息不会回滚")
+                            .font(.system(size: 10))
+                            .foregroundStyle(AE.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func packDetailRow(_ key: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(key)
+                .font(.system(size: 11))
+                .foregroundStyle(AE.textSecondary)
+                .frame(width: 52, alignment: .leading)
+            Text(value)
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func deletePack(_ pack: ImportedPack) {
+        packs.removeAll { $0.id == pack.id }
+        if expandedPack == pack.id { expandedPack = nil }
+        ImportedPack.save(packs)
+        showToast("已删除这条导入记录")
     }
 
     private var toastBar: some View {
@@ -428,6 +566,9 @@ struct ImportDeepSeekView: View {
         errorText = ""
         summaryText = ""
         progress = ""
+        lastInputWasLocal = false
+        // 上一次的勾选表可能还挂着（`showSessions` 卡 true 会让下一次解析弹不出来）
+        showSessions = false
         let watchdog = parsingWatchdog("下载解析")
         defer {
             watchdog.cancel()
@@ -496,6 +637,8 @@ struct ImportDeepSeekView: View {
         errorText = ""
         summaryText = ""
         progress = ""
+        lastInputWasLocal = true
+        showSessions = false
         let watchdog = parsingWatchdog("解析文件")
         defer {
             watchdog.cancel()
@@ -503,56 +646,101 @@ struct ImportDeepSeekView: View {
             progress = ""
         }
 
+        // 外部 URL（iCloud Drive / 微信 / 第三方 App 容器）必须先拿 security scope，
+        // 否则 `Data(contentsOf:)` 会抛 "Permission denied" 或读到 0 字节。
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if !scoped && !FileManager.default.isReadableFile(atPath: url.path) {
+            errorText = "没有权限读这个文件。先在「文件」App 里把它下载到本机"
+                + "（iCloud 的小云朵图标消失后再选），然后重试。"
+            return
+        }
 
         do {
-            let bytes = Self.fileSize(url)
-            guard bytes > 0 else { throw DSMsg("这个文件是空的") }
-            guard bytes <= DSLimit.fileBytes else {
-                throw DSMsg("文件 \(Self.mbText(bytes))，超过 128MB 上限")
+            // ⚠️ 别用 `fileSize == 0` 判「空文件」：iCloud 占位文件 / 云盘提供方经常取不到
+            // fileSize（返回 0），旧代码在这里直接报「这个文件是空的」—— 用户明明选的是
+            // 一个 45MB 的导出包，这就是「本地文件导入几乎都不行」的头号原因。
+            let declared = Self.fileSize(url)
+            if declared > DSLimit.fileBytes {
+                throw DSFail.tooLarge(Self.mbText(declared))
             }
-            // 类型只看内容、不看扩展名：从浏览器/微信/QQ 转存到「文件」App 后扩展名常常丢了，
-            // 系统一律报 `public.data`，靠扩展名（`.zip` / `.json`）判断会整片误杀。
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            guard !data.isEmpty else { throw DSMsg("这个文件是空的") }
 
-            // ① 前 4 字节 `PK\x03\x04` → zip
-            if ChatArchiveZip.isZip(data) {
-                clearStagedZip()
-                progress = "正在准备文件…"
-                let staged = try Self.stage(url)
-                stagedZip = staged
-                try await loadZip(staged)
+            // ① 先只读 4 个字节判 zip：45MB 的包没必要整读一遍只为看魔数
+            //    （旧代码 `Data(contentsOf:)` 整读 → 45MB 常驻，再拷一份到 tmp，峰值翻倍）。
+            let head = Self.headBytes(url, count: 4)
+            if Self.isZipHead(head) {
+                try await stageAndLoadZip(url)
                 return
             }
-            // ② 不是 zip：按 UTF-8 文本当 json 读（导出的单会话 json 一般 < 2MB，
-            //    超过 32MB 基本是误选，不冒 JSONSerialization 爆内存的险）
-            guard bytes <= DSLimit.jsonBytes else {
-                throw DSMsg("这个文件 \(Self.mbText(bytes))，既不是 zip 也不是能读的 json"
-                            + "（超过 32MB），请选 DeepSeek 导出的 zip 包")
+
+            // ② 不是 zip：按 json 文本整读。上限与页面文案一致（都是 128MB）——
+            //    旧代码这里卡 32MB，和文案对不上，大一点的单会话 json 会被莫名拒绝。
+            let data: Data
+            do {
+                data = try Data(contentsOf: url, options: .mappedIfSafe)
+            } catch {
+                throw DSFail.readFailed(error.localizedDescription)
             }
-            // ③ 连 UTF-8 都不是 → 明确说清楚，别让用户对着「没反应」猜
-            guard String(data: data, encoding: .utf8) != nil else {
-                throw DSMsg("这个文件不是 DeepSeek 导出的 zip / json（读不出是压缩包，也不是文本）")
+            guard !data.isEmpty else { throw DSFail.emptyFile }
+            if data.count > DSLimit.fileBytes {
+                throw DSFail.tooLarge(Self.mbText(data.count))
             }
-            try loadJSON(data: data, hint: "这个文件不是 DeepSeek 导出的 json")
+            // head 读不到（个别提供方不给 FileHandle）时，这里再判一次，别把 zip 当 json 解
+            if ChatArchiveZip.isZip(data) {
+                try await stageAndLoadZip(url)
+                return
+            }
+            guard data.count <= DSLimit.jsonBytes else {
+                throw DSFail.notJSON(Self.mbText(data.count))
+            }
+            try loadJSON(data: data,
+                         hint: "这个文件不是 DeepSeek 导出的 zip，也不是能认的 json")
         } catch {
             errorText = readable(error)
         }
+    }
+
+    /// 把外部文件拷进 tmp 再解析 zip。拷一份是因为 security scope 一交还，
+    /// 后面勾选完真正导入时（几秒到几分钟后）原 URL 可能已经读不到了。
+    @MainActor
+    private func stageAndLoadZip(_ url: URL) async throws {
+        progress = "正在准备文件…"
+        clearStagedZip()
+        do {
+            stagedZip = try Self.stage(url)
+        } catch {
+            throw DSFail.stageFailed
+        }
+        guard let staged = stagedZip else { throw DSFail.stageFailed }
+        try await loadZip(staged)
     }
 
     /// 解析 zip：先读目录（不解压）→ 找 `chat_session_index.json` → 生成会话清单。
     /// 只有**旧格式没有索引**时才逐个 entry 试解（上限 `DSLimit.scanCeiling`，只留元信息，不留正文）。
     @MainActor
     private func loadZip(_ url: URL) async throws {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard ChatArchiveZip.isZip(data) else { throw DSMsg("这个文件不是 ZIP 压缩包") }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch {
+            throw DSFail.readFailed(error.localizedDescription)
+        }
+        guard !data.isEmpty else { throw DSFail.emptyFile }
+        // 空 zip（只有 EOCD，`PK\x05\x06`）交给下面的目录解析给出「空包」文案
+        guard Self.isZipHead(Self.headBytes(url, count: 4)) || ChatArchiveZip.isZip(data) else {
+            throw DSFail.notZipArchive
+        }
 
         progress = "正在读取压缩包目录…"
-        let names = try ZipReader.entryNames(data)
+        let names: [String]
+        do {
+            names = try ZipReader.entryNames(data)
+        } catch {
+            // ZipReader 的报错文案（truncated / noCentralDirectory）本来就是中文，直接透传
+            throw DSMsg(Self.zipErrorText(error))
+        }
         let files = DSImport.payloadFiles(names)
-        guard !files.isEmpty else { throw DSMsg("这个压缩包是空的") }
+        guard !files.isEmpty else { throw DSFail.emptyArchive }
 
         if let indexName = DSImport.indexName(in: files),
            let raw = try? ZipReader.entryData(data, name: indexName) {
@@ -569,7 +757,7 @@ struct ImportDeepSeekView: View {
         // 没有索引（老版本导出 / 手工打的包）：逐个 json 试
         let candidates = DSImport.sessionCandidates(files)
         guard !candidates.isEmpty else {
-            throw DSMsg("压缩包里没有会话 json，不像 DeepSeek 导出的会话包")
+            throw DSFail.noSessionFiles(DSImport.archiveHint(files))
         }
         var out: [DSSessionRef] = []
         var empty = 0
@@ -592,7 +780,7 @@ struct ImportDeepSeekView: View {
             }
         }
         guard !out.isEmpty else {
-            throw DSMsg("压缩包里没有解析出对话，导出的包可能不完整")
+            throw DSFail.noSessionFiles(DSImport.archiveHint(files))
         }
         out.sort { a, b in a.updatedAt == b.updatedAt ? a.id < b.id : a.updatedAt > b.updatedAt }
         refs = out
@@ -604,8 +792,12 @@ struct ImportDeepSeekView: View {
     /// 解析 json（分享接口返回体 / 单会话文件 / 会话数组）。
     @MainActor
     private func loadJSON(data: Data, hint: String) throws {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) else {
-            throw DSMsg(hint)
+        guard let obj = DSImport.jsonObject(data) else {
+            // 分清两种：文本但结构不认识 / 根本不是文本（图片、别的压缩格式…）
+            if DSImport.looksLikeText(data) {
+                throw DSFail.unknownJSON
+            }
+            throw DSFail.notText
         }
         var list: [DSSessionRef] = []
         var empty = 0
@@ -617,12 +809,12 @@ struct ImportDeepSeekView: View {
                     empty += 1
                 }
             }
+            guard !list.isEmpty else { throw DSFail.indexOnly }
         } else if let conv = DSImport.conv(fromObject: obj) {
             list.append(DSSessionRef(conv: conv))
         } else {
-            empty = 1
+            throw DSMsg(hint)
         }
-        guard !list.isEmpty else { throw DSMsg(hint) }
         list.sort { a, b in a.updatedAt == b.updatedAt ? a.id < b.id : a.updatedAt > b.updatedAt }
         refs = list
         emptyCount = empty
@@ -644,9 +836,22 @@ struct ImportDeepSeekView: View {
         let ordered = picked.sorted { a, b in
             a.updatedAt == b.updatedAt ? a.id < b.id : a.updatedAt < b.updatedAt
         }
+        // zip 里挑出来的会话，正文要在这一步才解（识别时只留了元信息，省内存）。
+        // 临时包不见了（被系统清、或上一次 onDisappear 误删）时**必须明说**，
+        // 否则每个会话都解成 nil，最后只憋出一句「没有可导入的正文」——用户完全不知道为什么。
+        let needsZip = ordered.contains { $0.conv == nil && $0.entryName != nil }
         var zip: Data?
-        if ordered.contains(where: { $0.conv == nil }), let url = stagedZip {
+        if needsZip {
+            guard let url = stagedZip, FileManager.default.fileExists(atPath: url.path) else {
+                errorText = "临时包不见了（可能是系统清理了临时文件）。请重新点「导入本地 zip / json」选一次这个包，"
+                    + "勾选的会话会重新解一遍。"
+                return
+            }
             zip = try? Data(contentsOf: url, options: .mappedIfSafe)
+            if zip == nil {
+                errorText = "临时包读不出来了，请重新选一次这个 zip。"
+                return
+            }
         }
 
         var rows: [[String: Any]] = []
@@ -719,14 +924,50 @@ struct ImportDeepSeekView: View {
         }
     }
 
+    /// 错误 → 一句人话。`DSFail` / `DSMsg` / `ChatArchiveZipError` 自带中文，
+    /// 其它（Foundation / URLSession）兜一层中文前缀，别把 `NSURLErrorDomain -1009` 甩给用户。
     private func readable(_ error: Error) -> String {
+        if let fail = error as? DSFail { return fail.errorDescription ?? "解析失败，稍后再试" }
+        if let msg = error as? DSMsg { return msg.errorDescription ?? "解析失败，稍后再试" }
+        if let zip = error as? ChatArchiveZipError { return zip.errorDescription ?? "压缩包解析失败" }
+        if error is DecodingError { return "这个文件的结构不认识（不是 DeepSeek 导出的格式）" }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorNotConnectedToInternet:
+                return "网络断了，连上再试一次"
+            case NSURLErrorTimedOut:
+                return "下载超时，换个网络或稍后再试"
+            default:
+                return "下载失败（网络错误 \(ns.code)），稍后再试"
+            }
+        }
         let text = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? "解析失败，稍后再试" : text
+        return text.isEmpty ? "解析失败，稍后再试" : "解析失败：\(text)"
     }
 
     private func clearStagedZip() {
         if let url = stagedZip { try? FileManager.default.removeItem(at: url) }
         stagedZip = nil
+    }
+
+    /// 进页面时清一次本页留在 tmp 的旧包（> 6 小时）。
+    /// 原来靠 `onDisappear` 清，结果弹 sheet 时就把正在用的包删了（见 `stagedZip` 注释）。
+    private func purgeStaleTempZips() {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory
+        guard let list = try? fm.contentsOfDirectory(at: dir,
+                                                    includingPropertiesForKeys: [.contentModificationDateKey],
+                                                    options: [.skipsHiddenFiles])
+        else { return }
+        let cut = Date().addingTimeInterval(-6 * 3600)
+        for url in list where url.lastPathComponent.hasPrefix("aevis-ds-") {
+            // 正在用的那个别删
+            if let stagedZip, url.standardizedFileURL == stagedZip.standardizedFileURL { continue }
+            let at = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            if at < cut { try? fm.removeItem(at: url) }
+        }
     }
 }
 
@@ -738,10 +979,11 @@ struct ImportDeepSeekView: View {
 /// 任何「一次最多导 N 个会话 / M 条消息」都是在无理由地丢用户的对话 —— 全部删掉。
 /// 下面两项是「不设就没法读」的保护，性质不同，保留：
 private enum DSLimit {
-    /// 单文件上限 128MB（旧代码 43MB 的包就被卡住）
+    /// 单文件上限 128MB（旧代码 43MB 的包就被卡住；安卓同值，别只改一边）
     static let fileBytes = 128 * 1024 * 1024
-    /// 单个 json 上限 32MB（导出的单会话 json 一般 < 2MB）
-    static let jsonBytes = 32 * 1024 * 1024
+    /// 单个 json 上限。**必须与文案一致**：页面写「单文件上限 128MB」，
+    /// 旧代码这里偷偷卡 32MB，大一点的单会话 json 会被莫名拒绝，用户以为是坏了。
+    static let jsonBytes = 128 * 1024 * 1024
     /// 默认勾选数量（新的在前）。**只是默认勾选，不是上限**，用户可以全选。
     static let defaultPick = 20
     /// 无索引的包里最多试解多少个 json（只影响「识别」这一步，不丢已识别的会话；
@@ -813,10 +1055,40 @@ private extension ImportDeepSeekView {
         (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
     }
 
+    /// `.fileImporter` 的 completion 在用户点「取消」时也会走 `.failure(CocoaError.userCancelled)`。
+    /// 不识别它就会出现「我按个取消，屏幕上冒出一句英文错误」。
+    static func isCancelled(_ error: Error) -> Bool {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain, ns.code == NSUserCancelledError { return true }
+        return ns.code == NSUserCancelledError
+    }
+
+    /// 文件选择器自身失败的文案（不是文件内容的问题）。
+    static func readablePickError(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain, ns.code == NSFileReadNoPermissionError {
+            return "没有权限读这个文件，先在「文件」App 里把它下载到本机再选"
+        }
+        return ns.localizedDescription
+    }
+
+    /// `ZipReader` 抛的错已经是中文，这里只补一句「怎么办」。
+    static func zipErrorText(_ error: Error) -> String {
+        let base = (error as? ChatArchiveZipError)?.errorDescription
+            ?? error.localizedDescription
+        return "\(base)。如果这个包是分卷/加密压缩的，请用 DeepSeek 原始导出的 zip。"
+    }
+
     static func headBytes(_ url: URL, count: Int) -> [UInt8] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? handle.close() }
         return [UInt8](handle.readData(ofLength: count))
+    }
+
+    /// 文件头是不是 `PK\x03\x04`（普通 zip）/ `PK\x05\x06`（空 zip）。
+    static func isZipHead(_ head: [UInt8]) -> Bool {
+        guard head.count >= 4, head[0] == 0x50, head[1] == 0x4B else { return false }
+        return (head[2] == 0x03 && head[3] == 0x04) || (head[2] == 0x05 && head[3] == 0x06)
     }
 
     /// 复制到临时目录：`.fileImporter` 给的 security-scoped URL 在作用域结束后可能不可读，
@@ -846,6 +1118,67 @@ private struct DSMsg: LocalizedError {
     let text: String
     init(_ text: String) { self.text = text }
     var errorDescription: String? { text }
+}
+
+/// 本地解析的**分类**错误（2026-12-12）。
+///
+/// 原来所有失败都憋成一句 `DSMsg`，用户看到的是「解析失败」而不知道是文件不对、太大、
+/// 还是权限问题。现在每类一句人话 —— 页面上的错误行会原样显示，并给「重选文件」按钮。
+private enum DSFail: LocalizedError {
+    /// 0 字节
+    case emptyFile
+    /// 超过 128MB；参数是「45.3MB」这种人类可读大小
+    case tooLarge(String)
+    /// `Data(contentsOf:)` 失败；参数是系统原文
+    case readFailed(String)
+    /// 既不是 zip 也不是 json，且超了 json 上限
+    case notJSON(String)
+    /// 不是文本（图片 / 别的压缩格式 / 二进制）
+    case notText
+    /// 是 json，但结构不认识
+    case unknownJSON
+    /// 是 DeepSeek 的索引文件，里面没有正文
+    case indexOnly
+    /// 文件头不是 PK
+    case notZipArchive
+    /// zip 里一个文件都没有
+    case emptyArchive
+    /// zip 里没有会话文件；参数是「这个包里都有啥」的提示
+    case noSessionFiles(String)
+    /// 拷到临时目录失败
+    case stageFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyFile:
+            return "这个文件是空的（0 字节）。请在 DeepSeek 里重新导出一次，"
+                + "或在「文件」App 里确认这个文件已经下载到本机。"
+        case .tooLarge(let size):
+            return "这个文件 \(size)，超过 128MB 上限。可以在电脑上解压后只挑要的会话 json 导进来。"
+        case .readFailed(let why):
+            return "读这个文件失败（\(why)）。如果是 iCloud 里的文件，"
+                + "先在「文件」App 里点一下下载（云朵图标消失），再重试。"
+        case .notJSON(let size):
+            return "这个文件 \(size)，既不是 zip 也不是能读的 json。请确认选的是 DeepSeek 导出的 zip。"
+        case .notText:
+            return "这个文件不是 DeepSeek 导出的 zip / json：既不是压缩包，也不是文本"
+                + "（可能是图片或别的格式）。"
+        case .unknownJSON:
+            return "这个 json 的结构不认识：既没有 messages 数组，也不是 chat_session_index 索引。"
+                + "请选 chat_sessions/ 下的会话 json，或整个导出包的 zip。"
+        case .indexOnly:
+            return "这个 json 是会话索引（只有标题和条数），里面没有对话正文。"
+                + "请改选 chat_sessions/ 下的会话 json，或者整个导出包的 zip。"
+        case .notZipArchive:
+            return "这个文件不是 ZIP 压缩包（文件头不是 PK）。可能没下载完整，重新下载一次再试。"
+        case .emptyArchive:
+            return "这个压缩包里一个文件都没有（空包）。请重新导出一次。"
+        case .noSessionFiles(let hint):
+            return "压缩包里没找到对话文件。\(hint)"
+        case .stageFailed:
+            return "把文件拷进 App 的临时目录失败（可能磁盘空间不够）。清理一下空间再试。"
+        }
+    }
 }
 
 private extension String {
@@ -937,6 +1270,18 @@ private struct ImportedPack: Identifiable, Codable {
         return parts.joined(separator: " · ")
     }
 
+    /// 展开详情用：「12 条（新增 10）」
+    var detailCountText: String {
+        added == count ? "\(count) 条" : "\(count) 条（本次新增 \(added)）"
+    }
+
+    /// 展开详情用：完整到分钟
+    var atText: String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f.string(from: at)
+    }
+
     private static let key = "aevis.deepseek.importedPacks"
 
     static func load() -> [ImportedPack] {
@@ -959,15 +1304,20 @@ private enum DSImport {
     static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
         + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
+    /// 取文件名。**同时认 `/` 和 `\`**：Windows 上 `Compress-Archive` / 资源管理器打的包，
+    /// 条目名是 `chat_sessions\s-1.json`（反斜杠），只按 `/` 切会让 basename 变成整条路径，
+    /// 索引就永远对不上会话文件（用户那边表现为「导入 0 个」）。
     static func baseName(_ path: String) -> String {
-        guard let last = path.split(separator: "/").last else { return path }
+        guard let last = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last else {
+            return path
+        }
         return String(last)
     }
 
     /// 去掉目录项 / `__MACOSX` / 隐藏文件（macOS 打的包会混进来）。
     static func payloadFiles(_ names: [String]) -> [String] {
         names.filter { name in
-            guard !name.hasSuffix("/") else { return false }
+            guard !name.hasSuffix("/"), !name.hasSuffix("\\") else { return false }
             let low = name.lowercased()
             guard !low.contains("__macosx") else { return false }
             guard !baseName(low).hasPrefix(".") else { return false }
@@ -977,48 +1327,96 @@ private enum DSImport {
 
     /// 索引文件（按 basename 找，root 或子目录都能命中）。
     static func indexName(in files: [String]) -> String? {
-        files.first { baseName($0).lowercased() == "chat_session_index.json" }
+        if let exact = files.first(where: { baseName($0).lowercased() == "chat_session_index.json" }) {
+            return exact
+        }
+        // 兜底：名字里带 index 且是 json（个别导出改名叫 sessions_index.json）
+        return files.first { name in
+            let b = baseName(name).lowercased()
+            return b.hasSuffix(".json") && b.contains("index")
+        }
     }
 
+    /// 元数据 / 不是会话的文件。
     static func isMeta(_ name: String) -> Bool {
         let b = baseName(name).lowercased()
-        return b == "manifest.json" || b == "user.json" || b == "chat_session_index.json"
+        if b == "manifest.json" || b == "user.json" || b == "chat_session_index.json"
             || b == "settings.json" || b == "personas.json"
-            || b == "chat.json" || b == "chats.json"
+            || b == "chat.json" || b == "chats.json" || b == "conversations.json" {
+            return true
+        }
+        // 任何 *index*.json 都是索引，不是会话正文（老代码把 chat_session_index.json 当会话解析 → 0 条）
+        if b.hasSuffix(".json") && b.contains("index") { return true }
+        return false
     }
 
-    /// 可能是会话的 json：优先 `chat_sessions/` 下的，其余排后面。
+    /// 会话文件可能放在哪个目录里（DeepSeek 导出用 chat_sessions/，别人手打的包常是
+    /// conversations/、sessions/、data/，甚至没有目录直接摊在根上）。
+    private static let sessionDirs = ["chat_sessions/", "conversations/", "sessions/", "data/"]
+
+    private static func isSessionPath(_ name: String) -> Bool {
+        let low = name.lowercased()
+        return sessionDirs.contains { dir in
+            let win = dir.replacingOccurrences(of: "/", with: "\\")
+            return low.hasPrefix(dir) || low.hasPrefix(win)
+                || low.contains("/" + dir) || low.contains("\\" + dir)
+        }
+    }
+
+    /// 可能是会话的 json：优先会话目录下的，其余排后面。
     static func sessionCandidates(_ files: [String]) -> [String] {
-        let jsons = files.filter { $0.lowercased().hasSuffix(".json") && !isMeta($0) }
-        let sessions = jsons.filter { $0.lowercased().hasPrefix("chat_sessions/") }
-        let others = jsons.filter { !$0.lowercased().hasPrefix("chat_sessions/") }
+        let jsons = files.filter { name in
+            let low = name.lowercased()
+            guard low.hasSuffix(".json") || low.hasSuffix(".jsonl") else { return false }
+            return !isMeta(name)
+        }
+        let sessions = jsons.filter { isSessionPath($0) }
+        let others = jsons.filter { !isSessionPath($0) }
         return sessions + others
+    }
+
+    /// 包里「都有啥」——用于「没找到会话文件」时给用户一句能对照的话。
+    static func archiveHint(_ files: [String]) -> String {
+        guard !files.isEmpty else { return "这个包里是空的。" }
+        let jsons = files.filter { $0.lowercased().hasSuffix(".json") }
+        let listing = files.prefix(4).map { baseName($0) }.joined(separator: "、")
+        if jsons.isEmpty {
+            return "包里没有任何 json（前几个文件：\(listing)）。这不像 DeepSeek 导出的会话包。"
+        }
+        return "包里有 \(jsons.count) 个 json（前几个：\(listing)），但都不是对话正文。"
+            + "DeepSeek 导出包应有 chat_sessions/<id>.json。"
     }
 
     /// `chat_session_index.json` → 会话清单（带 `message_count`，不用解任何会话文件）。
     static func refs(fromIndexData data: Data,
                      files: [String]) -> (refs: [DSSessionRef], empty: Int) {
-        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+        guard let rows = jsonObject(data) as? [[String: Any]] else {
             return ([], 0)
         }
         var byBase: [String: String] = [:]
         for f in files {
-            let b = baseName(f)
+            let b = baseName(f).lowercased()
             if byBase[b] == nil { byBase[b] = f }
+        }
+        // 索引里的 id 有时不是文件名（比如带前缀），最后再按「文件名包含 id」兜一层
+        func sessionEntry(for sid: String) -> String? {
+            if let hit = byBase[(sid + ".json").lowercased()] { return hit }
+            let low = sid.lowercased()
+            if let hit = byBase.first(where: { $0.key == low + ".jsonl" })?.value { return hit }
+            return files.first { baseName($0).lowercased().contains(low) }
         }
         var out: [DSSessionRef] = []
         var empty = 0
         for row in rows {
             guard let sid = (row["id"] as? String)?.dsTrimmed, !sid.isEmpty else { continue }
-            let count = row["message_count"] as? Int
+            let count = intValue(row["message_count"]) ?? intValue(row["messages_count"])
             if let count, count <= 0 {
                 empty += 1
                 continue
             }
-            guard let entry = byBase[sid + ".json"] else { continue }
+            guard let entry = sessionEntry(for: sid) else { continue }
             let title = ((row["title"] as? String) ?? "").dsTrimmed
-            let updated = ((row["updated_at"] as? String)
-                           ?? (row["inserted_at"] as? String) ?? "")
+            let updated = tsText(row["updated_at"]) ?? tsText(row["inserted_at"]) ?? ""
             out.append(DSSessionRef(id: sid,
                                     title: title,
                                     messageCount: count,
@@ -1030,8 +1428,30 @@ private enum DSImport {
         return (out, empty)
     }
 
+    /// 解析 JSON，**自动吃掉 UTF-8 BOM**。
+    /// `JSONSerialization` 遇到 BOM 会直接报错，而 Windows / 部分导出工具写的 json 带 BOM，
+    /// 用户看到的就是「结构不认识」。
+    static func jsonObject(_ data: Data) -> Any? {
+        var body = data
+        if body.count >= 3 {
+            let head = [UInt8](body.prefix(3))
+            if head[0] == 0xEF, head[1] == 0xBB, head[2] == 0xBF {
+                body = Data(body.dropFirst(3))
+            }
+        }
+        return try? JSONSerialization.jsonObject(with: body)
+    }
+
+    /// 是不是「看起来像文本」（用来区分「json 结构不认识」和「根本不是文本」）。
+    /// 只在文件不大时做判断，避免为几十 MB 的二进制白造一个 String。
+    static func looksLikeText(_ data: Data) -> Bool {
+        if data.count <= 8 * 1024 * 1024 { return String(data: data, encoding: .utf8) != nil }
+        let probe = data.prefix(4096)
+        return !probe.contains(0)
+    }
+
     static func conv(fromData data: Data) -> ImportConv? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        guard let obj = jsonObject(data) else { return nil }
         return conv(fromObject: obj)
     }
 
@@ -1057,8 +1477,7 @@ private enum DSImport {
             ?? []
         guard !rows.isEmpty else { return nil }
         let title = ((root["title"] as? String) ?? "").dsTrimmed
-        let updated = ((root["updated_at"] as? String)
-                       ?? (root["inserted_at"] as? String) ?? "")
+        let updated = tsText(root["updated_at"]) ?? tsText(root["inserted_at"]) ?? ""
         return conv(messages: rows, title: title, updatedAt: updated)
     }
 
@@ -1068,17 +1487,23 @@ private enum DSImport {
         var list: [ImportMsg] = []
         list.reserveCapacity(rows.count)
         for (idx, row) in rows.enumerated() {
-            // 实测导出是 `"USER"` / `"ASSISTANT"` 大写，老格式是小写，两边都认
-            let rawRole = ((row["role"] as? String) ?? "").lowercased()
-            let isUser = rawRole == "user"
-            let role = isUser ? "user" : "assistant"
+            // 实测导出是 `"USER"` / `"ASSISTANT"` 大写，老格式是小写，两边都认。
+            // `system` / `tool` 不是对话正文（老代码把它们全当 assistant 塞进聊天记录）。
+            let rawRole = ((row["role"] as? String) ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+            let role: String
+            switch rawRole {
+            case "user", "human": role = "user"
+            case "assistant", "ai", "model", "bot": role = "assistant"
+            default: continue
+            }
+            let isUser = role == "user"
             // 用户这一轮只有附件（没有 REQUEST 正文）→ 留占位，否则整轮问答缺「提问」那一半；
             // ASSISTANT 只有 THINK/FILE 的轮次不占位（纯思考不该进正文）。
             let body = text(of: row) ?? (isUser ? attachmentPlaceholder(of: row) : nil)
             guard let content = body, !content.isEmpty else { continue }
-            let at = ((row["inserted_at"] as? String)
-                      ?? (row["created_at"] as? String)
-                      ?? (row["createdAt"] as? String) ?? "")
+            let at = tsText(row["inserted_at"])
+                ?? tsText(row["created_at"])
+                ?? tsText(row["createdAt"]) ?? ""
             list.append(ImportMsg(id: idx, role: role, content: content, createdAt: at))
         }
         guard !list.isEmpty else { return nil }
@@ -1086,6 +1511,35 @@ private enum DSImport {
         return ImportConv(title: head.isEmpty ? fallbackTitle : head,
                           messages: list,
                           updatedAt: updatedAt)
+    }
+
+    /// 整数兜底：`message_count` 在不同来源里出现过 `578` / `"578"` / `578.0`。
+    static func intValue(_ value: Any?) -> Int? {
+        if let i = value as? Int { return i }
+        if let n = value as? NSNumber { return n.intValue }
+        if let s = value as? String { return Int(s.dsTrimmed) }
+        return nil
+    }
+
+    /// 时间字段 → 展示 / 排序用的字符串。既认 ISO8601 文本，也认秒 / 毫秒数字
+    /// （老代码只认 String，数字时间戳的包排序会全乱，显示成「无时间戳」）。
+    static func tsText(_ value: Any?) -> String? {
+        if let s = value as? String {
+            let t = s.dsTrimmed
+            return t.isEmpty ? nil : t
+        }
+        if let n = value as? NSNumber { return isoSeconds(n.doubleValue) }
+        return nil
+    }
+
+    /// 秒 / 毫秒时间戳 → ISO8601（`2026-09-14T09:56:57Z`）。明显不在合理区间的当成脏数据丢掉。
+    static func isoSeconds(_ raw: Double) -> String? {
+        guard raw > 0 else { return nil }
+        var sec = raw
+        if sec > 1e12 { sec /= 1000 }               // 毫秒
+        guard sec > 978_307_200, sec < 4_102_444_800 else { return nil }
+        let f = ISO8601DateFormatter()
+        return f.string(from: Date(timeIntervalSince1970: sec))
     }
 
     /// 正文片段的类型白名单。
@@ -1108,14 +1562,35 @@ private enum DSImport {
             for f in fragments {
                 let type = ((f["type"] as? String) ?? "").uppercased()
                 guard textFragmentTypes.contains(type) else { continue }
-                let c = ((f["content"] as? String) ?? "").dsTrimmed
+                let c = contentText(f["content"])
                 if !c.isEmpty { parts.append(c) }
             }
             if !parts.isEmpty { return parts.joined(separator: "\n\n") }
         }
         // 老格式 / 裸 messages：正文直接在 content 上
-        let plain = ((row["content"] as? String) ?? "").dsTrimmed
+        let plain = contentText(row["content"])
         return plain.isEmpty ? nil : plain
+    }
+
+    /// `content` 可能是字符串，也可能是 `{"text": …}` / `[{…}]` 这种嵌套（部分导出工具会包一层），
+    /// 老代码 `as? String` 一律取不到 → 整条消息被静默丢掉。
+    static func contentText(_ value: Any?) -> String {
+        if let s = value as? String { return s.dsTrimmed }
+        if let box = value as? [String: Any] {
+            for key in ["text", "content", "value", "body"] {
+                if let inner = box[key] {
+                    let t = contentText(inner)
+                    if !t.isEmpty { return t }
+                }
+            }
+            return ""
+        }
+        if let arr = value as? [Any] {
+            // 富文本片段数组：只收字符串项，别把图片结构当正文
+            let parts = arr.map { contentText($0) }.filter { !$0.isEmpty }
+            return parts.joined(separator: "\n\n")
+        }
+        return ""
     }
 
     /// 用户轮只有附件时的占位文案（导出包里 `export_path` 常为 null，没有本体可拿）。
@@ -1134,7 +1609,12 @@ private enum DSImport {
             hasFile = true
             let files = (f["files"] as? [[String: Any]]) ?? []
             for file in files {
-                let name = (((file["file_name"] as? String) ?? (file["name"] as? String)) ?? "").dsTrimmed
+                let name = fileText(file)
+                if !name.isEmpty { names.append(name) }
+            }
+            // 有的来源把文件名直接放在 FILE 片段上（没有 files 数组）
+            if files.isEmpty {
+                let name = fileText(f)
                 if !name.isEmpty { names.append(name) }
             }
         }
@@ -1143,6 +1623,11 @@ private enum DSImport {
         if names.count == 1 { return "[图片] \(names[0])" }
         let head = names.prefix(2).joined(separator: "、")
         return "[图片] \(head)（共 \(names.count) 个）"
+    }
+
+    /// 附件名：导出包 / 分享接口都是 `file_name`，个别形状只有 `name`。
+    private static func fileText(_ dict: [String: Any]) -> String {
+        ((dict["file_name"] as? String) ?? (dict["name"] as? String) ?? "").dsTrimmed
     }
 }
 
@@ -1276,7 +1761,7 @@ private struct DSSessionSheet: View {
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Text("\(ref.countText) · \(ref.dateText)")
+                    Text("\(ref.countText) · 最后 \(ref.dateText)")
                         .font(.system(size: 11))
                         .foregroundStyle(AE.textSecondary)
                 }
