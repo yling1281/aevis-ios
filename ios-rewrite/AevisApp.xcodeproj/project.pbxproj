@@ -86,6 +86,10 @@
 		A100000000000000000000F9 /* PersonaCloudSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F9 /* PersonaCloudSync.swift */; };
 		A100000000000000000000FA /* DogIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FA /* DogIcons.swift */; };
 		A100000000000000000000FB /* AccountInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FB /* AccountInfoView.swift */; };
+		A100000000000000000000FC /* MusicStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FC /* MusicStore.swift */; };
+		A100000000000000000000FD /* MusicPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FD /* MusicPlayerView.swift */; };
+		A100000000000000000000FE /* MusicSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FE /* MusicSheets.swift */; };
+		A100000000000000000000FF /* MusicLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000FF /* MusicLibraryView.swift */; };
 		A20000000000000000000001 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* AppIcon60x60@2x.png */; };
 		A20000000000000000000002 /* AppIcon60x60@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* AppIcon60x60@3x.png */; };
 		A20000000000000000000003 /* AppIcon1024.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* AppIcon1024.png */; };
@@ -185,6 +189,10 @@
 		B100000000000000000000F9 /* PersonaCloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaCloudSync.swift; sourceTree = "<group>"; };
 		B100000000000000000000FA /* DogIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DogIcons.swift; sourceTree = "<group>"; };
 		B100000000000000000000FB /* AccountInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountInfoView.swift; sourceTree = "<group>"; };
+		B100000000000000000000FC /* MusicStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicStore.swift; sourceTree = "<group>"; };
+		B100000000000000000000FD /* MusicPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicPlayerView.swift; sourceTree = "<group>"; };
+		B100000000000000000000FE /* MusicSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSheets.swift; sourceTree = "<group>"; };
+		B100000000000000000000FF /* MusicLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLibraryView.swift; sourceTree = "<group>"; };
 		B10000000000000000000039 /* NetPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPathMonitor.swift; sourceTree = "<group>"; };
 		B20000000000000000000011 /* brand-qq.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-qq.png"; sourceTree = "<group>"; };
 		B20000000000000000000012 /* brand-wechat.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-wechat.png"; sourceTree = "<group>"; };
@@ -241,6 +249,7 @@
 				B10000000000000000000002 /* APIClient.swift */,
 				B100000000000000000000F7 /* NeteaseAPI.swift */,
 				B100000000000000000000F9 /* PersonaCloudSync.swift */,
+				B100000000000000000000FC /* MusicStore.swift */,
 				B10000000000000000000003 /* Session.swift */,
 				B10000000000000000000029 /* PlazaCacheStore.swift */,
 				B1000000000000000000000B /* CloudBackup.swift */,
@@ -329,6 +338,9 @@
 				B100000000000000000000F8 /* MusicView.swift */,
 				B100000000000000000000FA /* DogIcons.swift */,
 				B100000000000000000000FB /* AccountInfoView.swift */,
+				B100000000000000000000FD /* MusicPlayerView.swift */,
+				B100000000000000000000FE /* MusicSheets.swift */,
+				B100000000000000000000FF /* MusicLibraryView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -544,6 +556,10 @@
 				A100000000000000000000F9 /* PersonaCloudSync.swift in Sources */,
 				A100000000000000000000FA /* DogIcons.swift in Sources */,
 				A100000000000000000000FB /* AccountInfoView.swift in Sources */,
+				A100000000000000000000FC /* MusicStore.swift in Sources */,
+				A100000000000000000000FD /* MusicPlayerView.swift in Sources */,
+				A100000000000000000000FE /* MusicSheets.swift in Sources */,
+				A100000000000000000000FF /* MusicLibraryView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -128,6 +128,8 @@ actor NeteaseCache {
     private var urls: [Int64: (at: Date, url: URL)] = [:]
     private var lists: [String: (at: Date, playlists: [NeteasePlaylist])] = [:]
     private var details: [Int64: (at: Date, songs: [NeteaseSong])] = [:]
+    /// 歌词基本不变，缓存一天；只留最近 30 首，别让缓存无限长。
+    private var lyrics: [Int64: (at: Date, text: String)] = [:]
 
     private let searchTTL: TimeInterval = 600
     private let urlTTL: TimeInterval = 300
@@ -166,6 +168,18 @@ actor NeteaseCache {
     }
 
     func putDetail(_ id: Int64, _ songs: [NeteaseSong]) { details[id] = (Date(), songs) }
+
+    func lyricHit(_ id: Int64) -> String? {
+        guard let row = lyrics[id], Date().timeIntervalSince(row.at) < 86_400 else { return nil }
+        return row.text
+    }
+
+    func putLyric(_ id: Int64, _ text: String) {
+        lyrics[id] = (Date(), text)
+        if lyrics.count > 30 {
+            for k in lyrics.keys.prefix(10) { lyrics.removeValue(forKey: k) }
+        }
+    }
 }
 
 // MARK: - 接口
@@ -279,8 +293,25 @@ enum NeteaseAPI {
         return songs
     }
 
-    // MARK: - eapi 传输
+    // MARK: 歌词（LRC 原文）
 
+    /// 拿歌词的 LRC 原文。纯音乐 / 无版权时网易云回 `nolyric` 或空串 —— 都当「没有歌词」，
+    /// 返回空串而不是抛错，调用方只需要判断 `isEmpty`。
+    static func lyric(id: Int64) async throws -> String {
+        if let hit = await NeteaseCache.shared.lyricHit(id) { return hit }
+
+        let json = try await eapi("/api/song/lyric", ["id": id, "lv": -1, "kv": -1, "tv": -1])
+        if let flag = number(json["nolyric"]), flag == 1 { return "" }
+        guard let lrc = json["lrc"] as? [String: Any] else {
+            // `uncollected`（未收录歌词）也走到这里
+            return ""
+        }
+        let text = (lrc["lyric"] as? String) ?? ""
+        if !text.isEmpty { await NeteaseCache.shared.putLyric(id, text) }
+        return text
+    }
+
+    // MARK: - eapi 传输
     /// 打一次 eapi 端点，返回解析好的顶层 JSON。
     private static func eapi(_ path: String, _ payload: [String: Any]) async throws -> [String: Any] {
         var body = payload

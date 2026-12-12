@@ -1,0 +1,351 @@
+import Foundation
+import AVFoundation
+import Combine
+
+// MARK: - 歌词行（spec §4.3 / §9.4）
+
+/// 一行 LRC 歌词。`id` 只是渲染用的下标（解析后重建，不跨进程持久化）。
+struct MusicLyricLine: Identifiable, Equatable {
+    let id: Int
+    /// 这一句开始唱的秒数
+    let time: Double
+    let text: String
+}
+
+/// LRC 解析。网易云回的 LRC 头里有 `[by:xxx]` / `[ti:xxx]`，这些标签不是时间，
+/// 解析时自然被丢掉（`seconds()` 只认 `mm:ss.xx`）。
+enum MusicLRC {
+    static func parse(_ raw: String) -> [MusicLyricLine] {
+        var rows: [(Double, String)] = []
+        for line in raw.components(separatedBy: .newlines) {
+            var rest = line.trimmingCharacters(in: .whitespaces)
+            var stamps: [Double] = []
+            // 一行可能挂多个时间标签（`[00:12.00][01:20.00]词`）
+            while rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
+                let tag = String(rest[rest.index(after: rest.startIndex)..<close])
+                rest = String(rest[rest.index(after: close)...])
+                if let t = seconds(tag) { stamps.append(t) }
+            }
+            let text = rest.trimmingCharacters(in: .whitespaces)
+            guard !stamps.isEmpty, !text.isEmpty else { continue }
+            for s in stamps { rows.append((s, text)) }
+        }
+        rows.sort { $0.0 < $1.0 }
+
+        var out: [MusicLyricLine] = []
+        for row in rows {
+            // 同一秒的重复行（翻译轨常见）只留一条，免得歌词区出现两条一模一样的
+            if let last = out.last, last.text == row.1, abs(last.time - row.0) < 0.01 { continue }
+            out.append(MusicLyricLine(id: out.count, time: row.0, text: row.1))
+        }
+        return out
+    }
+
+    /// 当前唱到第几行：最后一条 `time <= 当前秒数` 的行。
+    static func index(in lines: [MusicLyricLine], at seconds: Double) -> Int? {
+        guard !lines.isEmpty else { return nil }
+        var found: Int?
+        for (i, line) in lines.enumerated() {
+            if line.time <= seconds + 0.05 { found = i } else { break }
+        }
+        return found
+    }
+
+    private static func seconds(_ tag: String) -> Double? {
+        let parts = tag.split(separator: ":")
+        guard parts.count == 2,
+              let m = Double(parts[0]),
+              let s = Double(parts[1]) else { return nil }
+        return m * 60 + s
+    }
+}
+
+// MARK: - 本地音频
+
+/// 从「文件」导入的音频（拷进沙盒 `Documents/AevisMusic`）。
+/// `id` 取负值，和网易云的歌曲 id 天然不冲突。
+struct LocalAudioTrack: Codable, Equatable, Identifiable {
+    var id: Int64
+    var name: String
+    var artist: String
+    var durationMs: Int64
+    var fileName: String
+}
+
+// MARK: - 本机音乐数据
+
+/// 音乐模块的本机数据（spec §7 / §10 / §14）：
+/// 批注本、喜欢的句子、听过次数、绑定的歌词、累计共听时长、本地导入音频。
+///
+/// **全部只存本机**（`UserDefaults` 一份 JSON + 沙盒文件），不上云 —— 这是文案里给用户的承诺。
+@MainActor
+final class MusicStore: ObservableObject {
+    static let shared = MusicStore()
+
+    /// 对这首歌的感受（批注本第一行）
+    @Published private(set) var feelings: [Int64: String] = [:]
+    /// 批注正文
+    @Published private(set) var notes: [Int64: String] = [:]
+    /// 长按歌词收进来的句子（按 songId）
+    @Published private(set) var likedLines: [Int64: [String]] = [:]
+    /// 点过心的歌
+    @Published private(set) var likedSongs: [Int64] = []
+    /// 完整播放次数（播完 +1）
+    @Published private(set) var playCounts: [Int64: Int] = [:]
+    /// 歌词原文（手动绑定 / 从网易云拉到的一次），LRC 文本
+    @Published private(set) var lyricText: [Int64: String] = [:]
+    /// 累计共听秒数（播放时按秒累加）
+    @Published private(set) var totalListenSeconds: Double = 0
+    /// 本地导入的音频
+    @Published private(set) var localTracks: [LocalAudioTrack] = []
+
+    /// 解析缓存（不进 @Published：避免每 0.5 秒 tick 都把整页刷一遍）
+    private var parsedLyrics: [Int64: [MusicLyricLine]] = [:]
+    /// 已经向网易云要过歌词的歌，失败也别反复重试
+    private var remoteRequested = Set<Int64>()
+    private var saveTask: Task<Void, Never>?
+    private let storageKey = "aevisMusicStoreV1"
+
+    private init() { load() }
+
+    // MARK: 歌词
+
+    func lines(for songID: Int64?) -> [MusicLyricLine] {
+        guard let id = songID else { return [] }
+        if let hit = parsedLyrics[id] { return hit }
+        guard let raw = lyricText[id] else { return [] }
+        let rows = MusicLRC.parse(raw)
+        parsedLyrics[id] = rows
+        return rows
+    }
+
+    func hasLyrics(_ songID: Int64?) -> Bool { !lines(for: songID).isEmpty }
+
+    /// 手动绑定 LRC（粘贴文本）
+    func bindLyrics(_ raw: String, for songID: Int64) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        lyricText[songID] = text
+        parsedLyrics[songID] = MusicLRC.parse(text)
+        saveSoon()
+    }
+
+    /// 本机没有歌词时向网易云要一次；失败静默（歌词不是硬需求，界面走「还没有歌词」）。
+    func fetchRemoteLyricsIfNeeded(for song: NeteaseSong) async {
+        let id = song.id
+        guard id > 0, lyricText[id] == nil, !remoteRequested.contains(id) else { return }
+        remoteRequested.insert(id)
+        do {
+            let raw = try await NeteaseAPI.lyric(id: id)
+            guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            lyricText[id] = raw
+            parsedLyrics[id] = MusicLRC.parse(raw)
+            saveSoon()
+        } catch {
+            // 纯音乐 / 无版权 / 接口变了 —— 都不弹错，界面自己显示空状态
+        }
+    }
+
+    // MARK: 批注本
+
+    func feeling(for songID: Int64) -> String { feelings[songID] ?? "" }
+    func note(for songID: Int64) -> String { notes[songID] ?? "" }
+
+    func setFeeling(_ text: String, for songID: Int64) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { feelings[songID] = nil } else { feelings[songID] = t }
+        saveSoon()
+    }
+
+    func setNote(_ text: String, for songID: Int64) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { notes[songID] = nil } else { notes[songID] = t }
+        saveSoon()
+    }
+
+    // MARK: 喜欢的句子 / 喜欢的歌
+
+    func liked(_ songID: Int64) -> [String] { likedLines[songID] ?? [] }
+
+    /// 长按歌词「收进喜欢的句子」。同一句只留一次，新的放最前。
+    @discardableResult
+    func addLikedLine(_ text: String, for songID: Int64) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        var rows = likedLines[songID] ?? []
+        if rows.contains(t) { return false }
+        rows.insert(t, at: 0)
+        likedLines[songID] = rows
+        saveSoon()
+        return true
+    }
+
+    func removeLikedLine(at index: Int, for songID: Int64) {
+        guard var rows = likedLines[songID], rows.indices.contains(index) else { return }
+        rows.remove(at: index)
+        likedLines[songID] = rows.isEmpty ? nil : rows
+        saveSoon()
+    }
+
+    func isLiked(_ songID: Int64?) -> Bool {
+        guard let id = songID else { return false }
+        return likedSongs.contains(id)
+    }
+
+    func toggleLike(_ songID: Int64) {
+        if let i = likedSongs.firstIndex(of: songID) {
+            likedSongs.remove(at: i)
+        } else {
+            likedSongs.insert(songID, at: 0)
+        }
+        saveSoon()
+    }
+
+    // MARK: 听过次数 / 共听时长
+
+    func playCount(for songID: Int64) -> Int { playCounts[songID] ?? 0 }
+
+    func recordPlay(for songID: Int64) {
+        playCounts[songID] = (playCounts[songID] ?? 0) + 1
+        saveSoon()
+    }
+
+    func addListenSeconds(_ delta: Double) {
+        guard delta.isFinite, delta > 0 else { return }
+        totalListenSeconds += min(delta, 5)
+        // 每 30 秒才落一次盘：tick 是 0.5 秒一次，不能每次都写 UserDefaults
+        if Int(totalListenSeconds) % 30 == 0 { saveSoon() }
+    }
+
+    /// `1 小时 48 分钟` / `6 分钟` / `刚开始`
+    var listenSummary: String {
+        let total = Int(totalListenSeconds)
+        guard total >= 60 else { return "刚开始" }
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        if hours > 0 { return "\(hours) 小时 \(minutes) 分钟" }
+        return "\(max(minutes, 1)) 分钟"
+    }
+
+    // MARK: 本地音频
+
+    private var folder: URL {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("AevisMusic", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    func url(for track: LocalAudioTrack) -> URL? {
+        let u = folder.appendingPathComponent(track.fileName)
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
+
+    /// 从 `.fileImporter` 拿到的 URL 导入一首本地音频（m4a / mp3 / aac / wav / flac）。
+    /// 时长用 `AVURLAsset` 异步读；读不到就记 0（列表显示 `--:--`）。
+    func importAudio(from raw: URL) async -> LocalAudioTrack? {
+        let ext = raw.pathExtension.lowercased()
+        guard ["m4a", "mp3", "aac", "wav", "flac"].contains(ext) else { return nil }
+
+        let scoped = raw.startAccessingSecurityScopedResource()
+        defer { if scoped { raw.stopAccessingSecurityScopedResource() } }
+
+        let fileName = String(UUID().uuidString.prefix(8)) + "." + ext
+        let dest = folder.appendingPathComponent(fileName)
+        do {
+            try FileManager.default.copyItem(at: raw, to: dest)
+        } catch {
+            return nil
+        }
+
+        var ms: Int64 = 0
+        let asset = AVURLAsset(url: dest)
+        if let duration = try? await asset.load(.duration), duration.isNumeric {
+            ms = Int64(CMTimeGetSeconds(duration) * 1000)
+        }
+
+        let track = LocalAudioTrack(
+            id: -Int64(Date().timeIntervalSince1970 * 1000),
+            name: raw.deletingPathExtension().lastPathComponent,
+            artist: "本地音频",
+            durationMs: ms,
+            fileName: fileName
+        )
+        localTracks.insert(track, at: 0)
+        saveSoon()
+        return track
+    }
+
+    func removeLocal(_ track: LocalAudioTrack) {
+        let u = folder.appendingPathComponent(track.fileName)
+        try? FileManager.default.removeItem(at: u)
+        localTracks.removeAll { $0.id == track.id }
+        saveSoon()
+    }
+
+    // MARK: 持久化
+
+    private struct Snapshot: Codable {
+        var feelings: [String: String] = [:]
+        var notes: [String: String] = [:]
+        var likedLines: [String: [String]] = [:]
+        var likedSongs: [Int64] = []
+        var playCounts: [String: Int] = [:]
+        var lyricText: [String: String] = [:]
+        var totalListenSeconds: Double = 0
+        var localTracks: [LocalAudioTrack] = []
+    }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
+        feelings = Self.map(snap.feelings)
+        notes = Self.map(snap.notes)
+        likedLines = Self.map(snap.likedLines)
+        likedSongs = snap.likedSongs
+        playCounts = Self.map(snap.playCounts)
+        lyricText = Self.map(snap.lyricText)
+        totalListenSeconds = snap.totalListenSeconds.isFinite ? max(snap.totalListenSeconds, 0) : 0
+        localTracks = snap.localTracks
+    }
+
+    /// 合并写盘（0.6 秒防抖）：批注输入时每个字都会调一次，不能每次都序列化整包。
+    private func saveSoon() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { self?.saveNow() }
+        }
+    }
+
+    private func saveNow() {
+        var snap = Snapshot()
+        snap.feelings = Self.map(feelings)
+        snap.notes = Self.map(notes)
+        snap.likedLines = Self.map(likedLines)
+        snap.likedSongs = likedSongs
+        snap.playCounts = Self.map(playCounts)
+        snap.lyricText = Self.map(lyricText)
+        snap.totalListenSeconds = totalListenSeconds
+        snap.localTracks = localTracks
+        guard let data = try? JSONEncoder().encode(snap) else { return }
+        UserDefaults.standard.set(data, forKey: storageKey)
+    }
+
+    private static func map<V>(_ dict: [String: V]) -> [Int64: V] {
+        var out: [Int64: V] = [:]
+        for (k, v) in dict {
+            if let id = Int64(k) { out[id] = v }
+        }
+        return out
+    }
+
+    private static func map<V>(_ dict: [Int64: V]) -> [String: V] {
+        var out: [String: V] = [:]
+        for (k, v) in dict { out[String(k)] = v }
+        return out
+    }
+}

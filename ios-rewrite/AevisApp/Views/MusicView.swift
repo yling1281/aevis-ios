@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import MediaPlayer
 
 // MARK: - 播放器
 //
@@ -18,6 +19,11 @@ import AVFoundation
 final class MusicPlayer: ObservableObject {
     static let shared = MusicPlayer()
 
+    /// 循环模式（spec §5「播放列表 · 顺序播放」右上的切换）
+    enum RepeatMode: String, CaseIterable {
+        case list, single, shuffle
+    }
+
     /// 当前这首歌（nil = 还没播过任何歌）
     @Published private(set) var song: NeteaseSong?
     @Published private(set) var isPlaying = false
@@ -26,8 +32,19 @@ final class MusicPlayer: ObservableObject {
     @Published private(set) var progress: Double = 0
     /// 已播秒数（进度条下面的 mm:ss 用）
     @Published private(set) var elapsed: Double = 0
+    /// 总时长（秒）。本地音频也能拿到，所以不只信 `song.seconds`。
+    @Published private(set) var duration: Double = 0
     /// 播放失败的原因（无版权 / 网络）。页面直接显示这个字符串。
     @Published private(set) var errorText = ""
+
+    // MARK: - 队列（spec §5 / §9）
+
+    /// 播放列表（顺序播放的队列）。列表里点任意一首 → 整个列表进队列。
+    @Published private(set) var queue: [NeteaseSong] = []
+    @Published private(set) var queueIndex = 0
+    @Published var repeatMode: RepeatMode = .list
+    /// 音乐模块自己的页面是否在前台 —— 全局字幕浮层据此隐藏（spec §10：音乐页里不显示）。
+    @Published var musicScreenVisible = false
 
     private let player = AVPlayer()
     private var timeObserver: Any?
@@ -35,6 +52,7 @@ final class MusicPlayer: ObservableObject {
     /// 连点两首不同歌时，只认最后一次（否则慢的那个回来会盖掉新的）
     private var loadToken = 0
     private var sessionReady = false
+    private var remoteReady = false
 
     private init() {
         player.actionAtItemEnd = .pause
@@ -54,6 +72,8 @@ final class MusicPlayer: ObservableObject {
                 self.progress = 1
                 self.player.seek(to: .zero)
                 self.elapsed = 0
+                if let finished = self.song { MusicStore.shared.recordPlay(for: finished.id) }
+                self.next(auto: true)
             }
         }
     }
@@ -71,6 +91,92 @@ final class MusicPlayer: ObservableObject {
         await load(target)
     }
 
+    /// 从列表点播：把整个列表设为队列，从 `index` 开始。
+    func playInQueue(_ songs: [NeteaseSong], startAt index: Int) async {
+        guard songs.indices.contains(index) else { return }
+        queue = songs
+        queueIndex = index
+        await load(songs[index])
+    }
+
+    /// 只摆好「下一首」，不自动出声（spec §9：「季梵时 在等你按下播放」）。
+    func prepare(_ songs: [NeteaseSong]) {
+        guard !songs.isEmpty, song == nil else { return }
+        queue = songs
+        queueIndex = 0
+        song = songs[0]
+        duration = songs[0].seconds
+        elapsed = 0
+        progress = 0
+        errorText = ""
+        updateNowPlaying()
+    }
+
+    /// 「下一首播放」：插到当前这首之后，总是先播。
+    func enqueueNext(_ target: NeteaseSong) {
+        if queue.isEmpty {
+            queue = [target]
+            queueIndex = 0
+            return
+        }
+        let insertAt = min(queueIndex + 1, queue.count)
+        queue.insert(target, at: insertAt)
+    }
+
+    func removeFromQueue(at offsets: IndexSet) {
+        let before = queueIndex
+        queue.remove(atOffsets: offsets)
+        let removedBefore = offsets.filter { $0 < before }.count
+        queueIndex = min(max(before - removedBefore, 0), max(queue.count - 1, 0))
+    }
+
+    func next(auto: Bool = false) {
+        guard !queue.isEmpty else { return }
+        if auto, repeatMode == .single {
+            Task { await load(queue[min(queueIndex, queue.count - 1)]) }
+            return
+        }
+        var index: Int
+        switch repeatMode {
+        case .shuffle:
+            index = queue.count > 1
+                ? Int.random(in: 0..<queue.count)
+                : min(queueIndex, queue.count - 1)
+        case .list, .single:
+            index = queueIndex + 1
+            if index >= queue.count { index = 0 }
+        }
+        queueIndex = min(max(index, 0), queue.count - 1)
+        Task { await load(queue[queueIndex]) }
+    }
+
+    func previous() {
+        guard !queue.isEmpty else { return }
+        // 播了 3 秒以上先回本曲开头（跟主流播放器一致）
+        if elapsed > 3 {
+            seek(to: 0)
+            return
+        }
+        queueIndex = queueIndex > 0 ? queueIndex - 1 : queue.count - 1
+        Task { await load(queue[queueIndex]) }
+    }
+
+    func cycleRepeat() {
+        switch repeatMode {
+        case .list: repeatMode = .single
+        case .single: repeatMode = .shuffle
+        case .shuffle: repeatMode = .list
+        }
+    }
+
+    var repeatSymbol: String {
+        switch repeatMode {
+        case .list: return "repeat"
+        case .single: return "repeat.1"
+        case .shuffle: return "shuffle"
+        }
+    }
+
     func toggle() {
         guard let current = song else { return }
         // 上次取地址失败（比如没版权）→ 再点一下就是重试
@@ -79,13 +185,64 @@ final class MusicPlayer: ObservableObject {
             return
         }
         if isPlaying {
-            player.pause()
-            isPlaying = false
+            pause()
         } else {
-            activateSession()
-            player.play()
-            isPlaying = true
+            resume()
         }
+    }
+
+    func resume() {
+        guard player.currentItem != nil else {
+            if let current = song { Task { await load(current) } }
+            return
+        }
+        activateSession()
+        player.play()
+        isPlaying = true
+        updateNowPlaying()
+    }
+
+    func pause() {
+        player.pause()
+        isPlaying = false
+        updateNowPlaying()
+    }
+
+    /// 拖动进度条 / 点歌词跳转（spec §4.3 / §4.5）
+    func seek(to seconds: Double) {
+        guard let current = song else { return }
+        let total = duration > 0 ? duration : current.seconds
+        let target = min(max(seconds, 0), total > 0 ? total : seconds)
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+        elapsed = target
+        progress = total > 0 ? min(max(target / total, 0), 1) : 0
+        updateNowPlaying()
+    }
+
+    /// 本地导入的音频（spec §11 的「+」）
+    func playLocal(_ track: LocalAudioTrack) {
+        guard let url = MusicStore.shared.url(for: track) else {
+            errorText = "本地音频文件找不到了"
+            return
+        }
+        let target = NeteaseSong(id: track.id, name: track.name, artist: track.artist,
+                                 album: "本地音频", durationMs: track.durationMs, cover: nil, fee: 0)
+        loadToken += 1
+        errorText = ""
+        song = target
+        queue = [target]
+        queueIndex = 0
+        duration = target.seconds
+        progress = 0
+        elapsed = 0
+        isLoading = false
+        activateSession()
+        player.pause()
+        player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        player.play()
+        isPlaying = true
+        updateNowPlaying()
     }
 
     /// 拿地址 → 换 item → 播。失败时把原因留在 `errorText`，页面显示，不弹系统弹窗。
@@ -98,6 +255,7 @@ final class MusicPlayer: ObservableObject {
         isPlaying = false
         progress = 0
         elapsed = 0
+        duration = target.seconds
         player.pause()
         player.replaceCurrentItem(with: nil)
 
@@ -110,6 +268,9 @@ final class MusicPlayer: ObservableObject {
             player.play()
             isPlaying = true
             isLoading = false
+            // 队列里手动找一下当前位置，避免外面只调了 play() 时队列和当前曲对不上
+            if let i = queue.firstIndex(where: { $0.id == target.id }) { queueIndex = i }
+            updateNowPlaying()
         } catch {
             guard token == loadToken else { return }
             isLoading = false
@@ -121,13 +282,26 @@ final class MusicPlayer: ObservableObject {
     private func tick(_ time: CMTime) {
         let seconds = CMTimeGetSeconds(time)
         guard seconds.isFinite, seconds >= 0 else { return }
+
+        // 时长优先信播放器（本地音频 / 网易云实际码流都可能和列表里的 dt 差一点）
+        if let item = player.currentItem?.duration, item.isNumeric {
+            let d = CMTimeGetSeconds(item)
+            if d.isFinite, d > 1 { duration = d }
+        } else if duration <= 0 {
+            duration = song?.seconds ?? 0
+        }
+
+        let delta = seconds - elapsed
+        if isPlaying, delta > 0, delta < 2.5 { MusicStore.shared.addListenSeconds(delta) }
+
         elapsed = seconds
-        let total = song?.seconds ?? 0
+        let total = duration > 0 ? duration : (song?.seconds ?? 0)
         progress = total > 0 ? min(max(seconds / total, 0), 1) : 0
     }
 
     /// 首次播放时才激活（用户要求：启动不抢焦点）
     private func activateSession() {
+        setupRemoteCommands()
         guard !sessionReady else { return }
         let session = AVAudioSession.sharedInstance()
         do {
@@ -140,6 +314,64 @@ final class MusicPlayer: ObservableObject {
         }
     }
 
+    // MARK: - 锁屏 / 灵动岛（spec §10 后台播放）
+
+    private func setupRemoteCommands() {
+        guard !remoteReady else { return }
+        remoteReady = true
+        let center = MPRemoteCommandCenter.shared()
+
+        center.playCommand.isEnabled = true
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.resume() }
+            return .success
+        }
+        center.pauseCommand.isEnabled = true
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        }
+        center.togglePlayPauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.toggle() }
+            return .success
+        }
+        center.nextTrackCommand.isEnabled = true
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.next() }
+            return .success
+        }
+        center.previousTrackCommand.isEnabled = true
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.previous() }
+            return .success
+        }
+        center.changePlaybackPositionCommand.isEnabled = true
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            Task { @MainActor in self?.seek(to: e.positionTime) }
+            return .success
+        }
+    }
+
+    /// 把当前曲目推给锁屏 / 灵动岛。只在换歌、播放/暂停、seek 时调，不跟 tick 每 0.5 秒刷。
+    func updateNowPlaying() {
+        guard let song = song else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        let total = duration > 0 ? duration : song.seconds
+        let info: [String: Any] = [
+            MPMediaItemPropertyTitle: song.name,
+            MPMediaItemPropertyArtist: song.artist,
+            MPMediaItemPropertyAlbumTitle: song.album,
+            MPMediaItemPropertyPlaybackDuration: total,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+        ]
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
     /// 统一取错误文案：第三方接口走 `NeteaseError`，不套自家后端的错误码表。
     private static func message(_ error: Error) -> String {
         if let e = error as? NeteaseError, let text = e.errorDescription { return text }
@@ -150,23 +382,539 @@ final class MusicPlayer: ObservableObject {
     }
 }
 
-// MARK: - 页面
+// MARK: - 时间格式
 
-/// 音乐（主页「服务」宫格 → push 进来的二级页）。
+enum MusicTime {
+    /// `03:47`
+    static func full(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "00:00" }
+        let total = Int(seconds.rounded())
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    /// `3:47`（首页播放卡用短格式，跟截图一致）
+    static func short(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    /// `-2:24`（剩余时间**带负号**，spec §9.6）
+    static func remaining(total: Double, elapsed: Double) -> String {
+        guard total.isFinite, total > 0 else { return "-0:00" }
+        return "-" + short(max(total - max(elapsed, 0), 0))
+    }
+}
+
+// MARK: - 页面（spec §9 一起听主页）
+
+/// 音乐小软件的首页（主页「服务」宫格 → `showMusic` 整页推入）。
 ///
-/// 一页闭环：
-/// - 顶部搜索（输入即搜，防抖 0.4s）
-/// - 默认是推荐歌单横滑卡片，点卡片看曲目
-/// - 曲目列表点一下播放
-/// - 底部常驻迷你播放条（封面 / 歌名 / 播放暂停 / 进度）
+/// 这一页是导航根：往上 push / 覆盖网易云首页与我的音乐库，往下开播放页和各种 sheet。
+/// **不是 tab**，底栏永远是 主页 / 聊天 / 设置 三个。
 ///
 /// 数据全部直连网易云（`NeteaseAPI`），不经过自家后端。
-/// ⚠️ 这是 push 出来的二级页，`NavigationStack` 的宿主背景是不透明的，
-/// 根层那张 `AppBackgroundHost` 透不上来 —— 必须自己 `.background(AppBackground())`，
-/// 否则就是白底（历史上踩过好几次）。
+/// ⚠️ push 出来的页面拿不到根背景 —— 必须自己 `.background(AppBackground())`。
 struct MusicView: View {
     @Environment(\.dismiss) private var dismiss
-    /// 单例：离开页面不断歌，所以用 ObservedObject 观察它，而不是自己 new 一个
+    @ObservedObject private var player = MusicPlayer.shared
+    @ObservedObject private var store = MusicStore.shared
+
+    @State private var personas: [Persona] = []
+    @State private var personaID = ""
+    @State private var showPlayer = false
+    @State private var showQueue = false
+    @State private var showLibrary = false
+    @State private var showSubtitle = false
+    @State private var showBrowser = false
+    @State private var showLyricBind = false
+    @State private var showPersonaPicker = false
+    @State private var preparing = false
+
+    private var persona: Persona? {
+        personas.first { $0.id == personaID } ?? personas.first
+    }
+    private var personaName: String { persona?.name ?? "TA" }
+    private var lines: [MusicLyricLine] { store.lines(for: player.song?.id) }
+    private var totalSeconds: Double {
+        player.duration > 0 ? player.duration : (player.song?.seconds ?? 0)
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                topBar
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        infinityBlock
+                        togetherBlock
+                        lyricBlock
+                        entriesRow
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 148)
+                }
+            }
+
+            playerCard
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+        }
+        .background(AppBackground())
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .hidesCapsuleDock()
+        .aeSwipeBack { dismiss() }
+        .onAppear {
+            player.musicScreenVisible = true
+            personas = PersonaStore.all()
+            if personaID.isEmpty { personaID = personas.first?.id ?? "" }
+        }
+        .onDisappear { player.musicScreenVisible = false }
+        .task {
+            await prepareIfNeeded()
+            await loadLyrics()
+        }
+        .onChange(of: player.song?.id) { _ in
+            Task { await loadLyrics() }
+        }
+        .fullScreenCover(isPresented: $showPlayer) { MusicPlayerView() }
+        .fullScreenCover(isPresented: $showBrowser) { MusicCloudBrowser() }
+        .fullScreenCover(isPresented: $showLibrary) { MusicLibraryView() }
+        .sheet(isPresented: $showQueue) { MusicQueueSheet() }
+        .sheet(isPresented: $showSubtitle) { MusicSubtitleSheet() }
+        .sheet(isPresented: $showLyricBind) { MusicLyricBindSheet(song: player.song) }
+        .confirmationDialog("切换角色", isPresented: $showPersonaPicker, titleVisibility: .visible) {
+            ForEach(personas) { p in
+                Button(p.name) { personaID = p.id }
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    // MARK: 顶栏
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                    .frame(width: 34, height: 34)
+                    .glassSurface(in: Circle(), material: .ultraThinMaterial)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回主页")
+
+            Button { showPersonaPicker = true } label: {
+                HStack(spacing: 7) {
+                    if let p = persona {
+                        PersonaAvatar(persona: p, size: 28)
+                    }
+                    Text(personaName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 0)
+
+            Button { showSubtitle = true } label: { circleIcon("gearshape") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("字幕设置")
+            Button { showLibrary = true } label: { circleIcon("slider.horizontal.3") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("我的音乐库")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+    }
+
+    private func circleIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(AE.textPrimary)
+            .frame(width: 36, height: 36)
+            .glassSurface(in: Circle(), material: .ultraThinMaterial)
+    }
+
+    // MARK: ∞ 双头像（spec §9.2）
+
+    private var infinityBlock: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let c = CGPoint(x: w / 2, y: h / 2)
+            let rx = min(w * 0.30, 92)
+            let ry = min(h * 0.29, 56)
+            ZStack {
+                // 左半段：粉红渐变
+                infinityPath(c: c, rx: rx, ry: ry, left: true)
+                    .stroke(
+                        LinearGradient(colors: [Color.hex(0xF6A7B8), Color.hex(0xE15C6B)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    )
+                // 右半段：蓝紫渐变
+                infinityPath(c: c, rx: rx, ry: ry, left: false)
+                    .stroke(
+                        LinearGradient(colors: [Color.hex(0xB6B8F7), Color.hex(0x6E6BE0)],
+                                       startPoint: .bottomLeading, endPoint: .topTrailing),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    )
+
+                roleAvatar.position(x: c.x - rx, y: c.y)
+                meAvatar.position(x: c.x + rx, y: c.y)
+
+                Text("恶魔用户")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.hex(0x1C2231).opacity(0.82), in: Capsule())
+                    .position(x: c.x + rx, y: c.y + 42)
+            }
+        }
+        .frame(height: 176)
+    }
+
+    /// 一条真 ∞：左右各两条三次贝塞尔（上下半环），在中心交叉。
+    /// 不是「两个圆 + 一条直线」——截图里就是真正的 ∞ 弧度。
+    private func infinityPath(c: CGPoint, rx: CGFloat, ry: CGFloat, left: Bool) -> Path {
+        let s: CGFloat = left ? -1 : 1
+        var p = Path()
+        p.move(to: c)
+        p.addCurve(to: CGPoint(x: c.x + s * rx, y: c.y),
+                   control1: CGPoint(x: c.x + s * rx * 0.36, y: c.y - ry),
+                   control2: CGPoint(x: c.x + s * rx * 0.88, y: c.y - ry * 0.92))
+        p.addCurve(to: c,
+                   control1: CGPoint(x: c.x + s * rx * 0.88, y: c.y + ry * 0.92),
+                   control2: CGPoint(x: c.x + s * rx * 0.36, y: c.y + ry))
+        return p
+    }
+
+    @ViewBuilder private var roleAvatar: some View {
+        if let p = persona {
+            PersonaAvatar(persona: p, size: 56)
+                .overlay {
+                    Circle()
+                        .stroke(
+                            LinearGradient(colors: [Color.hex(0xE15C6B), Color.hex(0x6E6BE0)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 1.5
+                        )
+                        .padding(-5)
+                }
+        } else {
+            Circle()
+                .fill(AE.accentSoft)
+                .frame(width: 56, height: 56)
+                .overlay {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(AE.textSecondary)
+                }
+        }
+    }
+
+    private var meAvatar: some View {
+        UserAvatarImage(raw: Session.shared.avatar, scope: "music-me") {
+            ZStack {
+                Circle().fill(AE.accentSoft)
+                Image(systemName: "person.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(AE.textSecondary)
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
+    }
+
+    // MARK: 共听文案（spec §9.3）
+
+    private var togetherBlock: some View {
+        VStack(spacing: 5) {
+            Text(togetherLine)
+                .font(.system(size: 13))
+                .foregroundStyle(AE.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(personaName) 和你共用一份播放列表，切歌、拉进度都会同步到聊天里。")
+                .font(.system(size: 12))
+                .foregroundStyle(AE.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+    }
+
+    private var togetherLine: String {
+        let total = store.totalListenSeconds
+        if player.isPlaying {
+            return total >= 60
+                ? "和 \(personaName) 一起听着，累计 \(store.listenSummary)"
+                : "和 \(personaName) 一起听着，才刚刚开始"
+        }
+        if total >= 60 {
+            return "\(personaName) 在等你按下播放，你们一共听了 \(store.listenSummary)"
+        }
+        return "\(personaName) 在等你按下播放，今天还没一起听过歌"
+    }
+
+    // MARK: 歌词三行区（spec §9.4）
+
+    private var lyricBlock: some View {
+        VStack(spacing: 9) {
+            if player.song == nil {
+                Text("还没有选歌")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Text("点下面的网易云，挑一首开始和 \(personaName) 一起听。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AE.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if lines.isEmpty {
+                Text("这首歌还没有歌词")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Text("绑定 LRC 歌词后，播放时会逐行滚动，唱到哪一句亮到哪一句。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(AE.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button { showLyricBind = true } label: {
+                    Text("绑定歌词")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Color.hex(0x1C2231).opacity(0.9), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            } else {
+                let index = MusicLRC.index(in: lines, at: player.elapsed)
+                lyricRow(text: neighbor(index, -1), active: false)
+                lyricRow(text: neighbor(index, 0), active: true)
+                lyricRow(text: neighbor(index, 1), active: false)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if !lines.isEmpty { showPlayer = true }
+        }
+    }
+
+    private func neighbor(_ index: Int?, _ offset: Int) -> String {
+        guard let i = index else {
+            return offset == 0 ? (player.song?.name ?? "") : ""
+        }
+        let j = i + offset
+        return lines.indices.contains(j) ? lines[j].text : ""
+    }
+
+    private func lyricRow(text: String, active: Bool) -> some View {
+        Text(text.isEmpty ? " " : text)
+            .font(.system(size: active ? 15 : 12.5, weight: active ? .semibold : .regular))
+            .foregroundStyle(active ? AE.textPrimary : AE.textSecondary)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+    }
+
+    // MARK: 两个入口（网易云首页 / 我的音乐库）
+
+    private var entriesRow: some View {
+        HStack(spacing: 10) {
+            entryPill(title: "网易云", note: "排行榜 · 搜索", icon: "cloud") { showBrowser = true }
+            entryPill(title: "我的音乐库", note: "\(store.localTracks.count) 首本地", icon: "music.note.list") {
+                showLibrary = true
+            }
+        }
+    }
+
+    private func entryPill(title: String, note: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                    Text(note)
+                        .font(.system(size: 10))
+                        .foregroundStyle(AE.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.7))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity)
+            .glassCard(cornerRadius: 14)
+        }
+        .buttonStyle(AevisPressStyle(scale: 0.97))
+    }
+
+    // MARK: 底部播放器卡（spec §9.6）
+
+    private var playerCard: some View {
+        VStack(spacing: 9) {
+            if !player.errorText.isEmpty {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 10))
+                    Text(player.errorText)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(AE.warm)
+            }
+
+            HStack(spacing: 11) {
+                CoverImage(url: player.song?.cover, size: 52, radius: 10)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(player.song?.name ?? "还没有选歌")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
+                    Text(player.song?.artist ?? "点这里去网易云挑一首")
+                        .font(.system(size: 11))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if player.isLoading {
+                    ProgressView().controlSize(.small)
+                }
+            }
+
+            progressRow
+            controls
+        }
+        .padding(14)
+        .glassCard(cornerRadius: 20)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if player.song != nil { showPlayer = true }
+        }
+    }
+
+    private var progressRow: some View {
+        VStack(spacing: 4) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(AE.textSecondary.opacity(0.22))
+                        .frame(height: 3)
+                    Capsule()
+                        .fill(AE.accent)
+                        .frame(width: max(geo.size.width * player.progress,
+                                          player.progress > 0 ? 3 : 0),
+                               height: 3)
+                }
+                .frame(maxHeight: .infinity, alignment: .center)
+            }
+            .frame(height: 3)
+
+            HStack(spacing: 0) {
+                Text(MusicTime.short(player.elapsed))
+                Spacer(minLength: 0)
+                Text(MusicTime.remaining(total: totalSeconds, elapsed: player.elapsed))
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(AE.textSecondary)
+            .monospacedDigit()
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 0) {
+            controlButton(player.repeatSymbol) { player.cycleRepeat() }
+            Spacer(minLength: 0)
+            controlButton("backward.end") { player.previous() }
+            Spacer(minLength: 0)
+            Button {
+                if player.song == nil { showBrowser = true } else { player.toggle() }
+            } label: {
+                Image(systemName: player.isPlaying ? "pause" : "play")
+                    .font(.system(size: 26, weight: .regular))
+                    .foregroundStyle(AE.textPrimary)
+                    .frame(width: 44, height: 38)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+            Spacer(minLength: 0)
+            controlButton("forward.end") { player.next() }
+            Spacer(minLength: 0)
+            controlButton("list.bullet") { showQueue = true }
+        }
+    }
+
+    private func controlButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(AE.textPrimary)
+                .frame(width: 38, height: 38)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 数据
+
+    /// 首次进页面：只摆好队列（不出声），让「在等你按下播放」这句话成立。
+    @MainActor
+    private func prepareIfNeeded() async {
+        guard player.song == nil, !preparing else { return }
+        preparing = true
+        defer { preparing = false }
+        do {
+            let lists = try await NeteaseAPI.recommendPlaylists(limit: 3)
+            guard let first = lists.first else { return }
+            let songs = try await NeteaseAPI.playlistSongs(id: first.id)
+            player.prepare(songs)
+        } catch {
+            // 没网 / 接口变了：首页照样能进，播放卡显示空状态
+        }
+    }
+
+    @MainActor
+    private func loadLyrics() async {
+        guard let song = player.song else { return }
+        await store.fetchRemoteLyricsIfNeeded(for: song)
+    }
+}
+
+// MARK: - 网易云首页（spec §2，push / 整页覆盖的浏览器）
+
+/// 网易云自己的内容页：搜索 + 推荐歌单 + 歌单曲目。
+///
+/// **这块是上一版 `MusicView` 的搜索 / 歌单 / 播放入口，逻辑一个字没改**，
+/// 只是从「音乐首页」降级成「从首页点进网易云」的二级页，接的仍是同一套 `NeteaseAPI`。
+struct MusicCloudBrowser: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var player = MusicPlayer.shared
 
     @State private var query = ""
@@ -215,10 +963,7 @@ struct MusicView: View {
             if player.song != nil { miniBar }
         }
         .background(AppBackground())
-        .navigationBarBackButtonHidden(true)
-        .toolbar(.hidden, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
-        .hidesCapsuleDock()
+        .aeSwipeBack { dismiss() }
         .onChange(of: query) { value in scheduleSearch(value) }
         .onDisappear { searchTask?.cancel() }
         .task {
@@ -234,7 +979,7 @@ struct MusicView: View {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
-                    Text("音乐")
+                    Text("网易云")
                         .font(.system(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(AE.textPrimary)
@@ -246,7 +991,7 @@ struct MusicView: View {
 
             Spacer(minLength: 0)
 
-            // 数据来源标一下，避免用户以为是我们自己的曲库
+            // 数据来源标一下，避免用户以为这是我们自己的曲库
             HStack(spacing: 4) {
                 Image(systemName: "music.note")
                     .font(.system(size: 10, weight: .bold))
@@ -259,7 +1004,7 @@ struct MusicView: View {
             .glassSurface(in: Capsule(), material: .ultraThinMaterial)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.top, 6)
     }
 
     // MARK: 搜索框
@@ -434,11 +1179,12 @@ struct MusicView: View {
 
     private func songList(_ songs: [NeteaseSong]) -> some View {
         VStack(spacing: 8) {
-            ForEach(songs) { song in
+            ForEach(songs.indices, id: \.self) { index in
                 Button {
-                    Task { await player.play(song) }
+                    // 整列表进队列，点哪首从哪首开始（spec §5 的「播放列表 · 顺序播放」）
+                    Task { await player.playInQueue(songs, startAt: index) }
                 } label: {
-                    songRow(song)
+                    songRow(songs[index])
                 }
                 .buttonStyle(.plain)
             }
@@ -557,9 +1303,13 @@ struct MusicView: View {
 
     private var playSubtitle: String {
         if player.isLoading { return "正在取播放地址…" }
-        if player.isPlaying { return "\(timeText(player.elapsed)) / \(timeText(player.song?.seconds ?? 0)) · 正在播放" }
-        if player.errorText.isEmpty, player.progress > 0 { return "已暂停 · \(timeText(player.elapsed))" }
+        if player.isPlaying { return "\(MusicTime.full(player.elapsed)) / \(MusicTime.full(totalSeconds)) · 正在播放" }
+        if player.errorText.isEmpty, player.progress > 0 { return "已暂停 · \(MusicTime.full(player.elapsed))" }
         return player.song?.artist ?? ""
+    }
+
+    private var totalSeconds: Double {
+        player.duration > 0 ? player.duration : (player.song?.seconds ?? 0)
     }
 
     private var progressBar: some View {
@@ -576,12 +1326,6 @@ struct MusicView: View {
         }
         .frame(height: 3)
         .animation(.linear(duration: 0.25), value: player.progress)
-    }
-
-    private func timeText(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "00:00" }
-        let total = Int(seconds.rounded())
-        return String(format: "%02d:%02d", total / 60, total % 60)
     }
 
     // MARK: 公共小件
@@ -725,7 +1469,7 @@ struct MusicView: View {
 
 /// 封面图：`AsyncImage` 够用（网易云 CDN 不需要我们那套自签线路，走系统默认 session 就行）。
 /// 加载中 / 失败都回落成一个音符占位，不留一块空白。
-private struct CoverImage: View {
+struct CoverImage: View {
     let url: URL?
     let size: CGFloat
     var radius: CGFloat = 12

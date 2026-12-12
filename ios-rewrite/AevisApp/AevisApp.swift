@@ -217,6 +217,10 @@ struct AevisApp: App {
                     root
                     #endif
                 }
+                // 全局字幕浮层（2026-12-12 音乐模块 spec §10）：挂在根 ZStack 的内容层最上面，
+                // 所有页面共用一份；音乐模块自己的页面靠 `MusicPlayer.musicScreenVisible` 自动隐藏。
+                // 它自身 `allowsHitTesting(false)`，不会挡住任何点击。
+                .overlay { MusicSubtitleOverlay() }
             }
             // 回跳落地：`aevis://pay?order=<单号>`（网页「回到 Aevis App」按钮发的）。
             // 挂在最外层而不是商城页里 —— 用户可能已经关掉支付弹窗、甚至停在别的 tab，
