@@ -247,7 +247,11 @@ struct MainTabView: View {
                     .lineLimit(1)
             }
         }
-        .foregroundStyle(on ? Color.white : AE.textPrimary.opacity(0.55))
+        // 2026-12-12 暗色修复：未选中图标 0.55 压在亮照片上的 Dock 上只剩 **2.51:1**（<3）。
+        // 深色提到 0.78（3.44:1）；浅色仍是 0.55，一个像素没动。
+        .foregroundStyle(on ? Color.white
+                            : Color.adaptive(dark: AE.textPrimary.opacity(0.78),
+                                             light: AE.textPrimary.opacity(0.55)))
         .frame(width: on ? 96 : 60, height: 46)
         .background(
             Group {
