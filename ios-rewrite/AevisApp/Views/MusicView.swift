@@ -516,7 +516,7 @@ struct MusicView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
-                        togetherAvatarBlock
+                        duoAvatarBlock
                         togetherBlock
                         lyricBlock
                         entriesRow
@@ -617,15 +617,20 @@ struct MusicView: View {
 
     // MARK: 一起听双头像（spec §9.2 —— 照网易云官方「一起听」房间页的识别符号）
     //
-    // 结构就是「两个头像 + 中间一段横向声波」：不是 ∞ 交叉，也不是一条光秃秃的直线。
-    // 头像上**不戴任何装饰环 / 圆形勋章 / 标签**（用户 2026-12-12 明确否掉了那套）。
-    private var togetherAvatarBlock: some View {
+    // 结构就是「两个等大圆头像并排 + 中间一段横向声波」：不是交叉曲线，也不是光秃秃一条直线。
+    // 头像上**不戴任何装饰环 / 圆形描边 / 徽章 / 标签** —— 纯圆形图片（没图就首字母底）。
+    private var duoAvatarBlock: some View {
         VStack(spacing: 10) {
             HStack(spacing: 0) {
-                roleAvatar
-                waveLink
-                    .frame(width: 76)
-                meAvatar
+                DuoAvatar(raw: persona?.avatar ?? "",
+                          personaID: persona?.id,
+                          initial: persona?.name ?? "",
+                          size: 56)
+                SoundWaveLine(width: 76, height: 26, isPlaying: player.isPlaying)
+                DuoAvatar(raw: Session.shared.avatar,
+                          personaID: nil,
+                          initial: Session.shared.email,
+                          size: 56)
             }
 
             Text("正在一起听")
@@ -635,49 +640,6 @@ struct MusicView: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 8)
         .padding(.bottom, 4)
-    }
-
-    /// 两个头像之间的连线：1.5pt 细横线打底，叠一段「中间振幅最大」的正弦波。
-    private var waveLink: some View {
-        ZStack {
-            Capsule()
-                .fill(AE.textSecondary.opacity(0.28))
-                .frame(height: 1.5)
-            TogetherWaveShape()
-                .stroke(AE.textSecondary.opacity(0.55),
-                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                .frame(height: 26)
-        }
-        .frame(height: 26)
-        .padding(.horizontal, 6)
-    }
-
-    @ViewBuilder private var roleAvatar: some View {
-        if let p = persona {
-            PersonaAvatar(persona: p, size: 56)
-        } else {
-            Circle()
-                .fill(AE.accentSoft)
-                .frame(width: 56, height: 56)
-                .overlay {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(AE.textSecondary)
-                }
-        }
-    }
-
-    private var meAvatar: some View {
-        UserAvatarImage(raw: Session.shared.avatar, scope: "music-me") {
-            ZStack {
-                Circle().fill(AE.accentSoft)
-                Image(systemName: "person.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(AE.textSecondary)
-            }
-        }
-        .frame(width: 56, height: 56)
-        .clipShape(Circle())
     }
 
     // MARK: 共听文案（spec §9.3）
@@ -1554,27 +1516,117 @@ struct CoverImage: View {
 
 // MARK: - 一起听的声波连线（spec §9.2）
 
-/// 两个头像之间那段横向声波：中间振幅最大、两端收敛到基线。
+/// 网易云一起听房间页那条「横向声波」：76×26，1pt 中线打底 + 4 段正弦。
 ///
-/// 用等距采样画正弦（3 段波），1.5pt 描边下看不出折线；
-/// 不做动画 —— 网易云官方那页也是静态波形，动起来反而抢戏。
-struct TogetherWaveShape: Shape {
+/// 播放时整条轻轻呼吸（纵向 0.92 ↔ 1.06），暂停冻结。
+/// 用 `TimelineView(.animation(paused:))` 驱动 —— 暂停时 SwiftUI 直接把时间线停掉，
+/// 不自己开 Timer，也不在暂停时白烧 CPU。
+struct SoundWaveLine: View {
+    var width: CGFloat = 76
+    var height: CGFloat = 26
+    var isPlaying: Bool = true
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.15, paused: !isPlaying)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            // 0.99 ± 0.07 → 0.92…1.06，一个来回约 4 秒，够轻
+            let breath: CGFloat = isPlaying ? 0.99 + 0.07 * CGFloat(sin(t * 1.6)) : 1
+            ZStack {
+                // 打底中线：1pt、很淡，波形围着它上下摆
+                Capsule()
+                    .fill(AE.textSecondary.opacity(0.25))
+                    .frame(height: 1)
+                SoundWaveShape()
+                    .stroke(AE.textSecondary.opacity(0.55),
+                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .frame(height: height)
+                    .scaleEffect(y: breath)
+            }
+            .frame(width: width, height: height)
+        }
+        .frame(width: width, height: height)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 4 段振幅 12 / 5 / 14 / 7 的波形（中间两段最大、两端收小）。
+///
+/// 每段用一条三次曲线画一个「拱」，相邻段上下交错 —— 观感就是一段音频波形，
+/// 不是正弦连续曲线（那样两端收不干净，不像网易云那张图）。
+struct SoundWaveShape: Shape {
+    var amplitudes: [CGFloat] = [12, 5, 14, 7]
+
     func path(in rect: CGRect) -> Path {
         var path = Path()
         let mid = rect.midY
-        let steps = 60
-        let cycles = 3.0
-        for i in 0...steps {
-            let t = CGFloat(i) / CGFloat(steps)
-            // 包络 sin(πt)：t=0/1 时为 0，中间为 1 —— 波形中间最高
-            let envelope = sin(Double.pi * Double(t))
-            let wave = sin(Double(t) * Double.pi * 2 * cycles)
-            let point = CGPoint(
-                x: rect.minX + rect.width * t,
-                y: mid - CGFloat(wave * envelope) * (rect.height / 2)
+        let count = max(amplitudes.count, 1)
+        let segment = rect.width / CGFloat(count)
+        path.move(to: CGPoint(x: rect.minX, y: mid))
+        for (i, raw) in amplitudes.enumerated() {
+            let x0 = rect.minX + segment * CGFloat(i)
+            let x1 = x0 + segment
+            let sign: CGFloat = i % 2 == 0 ? -1 : 1
+            // 别画到框外：留 1pt 给描边本身
+            let amp = min(raw, max(rect.height / 2 - 1, 1))
+            path.addCurve(
+                to: CGPoint(x: x1, y: mid),
+                control1: CGPoint(x: x0 + segment * 0.28, y: mid + sign * amp),
+                control2: CGPoint(x: x1 - segment * 0.28, y: mid + sign * amp)
             )
-            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
         return path
+    }
+}
+
+// MARK: - 一起听里的纯圆形头像
+
+/// 纯圆形头像：本地文件 → 远程缓存 → 首字母单色底。
+/// **不画任何外圈 / 描边 / 徽章**（用户明确否掉了头像上那圈装饰）。
+private struct DuoAvatar: View {
+    let raw: String
+    let personaID: String?
+    let initial: String
+    var size: CGFloat = 56
+
+    var body: some View {
+        Group {
+            if let image = localImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else if let url = LocalAvatarStore.resolve(raw) {
+                CachedRemoteImage(url: url, scope: "music-duo:\(personaID ?? raw)") {
+                    placeholder
+                }
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private var localImage: UIImage? {
+        if let id = personaID, let image = LocalAvatarStore.image(personaID: id) { return image }
+        return LocalAvatarStore.localImage(raw)
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color.hex(0xE6E2EC), Color.hex(0xD5D8E6)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Text(letter)
+                .font(.system(size: size * 0.38, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+        }
+    }
+
+    private var letter: String {
+        let trimmed = initial.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return "?" }
+        return String(first).uppercased()
     }
 }
