@@ -21,6 +21,10 @@ struct MemberView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: Session
 
+    /// 同 `PlazaView` / `ShopView`：整页「从右往左」覆盖呈现时由外层注入关闭动作；
+    /// 仍走 `fullScreenCover`（商城/设置里的入口）时退回系统 `dismiss()`。
+    var onClose: (() -> Void)? = nil
+
     @State private var products: [APIClient.ShopProduct] = []
     @State private var memberDays: Int? = nil
     @State private var selectedProduct: APIClient.ShopProduct? = nil
@@ -127,10 +131,15 @@ struct MemberView: View {
 
     private var todayString: String { Self.dayFormatter.string(from: Date()) }
 
+    /// 返回：外层注入了 `onClose`（整页覆盖呈现）就交给它，否则走系统模态 dismiss。
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button { dismiss() } label: {
+                Button { close() } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(AE.accent)

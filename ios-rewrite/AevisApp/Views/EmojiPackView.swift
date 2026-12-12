@@ -76,11 +76,19 @@ struct EmojiPackView: View {
         .hidesCapsuleDock()
         .overlay(alignment: .bottom) { toastBar }
         .task { await load() }
-        .fullScreenCover(item: $detail) { pack in
-            EmojiPackDetailPage(pack: pack) {
-                showToast("已保存到本机")
+        // 2026-12-12 转场统一（进页面从右往左）：表情包详情会停留、能整组下载，
+        // 属于「页面」不是「面板」——原来从下往上全屏（fullScreenCover）改成 push（从右往左），
+        // 和本页自身（HomeView push 进来）方向一致。
+        .navigationDestination(isPresented: Binding(
+            get: { detail != nil },
+            set: { if !$0 { detail = nil } }
+        )) {
+            if let pack = detail {
+                EmojiPackDetailPage(pack: pack) {
+                    showToast("已保存到本机")
+                }
+                .environmentObject(session)
             }
-            .environmentObject(session)
         }
         .sheet(isPresented: $showPublish) {
             EmojiPublishSheet { text in
@@ -402,6 +410,12 @@ private struct EmojiPackDetailPage: View {
             }
         }
         .background(AppBackground())
+        // 2026-12-12：本页改成 push 进来的，自带顶部返回栏 —— 藏掉系统导航栏
+        // （不然会和自带 topBar 叠成两条），并把胶囊 Dock 收起来。
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .hidesCapsuleDock()
         .overlay(alignment: .bottom) { downloadBar }
         .task { await prepare() }
     }

@@ -15,7 +15,7 @@ import UIKit
 ///
 /// 二级页面收起 Dock：由被 push 的目的页自己声明 `.toolbar(.hidden, for: .tabBar)`
 /// （聊天详情在 `ChatView` 里声明）。在外层加会把列表根页的 Dock 一起藏掉。
-/// 商城走 `fullScreenCover`，本来就整屏盖住 Dock。
+/// 商城 / 会员 / 广场都是同层 ZStack 整页覆盖（从右往左），本来就整屏盖住 Dock。
 struct MainTabView: View {
     @EnvironmentObject private var session: Session
     /// 功能开关（2026-12-01）：服务端一改，这一层要**立刻**重绘。
@@ -28,7 +28,8 @@ struct MainTabView: View {
     @State private var showShop = false
     /// 商城初始 tab：主页「按次计费」进来时直接落到按次 tab（index 2）
     @State private var shopInitialTab = 0
-    /// 会员独立页（2026-11-23 拆页）：与商城各自一张 fullScreenCover，返回层级不串。
+    /// 会员独立页（2026-11-23 拆页）：与商城各自一张整页覆盖，返回层级不串。
+    /// 2026-12-12 起改成同层 ZStack + pageTransition（从右往左），不再用 fullScreenCover。
     @State private var showMember = false
     /// 广场（2.8）：改成从右往左滑出的**全屏二级菜单**，不用上下滑 sheet。
     /// 用同层 ZStack 覆盖，连底部 Dock 一起盖住；转场统一走 AEMotion.pageTransition。
@@ -94,8 +95,29 @@ struct MainTabView: View {
         // 2026-12-05 用户报「往上滑顶部变透明」：导航栏同样强制可见 + 纸色底。
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarBackground(Color.paper.opacity(0.97), for: .navigationBar)
-        .fullScreenCover(isPresented: $showShop) { ShopView(initialTab: shopInitialTab) }
-        .fullScreenCover(isPresented: $showMember) { MemberView() }
+
+        // MARK: 整页二级页（2026-12-12 转场统一）
+        // 口径：**进页面 = 从右往左**，**开面板 = 从下往上**。
+        // 商城 / 会员是「更深一层」的页面，以前用 `fullScreenCover`（从下往上全屏），
+        // 和广场（同层 ZStack + pageTransition）方向不一致 —— 用户反馈「一会儿左右一会儿上下」。
+        // 现在三者统一：同层 ZStack 覆盖 + `AEMotion.pageTransition`（新页右侧进、旧页左侧出），
+        // 连底部胶囊 Dock 一起盖住（与 PlazaView 完全一致的做法）。
+        if showShop {
+            ShopView(initialTab: shopInitialTab, onClose: {
+                withAnimation(AEMotion.pageAnimation) { showShop = false }
+            })
+            .environmentObject(session)
+            .transition(AEMotion.pageTransition)
+            .zIndex(1)
+        }
+        if showMember {
+            MemberView(onClose: {
+                withAnimation(AEMotion.pageAnimation) { showMember = false }
+            })
+            .environmentObject(session)
+            .transition(AEMotion.pageTransition)
+            .zIndex(1)
+        }
 
         if showPlaza {
             PlazaView(initialTab: plazaTab, onClose: {
@@ -107,6 +129,8 @@ struct MainTabView: View {
         }
         }
         .animation(AEMotion.pageAnimation, value: showPlaza)
+        .animation(AEMotion.pageAnimation, value: showShop)
+        .animation(AEMotion.pageAnimation, value: showMember)
         // 2026-12-06：上一版出现「两个 Dock」——TabView 上的 toolbar(.hidden) 不生效。
         // 用 UIKit 外观直接把系统 tab bar 藏掉，双 Dock 立刻消失。
         .onAppear {

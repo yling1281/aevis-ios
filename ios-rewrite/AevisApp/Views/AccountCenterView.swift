@@ -20,6 +20,10 @@ struct AccountCenterView: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
 
+    /// 2026-12-12 转场统一：被设置页以「从右往左」整页覆盖呈现时，由外层注入关闭动作；
+    /// 仍走 `fullScreenCover` 时退回系统模态 `dismiss()`。
+    var onClose: (() -> Void)? = nil
+
     /// `/v1/me` 解析结果（字段见 build_user/aevis_auth.py store.me）。
     private struct MeInfo {
         var uid = ""
@@ -58,6 +62,11 @@ struct AccountCenterView: View {
     @State private var showChangePassword = false
 
     private let dangerRed = Color.hex(0xE5484D)
+
+    /// 关闭：外层注入了 `onClose`（整页覆盖呈现）就交给它，否则走系统模态 dismiss。
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
 
     var body: some View {
         NavigationStack {
@@ -102,7 +111,7 @@ struct AccountCenterView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button("完成") { close() }
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(AE.accent)
                 }
@@ -1678,9 +1687,17 @@ struct AboutView: View {
     /// 全屏呈现时左上角需要明确的关闭按钮；从账号中心 push 进来时用系统返回，不用重复加。
     var showsCloseButton: Bool = false
 
+    /// 2026-12-12 转场统一：被设置页以「从右往左」整页覆盖呈现时，由外层注入关闭动作。
+    var onClose: (() -> Void)? = nil
+
     @State private var memberDays: Int? = nil
     @State private var doc: AgreementContentStore.Name? = nil
     @State private var showSDK = false
+
+    /// 关闭：外层注入了 `onClose`（整页覆盖呈现）就交给它，否则走系统模态 dismiss。
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
 
     private var version: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "—"
@@ -1772,7 +1789,7 @@ struct AboutView: View {
                     card("其他") {
                         Button {
                             session.signOut()
-                            dismiss()
+                            close()
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "power")
@@ -1804,7 +1821,7 @@ struct AboutView: View {
         .toolbar {
             if showsCloseButton {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button { dismiss() } label: {
+                    Button { close() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)

@@ -18,6 +18,10 @@ struct ShopView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: Session
 
+    /// 同 `PlazaView`：主页/设置用「从右往左」整页覆盖呈现时由外层注入关闭动作；
+    /// 仍走 `fullScreenCover`（商城里的二级入口）时退回系统 `dismiss()`，两种入口都不写死返回方式。
+    var onClose: (() -> Void)? = nil
+
     /// 只为了「货币名 / 换算说明热更新 → 重绘」（`hotcfg.texts`）。
     @ObservedObject private var bootstrap = AppBootstrap.shared
     /// 货币名（默认「墨点」）：本页所有露出的单位名都用它。
@@ -28,7 +32,8 @@ struct ShopView: View {
     @State private var tab: Int
     @State private var prevTab: Int
 
-    init(initialTab: Int = 0) {
+    init(initialTab: Int = 0, onClose: (() -> Void)? = nil) {
+        self.onClose = onClose
         // 2026-12-04 修：原来上限写成 2，`额度`(index 3) 会被夹成「按次」，
         // 于是「用量提升 → 额度」永远落在按次页，看起来像 tab 切换没生效。
         self.initialTab = min(max(initialTab, 0), 3)
@@ -96,11 +101,16 @@ struct ShopView: View {
         return hot.count == Self.fallbackTabLabels.count ? hot : Self.fallbackTabLabels
     }
 
+    /// 返回：外层注入了 `onClose`（整页覆盖呈现）就交给它，否则走系统模态 dismiss。
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // 顶部标题 + 返回
             HStack {
-                Button { dismiss() } label: {
+                Button { close() } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(AE.accent)

@@ -79,6 +79,12 @@ struct SettingsView: View {
     private let dangerRed = Color.hex(0xE5484D)
 
     var body: some View {
+        // 2026-12-12 转场统一（口径：**进页面从右往左 / 开面板从下往上**）：
+        // 「账号中心 / 关于 / 会员」都是整页二级页，以前用 `fullScreenCover`（从下往上全屏），
+        // 跟本页其它二级页（NavigationLink push，从右往左）方向相反 —— 用户觉得「一会儿上下
+        // 一会儿左右」。现在统一成同层 ZStack + `AEMotion.pageTransition`（新页右侧进、旧页左侧出），
+        // 与主页的广场/商城同一套做法；页面本身一行没动，仍各自带自己的导航栏和背景。
+        ZStack {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: AE.groupGap) {
@@ -126,24 +132,6 @@ struct SettingsView: View {
                 // 关掉开关立刻停静音音频；下次进后台就不会再保活。
                 if !on { BackgroundKeepAlive.shared.stop() }
             }
-            // 2026-12-11 用户：「我们这个账号它其实要全屏，它不是一个二级页面」。
-            // sheet 是半屏卡片（带圆角和下拉把手），fullScreenCover 才是整页盖住。
-            .fullScreenCover(isPresented: $showAccount) {
-                AccountCenterView()
-                    .environmentObject(session)
-            }
-            // 「关于」同样整页全屏；页面自带左上角关闭，不再走 push（二级页）。
-            .fullScreenCover(isPresented: $showAbout) {
-                NavigationStack {
-                    AboutView(showsCloseButton: true)
-                }
-                .environmentObject(session)
-            }
-            // 我的墨点 → 现有会员/余额页（与主页「会员」同一张页，全屏）
-            .fullScreenCover(isPresented: $showMember) {
-                MemberView()
-                    .environmentObject(session)
-            }
             // 导出 → 系统分享面板（与会话列表同一套 ActivityView）
             .sheet(isPresented: Binding(
                 get: { shareURL != nil },
@@ -163,6 +151,43 @@ struct SettingsView: View {
                 Text(importMessage)
             }
         }
+
+        // MARK: 三个整页二级页（从右往左，和广场/商城同一套 pageTransition）
+        // 2026-12-11 用户要求「账号要全屏、不是二级页」—— 这里是**整页盖住**，不是半屏卡片；
+        // 只是把「从下往上」换成「从右往左」，页面内部结构一行没改。
+        if showAccount {
+            AccountCenterView(onClose: {
+                withAnimation(AEMotion.pageAnimation) { showAccount = false }
+            })
+            .environmentObject(session)
+            .hidesCapsuleDock()
+            .transition(AEMotion.pageTransition)
+            .zIndex(2)
+        }
+        if showAbout {
+            NavigationStack {
+                AboutView(showsCloseButton: true, onClose: {
+                    withAnimation(AEMotion.pageAnimation) { showAbout = false }
+                })
+            }
+            .environmentObject(session)
+            .hidesCapsuleDock()
+            .transition(AEMotion.pageTransition)
+            .zIndex(2)
+        }
+        if showMember {
+            MemberView(onClose: {
+                withAnimation(AEMotion.pageAnimation) { showMember = false }
+            })
+            .environmentObject(session)
+            .hidesCapsuleDock()
+            .transition(AEMotion.pageTransition)
+            .zIndex(2)
+        }
+        }
+        .animation(AEMotion.pageAnimation, value: showAccount)
+        .animation(AEMotion.pageAnimation, value: showAbout)
+        .animation(AEMotion.pageAnimation, value: showMember)
     }
 
     // MARK: - 二级页（2026-12-07 收纳：主列表只留导航行）
