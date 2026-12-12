@@ -171,16 +171,21 @@ private enum DogPainter {
         case .tools:
             drawFace(&ctx, face(), s: s)
             // 右下扳手：薄荷扳手头 + 一道墨色柄
+            // 2026-12-12 调整：原 `M66 70a9 9 0 1012-12l-7 7-5 5z` 的 r=9 相对弦长 16.97 太大，
+            // 主弧接近 340°，26pt 下糊成一个薄荷圆点。现改成 r=6.5、扳手头圆心 (64,68)：
+            // 即把原图绕头心 (74.12,66.12) 缩 0.7222（=6.5/9）再挪到 (64,68)，整体避开右耳。
+            // 坐标与 Android `ui/DogIcons.kt` 逐位一致，改请两边同步。
             var wrench = Path()
-            wrench.move(to: P(66, 70))
-            wrench.addPath(arc(from: P(66, 70), to: P(78, 58), r: 9, largeArc: true, sweep: false))
-            wrench.addLine(to: P(71, 65))
-            wrench.addLine(to: P(66, 70))
+            wrench.move(to: P(58.14, 70.8))                    // 弧起点：头心左下方
+            wrench.addPath(arc(from: P(58.14, 70.8), to: P(66.8, 62.14),
+                               r: 6.5, largeArc: true, sweep: false))
+            wrench.addLine(to: P(61.5, 67.5))                  // 缺口 V（原 l-7 7 缩放后）
+            wrench.addLine(to: P(58.14, 70.8))
             wrench.closeSubpath()
             fill(&ctx, wrench, s: s, color: DogInk.mint)
             var shaft = Path()
-            shaft.move(to: P(60, 76))
-            shaft.addLine(to: P(66, 70))
+            shaft.move(to: P(52.3, 76.6))                      // 柄：从头心往左下
+            shaft.addLine(to: P(58.14, 70.8))
             stroke(&ctx, shaft, s: s, width: 5)
 
         case .qq:
@@ -219,13 +224,15 @@ private enum DogPainter {
         case .invite:
             drawFace(&ctx, face(), s: s)
             // 脸下方信封：白底 + 墨紫折线
-            let envelope = Path(roundedRect: R(24, 62, 48, 26), cornerRadius: 6)
+            // 2026-12-12：顶边 62 → 64（封口三角同步 +2），把嘴下沿让开 ——
+            // 原来信封上边压住嘴 1~2px，小尺寸下读成「下巴被啃了一块」，宁可留白。
+            let envelope = Path(roundedRect: R(24, 64, 48, 26), cornerRadius: 6)
             fill(&ctx, envelope, s: s, color: DogInk.face)
             stroke(&ctx, envelope, s: s)
             var flap = Path()
-            flap.move(to: P(24, 66))
-            flap.addLine(to: P(48, 81))
-            flap.addLine(to: P(72, 66))
+            flap.move(to: P(24, 68))
+            flap.addLine(to: P(48, 83))
+            flap.addLine(to: P(72, 68))
             stroke(&ctx, flap, s: s, color: DogInk.purple)
 
         case .avatar:
