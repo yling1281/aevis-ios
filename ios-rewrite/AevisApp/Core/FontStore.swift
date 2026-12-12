@@ -222,7 +222,9 @@ enum FontStore {
         let descriptorPS = nonEmpty(CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String)
         let realPS = nonEmpty(CTFontCopyPostScriptName(font) as String)
         let family = nonEmpty(CTFontCopyFamilyName(font) as String)
-        let display = nonEmpty(CTFontDescriptorCopyAttribute(d, kCTFontDisplayNameAttribute) as String)
+        // CFTypeRef 必须 `as? String`：Copy 系列 API 返回的是 `CFTypeRef?`，
+        // 直接 `as String` 在 arm64 Release 下报「not convertible to 'String'」（2026-12-13 CI 实测）。
+        let display = nonEmpty(CTFontDescriptorCopyAttribute(d, kCTFontDisplayNameAttribute) as? String)
             ?? family ?? descriptorPS ?? fallbackName(url)
 
         // 真正的验收：系统能不能按这个名字把字体取出来（`Font.custom` 走的就是这张表）
