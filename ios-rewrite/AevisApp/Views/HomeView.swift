@@ -763,6 +763,26 @@ struct HomeView: View {
         let color: Color
         /// 用 key 当稳定 id：`serviceItems` 是计算属性，用 UUID 会让每次重绘都重建格子。
         var id: String { key }
+
+        /// 小狗矢量图标（2026-12-12）：和安卓 `ui/DogIcons.kt` 是同一套坐标。
+        ///
+        /// 按 key 映射，**没映射到的继续用 SF Symbol** —— 后台下发一个本地不认识的 key 时，
+        /// 不会变成空白格（上一轮「聊天即将上线」就是这么踩出来的）。
+        /// 用计算属性而不是加存储属性：`HomeEntry` 的构造点有六七处，加字段要全改一遍。
+        var dog: DogIcon? {
+            switch key {
+            case "shop":            return .shop
+            case "member":          return .member
+            case "plaza":           return .plaza
+            case "qq":              return .qq
+            case "tools":           return .tools
+            case "emojiPack":       return .emoji
+            case "invite":          return .invite
+            case "deepseekImport":  return .importDeepSeek
+            case "music":           return .music
+            default:                return nil
+            }
+        }
     }
 
     /// 只放真正能跳的入口，且逐项受服务端开关约束：
@@ -990,9 +1010,16 @@ struct HomeView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(item.color.opacity(0.16))
                         .frame(width: 44, height: 44)
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(item.color)
+                    // 2026-12-12：小狗矢量图标（`Views/DogIcons.swift`）。
+                    // 有映射就画矢量，没有就回落 SF Symbol；**不给矢量加 tint** ——
+                    // 这套图标是线稿 + 品牌点缀色，tint 会把它染成一坨单色。
+                    if let dog = item.dog {
+                        DogIconView(icon: dog, size: 26)
+                    } else {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(item.color)
+                    }
                 }
                 Text(item.label)
                     .font(.system(size: 11))
