@@ -670,6 +670,9 @@ struct SettingsView: View {
         .background(Color.clear)
         // 2026-12-12：push 进来的设置二级页同样要自己垫一张背景
         .appBackground()
+        // 顶栏与主设置页同口径：磨砂（盖掉 `MainTabView` 那条几乎不透明的纸色带）
+        .toolbarBackground(.thinMaterial, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .navigationTitle(sec.title)
         .navigationBarTitleDisplayMode(.inline)
         // 2026-12-07：进设置二级页要收起底部 Dock，不能让它浮在列表上
