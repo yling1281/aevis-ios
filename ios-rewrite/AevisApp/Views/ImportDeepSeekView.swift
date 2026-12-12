@@ -394,7 +394,7 @@ struct ImportDeepSeekView: View {
         personas = list
     }
 
-    /// 默认选中：按「新的在前」取前 20 个，且总消息数不超过 5000。
+    /// 默认选中：按「新的在前」取前 20 个，且总消息数不超过 `DSLimit.messages`。
     private func defaultSelection(_ list: [DSSessionRef]) -> Set<String> {
         var out: Set<String> = []
         var messages = 0
@@ -749,8 +749,12 @@ private enum DSLimit {
     static let jsonBytes = 32 * 1024 * 1024
     /// 一次最多导入的会话数
     static let sessions = 60
-    /// 一次最多导入的消息条数（合计）
-    static let messages = 5000
+    /// 一次最多导入的消息条数（合计）。
+    ///
+    /// 2026-12-12 由 5000 提到 20000：真实包「最新 60 个会话」合计 5,215 条，
+    /// 5000 会把最后一个会话从中间截断，用户看到半个对话。~40k 条纯文本在本地
+    /// SQLite 里也就 20MB 量级，宁可多存一点也不截断（超了仍然红字明说）。
+    static let messages = 20000
     /// 默认勾选数量（新的在前）
     static let defaultPick = 20
     /// 无索引时最多扫多少个 json（够挑 60 个就够了）
@@ -1076,10 +1080,14 @@ private enum DSImport {
         var list: [ImportMsg] = []
         list.reserveCapacity(rows.count)
         for (idx, row) in rows.enumerated() {
-            guard let content = text(of: row) else { continue }
             // 实测导出是 `"USER"` / `"ASSISTANT"` 大写，老格式是小写，两边都认
             let rawRole = ((row["role"] as? String) ?? "").lowercased()
-            let role = rawRole == "user" ? "user" : "assistant"
+            let isUser = rawRole == "user"
+            let role = isUser ? "user" : "assistant"
+            // 用户这一轮只有附件（没有 REQUEST 正文）→ 留占位，否则整轮问答缺「提问」那一半；
+            // ASSISTANT 只有 THINK/FILE 的轮次不占位（纯思考不该进正文）。
+            let body = text(of: row) ?? (isUser ? attachmentPlaceholder(of: row) : nil)
+            guard let content = body, !content.isEmpty else { continue }
             let at = ((row["inserted_at"] as? String)
                       ?? (row["created_at"] as? String)
                       ?? (row["createdAt"] as? String) ?? "")
@@ -1092,14 +1100,26 @@ private enum DSImport {
                           updatedAt: updatedAt)
     }
 
-    /// 正文只取 `fragments[type == RESPONSE].content`；`THINK` / `SEARCH` / `FILE` 全跳过
-    /// （导出包里的附件 `export_path` 常为 null，本来就没有本体，不能因此报错）。
+    /// 正文片段的类型白名单。
+    ///
+    /// ⚠️ 用户正文在 **`REQUEST`** 里、AI 正文在 **`RESPONSE`** 里 —— 只认 RESPONSE 会把
+    /// **每一句用户提问都丢掉**（真实包抽样 40 个会话：`USER/REQUEST` 2885 条 vs
+    /// `ASSISTANT/RESPONSE` 2991 条），导进去只剩一串没有提问的 AI 回答。
+    ///
+    /// 不进正文的：`THINK`（思考过程）/ `CONTENT_RISK`（风控提示）/ `TIP`（免责声明）/
+    /// `TOOL_SEARCH` 等 `TOOL_*`（工具调用）/ `FILE`（附件，导出包里没有本体）。
+    /// `TEMPLATE_RESPONSE` 是官方兜底话术，算正文，保住轮次。
+    ///
+    /// 按**类型**判定、不按 role 分两套：role 大小写在不同来源里不一致（`"USER"` / `"user"`）。
+    static let textFragmentTypes: Set<String> = ["RESPONSE", "REQUEST", "TEXT", "TEMPLATE_RESPONSE"]
+
+    /// 正文；取不到就交给 `attachmentPlaceholder` 兜（只对用户轮）。
     static func text(of row: [String: Any]) -> String? {
         if let fragments = row["fragments"] as? [[String: Any]] {
             var parts: [String] = []
             for f in fragments {
                 let type = ((f["type"] as? String) ?? "").uppercased()
-                guard type == "RESPONSE" || type == "TEXT" else { continue }
+                guard textFragmentTypes.contains(type) else { continue }
                 let c = ((f["content"] as? String) ?? "").dsTrimmed
                 if !c.isEmpty { parts.append(c) }
             }
@@ -1108,6 +1128,33 @@ private enum DSImport {
         // 老格式 / 裸 messages：正文直接在 content 上
         let plain = ((row["content"] as? String) ?? "").dsTrimmed
         return plain.isEmpty ? nil : plain
+    }
+
+    /// 用户轮只有附件时的占位文案（导出包里 `export_path` 常为 null，没有本体可拿）。
+    ///
+    /// - 一个附件：`[图片] 《剥离计划：前男友破产之后》.docx`
+    /// - 多个：`[图片] a.png、b.webp（共 3 个）`
+    /// - 没有文件名：`[图片]`
+    ///
+    /// 没有 `FILE` 片段时返回 nil（这一轮就真的没东西，正常跳过）。
+    static func attachmentPlaceholder(of row: [String: Any]) -> String? {
+        guard let fragments = row["fragments"] as? [[String: Any]] else { return nil }
+        var names: [String] = []
+        var hasFile = false
+        for f in fragments {
+            guard ((f["type"] as? String) ?? "").uppercased() == "FILE" else { continue }
+            hasFile = true
+            let files = (f["files"] as? [[String: Any]]) ?? []
+            for file in files {
+                let name = (((file["file_name"] as? String) ?? (file["name"] as? String)) ?? "").dsTrimmed
+                if !name.isEmpty { names.append(name) }
+            }
+        }
+        guard hasFile else { return nil }
+        if names.isEmpty { return "[图片]" }
+        if names.count == 1 { return "[图片] \(names[0])" }
+        let head = names.prefix(2).joined(separator: "、")
+        return "[图片] \(head)（共 \(names.count) 个）"
     }
 }
 
