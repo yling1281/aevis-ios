@@ -128,7 +128,7 @@ struct UpdateSheet: View {
             Spacer(minLength: 0)
 
             Button { center.openInstall() } label: {
-                Text(info.hasOTA ? "去更新" : "打开全能签更新")
+                Text("立即更新")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)

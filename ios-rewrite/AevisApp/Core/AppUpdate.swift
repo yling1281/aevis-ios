@@ -125,20 +125,31 @@ final class AppUpdateCenter: ObservableObject {
         return false
     }
 
-    /// 打开安装入口。OTA 优先；否则**先唤起全能签**（`nsk-sign://web?url=<IPA 直链>`），
-    /// 没装全能签再回落浏览器下载（用户再到「文件」里签名安装）。
+    /// 打开安装入口。**2026-12-13 按服务端新契约改成三级链路**（服务端 `/v1/app/update`
+    /// 现在同时下发 `ipaUrl` 与 `otaUrl`，`installHint` 变为 `ota`）：
+    ///
+    /// ① `nsk-sign://web?url=<ipa 直链>` —— 已装全能签：下载 + 签名 + 安装一步到位。
+    ///    这是线上（未签名 IPA）唯一顺滑的路径，所以永远排第一；
+    /// ② `itms-services://?action=download-manifest&url=<otaUrl>` —— ①唤起失败（没装全能签）才试；
+    /// ③ 系统浏览器打开 ipa 直链 —— 落到「文件」，再由用户拿签名工具安装。
     func openInstall() {
         guard let info = latest else {
-            QualifiedSignLauncher.open(QualifiedSignLauncher.fallbackIPAURL)
+            QualifiedSignLauncher.openChain(ipa: QualifiedSignLauncher.fallbackIPAURL, manifest: "")
             return
         }
-        if info.hasOTA, let u = URL(string: info.otaURL) {
-            UIApplication.shared.open(u)
-            return
-        }
-        QualifiedSignLauncher.open(info.ipaURL.isEmpty
-                                   ? QualifiedSignLauncher.fallbackIPAURL
-                                   : info.ipaURL)
+        let ipa = info.ipaURL.isEmpty ? QualifiedSignLauncher.fallbackIPAURL : info.ipaURL
+        QualifiedSignLauncher.openChain(ipa: ipa, manifest: Self.manifestURL(from: info.otaURL))
+    }
+
+    /// 只有**真的像 OTA 清单**才允许进 `itms-services`。
+    ///
+    /// `AppBootstrap.syncUpdateCenter` 把服务端的 `url` 同时塞进了 `ipaURL` 和 `otaURL`，
+    /// 那条 `url` 可能是 ipa 直链 —— 拿它去 `itms-services` 必然失败（还会打断链路）。
+    /// `UpdateManifest` 文件头写了：清单必须是公网 https 的 plist。
+    static func manifestURL(from raw: String) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard t.hasPrefix("https://"), t.hasSuffix(".plist") else { return "" }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func dismiss() { dismissed = true }
@@ -160,7 +171,8 @@ enum QualifiedSignLauncher {
     static let scheme = "nsk-sign"
 
     /// 兜底 IPA 直链（`/v1/app/update` 还没拿到数据时用），与线上分发包一致。
-    static let fallbackIPAURL = "https://aevis.cn/dl/Aevis-2.85-build92-unsigned.ipa"
+    /// 2026-12-13：从境外节点换成西安国内节点 —— 境外下行在手机上经常中途断。
+    static let fallbackIPAURL = "https://api2.lingyan.cyou/dl/Aevis-2.85-build92-unsigned.ipa"
 
     /// query value 编码：`.urlQueryAllowed` **不**转义 `?` `&` `=` `+` `#` `%`，
     /// 直接用它拼参数，IPA 地址一旦带查询串就会把 `url` 参数拦腰截断。
@@ -193,5 +205,41 @@ enum QualifiedSignLauncher {
                 }
             }
         }
+    }
+
+    /// 三级安装链路（2026-12-13）：①全能签 → ②`itms-services` 拉 OTA 清单 → ③浏览器下载。
+    ///
+    /// - `ipa`：IPA 直链，①③用它；
+    /// - `manifest`：OTA 清单地址，**必须是公网 https 的 .plist**，空串=没有清单，直接跳过②。
+    ///
+    /// 为什么 `itms-services` 只能吃公网清单：那个 URL 是 **iOS 系统安装服务进程**去下载的，
+    /// 它读不到 App 沙盒，喂 `file://` 或本地 `Documents` 路径一定失败
+    /// （详见 `UpdateManifest` 文件头）。
+    ///
+    /// 为什么先全能签再 itms：线上发的是未签名 IPA，`itms-services` 装不了未签名包；
+    /// 全能签能直接吃掉 IPA 链接自己签名安装，所以它永远排第一。
+    static func openChain(ipa: String, manifest: String) {
+        let target = ipa.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty, let nsk = webURL(target) else { return }
+        UIApplication.shared.open(nsk, options: [:]) { opened in
+            guard !opened else { return }
+            // completion 不保证在主线程，统一跳回主线程再走下一级
+            DispatchQueue.main.async {
+                guard !manifest.isEmpty,
+                      let itms = UpdateManifest.itmsServicesURL(manifestURL: manifest) else {
+                    openInBrowser(target)
+                    return
+                }
+                UIApplication.shared.open(itms, options: [:]) { ok in
+                    guard !ok else { return }
+                    DispatchQueue.main.async { openInBrowser(target) }
+                }
+            }
+        }
+    }
+
+    private static func openInBrowser(_ raw: String) {
+        guard let url = URL(string: raw) else { return }
+        UIApplication.shared.open(url)
     }
 }

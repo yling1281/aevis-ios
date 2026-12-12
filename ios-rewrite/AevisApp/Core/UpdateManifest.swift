@@ -57,12 +57,18 @@ enum UpdateManifest {
     ///
     /// ⚠️ 只能指向**公网 https** 的清单（见文件头）。本地 `Documents` 里的那份传进来必然失败。
     /// query value 要编码：`.urlQueryAllowed` 不转义 `?` `&` `=`，会截断参数。
-    static func itmsServicesURL(version: String) -> URL? {
+    static func itmsServicesURL(manifestURL: String) -> URL? {
+        let target = manifestURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return nil }
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "?&=+#%")
-        let target = publicManifestURL(version: version)
         guard let encoded = target.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
         return URL(string: "itms-services://?action=download-manifest&url=" + encoded)
+    }
+
+    /// 按版本拼服务器上那份清单的地址（`https://api2.lingyan.cyou/dl/manifest-<ver>.plist`）。
+    static func itmsServicesURL(version: String) -> URL? {
+        itmsServicesURL(manifestURL: publicManifestURL(version: version))
     }
 
     // MARK: - 内容

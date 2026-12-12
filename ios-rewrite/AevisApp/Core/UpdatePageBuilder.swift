@@ -104,8 +104,10 @@ enum UpdatePageBuilder {
         // 强制更新：隐藏「稍后」按钮 + 多一段分步指引（按钮可直接走 install）
         let laterDisplay = content.force ? "none" : "flex"
         let forceBlockDisplay = content.force ? "flex" : "none"
+        // 2026-12-13 按服务端新契约（`ipaUrl` + `otaUrl` + `installHint=ota`）改文案：
+        // 点下去先唤起全能签（能直接签名安装），没装才转系统安装页，最后才是浏览器下载。
         let hint = content.hasOTA
-            ? "将跳转系统安装页完成更新。"
+            ? "点「立即更新」优先唤起全能签自动签名安装；未安装全能签时转系统安装页，仍失败则用浏览器下载。"
             : "点「立即更新」会唤起全能签下载并签名安装；没装全能签则改用浏览器下载，再用签名工具安装。"
 
         var html = template
