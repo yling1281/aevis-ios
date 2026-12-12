@@ -21,7 +21,13 @@ struct PlazaView: View {
     /// 独立 sheet 展示时走系统 dismiss。两种入口都不写死返回方式。
     var onClose: (() -> Void)? = nil
 
-    private let tabs = ["人设", "表情包"]
+    /// 顶部胶囊文案：**热配置优先**（`hotcfg.plazaUi.tabs`），读不到用改造前的「人设 / 表情包」。
+    /// 顺序固定 persona → emoji，后台改顺序不会挪动索引（`tab == 0/1` 的语义必须稳定）。
+    private var tabs: [String] {
+        let ui = HotConfig.plazaUi()
+        return [ui.label(for: "persona", in: ui.tabs, fallback: "人设"),
+                ui.label(for: "emoji", in: ui.tabs, fallback: "表情包")]
+    }
     @State private var tab: Int
     /// 切 tab 的方向（true = 往后翻，从右进），转场方向跟手势一致。
     @State private var forward = true
@@ -246,12 +252,14 @@ struct PlazaView: View {
     // MARK: - 搜索
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        // placeholder 也走热配置（`hotcfg.plazaUi.searchPlaceholder`），读不到用原本文案。
+        let ui = HotConfig.plazaUi()
+        let placeholder = tab == 0 ? ui.personaSearchPlaceholder : ui.emojiSearchPlaceholder
+        return HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
                 .foregroundStyle(AE.textSecondary)
-            TextField(tab == 0 ? "搜索人设名称或关键词" : "搜索上传人、分组名称或表情标签",
-                      text: $query)
+            TextField(placeholder, text: $query)
                 .font(.system(size: 13.5))
                 .foregroundStyle(AE.textPrimary)
                 .textInputAutocapitalization(.never)
@@ -281,7 +289,16 @@ struct PlazaView: View {
     // 各绑自己的 @State，切 tab 时互不重置。
 
     private var sortChips: some View {
-        let labels = tab == 0 ? ["热门", "最新", "我的上传"] : ["最新", "热门", "我的分享"]
+        // 文案走热配置（`plazaUi.personaSorts` / `plazaUi.emojiSorts`），**顺序和 key 一个都不改**：
+        // 人设仍 热门/最新/我的上传 = hot/new/mine，表情包仍 最新/热门/我的分享 = new/hot/mine。
+        let ui = HotConfig.plazaUi()
+        let labels: [String] = tab == 0
+            ? [ui.label(for: "hot", in: ui.personaSorts, fallback: "热门"),
+               ui.label(for: "new", in: ui.personaSorts, fallback: "最新"),
+               ui.label(for: "mine", in: ui.personaSorts, fallback: "我的上传")]
+            : [ui.label(for: "new", in: ui.emojiSorts, fallback: "最新"),
+               ui.label(for: "hot", in: ui.emojiSorts, fallback: "热门"),
+               ui.label(for: "mine", in: ui.emojiSorts, fallback: "我的分享")]
         // 高度 40 < 顶部 46，保持主次层级。
         return SegmentedTabs(tabs: labels,
                              selected: tab == 0 ? $personaSort : $packSort,
@@ -323,7 +340,8 @@ struct PlazaView: View {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "没有搜到「\(query)」相关的人设"
         }
-        return "广场还没有已上架的人设"
+        // 空态文案走热配置（`plazaUi.emptyText.persona`），读不到用原本文案。
+        return HotConfig.plazaUi().personaEmptyText
     }
 
     private func personaCard(_ p: APIClient.SquarePersona) -> some View {
@@ -417,7 +435,8 @@ struct PlazaView: View {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "没有搜到「\(query)」相关的表情包"
         }
-        return "广场还没有已上架的表情包"
+        // 空态文案走热配置（`plazaUi.emptyText.emoji`），读不到用原本文案。
+        return HotConfig.plazaUi().emojiEmptyText
     }
 
     private func packCard(_ pack: APIClient.EmojiPack) -> some View {
@@ -522,27 +541,49 @@ struct PlazaView: View {
             failed = false
         }
 
-        // 2) 云端拉取；任一成功就按内容签名决定是否覆盖缓存
+        // 2) 云端：广场配置（版本号 + 文案）、人设列表、表情包列表**三件并发**，互不拖慢。
+        //    广场配置只有 3~4 KB，但它是「后台有没有下架东西」的唯一信号（`plazaVersion`）。
+        async let cfgTask = Self.fetchPlazaConfig()
         async let p = APIClient.squarePersonas()
         async let e = APIClient.emojiPacks(token: session.token)
+        let cfg = await cfgTask
         let ps = try? await p
         let es = try? await e
+
+        // 2.1) 版本闸门：`plazaVersion` 变了 = 后台动过广场（上架/下架/改文案）→
+        //      本地缓存整份作废，只认这一趟云端的列表。用户进广场就能看到下架结果，
+        //      不用再等半小时缓存过期。
+        //      远端没给版本号（老后端 / 没配置）→ **不做闸门**，退回改造前行为，绝不把好缓存判死。
+        let remoteVer = Self.textValue(cfg?["plazaVersion"]) ?? HotConfig.plazaVersion()
+        let staleCache = !remoteVer.isEmpty && remoteVer != disk.ver
+        let fallbackPersonas: [APIClient.SquarePersona] = staleCache ? [] : cachedPersonas
+        let fallbackPacks: [APIClient.EmojiPack] = staleCache ? [] : cachedPacks
+
         guard ps != nil || es != nil else {
             await MainActor.run {
+                personas = fallbackPersonas
+                packs = fallbackPacks
                 loading = false
-                failed = !hadCache
-                offline = hadCache
+                failed = !hadCache || staleCache
+                offline = hadCache && !staleCache
             }
             return
         }
-        let newPersonas = ps ?? cachedPersonas
-        let newPacks = es ?? cachedPacks
-        let sig = PlazaCacheStore.signature(personas: newPersonas, packs: newPacks)
+        let newPersonas = ps ?? fallbackPersonas
+        let newPacks = es ?? fallbackPacks
+        // 写回缓存时只覆盖「这次真拉到」的那一半，另一半保留旧值，绝不因一次失败把列表写空。
+        let savePersonas = ps != nil ? newPersonas : disk.personas
+        let savePacks = es != nil ? newPacks : disk.packs
+        // 缓存本来过期时，必须两边都拉到才敢把版本号标记成「已同步」；
+        // 否则留着旧版本号，下次进广场还会再走一遍云端（宁可多重拉，不肯留已下架内容）。
+        let storeVer = (!staleCache || (ps != nil && es != nil)) ? remoteVer : disk.ver
+        let sig = PlazaCacheStore.signature(personas: savePersonas, packs: savePacks)
         let changed = sig != disk.signature
-        if changed {
+        if changed || storeVer != disk.ver {
             PlazaCacheStore.save(PlazaCacheStore.Payload(
-                personas: newPersonas, packs: newPacks,
-                signature: sig, checkedAt: Date().timeIntervalSince1970))
+                personas: savePersonas, packs: savePacks,
+                signature: sig, checkedAt: Date().timeIntervalSince1970,
+                ver: storeVer.isEmpty ? disk.ver : storeVer))
         }
         await MainActor.run {
             personas = newPersonas
@@ -554,6 +595,32 @@ struct PlazaView: View {
             // 我的上传/分享已经拉过的话，顺手刷新一次（用户可能刚上传完）
             if myPersonas != nil || myPacks != nil { Task { await refreshMineIfNeeded() } }
         }
+    }
+
+    /// 拉一次 `/v1/app/hotcfg`（3~4 KB）：取 `plazaVersion`（下架信号）和 `plazaUi`（胶囊/搜索/空态文案）。
+    ///
+    /// 拉到的整段 `data` 顺手写进 `HardCache.hotcfg`，这样 `HotConfig.plazaVersion()` /
+    /// `HotConfig.plazaUi()` 本次和后几次启动都能读到（bootstrap 的 hotcfg 里目前没有这两段）。
+    /// 失败返回 nil —— 调用方退回「无版本闸门 + 本地兜底文案」，不影响列表。
+    private static func fetchPlazaConfig() async -> [String: Any]? {
+        guard let json = try? await APIClient.request("/v1/app/hotcfg") else { return nil }
+        let data = (json["data"] as? [String: Any]) ?? json
+        guard !data.isEmpty else { return nil }
+        HardCache.saveJSON(.hotcfg, data)
+        return data
+    }
+
+    /// 版本号可能是字符串也可能是数字，统一成字符串（空 = 没拿到）。
+    private static func textValue(_ any: Any?) -> String? {
+        guard let any else { return nil }
+        if let s = any as? String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        if let i = any as? Int { return String(i) }
+        if let d = any as? Double { return String(Int64(d)) }
+        if let n = any as? NSNumber { return n.stringValue }
+        return nil
     }
 
     private func refreshMineIfNeeded() async {

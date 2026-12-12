@@ -285,6 +285,167 @@ enum HotConfig {
     /// 2026-12-12：改成跟 `texts().pointsRateText` 同源，商城 / 充值页不会再各说一套。
     static func shopCurrencyRateText() -> String { pointsRateText() }
 
+    // MARK: - 广场 UI 模板（2026-12-12 后台新增 `hotcfg.plazaUi` + `hotcfg.plazaVersion`）
+
+    /// 广场胶囊的一项。`key` 是业务标识（`persona`/`emoji`、`hot`/`new`/`mine`），`label` 只管显示名。
+    /// 两个字段都容错解码：后台只写了一半也不会让整段 `plazaUi` 解析失败。
+    struct PlazaSortItem: Decodable, Identifiable {
+        let key: String
+        let label: String
+
+        var id: String { key.isEmpty ? label : key }
+
+        private enum CodingKeys: String, CodingKey { case key, label }
+
+        init(key: String, label: String) {
+            self.key = key
+            self.label = label
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = ((try? c.decode(String.self, forKey: .key)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            label = ((try? c.decode(String.self, forKey: .label)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    /// 广场 UI 模板：`hotcfg.plazaUi:{ tabs, personaSorts, emojiSorts, searchPlaceholder, emptyText }`。
+    ///
+    /// 所有字段**逐项兜底**成 `PlazaView` 改造前的硬编码文案：后台没配 / 只配一半 / 解析失败，
+    /// 拿到的都是同一套字。所以调用方可以直接用，不会白字、不会崩、不会因为没配置就换文案。
+    struct PlazaUI: Decodable {
+        /// 顶部胶囊（`persona` / `emoji`）
+        let tabs: [PlazaSortItem]
+        /// 人设二级胶囊（`hot` / `new` / `mine`）
+        let personaSorts: [PlazaSortItem]
+        /// 表情包二级胶囊（`new` / `hot` / `mine`）
+        let emojiSorts: [PlazaSortItem]
+        let personaSearchPlaceholder: String
+        let emojiSearchPlaceholder: String
+        /// 空态文案（广场无内容时）
+        let personaEmptyText: String
+        let emojiEmptyText: String
+
+        /// 兜底口径 = `PlazaView` 改造前的硬编码文案（后端那份就是照着客户端抄的）。
+        static let fallback = PlazaUI(
+            tabs: [PlazaSortItem(key: "persona", label: "人设"),
+                   PlazaSortItem(key: "emoji", label: "表情包")],
+            personaSorts: [PlazaSortItem(key: "hot", label: "热门"),
+                           PlazaSortItem(key: "new", label: "最新"),
+                           PlazaSortItem(key: "mine", label: "我的上传")],
+            emojiSorts: [PlazaSortItem(key: "new", label: "最新"),
+                         PlazaSortItem(key: "hot", label: "热门"),
+                         PlazaSortItem(key: "mine", label: "我的分享")],
+            personaSearchPlaceholder: "搜索人设名称或关键词",
+            emojiSearchPlaceholder: "搜索上传人、分组名称或表情标签",
+            personaEmptyText: "广场还没有已上架的人设",
+            emojiEmptyText: "广场还没有已上架的表情包"
+        )
+
+        init(tabs: [PlazaSortItem],
+             personaSorts: [PlazaSortItem],
+             emojiSorts: [PlazaSortItem],
+             personaSearchPlaceholder: String,
+             emojiSearchPlaceholder: String,
+             personaEmptyText: String,
+             emojiEmptyText: String) {
+            self.tabs = tabs
+            self.personaSorts = personaSorts
+            self.emojiSorts = emojiSorts
+            self.personaSearchPlaceholder = personaSearchPlaceholder
+            self.emojiSearchPlaceholder = emojiSearchPlaceholder
+            self.personaEmptyText = personaEmptyText
+            self.emojiEmptyText = emojiEmptyText
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case tabs, personaSorts, emojiSorts, searchPlaceholder, emptyText
+        }
+
+        private struct TextPair: Decodable {
+            let persona: String?
+            let emoji: String?
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let f = PlazaUI.fallback
+            // 数组：按**本地固定 key 顺序**合并，后台改顺序不会挪动胶囊位置（索引语义必须稳定）。
+            tabs = Self.merged((try? c.decode([PlazaSortItem].self, forKey: .tabs)) ?? [], f.tabs)
+            personaSorts = Self.merged(
+                (try? c.decode([PlazaSortItem].self, forKey: .personaSorts)) ?? [], f.personaSorts)
+            emojiSorts = Self.merged(
+                (try? c.decode([PlazaSortItem].self, forKey: .emojiSorts)) ?? [], f.emojiSorts)
+
+            let ph = try? c.decode(TextPair.self, forKey: .searchPlaceholder)
+            personaSearchPlaceholder = Self.pick(ph?.persona, f.personaSearchPlaceholder)
+            emojiSearchPlaceholder = Self.pick(ph?.emoji, f.emojiSearchPlaceholder)
+
+            let empty = try? c.decode(TextPair.self, forKey: .emptyText)
+            personaEmptyText = Self.pick(empty?.persona, f.personaEmptyText)
+            emojiEmptyText = Self.pick(empty?.emoji, f.emojiEmptyText)
+        }
+
+        /// 以本地顺序为骨架，同 key 的远端 label 覆盖显示名（空 label 视为没配）。
+        private static func merged(_ remote: [PlazaSortItem], _ base: [PlazaSortItem]) -> [PlazaSortItem] {
+            base.map { b in
+                if let hit = remote.first(where: { $0.key == b.key }), !hit.label.isEmpty {
+                    return PlazaSortItem(key: b.key, label: hit.label)
+                }
+                return b
+            }
+        }
+
+        /// 文案：远端非空就用远端，否则用本地兜底。
+        private static func pick(_ remote: String?, _ fallback: String) -> String {
+            let t = (remote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? fallback : t
+        }
+
+        /// 按业务 key 取显示名。数组已合并过兜底，这里再兜一层，保证永不返回空串。
+        func label(for key: String, in items: [PlazaSortItem], fallback fallbackText: String) -> String {
+            if let hit = items.first(where: { $0.key == key }), !hit.label.isEmpty { return hit.label }
+            return fallbackText
+        }
+    }
+
+    /// 广场 UI 模板。**永不返回 nil**：读不到 / 解析失败 → `PlazaUI.fallback`
+    /// （= `PlazaView` 改造前的硬编码文案），所以「没配置」等于「跟以前一模一样」。
+    static func plazaUi() -> PlazaUI {
+        decodeSection(rawSection("plazaUi"), as: PlazaUI.self) ?? PlazaUI.fallback
+    }
+
+    /// 广场版本号（服务端 `hotcfg.plazaVersion`）。后台上架/下架/改广场文案时会变。
+    ///
+    /// 没拿到 = 空串 —— 调用方据此判定「不做版本闸门」（退回老行为），
+    /// 绝不能把空串当成「和缓存不一致」，否则离线时缓存会被全部判死。
+    static func plazaVersion() -> String {
+        if let v = versionString(payload()["plazaVersion"]) { return v }
+        // 冷启动第一帧 bootstrap 还没回来（或老后端 bootstrap 的 hotcfg 里没这个字段）：
+        // 退回 `/v1/app/hotcfg` 落盘的硬缓存。
+        guard let cached = HardCache.cachedJSON(.hotcfg) else { return "" }
+        let data = (cached["data"] as? [String: Any]) ?? cached
+        if let v = versionString(data["plazaVersion"]) { return v }
+        if let hot = data["hotcfg"] as? [String: Any],
+           let v = versionString(hot["plazaVersion"]) { return v }
+        return ""
+    }
+
+    /// 版本号可能是字符串（`"1797070066"`）也可能是数字，统一成字符串比较。
+    private static func versionString(_ any: Any?) -> String? {
+        guard let any else { return nil }
+        if let s = any as? String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        if let i = any as? Int { return String(i) }
+        if let d = any as? Double { return String(Int64(d)) }
+        if let n = any as? NSNumber { return n.stringValue }
+        return nil
+    }
+
     /// 热配置四件套原样（`goods` / `channels` / `payPlan` / `payStyle`）。
     private static func payload() -> [String: Any] {
         BootstrapStore.snapshot?.hotcfg ?? [:]
