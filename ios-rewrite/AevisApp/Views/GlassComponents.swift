@@ -38,11 +38,27 @@ enum AEGlass {
     /// 0.22 → **0.32**：黑膜 0.32 压 Material(#2C2C2E) 合成 `#1E1E1F`，
     /// `textPrimary` 15.6 / `textSecondary` 6.9 / `accent` 8.8，且与页面底 `#141416` 只差 1.09（有层次不糊）。
     static let cardDarkFillOpacity: Double = 0.32
-    /// 卡片描边不透明度。参考图**无描边**，故为 0；
-    /// 若用户回退到「要 1px 高光」，把这里改成 0.45 即可（全局生效）。
-    static let strokeOpacity: Double = 0
+    /// 卡片描边不透明度。
+    ///
+    /// 2026-11-25：参考图**无描边**，当时是 0。
+    /// 2026-12-12 用户：「你的磨砂玻璃呢？你就新的音乐做的磨砂玻璃，其他都没做磨砂玻璃」——
+    /// 没有描边 + 极薄膜 = 一块灰白实板，看不出是玻璃。现在补**极细**一道白描边（0.20），
+    /// 只在边缘勾一圈亮线，不构成「白框」。要彻底不要描边就再改回 0（全局生效）。
+    static let strokeOpacity: Double = 0.20
     /// 深色模式描边（仅在 strokeOpacity > 0 时有意义）
     static let strokeDarkOpacity: Double = 0.18
+    /// 卡片**内高光**不透明度（2026-12-12）：玻璃的「厚度」全靠它。
+    ///
+    /// 做法：形状内填一层 `白(highlightOpacity) → 透明` 的竖直渐变，只覆盖上半部分，
+    /// 视觉上等价于「顶部有一道柔和的灯照过来」。这是磨砂玻璃和「半透明色块」的分水岭。
+    /// 浅色 0.22 / 深色由 `highlightDarkOpacity` 压到 0.10（深色上白高光会发光）。
+    static let highlightOpacity: Double = 0.22
+    static let highlightDarkOpacity: Double = 0.10
+    /// 列表**行卡**的填充（轻量玻璃，不带 `UIVisualEffectView`，见 `glassRow()`）。
+    /// 行卡数量多，逐行再挂一份系统材质会掉帧；用「半透填充 + 描边 + 内高光」模拟。
+    static let rowFillOpacity: Double = 0.16
+    static let rowDarkFillOpacity: Double = 0.34
+    static let rowRadius: CGFloat = 16
     /// 阴影：几乎看不见，只做分离感
     static let shadowOpacity: Double = 0.05
     static let shadowRadius: CGFloat = 22
@@ -121,27 +137,112 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
     /// 实际堆叠成了「膜 → 材质 → 内容」，Material 采样到的是那层纯白膜而不是页面背景，
     /// 于是模糊完全失效、卡片变成一块白板（用户原话：「你是一个纯白的一个卡片」）。
     /// 现在两层放进**同一个** `background { ZStack }`：材质在最底（采样真正的页面背景），膜在它之上、内容之下。
+    ///
+    /// ⚠️ 2026-12-12 第二次修「只有音乐页是磨砂玻璃，其他页都是灰白实块」：
+    /// 根因是**材质档位**。全工程几十个调用点传的是 `.regular`（甚至 `.thin`），
+    /// `.regularMaterial` 在浅色下本来就是「模糊 + 约七成白」——不管薄膜降到多薄，
+    /// 卡面都是一块灰白实心板，背景图一丝都透不出来。用户看到的设置页 / 会话列表 /
+    /// 商品卡全是这个样子。
+    ///
+    /// 现在的规则（**只在这一个地方判**，页面代码一个字不用改）：
+    /// - 调用方传的 `fillOpacity`（= `tintOpacity`）**≥ 0.30** 才算「需要厚底」的面板
+    ///   （目前只有支付弹层 PayQRView 传 0.42 —— 它上面是白字二维码，必须压得住），
+    ///   这种才保留调用方给的 `material`；
+    /// - 其余一律用 `.ultraThinMaterial`，也就是音乐页那套真正的磨砂：
+    ///   模糊来自系统材质、颜色只靠 0.10 的膜，照片从卡片底下透出来。
+    /// 描边（`strokeOpacity` 0.20）+ 内高光（`highlightOpacity` 0.22）负责「玻璃厚度」，
+    /// 不再靠加厚白膜。
     private func legacy(_ content: Content) -> some View {
         let light = fillOpacity ?? AEGlass.cardFillOpacity
         let dark = darkFillOpacity ?? AEGlass.cardDarkFillOpacity
         let fill = tint ?? (scheme == .dark ? Color.black : Color.white)
         let amount = scheme == .dark ? dark : light
         let stroke = scheme == .dark ? strokeDarkOpacity : strokeOpacity
+        // 厚底面板（白字压在玻璃上，例如支付二维码）保留调用方材质；其余统一走超薄磨砂。
+        let mat: Material = amount >= 0.30 ? material : .ultraThinMaterial
         return content
             .background {
                 ZStack {
-                    shape.fill(material)                 // 最底：材质，采样页面背景
+                    shape.fill(mat)                      // 最底：材质，采样页面背景
                     shape.fill(fill.opacity(amount))     // 其上：薄膜，只压亮度
                 }
             }
             .overlay {
                 if stroke > 0 {
                     shape.stroke(Color.white.opacity(stroke), lineWidth: 1)
+                        .allowsHitTesting(false)
                 }
             }
+            .overlay { innerHighlight.allowsHitTesting(false) }
             .clipShape(shape)
             .shadow(color: Color.black.opacity(shadowOpacity),
                     radius: AEGlass.shadowRadius, x: 0, y: AEGlass.shadowY)
+    }
+
+    /// 内高光：形状内一层「白 → 透明」的竖直渐变，只覆盖上半，模拟玻璃上沿受光。
+    /// 没有它，半透明卡片看起来就是一片平涂色块（用户说的「纯色」）。
+    private var innerHighlight: some View {
+        let strong = scheme == .dark ? AEGlass.highlightDarkOpacity : AEGlass.highlightOpacity
+        return shape.fill(
+            LinearGradient(
+                colors: [Color.white.opacity(strong), Color.white.opacity(0)],
+                startPoint: .top, endPoint: .center
+            )
+        )
+    }
+}
+
+// MARK: - 轻量行卡（列表用，不带 UIVisualEffectView）
+//
+// 2026-12-12：用户要求「聊天列表的行卡也要玻璃」，但列表一屏二三十行，
+// 逐行挂 `Material` 就是二三十个 `UIVisualEffectView` —— 滚动会肉。
+// 所以行卡用**轻量版**：半透填充（`rowFillOpacity`）+ 细描边 + 内高光，
+// 模糊交给「页面背后那唯一一张背景图 + 全局背景」本身，视觉上仍然是玻璃，
+// 但每行只是一次纯色/渐变绘制，没有离屏模糊。
+//
+// 用法：`.glassRow()`（行卡、菜单项底、小按钮底）——别在列表里用 `.glassCard()`。
+struct AEGlassRow<S: Shape>: ViewModifier {
+    var shape: S
+    /// 覆盖填充：默认按明暗取 `AEGlass.rowFillOpacity` / `rowDarkFillOpacity`
+    var fillOpacity: Double? = nil
+
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let amount = fillOpacity ?? (scheme == .dark ? AEGlass.rowDarkFillOpacity : AEGlass.rowFillOpacity)
+        let fill = scheme == .dark ? Color.black : Color.white
+        let highlight = scheme == .dark ? AEGlass.highlightDarkOpacity : AEGlass.highlightOpacity
+        return content
+            .background(shape.fill(fill.opacity(amount)))
+            .overlay {
+                shape.stroke(Color.white.opacity(scheme == .dark
+                                                 ? AEGlass.strokeDarkOpacity
+                                                 : AEGlass.strokeOpacity),
+                             lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                shape.fill(
+                    LinearGradient(colors: [Color.white.opacity(highlight), Color.white.opacity(0)],
+                                   startPoint: .top, endPoint: .center)
+                )
+                .allowsHitTesting(false)
+            }
+            .clipShape(shape)
+    }
+}
+
+extension View {
+    /// 轻量玻璃行卡（列表专用，无系统材质）。圆角默认 `AEGlass.rowRadius`(16)。
+    func glassRow(cornerRadius: CGFloat = AEGlass.rowRadius, fillOpacity: Double? = nil) -> some View {
+        modifier(AEGlassRow(
+            shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+            fillOpacity: fillOpacity))
+    }
+
+    /// 轻量玻璃行卡（任意形状，胶囊 / 圆形用这个）。
+    func glassRow<S: Shape>(in shape: S, fillOpacity: Double? = nil) -> some View {
+        modifier(AEGlassRow(shape: shape, fillOpacity: fillOpacity))
     }
 }
 

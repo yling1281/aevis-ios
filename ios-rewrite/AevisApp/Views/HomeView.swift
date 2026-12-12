@@ -88,8 +88,18 @@ struct HomeView: View {
                 // 底部留 TabBar 高度 + 安全区
                 .padding(.bottom, 96)
             }
-            .background(Color.clear)   // 背景统一由 AppBackgroundHost 最底层提供，这里不能再铺不透明底
-            // 首页白膜压得最重（参考图 ≈0.86）：照片只剩极淡纹理，整体读起来是暖白
+            // 铺 AppBackground：ScrollView 自身透明，卡片都是玻璃材质，背景能透上来
+            //
+            // 2026-12-12 用户：「主页直接连背景都那个都被你弄了」—— 主页原来**只**依赖根视图
+            // `AppBackgroundHost` 那张图。但 `TabView` 的每一页是独立的 UIHostingController，
+            // 系统会给它垫一层不透明的 `systemBackground`，根层那张照片根本透不上来；
+            // 商城 / 会员 / 广场 / 设置 / 音乐都各自 `.background(AppBackground())`，所以它们有背景，
+            // 唯独主页没有 —— 表现就是「主页是灰白一片，背景没了」。
+            // 图片走 `BackgroundImageStore` 的进程内缓存（按 文件名#revision 命中），不会重复解码。
+            .background(Color.clear)
+            .appBackground()
+            // 首页白膜强度：`AEGlass.veilHome` 现在是 0（原图直出，不盖膜），
+            // 可读性交给上面的玻璃卡自己承担。
             .appBackgroundIntensity(AEGlass.veilHome)
             .onAppear {
                 // 2.8 冷启动首帧：先同步读硬缓存，用量 / 余额 / 头像不转圈。
@@ -794,9 +804,10 @@ struct HomeView: View {
 
         /// 小狗矢量图标（2026-12-12）：和安卓 `ui/DogIcons.kt` 是同一套坐标。
         ///
-        /// 按 key 映射，**没映射到的继续用 SF Symbol** —— 后台下发一个本地不认识的 key 时，
-        /// 不会变成空白格（上一轮「聊天即将上线」就是这么踩出来的）。
-        /// 用计算属性而不是加存储属性：`HomeEntry` 的构造点有六七处，加字段要全改一遍。
+        /// ⚠️ 2026-12-12 调整用途：宫格图标**不再**默认用它，只在 `symbol` 为空时兜底。
+        /// 原因见 `gridCell`：九个图案共用同一张狗脸，26pt 下六个入口看着完全一样
+        /// （用户：「都是同一个狗头」）。宫格改用每个入口各自的 SF Symbol 保证可区分。
+        /// 这里保留映射，是为了云端下发一个本地没有的 key、又没带 symbol 时不至于空白格。
         var dog: DogIcon? {
             switch key {
             case "shop":            return .shop
@@ -997,7 +1008,9 @@ struct HomeView: View {
             }
         }
         .padding(12)
-        .glassCard(cornerRadius: AE.cardRadius, material: .thin)
+        // 服务宫格底卡：真磨砂玻璃（2026-12-12 原来 `.thin` + 0.16 看着像灰白板）。
+        // 不透明白膜会把它压成实心块，照片在格子里要能透出来；点击热区/版式未动。
+        .glassCard(cornerRadius: AE.cardRadius, tintOpacity: 0.12)
     }
 
     private func gridCell(_ item: HomeEntry) -> some View {
@@ -1038,15 +1051,24 @@ struct HomeView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(item.color.opacity(0.16))
                         .frame(width: 44, height: 44)
-                    // 2026-12-12：小狗矢量图标（`Views/DogIcons.swift`）。
-                    // 有映射就画矢量，没有就回落 SF Symbol；**不给矢量加 tint** ——
-                    // 这套图标是线稿 + 品牌点缀色，tint 会把它染成一坨单色。
-                    if let dog = item.dog {
-                        DogIconView(icon: dog, size: 26)
-                    } else {
+                    // 2026-12-12 用户：「六个入口的图标长得一模一样，都是同一个狗头」。
+                    //
+                    // 根因：`DogIconView` 的九个图案**共用同一张狗脸**（`DogPainter.face`），
+                    // 各入口的差别只有挂在角落的小配件 —— 耳机一道弧、皇冠、购物袋、扳手、箭头…
+                    // 96 画布里这些配件只有 10~24，投到宫格的 26pt 上就是 3~6pt：
+                    // 脸占满整格，配件肉眼几乎看不见，六个格子读起来完全一样。
+                    // 描边 / 脸 / 腮红的坐标是和安卓 `ui/DogIcons.kt` 逐位对齐的，**不能在这里动**。
+                    //
+                    // 所以宫格这一处改用 `entry.symbol` 的 SF Symbol：每个入口一个**不同形状**，
+                    // 一眼可分；颜色仍是各自的 `entry.color`（底板 `color.opacity(0.16)` 不变）。
+                    // 小狗矢量没有删，大尺寸场合（≥40pt）仍然可用 `DogIconView`，
+                    // 云端下发的未知入口如果连 symbol 都没有，才回落到它。
+                    if !item.symbol.isEmpty {
                         Image(systemName: item.symbol)
                             .font(.system(size: 20, weight: .medium))
                             .foregroundStyle(item.color)
+                    } else if let dog = item.dog {
+                        DogIconView(icon: dog, size: 26)
                     }
                 }
                 Text(item.label)

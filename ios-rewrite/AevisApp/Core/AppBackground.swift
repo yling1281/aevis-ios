@@ -252,38 +252,61 @@ struct AppBackground: View {
     /// - 基准值来自 `intensity`（`AEGlass.veil*`，2026-12-11 起**全部为 0** = 原图直出，不盖膜）；
     /// - 用户在主题页手动设的 `aevisBgDim`（0…0.6，默认 -1 = 自动）仍要能压暗：
     ///   - 基准值 > 0 的老语义：`dim` 的 0…0.6 当倍率乘上去（保持原有手感）；
-    ///   - 基准值 = 0（现在默认）：`dim` 直接当**绝对强度**（0…0.6），否则乘出来永远是 0，
+    ///   - 基准值 = 0（现在默认）：`dim` 直接当**绝对强度**，否则乘出来永远是 0，
     ///     用户拖滑杆就没反应了 —— 这正是「默认原图、想压暗得自己调」的落点；
     /// - 深色模式封顶 0.55 —— 黑膜再厚照片就彻底看不见了。
-    /// - 深色模式下限 **0.28**（2026-12-12 暗色修复）：以前基准全为 0 + 默认不压暗，
+    /// - 深色模式下限 **0.22**（2026-12-12 暗色修复的遗留；原为 0.28）：基准全为 0 + 默认不压暗时，
     ///   用户换成亮照片后卡面上的 `textPrimary` 实测只有 **1.24:1**（白字完全看不见）。
-    ///   兜底 ≠ 关掉用户的调节：`aevisBgDim` 拖得更大就取更大的值（上限仍是 0.55），
+    ///   兜底 ≠ 关掉用户的调节：`aevisBgDim` 拖得更大就取更大的值（上限 0.45），
     ///   浅色模式这条下限不生效，一个像素都不变。
+    ///
+    /// ⚠️ 2026-12-12 第三次修（用户：「主页直接连背景都那个都被你弄了」/「比较透透的一张图」）：
+    /// 滑杆上限从 **0.60 收到 0.28**。0.6 的白膜（深色 0.6 黑膜）压在照片上就是「一片灰糊」——
+    /// 图还在，但只剩一团明暗，用户读成「背景被弄没了」。0.28 是「能压住花底、又不会把照片压成灰」
+    /// 的量级（用户此前的可接受值是 0 = 原图，这里取一个明显小于 0.6 的折中）。
+    /// 用户把滑杆拖满也只到 0.28，**默认（-1）依旧是 0 = 原图直出、一个像素不改**。
     private var veilOpacity: Double {
         let base = min(max(intensity, 0), 0.95)
+        let cap: Double = 0.28
         let value: Double
         if dimOverride >= 0 {
             let userScale = min(max(dimOverride, 0), 0.6) / 0.6      // 0…1
-            value = base > 0.001 ? base * userScale : userScale * 0.6
+            value = base > 0.001 ? min(base * userScale, cap) : userScale * cap
         } else {
-            value = base
+            value = min(base, cap)
         }
         guard scheme == .dark else { return value }
-        let floor: Double = 0.28
-        return min(max(value, floor), 0.55)
+        let floor: Double = 0.22
+        return min(max(value, floor), 0.45)
     }
 
     // MARK: - 图层
 
+    /// 用户实际设置的模糊半径（pt）。非法值 / 旧版本残留一律夹到 0…20：
+    /// 之前有用户库里留着老版本写进去的大数值，表现就是「我根本没开模糊，图却糊成一片灰」。
+    private var blurRadius: CGFloat {
+        let v = blurAmount.isFinite ? blurAmount : 0
+        return CGFloat(min(max(v, 0), 20))
+    }
+
     /// 自定义图：按位置模式铺满，模糊直接作用在图上。
     /// `.blur` 会让边缘半透明，所以先按模糊量放大一点再裁掉，避免四周出现一圈灰边。
+    ///
+    /// 2026-12-12：`blurRadius == 0`（默认）时**完全不加模糊、也不放大**，
+    /// 就是用户选的那张原图 —— 用户原话「我都没有开模糊，它应该是比较透透的一张图」。
     private func imageLayer(_ img: UIImage) -> some View {
         GeometryReader { geo in
-            imageContent(img)
-                .frame(width: geo.size.width, height: geo.size.height)
-                .scaleEffect(1 + CGFloat(blurAmount) * 0.02)
-                .blur(radius: CGFloat(blurAmount), opaque: true)
-                .clipped()
+            Group {
+                if blurRadius < 0.05 {
+                    imageContent(img)
+                } else {
+                    imageContent(img)
+                        .scaleEffect(1 + blurRadius * 0.02)
+                        .blur(radius: blurRadius, opaque: true)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
     }
 
@@ -301,14 +324,22 @@ struct AppBackground: View {
 
     /// 预设渐变（原逻辑不变，模糊仍整层生效）。
     /// 先模糊再放大一点，把模糊产生的透明边缘推到屏幕外，避免四周出现一圈暗角。
+    /// 2026-12-12：`blurRadius == 0` 时不进模糊分支（渐变本来就没有细节，省一次离屏渲染）。
     private var gradientLayer: some View {
         let preset = Preset(rawValue: style) ?? .cream
-        return LinearGradient(
+        let base = LinearGradient(
             colors: preset.colors(dark: scheme == .dark),
             startPoint: .topLeading, endPoint: .bottomTrailing
         )
-        .blur(radius: CGFloat(blurAmount))
-        .scaleEffect(1 + CGFloat(blurAmount) * 0.02)
+        return Group {
+            if blurRadius < 0.05 {
+                base
+            } else {
+                base
+                    .blur(radius: blurRadius)
+                    .scaleEffect(1 + blurRadius * 0.02)
+            }
+        }
     }
 
     // MARK: - 读图

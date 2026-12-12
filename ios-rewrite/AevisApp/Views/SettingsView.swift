@@ -117,6 +117,12 @@ struct SettingsView: View {
             .background(Color.clear)
             // 2026-12-12：NavigationStack 的宿主底色会挡住根层那张图，这里自己再垫一份
             .appBackground()
+            // 顶栏也做磨砂：`MainTabView` 给导航栏铺的是 `Color.paper.opacity(0.97)`
+            // （几乎不透明），等于把背景图在顶部**切断一条**——用户看着就是「设置页没有背景」。
+            // 内层用 `.thinMaterial` 覆盖掉：模糊跟着下面的内容走，照片在标题后面透出来。
+            // 用 `.thin` 而不是 `.ultraThin`：这里坐的是 15pt 标题和返回键，不能太透。
+            .toolbarBackground(.thinMaterial, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: SettingsSection.self) { sec in
@@ -354,14 +360,20 @@ struct SettingsView: View {
         .contentShape(Rectangle())
     }
 
-    /// 分组卡：白底（磨砂玻璃）+ 圆角 16，行与行之间由调用方插 `hairline`。
+    /// 分组卡：真磨砂玻璃 + 圆角 16，行与行之间由调用方插 `hairline`。
+    ///
+    /// 2026-12-12 用户：「你的磨砂玻璃呢？就新的音乐做了磨砂玻璃，其他都没做」——
+    /// 这张卡原来是 `material: .regular` + 白 0.20，浅色下就是一块**灰白实心板**（截图原样）。
+    /// 现在去掉 `.regular`（走 `AEGlass` 默认的超薄磨砂：模糊来自系统材质）、
+    /// 薄膜 0.20 → **0.12**，照片能从卡面下面透出来；「玻璃厚度」由 `AEGlassSurface`
+    /// 统一补的 1px 描边 + 内高光负责，不再靠加厚白膜。
     private func listCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
-        .glassCard(cornerRadius: 16, material: .regular, tintOpacity: 0.20)
+        .glassCard(cornerRadius: 16, tintOpacity: 0.12)
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 
@@ -721,7 +733,8 @@ struct SettingsView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(cornerRadius: 16, material: .regular, tintOpacity: 0.20)
+        // 2026-12-12：与 `listCard` 同口径 —— 真磨砂 + 0.12 薄膜（原来 `.regular` + 0.20 是灰白实块）
+        .glassCard(cornerRadius: 16, tintOpacity: 0.12)
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 
@@ -999,7 +1012,8 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.20)
+        // 2026-12-12：二级页分组卡同样走真磨砂（原来 `.regular` + 0.20 → 灰白实块）
+        .glassCard(cornerRadius: 18, tintOpacity: 0.12)
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 
@@ -1105,7 +1119,8 @@ struct SettingsView: View {
         .padding(14)
         .frame(maxWidth: .infinity)
         // 磨砂玻璃卡；内部「退出登录」按钮背景 AE.accentSoft 保持实心，保留按钮对比度
-        .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.20)
+        // 2026-12-12：外层同样换成真磨砂（0.12 薄膜），背景能透上来
+        .glassCard(cornerRadius: 18, tintOpacity: 0.12)
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 }
