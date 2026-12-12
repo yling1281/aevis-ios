@@ -450,7 +450,9 @@ struct ThemeSettingsView: View {
         presets.first(where: { $0.id == bgStyle }) ?? presets[0]
     }
 
-    /// 自定义图固定存 `Documents/aevis-bg.jpg`（覆盖写），文件名写进 `BackgroundKeys.imageName`。
+    /// 自定义图存 `Documents/` 下（覆盖写），实际文件名写进 `BackgroundKeys.imageName`。
+    /// 2026-12-12：**有透明通道的存 .png，普通照片存 .jpg** —— 以前一律 JPEG，
+    /// 用户选带透明底的图，alpha 被抹成不透明白，表现就是「背景不是透明底的」。
     /// 路径与文件名统一由 `BackgroundKeys` 提供，避免两处各拼一遍。
     private var bgFileURL: URL { BackgroundKeys.customFileURL }
 
@@ -459,13 +461,14 @@ struct ThemeSettingsView: View {
             previewImage = nil
             return
         }
-        previewImage = UIImage(contentsOfFile: bgFileURL.path)
+        // 名字可能是 .jpg 也可能是 .png：优先按名字取，取不到再回落 customFileURL
+        let named = BackgroundKeys.url(for: imageName)
+        previewImage = UIImage(contentsOfFile: named.path)
+            ?? UIImage(contentsOfFile: bgFileURL.path)
     }
 
     private func clearCustomImage() {
-        if FileManager.default.fileExists(atPath: bgFileURL.path) {
-            try? FileManager.default.removeItem(at: bgFileURL)
-        }
+        BackgroundKeys.removeBackground()
         imageName = ""
         previewImage = nil
         // 先清解码缓存再自增：否则同一 revision 下可能命中旧图
@@ -493,18 +496,23 @@ struct ThemeSettingsView: View {
                 throw NSError(domain: "aevis.bg", code: 1,
                               userInfo: [NSLocalizedDescriptionKey: "这张图片读不出来，换一张试试。"])
             }
-            // 相册原图动辄十几 MB，先缩到长边 1600 再压 JPEG，避免占满沙盒
+            // 相册原图动辄十几 MB，先缩到长边 1600 再落盘，避免占满沙盒。
+            // 2026-12-12：编码方式交给 `BackgroundKeys.writeBackground` —— 带透明通道的
+            // 图必须存 PNG（JPEG 没有 alpha，透明区域会被填成不透明白，用户看到的就是
+            // 「背景不是透明底的」）；普通照片仍存 JPEG 0.88 省空间。
             let img = downscaled(raw, maxSide: 1600)
-            guard let jpg = img.jpegData(compressionQuality: 0.88) else {
+            // 透明通道判断必须用**原图**：缩图是用 UIGraphicsImageRenderer 画的，
+            // 出来的 UIImage 永远带 alpha，问它会把每张照片都存成 PNG。
+            guard let saved = BackgroundKeys.writeBackground(img,
+                                                             forceAlpha: BackgroundKeys.hasAlpha(raw)) else {
                 throw NSError(domain: "aevis.bg", code: 2,
-                              userInfo: [NSLocalizedDescriptionKey: "图片压缩失败，换一张试试。"])
+                              userInfo: [NSLocalizedDescriptionKey: "图片写入失败，换一张试试。"])
             }
-            try jpg.write(to: bgFileURL, options: .atomic)
 
             await MainActor.run {
                 // 覆盖写同一个文件：必须让解码缓存知道"这张图变了"
                 BackgroundImageStore.clear()
-                imageName = BackgroundKeys.customFileName
+                imageName = saved
                 previewImage = img
                 revision += 1
                 saving = false

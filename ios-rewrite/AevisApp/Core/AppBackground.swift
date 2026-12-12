@@ -16,12 +16,77 @@ enum BackgroundKeys {
     static let dim = "aevisBgDim"              // 自定义图上压暗强度（保证文字可读）
 
     /// 自定义图的固定文件名：换图覆盖同一个文件，路径不变，重装后路径 UUID 也无关。
+    ///
+    /// ⚠️ 2026-12-12：**这不是唯一的名字了**。原来只存 JPEG，而 JPEG 没有 alpha 通道 ——
+    /// 用户选一张带透明底的 PNG（角色立绘、贴纸图）存进来，透明区域会被填成不透明白，
+    /// 于是表现成「你的背景这个不是透明底的」。现在按是否含 alpha 分流：
+    /// 有透明通道存 `aevis-bg.png`（无损、保 alpha），普通照片仍存 `aevis-bg.jpg`。
     static let customFileName = "aevis-bg.jpg"
+    /// 带透明通道的图存这里（PNG 无损，alpha 不丢）。
+    static let customFileNamePNG = "aevis-bg.png"
 
-    /// Documents 目录下的绝对路径。
+    /// Documents 目录。
+    static var docsDir: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    /// 按文件名取绝对路径。
+    static func url(for name: String) -> URL {
+        docsDir.appendingPathComponent(name)
+    }
+
+    /// 兼容旧调用点：优先 PNG（新格式），没有再回落 JPG（老图）。
     static var customFileURL: URL {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return dir.appendingPathComponent(customFileName)
+        let png = url(for: customFileNamePNG)
+        if FileManager.default.fileExists(atPath: png.path) { return png }
+        return url(for: customFileName)
+    }
+
+    /// `UIImage` 是否带真正的透明通道（`.none*` 三种都不带）。
+    static func hasAlpha(_ img: UIImage) -> Bool {
+        guard let cg = img.cgImage else { return false }
+        switch cg.alphaInfo {
+        case .none, .noneSkipLast, .noneSkipFirst: return false
+        default: return true
+        }
+    }
+
+    /// 落盘并返回实际文件名（写失败返回 nil）。
+    ///
+    /// 有 alpha → PNG；没 alpha → JPEG 0.88。写完顺手删掉另一格式的旧文件，
+    /// 避免 `customFileURL` 的「优先 PNG」规则把上一次的老图读回来。
+    ///
+    /// - Parameter forceAlpha: 覆盖 alpha 判断。**必须由调用方传原图的判断结果**：
+    ///   `UIGraphicsImageRenderer` 缩图出来的 `UIImage` 永远带 alpha（`opaque = false`），
+    ///   直接问它会让每张普通照片都被存成几 MB 的 PNG。
+    @discardableResult
+    static func writeBackground(_ img: UIImage, forceAlpha: Bool? = nil) -> String? {
+        let usePNG = forceAlpha ?? hasAlpha(img)
+        let name = usePNG ? customFileNamePNG : customFileName
+        let data = usePNG ? img.pngData() : img.jpegData(compressionQuality: 0.88)
+        guard let data else { return nil }
+        let target = url(for: name)
+        do {
+            try data.write(to: target, options: .atomic)
+        } catch {
+            return nil
+        }
+        // 清掉另一种格式，别让旧图凭「优先 PNG」被读回来
+        let other = url(for: usePNG ? customFileName : customFileNamePNG)
+        if FileManager.default.fileExists(atPath: other.path) {
+            try? FileManager.default.removeItem(at: other)
+        }
+        return name
+    }
+
+    /// 删除自定义背景（两种格式都删）。
+    static func removeBackground() {
+        for n in [customFileName, customFileNamePNG] {
+            let u = url(for: n)
+            if FileManager.default.fileExists(atPath: u.path) {
+                try? FileManager.default.removeItem(at: u)
+            }
+        }
     }
 }
 
@@ -42,7 +107,13 @@ enum BackgroundImageStore {
         guard !name.isEmpty else { return nil }
         let key = "\(name)#\(revision)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        guard let img = UIImage(contentsOfFile: BackgroundKeys.customFileURL.path) else { return nil }
+        let path = BackgroundKeys.url(for: name).path
+        guard let img = UIImage(contentsOfFile: path) else {
+            // 名字是老的 jpg、实际已经迁到 png：回落一次，别让背景凭空消失
+            guard let alt = UIImage(contentsOfFile: BackgroundKeys.customFileURL.path) else { return nil }
+            cache.setObject(alt, forKey: key)
+            return alt
+        }
         cache.setObject(img, forKey: key)
         return img
     }
@@ -140,7 +211,34 @@ struct AppBackground: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         // 统一成一个触发点：签名变了才重新读盘（只跑一次，不会三处抢）
-        .task(id: signature) { reload() }
+        //
+        // 2026-12-12：读盘 + 解码挪到后台线程。`UIImage(contentsOfFile:)` 是**惰性解码**，
+        // 真正的解压发生在第一次绘制时（主线程），1600px 的图那一下就是用户说的「会卡一下」。
+        // 现在在 detached task 里解一遍再回主线程赋值，首帧不再掉。
+        .task(id: signature) { await reloadAsync() }
+    }
+
+    /// 后台解码版本（`reload()` 的异步外壳）。
+    private func reloadAsync() async {
+        let name = imageName
+        let rev = revision
+        let legacy = legacyImagePath
+        if !name.isEmpty {
+            let hit = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let img = BackgroundImageStore.image(name: name, revision: rev)
+                // 强制解压成位图，把解码开销留在后台线程
+                return img?.preparingForDisplay() ?? img
+            }.value
+            if let hit {
+                customImage = hit
+                return
+            }
+        }
+        if !legacy.isEmpty {
+            reload()          // 迁移分支留在主线程（只跑一次，写完就结束）
+            return
+        }
+        customImage = nil
     }
 
     /// 覆盖在照片上的那层膜：浅色用白、深色用黑。
@@ -216,15 +314,15 @@ struct AppBackground: View {
             return
         }
 
-        // 兼容旧数据：绝对路径迁移到文件名
+        // 兼容旧数据：绝对路径迁移到固定文件名
+        // 2026-12-12：迁移也走 `writeBackground`（按 alpha 选 PNG/JPG），
+        // 否则带透明底的老用户一辈子都是被压成 JPEG 的白底图。
         if !legacyImagePath.isEmpty, let img = UIImage(contentsOfFile: legacyImagePath) {
-            // 文件还在：搬到固定文件名，再切到新键
-            if let jpg = img.jpegData(compressionQuality: 0.88) {
-                try? jpg.write(to: BackgroundKeys.customFileURL, options: .atomic)
-            }
-            imageName = BackgroundKeys.customFileName
-            legacyImagePath = ""
             BackgroundImageStore.clear()
+            if let saved = BackgroundKeys.writeBackground(img) {
+                imageName = saved
+            }
+            legacyImagePath = ""
             revision += 1          // 触发下一轮 task(id:) 用新 key 重新读
             customImage = img
             return
