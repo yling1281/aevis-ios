@@ -1659,11 +1659,24 @@ object Api {
         return out
     }
 
-    /** 推一次云备份。失败返回 false（不抛 —— 备份失败不该影响聊天）。*/
-    fun backupPush(): Boolean {
+    /** 推一次云备份。失败返回 false（不抛 —— 备份失败不该影响聊天）。
+     *
+     * `allowEmpty`（2026-12-12）：删完最后一个会话后本地 `convs` 是空的，
+     * 老逻辑直接 return true 不推 —— 结果云上那份原样留着，下次恢复又回来。
+     * 删会话时必须带上它，让服务端也清空。
+     */
+    fun backupPush(allowEmpty: Boolean = false): Boolean {
         val convs = packConvs()
-        if (convs.length() == 0) return true
+        if (convs.length() == 0 && !allowEmpty) return true
         val body = JSONObject().put("convs", convs)
+        // 2026-12-12：把删过的 pid 一起报给服务端，服务端会从 payload 里摘掉，
+        // 老客户端哪天又把整包推上去也不会让这些会话复活。
+        val dead = deletedConvPids()
+        if (dead.isNotEmpty()) {
+            val arr = JSONArray()
+            dead.takeLast(300).forEach { arr.put(it) }
+            body.put("deleted", arr)
+        }
         // 3.9MB 保险线：超过就先不传（服务端 4MB 会 413），别每次都白跑一趟
         if (body.toString().toByteArray().size > 3_900_000) return false
         val (code, json) = post("/v1/chat/backup", body, token())
@@ -1716,7 +1729,8 @@ object Api {
 
     fun backupPushNow() {
         lastBackupAt = System.currentTimeMillis()
-        runCatching { backupPush() }
+        // 允许空包：全删光之后退到后台，也要把「什么都没了」这个状态推上去
+        runCatching { backupPush(allowEmpty = true) }
     }
 
     fun backupPushThrottled() {
@@ -2019,8 +2033,12 @@ object Api {
             return 0
         }
         var n = 0
+        // 2026-12-12：用户删掉的会话一个都不许恢复回来（服务端已删；这里再兜一层，
+        // 防止老客户端/别的设备把旧包又推上来）。
+        val dead = deletedConvPids().toSet()
         val ed = prefs().edit()
         convs.keys().forEach { pid ->
+            if (dead.contains(pid)) return@forEach
             val arr = convs.optJSONArray(pid) ?: return@forEach
             if (arr.length() == 0) return@forEach
             ed.putString(convKey(pid), arr.toString())
@@ -2961,7 +2979,10 @@ object Api {
      *  `botUin` = 机器人 QQ 号（未绑定态 `/status` 里可能还没有，所以由 `bind/start` 带回来）。*/
     data class QqBindCode(
         val code: String, val url: String, val qr: String, val expire: Int,
-        val botUin: String = ""
+        val botUin: String = "",
+        /// 官方扫码任务的 id。轮询必须带它走 `?task_id=`，不要再用老的 `?code=`
+        /// （老路径只认「用户在 QQ 里发码」那条链，扫码绑定永远等不到 done）。
+        val taskId: String = ""
     )
 
     /** 接入总状态：开关、是否已绑、绑的 QQ 昵称、人设。*/
@@ -2980,7 +3001,16 @@ object Api {
         /** 2026-12-11 选了哪几套表情包（空 = 服务端没配过）。*/
         val stickerPacks: List<String> = emptyList(),
         /** 2026-12-11 全局工具开关（空 = 没配过，语义是**全开**）。*/
-        val tools: Map<String, Boolean> = emptyMap()
+        val tools: Map<String, Boolean> = emptyMap(),
+        /**
+         * 2026-12-12：扫码已经连上、但还没把 6 位验证码发进 QQ。
+         *
+         * 服务端 `/v1/qqbot/status` 带 `need_verify=true` / `stage="verify"`。
+         * 这一态**还不能聊天**（网关不接 AI），App 必须把验证码大字摆出来，
+         * 不能显示成「已绑定」—— 否则用户以为好了，发消息却没反应。
+         */
+        val needVerify: Boolean = false,
+        val stage: String = ""
     )
 
     /** 最近一次 QQ 接口失败原因（界面直接显示服务端原话）。*/
@@ -3022,7 +3052,9 @@ object Api {
             model = d.optString("model"),
             speak = d.optString("speak"),
             stickerPacks = packIds,
-            tools = toolMap
+            tools = toolMap,
+            needVerify = d.optBoolean("need_verify"),
+            stage = d.optString("stage")
         )
     }
 
@@ -3076,8 +3108,20 @@ object Api {
         }
         return QqBindCode(
             d.optString("code"), url, qr, d.optInt("expire", 0),
-            d.optString("bot_uin")
+            d.optString("bot_uin"), d.optString("task_id")
         )
+    }
+
+    /**
+     * 只取「当前这个账号还活着的 6 位验证码」：`GET /v1/qqbot/bind/code`。
+     *
+     * 后台也能给同一个账号出码（后台那张是 10 分钟）。谁后出谁把前一张置 expired，
+     * 所以扫码页拿到码之后要拿这个接口对一次，别把一个已经作废的码摆在用户眼前。
+     */
+    fun qqBindCode(): String? {
+        val (c, j) = get("/v1/qqbot/bind/code", token())
+        if (c !in 200..299) return null
+        return j.optJSONObject("data")?.optString("code")?.ifBlank { null }
     }
 
     /** 服务端出的二维码 PNG → Bitmap（网络 + 解码都在 IO 线程，调用方直接 await）。*/
@@ -3105,11 +3149,24 @@ object Api {
         return true
     }
 
-    /** 轮询绑定结果：pending / done / expired。*/
-    fun qqBindPoll(code: String): String? {
-        val (c, j) = get("/v1/qqbot/bind/poll?code=" + URLEncoder.encode(code, "UTF-8"), token())
+    /** 轮询绑定结果：pending / done / expired。
+     *
+     * 2026-12-12：**优先带 task_id** —— 官方扫码绑定只有 `?task_id=` 那条会返回 done。
+     * 老的 `?code=` 只是兜底（用户把码发进 QQ 之后由网关置 done），扫码进来永远等不到。
+     */
+    fun qqBindPoll(code: String): String? = qqBindPoll("", code)
+
+    fun qqBindPoll(taskId: String, code: String): String? {
+        val q = if (taskId.isNotBlank()) "task_id=" + URLEncoder.encode(taskId, "UTF-8")
+        else "code=" + URLEncoder.encode(code, "UTF-8")
+        val (c, j) = get("/v1/qqbot/bind/poll?" + q, token())
         if (c !in 200..299) return null
-        return j.optJSONObject("data")?.optString("status")?.ifBlank { "pending" }
+        val d = j.optJSONObject("data") ?: return null
+        // 服务端在 done 之后还可能带 stage / code 字段：stage=cred 表示「已连上、等验证码」
+        val st = d.optString("status").ifBlank { "pending" }
+        if (st == "done") return "done"
+        if (d.optString("stage") == "cred") return "cred"
+        return st
     }
 
     /** 解绑（换绑时先调这个）。*/
@@ -3121,10 +3178,19 @@ object Api {
     /**
      * 绑完之后换人设（2026-12-11）：`POST /v1/qqbot/persona`，body `{"persona":"<pid>"}`。
      * 服务端同时更新两条绑定表，QQ 侧立刻按新人设回话 —— 不用解绑重绑。
+     *
+     * 2026-12-12：[prompt] 是**本地人设的正文**。本地人设（`local-` 前缀）只有手机里这份
+     * 正文，服务端库里 `persona_prompt` 是空的，`_persona_from_pid` 拿不到就一路回退，
+     * 最后落到 `im_channel` 里那条 QQ 记录的昵称 —— 用户就看见机器人自称别人（霍书沉）。
+     * 后端 `POST /v1/qqbot/persona` 早就支持 `{"prompt": ...}` 落 `persona_prompt`，
+     * 只是客户端从来没传。云端人设（`PS` 开头）传空串即可，走服务端自己的正文。
+     * 只传一个参数时行为与旧版完全一致（老调用点不用改）。
      */
-    fun qqSetPersona(persona: String): Boolean {
+    fun qqSetPersona(persona: String, prompt: String = ""): Boolean {
         lastQqError = ""
-        val (c, j) = post("/v1/qqbot/persona", JSONObject().put("persona", persona), token())
+        val body = JSONObject().put("persona", persona)
+        if (prompt.isNotBlank()) body.put("prompt", prompt)
+        val (c, j) = post("/v1/qqbot/persona", body, token())
         if (c !in 200..299) {
             lastQqError = friendlyError(c, j.optString("msg"))
             return false
@@ -3730,6 +3796,8 @@ object Api {
             // 顺手记「最后一次说话的时间」：聊天列表要按它混排（群 + 人一起倒序）
             .putLong(convAtKey(pid), System.currentTimeMillis())
             .apply()
+        // 又跟这个角色说话了 → 之前的「删会话」标记作废，列表里重新出现（2026-12-12）
+        runCatching { unmarkConvDeleted(pid) }
         // 云备份（2026-11-16）：30 秒节流、后台线程推一次。
         // 放后台是因为 saveConv 是在 UI 线程调的，不能让它等网络。
         runCatching { Thread { runCatching { backupPushThrottled() } }.start() }
@@ -3766,8 +3834,91 @@ object Api {
     /** 这个会话最后一次落盘的时间。没聊过返回 0。*/
     fun convAt(pid: String): Long = prefs().getLong(convAtKey(pid), 0L)
 
+    // ---------------- 删会话（2026-12-12）----------------
+    //
+    // 用户报的 bug：「删掉会话，切个 tab 回来它又有了」。
+    // 根因有两层：
+    //   ① `clearConv` 只删本地 prefs，云端 `/v1/chat/backup` 那份没动，下次
+    //      「本地空 → 自动恢复」又把它拉回来（连人设都靠 OrphanConvs 补回来）；
+    //   ② 列表是遍历人设重画的，只清消息不清人设时，行本身还在。
+    // 所以这里落一个**删除标记**（tombstone），三件事一起做：
+    //   · 列表按它过滤（见 ChatTab）
+    //   · 云备份推送时把它作为 `deleted` 报上去
+    //   · 备份恢复时跳过它，绝不复活
+    // 用户再跟这个角色说话（saveConv）就自动清标记 —— 会话回来了是用户自己要的。
+
+    private const val DEL_KEY = "conv_deleted"
+
+    fun deletedConvPids(): List<String> = runCatching {
+        val raw = prefs().getString(DEL_KEY, "") ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        val arr = org.json.JSONArray(raw)
+        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+    }.getOrDefault(emptyList())
+
+    private fun markConvDeleted(pid: String) {
+        val cur = deletedConvPids().toMutableList()
+        if (cur.contains(pid)) return
+        cur.add(pid)
+        val arr = org.json.JSONArray()
+        cur.forEach { arr.put(it) }
+        prefs().edit().putString(DEL_KEY, arr.toString()).apply()
+    }
+
+    private fun unmarkConvDeleted(pid: String) {
+        val cur = deletedConvPids()
+        if (cur.isEmpty() || !cur.contains(pid)) return
+        val arr = org.json.JSONArray()
+        cur.filterNot { it == pid }.forEach { arr.put(it) }
+        prefs().edit().putString(DEL_KEY, arr.toString()).apply()
+    }
+
+    /** 这个会话是不是被用户删过（删过且没再说话 → 列表不显示）。*/
+    fun isConvDeleted(pid: String): Boolean = deletedConvPids().contains(pid)
+
+    /** 清空这个会话的消息，角色本身保留（列表里还会在，显示「还没有聊过」）。
+     *
+     * 2026-12-12：清完也把云端那份覆盖掉，否则清空过的消息下次会被旧备份灌回来。
+     */
     fun clearConv(pid: String) {
         prefs().edit().remove(convKey(pid)).remove(convAtKey(pid)).apply()
+        runCatching { Thread { runCatching { backupPush(allowEmpty = true) } }.start() }
+    }
+
+    /** 彻底删掉这个会话（消息 + 时间 + 删除标记 + 云端那份）。
+     *
+     * 2026-12-12 用户报的「删了会话切个 tab 又回来」就是走这里修的：
+     *   · 本地：消息键、时间键全删，并落一个删除标记（列表按它过滤）
+     *   · 云端：`DELETE /v1/chat/backup?pid=` 定点删 + 整包覆盖（允许空包）
+     */
+    fun deleteConv(pid: String) {
+        prefs().edit().remove(convKey(pid)).remove(convAtKey(pid)).apply()
+        runCatching { markConvDeleted(pid) }
+        // 服务端定点删一次（不依赖整包推送是否成功）
+        runCatching { Thread { runCatching { deleteBackupConv(pid) } }.start() }
+        // 整包覆盖：删除最后一个会话时本地是空的，必须 allowEmpty 才不会留残影
+        runCatching { Thread { runCatching { backupPush(allowEmpty = true) } }.start() }
+    }
+
+    /** 只删云端这一个会话：`DELETE /v1/chat/backup?pid=<pid>`（2026-12-12）。*/
+    fun deleteBackupConv(pid: String): Boolean {
+        val t = token() ?: return false
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            val q = java.net.URLEncoder.encode(pid, "UTF-8")
+            conn = (java.net.URL(baseUrl() + "/v1/chat/backup?pid=" + q).openConnection()
+                    as java.net.HttpURLConnection).apply {
+                requestMethod = "DELETE"
+                connectTimeout = 12000
+                readTimeout = 30000
+                setRequestProperty("Authorization", "Bearer $t")
+            }
+            conn.responseCode in 200..299
+        } catch (e: Exception) {
+            false
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
     }
 
     /**
@@ -5467,7 +5618,13 @@ object Api {
         // 2026-11-29 空壳模式：**断网只读**。
         // 写操作（发消息 / 下单 / 签到 / 改资料 / 领奖励…）在没网时一律不放行，
         // 直接把「需要联网」交给调用方去显示 —— 不去假装成功、也不排队重发。
-        if (method != "GET" && !online()) {
+        //
+        // 2026-12-12 豁免：**崩溃上报（/v1/crash）不过这道门禁**。
+        // `online()` 读的是 ConnectivityManager 的 NET_CAPABILITY_INTERNET，
+        // 冷启动第一秒往往还没算好（或者连着但系统还没验证完）→ 崩溃上报被这里静默
+        // 丢掉，服务端一条真实崩溃都收不到。崩溃上报是最不能因为「还没测速完」被丢的请求：
+        // 它本身也不产生任何业务副作用，多发一条最多多一条日志，不发就永远丢了证据。
+        if (method != "GET" && path.contains("/v1/crash").not() && !online()) {
             return -1 to JSONObject().put("msg", "需要联网才能操作")
         }
         val eps = endpoints()
@@ -5592,4 +5749,52 @@ object Api {
             .getOrElse { JSONObject().put("msg", r.body.take(200)) }
         return r.code to json
     }
+
+    // ---------------- 2026-12-12：重要公告（后台可配「强制阅读 N 秒」） ----------------
+
+    /**
+     * 一条「重要公告」。
+     *
+     * [minReadSec] 是**后台可配的强制阅读秒数**：`0` = 立刻能关；`>0` = 「确定」按钮要等这么多秒才亮。
+     * [version] 用于「已读」判重 —— 比 id 更合适（同一条公告改了正文，version 变了就该重新弹）。
+     */
+    data class AppNotice(
+        val id: String,
+        val title: String,
+        val body: String,
+        val version: String,
+        val updatedAt: String,
+        val minReadSec: Int
+    )
+
+    /**
+     * 拉重要公告（2026-12-12）：`GET /v1/app/notice?platform=android&v=<上次看过的 version>`。
+     *
+     * 刻意**永不抛异常**，也刻意把三种「没有公告」都收敛成 null：
+     * · `data.notModified = true`（服务端说版本没变）；
+     * · `body` 为空 —— 空正文弹一个空壳卡片只会被当成 bug；
+     * · 网络失败 / 非 2xx。
+     * 公告是锦上添花，不能因为它挂了而卡住启动（对比：门禁才是硬阻断）。
+     */
+    fun appNotice(platform: String = "android", seenVersion: String = ""): AppNotice? = runCatching {
+        val q = "?platform=" + URLEncoder.encode(platform, "UTF-8") +
+            "&v=" + URLEncoder.encode(seenVersion, "UTF-8")
+        val (code, j) = get("/v1/app/notice$q", token())
+        if (code <= 0 || code >= 400) return@runCatching null
+        val d = j.optJSONObject("data") ?: j
+        if (d.optBoolean("notModified", false)) return@runCatching null
+        val body = d.optString("body")
+        if (body.isBlank()) return@runCatching null
+        AppNotice(
+            id = d.optString("id"),
+            title = d.optString("title").ifBlank { "重要公告" },
+            body = body,
+            // 没有 version 就退回 updatedAt，两者都没有就退回 id —— 至少要有个能记住的键
+            version = d.optString("version").ifBlank { d.optString("updatedAt") }
+                .ifBlank { d.optString("id") },
+            updatedAt = d.optString("updatedAt"),
+            // 上限 120 秒：后台手滑写个 9999 会把用户彻底锁在弹窗里
+            minReadSec = d.optInt("minReadSec", 0).coerceIn(0, 120)
+        )
+    }.getOrNull()
 }

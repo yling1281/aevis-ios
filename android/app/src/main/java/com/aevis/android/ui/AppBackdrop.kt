@@ -72,8 +72,10 @@ object AppBgStore {
         ctxRef = ctx.applicationContext
     }
 
-    private fun file(): File {
-        val d = File(ctxRef!!.filesDir, "bg")
+    // 2026-12-12：init 之前（首帧）调用会 `!!` 崩，改成读不到就返回 null。
+    private fun file(): File? {
+        val c = ctxRef ?: return null
+        val d = File(c.filesDir, "bg")
         if (!d.exists()) d.mkdirs()
         return File(d, "app.jpg")
     }
@@ -88,9 +90,9 @@ object AppBgStore {
         val w = 1440
         val h = (src.height * (w.toFloat() / src.width)).toInt().coerceAtLeast(1)
         val scaled = Bitmap.createScaledBitmap(src, w, h, true)
-        val tmp = File(file().parentFile, "app.tmp")
+        val dst = file() ?: return null
+        val tmp = File(dst.parentFile, "app.tmp")
         tmp.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 86, it) }
-        val dst = file()
         if (dst.exists()) dst.delete()
         if (!tmp.renameTo(dst)) {
             tmp.copyTo(dst, overwrite = true)
@@ -100,10 +102,10 @@ object AppBgStore {
     }.getOrNull()
 
     fun clear() {
-        runCatching { file().delete() }
+        runCatching { file()?.delete() }
     }
 
-    fun has(): Boolean = runCatching { file().exists() }.getOrDefault(false)
+    fun has(): Boolean = runCatching { file()?.exists() == true }.getOrDefault(false)
 }
 
 /**

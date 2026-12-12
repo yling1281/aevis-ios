@@ -38,7 +38,9 @@ object DiaryStore {
         ctxRef = ctx.applicationContext
     }
 
-    private fun prefs() = ctxRef!!.getSharedPreferences(P, Context.MODE_PRIVATE)
+    // 2026-12-12：读不到 Context 就返回 null，不再 `!!` —— 首帧（init 还没跑）调用会直接崩。
+    private fun prefs(): android.content.SharedPreferences? =
+        ctxRef?.getSharedPreferences(P, Context.MODE_PRIVATE)
 
     private fun today() = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
         .format(java.util.Date())
@@ -63,7 +65,7 @@ object DiaryStore {
     }
 
     fun list(pid: String? = null, kind: String = "day"): List<Entry> {
-        val raw = prefs().getString("rows", "") ?: return emptyList()
+        val raw = prefs()?.getString("rows", "") ?: return emptyList()
         if (raw.isBlank()) return emptyList()
         val out = ArrayList<Entry>()
         runCatching {
@@ -97,7 +99,7 @@ object DiaryStore {
                     .put("content", it.content).put("at", it.at)
             )
         }
-        prefs().edit().putString("rows", arr.toString()).apply()
+        prefs()?.edit()?.putString("rows", arr.toString())?.apply()
     }
 
     fun has(pid: String, date: String, kind: String): Boolean =

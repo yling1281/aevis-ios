@@ -38,15 +38,17 @@ object BackgroundStore {
         ctxRef = ctx.applicationContext
     }
 
-    private fun dir(): File {
-        val d = File(ctxRef!!.filesDir, "bg")
+    // 2026-12-12：`ctxRef` 没 init（首帧）时返回 null，调用方安全退出，绝不 `!!` 抛 NPE。
+    private fun dir(): File? {
+        val c = ctxRef ?: return null
+        val d = File(c.filesDir, "bg")
         if (!d.exists()) d.mkdirs()
         return d
     }
 
-    private fun file(): File = File(dir(), "chat.jpg")
+    private fun file(): File? = dir()?.let { File(it, "chat.jpg") }
 
-    fun has(): Boolean = file().exists()
+    fun has(): Boolean = file()?.exists() == true
 
     /** 从相册导入，压到 1080 宽（够用，太大拖慢滚动）。*/
     fun import(ctx: Context, uri: Uri): Boolean = runCatching {
@@ -58,11 +60,12 @@ object BackgroundStore {
         val w = 1080
         val h = (src.height * (w.toFloat() / src.width)).toInt().coerceAtLeast(1)
         val scaled = Bitmap.createScaledBitmap(src, w, h, true)
-        val tmp = File(dir(), "chat.tmp")
+        val d = dir() ?: return false
+        val tmp = File(d, "chat.tmp")
         tmp.outputStream().use { os ->
             scaled.compress(Bitmap.CompressFormat.JPEG, 82, os)
         }
-        val dst = file()
+        val dst = file() ?: return false
         if (dst.exists()) dst.delete()
         if (!tmp.renameTo(dst)) {
             tmp.copyTo(dst, overwrite = true)
@@ -72,14 +75,15 @@ object BackgroundStore {
     }.getOrDefault(false)
 
     fun clear(ctx: Context) {
-        runCatching { file().delete() }
+        runCatching { file()?.delete() }
     }
 
     fun load(): Bitmap? {
-        val f = file()
+        val f = file() ?: return null
         if (!f.exists() || f.length() < 128) return null
         // R-04：按屏幕尺寸采样
-        val (sw, sh) = com.aevis.android.data.screenSize(ctxRef!!)
+        val c = ctxRef ?: return null
+        val (sw, sh) = com.aevis.android.data.screenSize(c)
         return com.aevis.android.data.decodeSampledFile(f.absolutePath, sw, sh)
     }
 

@@ -84,6 +84,12 @@ class MainActivity : ComponentActivity() {
     /** 用户点过「暂时关闭」→ 只留悬浮按钮，不挡界面。*/
     private val maintDismissed = mutableStateOf(false)
 
+    // ---------------- 重要公告（2026-12-12）----------------
+    /** 当前要弹的公告；null = 没有/已关。*/
+    private val notice = mutableStateOf<com.aevis.android.data.Api.AppNotice?>(null)
+    /** 每回一次前台 +1 → Compose 侧重拉一次（`LaunchedEffect` 的 key）。*/
+    private val noticeTick = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 崩溃上报（2026-11-16，101）：**必须最先装**，否则早期崩溃抓不到。
@@ -237,6 +243,30 @@ class MainActivity : ComponentActivity() {
                                     maintDismissed.value = false
                                 }
                             }
+                        }
+                    }
+
+                    // 重要公告（2026-12-12）：底部磨砂卡片 + 后台可配的强制阅读秒数。
+                    // 进前台 / 冷启动各拉一次；已读版本一致就不再弹（用户不想每次开 App 都被拦）。
+                    LaunchedEffect(noticeTick.intValue) {
+                        val seen = com.aevis.android.ui.noticeSeenVersion(this@MainActivity)
+                        val got = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            Api.appNotice("android", seen)
+                        }
+                        // 空正文绝对不弹 —— 弹一个只有标题的空壳只会被当成 bug
+                        if (got != null && got.body.isNotBlank() &&
+                            got.version.ifBlank { got.id } != seen
+                        ) {
+                            notice.value = got
+                        }
+                    }
+                    val nn = notice.value
+                    if (nn != null) {
+                        com.aevis.android.ui.NoticeSheet(nn) {
+                            com.aevis.android.ui.markNoticeSeen(
+                                this@MainActivity, nn.version.ifBlank { nn.id }
+                            )
+                            notice.value = null
                         }
                     }
                     }
@@ -477,6 +507,15 @@ class MainActivity : ComponentActivity() {
     /** App 回到前台拉一次未读（2026-11-16，104）—— 不做轮询，只这一次。 */
     override fun onStart() {
         super.onStart()
+        // 2026-12-12：**回前台 → 通知所有页面的数据加载点重跑一次**（CloudSync 信号）。
+        // 用户的真实抱怨：「每次都要把 App 从后台杀掉再打开，才看到最新数据」。
+        // 以前各页都是 `LaunchedEffect(Unit)`，Activity 不销毁就永远不再拉。
+        runCatching { com.aevis.android.core.CloudSync.foreground("onStart") }
+        // 2026-12-12：崩溃积压补发（每进程一次）。原来只在 onCreate 发一次，
+        // 用户这次「打开→正常用→退回」时，上一次的栈也能发出去（见 CrashReporter.flushQuick）。
+        runCatching {
+            Thread { runCatching { com.aevis.android.core.CrashReporter.flushQuick(this) } }.start()
+        }
         runCatching {
             Thread { runCatching { com.aevis.android.core.InboxBadge.refresh() } }.start()
         }
@@ -486,6 +525,8 @@ class MainActivity : ComponentActivity() {
         // 2026-11-30：回前台也重新竞速一次（可能在后台换了网络，回调没收到）。
         // 内部 25 秒节流 + 手动选线时直接不动作。
         runCatching { com.aevis.android.data.Api.reevaluateLines("回前台") }
+        // 2026-12-12：回前台也重拉一次「重要公告」（后台可能刚发了新的，见 NoticeSheet）。
+        runCatching { noticeTick.intValue = noticeTick.intValue + 1 }
         // 2026-12-11：**一条轮询拿全部云端配置**（开关 / 维护 / 更新 / 热配置）。
         // 前台 2 秒一次、维护中 1 秒一次、失败 2→4→6→8 秒退避（见 core/AppBootstrap.kt）。
         // 原来那套「每 8 秒拉版本号」的 HotConfig 轮询已经作废（现在 start/stop 是空实现）。
@@ -496,6 +537,15 @@ class MainActivity : ComponentActivity() {
         // 2026-12-11：回前台顺手静默预拉一次重内容（广场/表情，节流 5 分钟；缓存空则立刻拉）。
         // 只是后台写缓存，不弹任何 UI。
         runCatching { com.aevis.android.core.SilentSync.warmStart() }
+    }
+
+    /**
+     * 2026-12-12：onStart 之外再兜一层。某些机型/场景（多窗口、锁屏解锁、画中画）
+     * 只走 onResume 不走 onStart；CloudSync 内部有 800ms 节流，两个都调不会双触发。
+     */
+    override fun onResume() {
+        super.onResume()
+        runCatching { com.aevis.android.core.CloudSync.foreground("onResume") }
     }
 
     /**

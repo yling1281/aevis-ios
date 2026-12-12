@@ -72,6 +72,43 @@ object CrashReporter {
         // 2026-11-29：崩溃时系统 handler 会立刻杀进程，apply() 是异步落盘，
         // 经常来不及写入 → 服务端永远收不到栈。这里必须同步 commit()。
         p.edit().putString(KEY_PENDING, list.joinToString(SEP)).commit()
+        // 2026-12-12：**同时**追加一行到 `files/crash/pending.log`。
+        // 原因：crash loop 时进程刚写完就被杀，POST 还没回来 → SharedPreferences 里的
+        // 积压下次启动也发不出去；这份纯文本是崩溃循环里唯一能留下的证据，
+        // 也给「设置 → 诊断」导出用（见 pendingFile()）。
+        runCatching { appendPendingLog(context, tag, stack) }
+    }
+
+    /** `files/crash/pending.log` 的绝对路径（未 install 时返回 null，不抛）。*/
+    fun pendingFile(): java.io.File? {
+        val c = app ?: return null
+        return pendingFile(c)
+    }
+
+    private fun pendingFile(context: Context): java.io.File {
+        val d = java.io.File(context.filesDir, "crash")
+        if (!d.exists()) d.mkdirs()
+        return java.io.File(d, "pending.log")
+    }
+
+    /** 一行一条（JSON 把栈里的换行转义掉，保证真是一行），带时间戳 + tag。*/
+    private fun appendPendingLog(context: Context, tag: String, stack: String) {
+        val f = pendingFile(context)
+        // 别让文件无限长：超过 2MB 就滚成 pending.old.log（只留一份）
+        if (f.length() > 2L * 1024 * 1024) {
+            runCatching { f.renameTo(java.io.File(f.parentFile, "pending.old.log")) }
+        }
+        val line = org.json.JSONObject()
+            .put("at", System.currentTimeMillis())
+            .put("tag", tag)
+            .put("stack", stack.take(20000))
+            .toString()
+        java.io.FileOutputStream(f, true).use { os ->
+            os.write((line + "\n").toByteArray())
+            os.flush()
+            // 崩溃瞬间必须落到磁盘，不然还是丢
+            runCatching { os.fd.sync() }
+        }
     }
 
     /**
@@ -105,5 +142,19 @@ object CrashReporter {
             }.getOrDefault(false)
             if (ok) p.edit().putString(KEY_QQ, "").apply()
         }
+    }
+
+    private val quickDone = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 2026-12-12：`onStart` 调一次（每进程只跑第一次，AtomicBoolean 兜住）。
+     *
+     * 和 `flush()` 的区别：`onCreate` 里那次 flush 在冷启动最脆的时刻，
+     * 用户这次只是「打开 → 没崩 → 正常用 → 退回」时，上一次的积压需要多一个出口。
+     * ⚠️ 同样必须放后台线程（`MainActivity.onStart` 里用 Thread 包了）。
+     */
+    fun flushQuick(context: Context) {
+        if (!quickDone.compareAndSet(false, true)) return
+        runCatching { flush(context) }
     }
 }
