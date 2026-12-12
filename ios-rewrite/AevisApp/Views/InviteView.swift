@@ -1,26 +1,337 @@
 import SwiftUI
+import UIKit
 
-/// 邀请好友（主页「服务」宫格入口，2026-12-11 用户要求）。
+/// 邀请好友（主页「服务」宫格入口）。
 ///
-/// ⚠️ 占位页：能 push、能返回，**不写假邀请码、不放假按钮**。
-/// 邀请码的既有逻辑在 `GrowthView`（受 `invite` 开关约束），真接入时优先复用它，
-/// 不要把邀请码逻辑复制第二份。
+/// 真实接口（`srv_edit/aevis_growth.py` 的 `promo_mine`）：
+///   `GET /v1/growth/promo`（带 Bearer）
+///   `data: {code, inviteCount, earnedPoints, rewardPerInvite, newcomerGift}`
+///     · code           —— 一人一码，惰性生成后不变
+///     · inviteCount    —— 已邀请人数
+///     · earnedPoints   —— 已获得墨点（账本口径，不可用时后端用 count×reward 兜底）
+///     · rewardPerInvite—— 每邀一人你得多少墨点
+///     · newcomerGift   —— 对方得多少墨点
+/// 分享链接的基址来自 `GET /v1/growth/config` 的 `inviteBaseUrl`（没有就用 https://aevis.cn/i/）。
 struct InviteView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var session: Session
+
+    @State private var code = ""
+    @State private var invited = 0
+    @State private var earned = 0
+    @State private var rewardPerInvite = 0
+    @State private var newcomerGift = 0
+    @State private var baseURL = ""
+    @State private var loading = false
+    @State private var loaded = false
+    @State private var errorText = ""
+    @State private var toast = ""
+
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "info.circle")
-                .font(.system(size: 30, weight: .regular))
-                .foregroundStyle(AE.textSecondary)
-            Text("正在接入，稍后开放")
-                .font(.system(size: 14))
-                .foregroundStyle(AE.textSecondary)
+        VStack(spacing: 0) {
+            topBar
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("把推广码发给朋友：对方注册时填上，你就得墨点，对方也有见面礼。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if !errorText.isEmpty { errorCard }
+                    codeCard
+                    statsCard
+                    noteCard
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 40)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.clear)
-        .navigationTitle("邀请好友")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .hidesCapsuleDock()
+        .overlay(alignment: .bottom) { toastBar }
+        .task { await load() }
     }
+
+    // MARK: - 顶栏
+
+    private var topBar: some View {
+        HStack(spacing: 2) {
+            Button { dismiss() } label: {
+                HStack(spacing: 2) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                    Text("邀请好友")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundStyle(AE.textPrimary)
+                .frame(minWidth: 64, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
+
+            Spacer(minLength: 0)
+
+            Button { Task { await load() } } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(width: 44, height: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(loading)
+            .accessibilityLabel("刷新")
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+    }
+
+    private var errorCard: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(AE.warm)
+            Text(errorText)
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(AE.warm.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    // MARK: - 推广码
+
+    private var codeCard: some View {
+        VStack(spacing: 12) {
+            Text("我的推广码")
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+
+            if loading && code.isEmpty {
+                ProgressView().controlSize(.small).frame(height: 52)
+            } else if code.isEmpty {
+                Text("—")
+                    .font(.system(size: 32, weight: .bold, design: .monospaced))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(height: 52)
+                Text(session.token?.isEmpty == false ? "推广码暂时取不到，点右上角刷新" : "登录后才能看到推广码")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+            } else {
+                Text(code)
+                    .font(.system(size: 34, weight: .bold, design: .monospaced))
+                    .foregroundStyle(AE.textPrimary)
+                    .tracking(6)
+                    .textSelection(.enabled)
+                    .frame(height: 52)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    UIPasteboard.general.string = code
+                    showToast("推广码已复制")
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("复制")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .background(AE.accentDeep, in: Capsule())
+                    .opacity(code.isEmpty ? 0.45 : 1)
+                }
+                .buttonStyle(.plain)
+                .disabled(code.isEmpty)
+
+                if code.isEmpty {
+                    disabledShareLabel
+                } else {
+                    ShareLink(item: shareText) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 13, weight: .medium))
+                            Text("分享")
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        .foregroundStyle(AE.accent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                        .background(AE.accentSoft, in: Capsule())
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(16)
+        .background(AE.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var disabledShareLabel: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 13, weight: .medium))
+            Text("分享")
+                .font(.system(size: 14, weight: .semibold))
+        }
+        .foregroundStyle(AE.textSecondary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 42)
+        .background(AE.accentSoft, in: Capsule())
+        .opacity(0.5)
+    }
+
+    // MARK: - 统计
+
+    private var statsCard: some View {
+        VStack(spacing: 0) {
+            statRow("已邀请", "\(invited) 人", "person.2.fill")
+            divider
+            statRow("已获得", "\(earned) 墨点", "drop.fill")
+        }
+        .padding(.horizontal, 14)
+        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(AE.textSecondary.opacity(0.12))
+            .frame(height: 1)
+    }
+
+    private func statRow(_ title: String, _ value: String, _ icon: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13))
+                .foregroundStyle(AE.textSecondary)
+                .frame(width: 20, alignment: .center)
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(AE.textSecondary)
+            Spacer(minLength: 0)
+            Text(loaded ? value : "—")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+        }
+        .frame(height: 46)
+        .redacted(reason: loading && !loaded ? .placeholder : [])
+    }
+
+    private var noteCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(ruleText)
+                .font(.system(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("新用户注册时填推广码，或注册后在「邀请」里补填，都算一次邀请；一个账号只能被邀请一次。")
+                .font(.system(size: 10.5))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// 数字全部来自接口；任一没给就说清楚，不写死「50 / 25」。
+    private var ruleText: String {
+        if rewardPerInvite > 0 && newcomerGift > 0 {
+            return "每邀请一位新用户，你得 \(rewardPerInvite) 墨点，对方得 \(newcomerGift) 墨点。"
+        }
+        if rewardPerInvite > 0 {
+            return "每邀请一位新用户，你得 \(rewardPerInvite) 墨点。"
+        }
+        return "邀请奖励以服务端配置为准。"
+    }
+
+    private var shareText: String {
+        "我在用 Aevis，注册时填我的推广码 \(code) 就能拿墨点见面礼：\(inviteLink)"
+    }
+
+    private var inviteLink: String {
+        let base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.isEmpty { return "https://aevis.cn/i/" + code }
+        if base.contains("<code>") {
+            return base.replacingOccurrences(of: "<code>", with: code)
+        }
+        if base.hasSuffix("/") { return base + code }
+        if base.contains("{code}") {
+            return base.replacingOccurrences(of: "{code}", with: code)
+        }
+        return base + "/" + code
+    }
+
+    private var toastBar: some View {
+        Group {
+            if !toast.isEmpty {
+                Text(toast)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(AE.accentDeep.opacity(0.92), in: Capsule())
+                    .padding(.bottom, 18)
+            }
+        }
+    }
+
+    // MARK: - 数据
+
+    @MainActor
+    private func load() async {
+        guard let token = session.token, !token.isEmpty else {
+            errorText = "登录后才能生成推广码"
+            loaded = true
+            return
+        }
+        loading = true
+        errorText = ""
+        do {
+            let json = try await APIClient.request("/v1/growth/promo", token: token)
+            let d = (json["data"] as? [String: Any]) ?? json
+            code = (d["code"] as? String) ?? (d["promoCode"] as? String) ?? ""
+            // 字段名与后端保持一致，同时兼容任务书里的旧叫法（invited / rewardPoints / earned）
+            invited = IntValue(d["inviteCount"] ?? d["invited"])
+            earned = IntValue(d["earnedPoints"] ?? d["earned"])
+            rewardPerInvite = IntValue(d["rewardPerInvite"] ?? d["rewardPoints"])
+            newcomerGift = IntValue(d["newcomerGift"] ?? d["newcomerPoints"])
+            if code.isEmpty { errorText = "服务端没有返回推广码，稍后再试" }
+        } catch {
+            let text = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            errorText = text.isEmpty ? "推广码读取失败，稍后再试" : text
+        }
+        loading = false
+        loaded = true
+
+        // 分享基址（不写死；配置没下发就退回默认域名）
+        if let cfg = await GrowthAPI.config(force: false), !cfg.inviteBaseUrl.isEmpty {
+            baseURL = cfg.inviteBaseUrl
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            await MainActor.run { withAnimation { toast = "" } }
+        }
+    }
+}
+
+/// 后端数字有时是 Int、有时是 String，统一转一次。
+private func IntValue(_ raw: Any?) -> Int {
+    if let n = raw as? NSNumber { return n.intValue }
+    if let s = raw as? String { return Int(s.trimmingCharacters(in: .whitespaces)) ?? 0 }
+    return 0
 }
