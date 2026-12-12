@@ -14,6 +14,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -5027,6 +5028,11 @@ object Api {
         val wechatWorkQrUrl: String = "",
         val activityUrl: String = "",
         val inviteBaseUrl: String = "",
+        /**
+         * 宣传投稿「每条最高多少墨点」（2026-12-11）。
+         * 后台字段名还没定死，这里按几个常见别名取第一个非 0 的；都没有就是 0（页面不编数字）。
+         */
+        val submissionRewardMax: Int = 0,
         val ok: Boolean = false
     ) {
         val hasAny: Boolean get() =
@@ -5058,6 +5064,12 @@ object Api {
             wechatWorkQrUrl = d.optString("wechatWorkQrUrl"),
             activityUrl = d.optString("activityUrl"),
             inviteBaseUrl = d.optString("inviteBaseUrl"),
+            submissionRewardMax = listOf(
+                "submissionRewardMax", "submission_reward_max", "submissionReward",
+                "submission_reward", "rewardPoints", "maxRewardPoints"
+            ).firstNotNullOfOrNull { k ->
+                d.optInt(k, 0).takeIf { it > 0 }
+            } ?: 0,
             ok = true
         )
     }
@@ -5094,6 +5106,294 @@ object Api {
             points = d.optInt("points", 0),
             message = d.optString("message").ifEmpty { j.optString("msg") }
         )
+    }
+
+    // ============ 2026-12-11：四个「有入口没功能」的页面接上后端 ============
+    //
+    // 契约（后端已三节点上线）：
+    //   GET  /v1/emoji/list?sort=hot|new&q=&page=&size=  → data:{rows:[…], total}
+    //   GET  /v1/emoji/pack/<id>                         → data:{…pack…, items:[…]}
+    //   POST /v1/emoji/pack/<id>/download                → data:{ok, added}
+    //   POST /v1/import/deepseek/parse  {url}            → data:{ok, convs:[…], count, chars, warnings}
+    //   GET  /v1/growth/promo                            → data:{ok, code, invited, rewardPoints, earned}
+    //   POST /v1/growth/submission {activityId,url,note}  → data:{ok, id}
+    //   GET  /v1/growth/submission/mine                   → data:{rows:[…]}
+    //
+    // 失败**一定**把话带出去（服务端 `msg` 优先）—— 页面直接显示，不静默吞掉。
+
+    /** 需要 `X-Account` 的接口统一带这个头；没登录就空 map（服务端会回 401）。*/
+    private fun acctHeaders(): Map<String, String> {
+        val acc = email()
+        return if (acc.isEmpty()) emptyMap() else mapOf("X-Account" to acc)
+    }
+
+    /** 一句可读的错误：服务端 `msg` → 常见 HTTP 码的人话。*/
+    private fun errText(code: Int, json: JSONObject): String {
+        val m = json.optString("msg").ifBlank { json.optString("message") }
+        if (m.isNotBlank()) return m
+        return when {
+            code <= 0 -> "连不上服务器，请检查网络"
+            code == 401 -> "登录后才能使用"
+            code == 403 -> "没有权限"
+            code == 404 -> "接口还没上线"
+            code == 429 -> "操作太频繁，稍后再试"
+            code >= 500 -> "服务器繁忙（HTTP $code）"
+            else -> "请求失败（HTTP $code）"
+        }
+    }
+
+    // ---------------- 表情包市场 ----------------
+
+    data class EmojiPage(
+        val items: List<EmojiPack>,
+        val ok: Boolean,
+        /** 服务端给的总数；没给就按本页条数。翻页用。*/
+        val total: Int = 0,
+        val err: String = ""
+    )
+
+    /** 表情包列表（热门 / 最新 + 搜索 + 翻页）。失败时 `ok=false` 且 `err` 可读。*/
+    fun emojiListPage(
+        sort: String = "hot",
+        q: String = "",
+        page: Int = 1,
+        size: Int = 21
+    ): EmojiPage {
+        val qs = ArrayList<String>(4)
+        qs.add("sort=" + URLEncoder.encode(sort.ifBlank { "hot" }, "UTF-8"))
+        if (q.isNotBlank()) qs.add("q=" + URLEncoder.encode(q, "UTF-8"))
+        qs.add("page=" + page.coerceAtLeast(1))
+        qs.add("size=" + size.coerceIn(1, 60))
+        val (code, json) = getWith(
+            "/v1/emoji/list?" + qs.joinToString("&"), acctHeaders(), token()
+        )
+        if (code !in 200..299) return EmojiPage(emptyList(), false, 0, errText(code, json))
+        val d = json.optJSONObject("data") ?: return EmojiPage(emptyList(), false, 0, "返回格式不对")
+        val arr = d.optJSONArray("rows") ?: d.optJSONArray("items")
+            ?: return EmojiPage(emptyList(), true, d.optInt("total"), "")
+        val out = ArrayList<EmojiPack>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(emojiPackRow(o))
+        }
+        val total = d.optInt("total", 0).let { if (it > 0) it else out.size }
+        return EmojiPage(out, true, total, "")
+    }
+
+    /** 单套表情包详情。`data` 可能是包本身，也可能裹一层 `pack` / `row` —— 都认。*/
+    fun emojiPackDetail(id: String): Pair<EmojiPack?, String> {
+        if (id.isBlank()) return null to "表情包 id 为空"
+        val (code, json) = getWith(
+            "/v1/emoji/pack/" + URLEncoder.encode(id, "UTF-8"), acctHeaders(), token()
+        )
+        if (code !in 200..299) return null to errText(code, json)
+        val d = json.optJSONObject("data") ?: return null to "返回格式不对"
+        val o = d.optJSONObject("pack") ?: d.optJSONObject("row") ?: d
+        return emojiPackRow(o) to ""
+    }
+
+    /**
+     * 整组下载到本地（后端记账 + 客户端记「已保存」）。
+     * 返回 `(新增张数, 错误)` —— 失败时张数为 0、错误是可读的一句话。
+     */
+    fun emojiPackDownload(id: String): Pair<Int, String> {
+        if (id.isBlank()) return 0 to "表情包 id 为空"
+        if (token().isNullOrEmpty()) return 0 to "登录后才能下载表情包"
+        val (code, json) = postWith(
+            "/v1/emoji/pack/" + URLEncoder.encode(id, "UTF-8") + "/download",
+            JSONObject(), acctHeaders(), token()
+        )
+        if (code !in 200..299) return 0 to errText(code, json)
+        val d = json.optJSONObject("data") ?: json
+        if (!d.optBoolean("ok", true)) return 0 to errText(code, d)
+        return d.optInt("added", 0) to ""
+    }
+
+    // ---------------- 导入 DeepSeek ----------------
+
+    /** DeepSeek 一个会话。`messages` 已经按本地口径（`user` / `assistant`）归一。*/
+    data class ImportConv(
+        val id: String,
+        val title: String,
+        val createdAt: String,
+        val messages: List<Msg>
+    )
+
+    data class DeepseekParse(
+        val ok: Boolean,
+        val convs: List<ImportConv>,
+        val chars: Int = 0,
+        val warnings: List<String> = emptyList(),
+        val err: String = ""
+    ) {
+        val msgCount: Int get() = convs.sumOf { it.messages.size }
+    }
+
+    /** 解析 DeepSeek 分享链接（服务端抓取 + 转成统一消息结构）。*/
+    fun deepseekParse(url: String): DeepseekParse {
+        val u = url.trim()
+        if (u.isEmpty()) return DeepseekParse(false, emptyList(), err = "请先粘贴 DeepSeek 分享链接")
+        if (!u.startsWith("http", true)) {
+            return DeepseekParse(false, emptyList(), err = "链接要以 http:// 或 https:// 开头")
+        }
+        if (token().isNullOrEmpty()) {
+            return DeepseekParse(false, emptyList(), err = "登录后才能导入")
+        }
+        val (code, json) = postWith(
+            "/v1/import/deepseek/parse", JSONObject().put("url", u), acctHeaders(), token()
+        )
+        if (code !in 200..299) return DeepseekParse(false, emptyList(), err = errText(code, json))
+        val d = json.optJSONObject("data") ?: return DeepseekParse(false, emptyList(), err = "返回格式不对")
+        if (!d.optBoolean("ok", true)) {
+            return DeepseekParse(
+                false, emptyList(), err = d.optString("msg").ifBlank { "这个链接没解析出内容" }
+            )
+        }
+        val arr = d.optJSONArray("convs") ?: JSONArray()
+        val convs = ArrayList<ImportConv>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val ms = ArrayList<Msg>()
+            val ma = o.optJSONArray("messages")
+            if (ma != null) {
+                for (j in 0 until ma.length()) {
+                    val m = ma.optJSONObject(j) ?: continue
+                    val role = when (m.optString("role").lowercase()) {
+                        "user", "human" -> "user"
+                        "assistant", "ai", "model", "bot" -> "assistant"
+                        else -> m.optString("role").ifBlank { "user" }
+                    }
+                    val content = m.optString("content").ifEmpty { m.optString("text") }
+                    if (content.isBlank()) continue
+                    ms.add(Msg(role, content, quote = ""))
+                }
+            }
+            if (ms.isEmpty()) continue
+            convs.add(
+                ImportConv(
+                    id = o.optString("id").ifEmpty { "ds_${i + 1}" },
+                    title = o.optString("title").ifEmpty { "DeepSeek 会话 ${i + 1}" },
+                    createdAt = o.optString("createdAt"),
+                    messages = ms
+                )
+            )
+        }
+        val warns = ArrayList<String>()
+        val wa = d.optJSONArray("warnings")
+        if (wa != null) for (i in 0 until wa.length()) {
+            val w = wa.optString(i)
+            if (w.isNotBlank()) warns.add(w)
+        }
+        return DeepseekParse(true, convs, d.optInt("chars", 0), warns, "")
+    }
+
+    /**
+     * 选中的 DeepSeek 会话 → 本地合并用的 `{"convs":{pid:[…]}}` JSON。
+     *
+     * 落盘复用 `ChatArchive.applyJson`（同一套去重 / 占位角色逻辑），这里只负责拼形状。
+     * 多个会话按时间顺序接在同一个角色下 —— 本地会话是「一个角色一条」，不是多线程。
+     */
+    fun deepseekConvsJson(pid: String, convs: List<ImportConv>): String {
+        val arr = JSONArray()
+        convs.forEach { c ->
+            c.messages.forEach { m ->
+                arr.put(
+                    JSONObject()
+                        .put("role", m.role)
+                        .put("content", m.content)
+                )
+            }
+        }
+        return JSONObject().put("convs", JSONObject().put(pid, arr)).toString()
+    }
+
+    // ---------------- 邀请推广 / 宣传投稿 ----------------
+
+    data class PromoInfo(
+        val ok: Boolean = false,
+        val code: String = "",
+        val invited: Int = 0,
+        /** 每邀请 1 人**自己**得多少墨点（服务端给的，缺省 50 只用于文案）。*/
+        val rewardPoints: Int = 0,
+        /** 累计已到手多少墨点。*/
+        val earned: Int = 0,
+        val err: String = ""
+    )
+
+    fun growthPromo(): PromoInfo {
+        if (token().isNullOrEmpty()) return PromoInfo(err = "登录后才能查看自己的推广码")
+        val (code, json) = getWith("/v1/growth/promo", acctHeaders(), token())
+        if (code !in 200..299) return PromoInfo(err = errText(code, json))
+        val d = json.optJSONObject("data") ?: return PromoInfo(err = "返回格式不对")
+        return PromoInfo(
+            ok = d.optBoolean("ok", true),
+            code = d.optString("code"),
+            invited = d.optInt("invited", 0),
+            rewardPoints = d.optInt("rewardPoints", 0),
+            earned = d.optInt("earned", 0),
+            err = ""
+        )
+    }
+
+    /** 一条宣传投稿（`status` 服务端可能是英文码、数字或中文，界面统一归一）。*/
+    data class GrowthSubmission(
+        val id: String,
+        val activityId: String,
+        val activityTitle: String,
+        val url: String,
+        val note: String,
+        val status: String,
+        val rewardPoints: Int,
+        val createdAt: String,
+        val reason: String = ""
+    )
+
+    /** 我的投稿列表。第二个值是错误话术（空 = 成功）。*/
+    fun growthSubmissionMine(): Pair<List<GrowthSubmission>, String> {
+        if (token().isNullOrEmpty()) return emptyList<GrowthSubmission>() to "登录后才能查看投稿记录"
+        val (code, json) = getWith("/v1/growth/submission/mine", acctHeaders(), token())
+        if (code !in 200..299) return emptyList<GrowthSubmission>() to errText(code, json)
+        val d = json.optJSONObject("data") ?: return emptyList<GrowthSubmission>() to "返回格式不对"
+        val arr = d.optJSONArray("rows") ?: d.optJSONArray("items")
+            ?: return emptyList<GrowthSubmission>() to ""
+        val out = ArrayList<GrowthSubmission>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val act = o.optJSONObject("activity")
+            out.add(
+                GrowthSubmission(
+                    id = o.optString("id").ifEmpty { o.optInt("id").toString() },
+                    activityId = o.optString("activityId").ifEmpty { o.optString("activity_id") },
+                    activityTitle = o.optString("activityTitle").ifEmpty {
+                        act?.optString("title").orEmpty()
+                    },
+                    url = o.optString("url"),
+                    note = o.optString("note"),
+                    status = o.optString("status").ifEmpty {
+                        if (o.has("status")) o.optInt("status").toString() else ""
+                    },
+                    rewardPoints = o.optInt("rewardPoints", o.optInt("reward_points", 0)),
+                    createdAt = o.optString("createdAt").ifEmpty { o.optString("created_at") },
+                    reason = o.optString("reason").ifEmpty { o.optString("reviewNote") }
+                )
+            )
+        }
+        return out to ""
+    }
+
+    /** 提交宣传投稿。返回 `(是否成功, 一句话)`。*/
+    fun growthSubmit(activityId: String, url: String, note: String): Pair<Boolean, String> {
+        val u = url.trim()
+        if (activityId.isBlank()) return false to "先选一个活动"
+        if (u.isEmpty()) return false to "请填写作品链接"
+        if (!u.startsWith("http", true)) return false to "链接要以 http:// 或 https:// 开头"
+        if (token().isNullOrEmpty()) return false to "登录后才能投稿"
+        val body = JSONObject().put("activityId", activityId).put("url", u).put("note", note.trim())
+        val (code, json) = postWith("/v1/growth/submission", body, acctHeaders(), token())
+        if (code !in 200..299) return false to errText(code, json)
+        val d = json.optJSONObject("data") ?: json
+        if (!d.optBoolean("ok", true)) return false to errText(code, d)
+        return true to ""
     }
 
     /** 对话日志第一页。cursor 翻页由调用方另发（这里只做第一页 + 可选 cursor）。*/

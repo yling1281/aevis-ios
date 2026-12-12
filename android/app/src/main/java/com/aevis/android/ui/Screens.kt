@@ -1405,15 +1405,6 @@ private fun SubPageHost(
         // 那会把 backTo 记成 chatbg 自己，于是 chatbg ⇄ chatlook 互相弹（115 修）
         route == "chatbg" -> ChatBgScreen(onBack = back)
         route == "diary" -> DiaryScreen(onBack = back)
-        // 174：统一到**半窗**（有实时预览、按 pid 独立），整页版 ChatSettingsPage 不再挂路由
-        route.startsWith("chatset:") -> {
-            val cpid = route.removePrefix("chatset:")
-            ChatSettingsSheet(
-                pid = cpid,
-                onOpenPersona = { go("personaedit:" + cpid) },
-                onClose = { back() }
-            )
-        }
         route.startsWith("diary:") ->
             DiaryScreen(onBack = back, onlyPid = route.removePrefix("diary:"))
         route == "font" -> FontScreen(onBack = back)
@@ -1430,7 +1421,10 @@ private fun SubPageHost(
             ChatScreen(
                 pid = route.removePrefix("chat:"),
                 onBack = back,
-                onOpenRoleSet = { goNow("chatset:" + it) },
+                // 2026-12-12 用户口径：聊天页右上角三点**直接跳角色设置整页**，
+                // 原来那条 `chatset:`（ChatSettingsSheet 半窗二级菜单）已整块删除，
+                // 只留这一条主路径 —— 聊天设置本身仍在角色设置页的「聊天模式」里。
+                onOpenRoleSet = { goNow("roleset:" + it) },
                 onOpenPersona = { goNow("persona:" + it) },
                 onOpenLook = { setBackTo("chat:" + it); goNow("chatlook") },
                 onOpenDiary = { setBackTo("chat:" + it); goNow("diary:" + it) },

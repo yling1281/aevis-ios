@@ -284,10 +284,14 @@ struct EmojiPackView: View {
         loading = packs.isEmpty
         errorText = ""
         do {
-            let fresh = try await APIClient.emojiPacks(token: session.token)
-            packs = fresh
-            if fresh.isEmpty { errorText = "服务端暂时没有表情包数据" }
+            // 直接打接口而不是 `emojiPacks()`：那个带 30 分钟硬缓存，刚上传完会看不到新包
+            let json = try await APIClient.request("/v1/emoji/list", token: session.token)
+            packs = APIClient.parseEmojiPacks(json)
+            if packs.isEmpty { errorText = "服务端暂时没有已上架的表情包" }
         } catch {
+            if packs.isEmpty {
+                packs = APIClient.cachedJSON(.emojiPacks).map(APIClient.parseEmojiPacks) ?? []
+            }
             let text = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
             errorText = text.isEmpty ? "表情包加载失败，稍后再试" : text
         }
