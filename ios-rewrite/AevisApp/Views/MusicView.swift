@@ -1307,6 +1307,16 @@ struct MusicCloudBrowser: View {
     @State private var listLoading = true
     @State private var listError = ""
 
+    /// 推荐新歌（三块各自独立 state，一段失败不影响其它两段）
+    @State private var newsongs: [NeteaseSong] = []
+    @State private var newsongsLoading = true
+    @State private var newsongsError = ""
+
+    /// 排行榜
+    @State private var tops: [NeteasePlaylist] = []
+    @State private var topsLoading = true
+    @State private var topsError = ""
+
     /// 非 nil = 正看这个歌单的曲目
     @State private var opened: NeteasePlaylist?
     @State private var tracks: [NeteaseSong] = []
@@ -1339,6 +1349,10 @@ struct MusicCloudBrowser: View {
                         } else if let opened = opened {
                             playlistBlock(opened)
                         } else {
+                            // 网易云官方的站位：先「推荐新歌」（能直接点播），再「排行榜」，最后「推荐歌单」。
+                            // 三块各自 loading / 空 / 失败，任何一块挂了另外两块照常显示。
+                            newsongBlock
+                            topBlock
                             recommendBlock
                         }
                     }
@@ -1365,7 +1379,12 @@ struct MusicCloudBrowser: View {
             Text("退出后回到游客态：搜索和免费曲照常能听，会员曲会变灰。")
         }
         .task {
-            if playlists.isEmpty { await loadPlaylists() }
+            // 三路并发（原来只拉歌单，所以整页除了歌单卡片什么都没有）。
+            // 用 async let 而不是串行 await：新歌 / 排行榜挂了，推荐歌单照样出来。
+            async let playlistsJob: Void = loadPlaylists()
+            async let newsongsJob: Void = loadNewsongs()
+            async let topsJob: Void = loadTops()
+            _ = await (playlistsJob, newsongsJob, topsJob)
         }
     }
 
@@ -1450,6 +1469,105 @@ struct MusicCloudBrowser: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
         .glassSurface(in: Capsule(), material: .ultraThinMaterial)
+    }
+
+    // MARK: 推荐新歌
+
+    /// 网易云官方首页第一屏就是「推荐新歌」——直接能点播，不是只能看歌单。
+    private var newsongBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("推荐新歌", note: "点一首直接播")
+
+            if newsongsLoading {
+                loadingRow
+            } else if !newsongsError.isEmpty || newsongs.isEmpty {
+                // 失败和空都只给一行灰字：用户要的是「能听」，不是一堆错误弹窗
+                Text("推荐新歌这次没拿到，点上面搜索试试")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    // ⚠️ 必须 LazyHStack：首屏 12 张封面若同时建出来会一起解码，
+                    // 把主线程占满（另一个 worker 刚把歌单那块从 HStack 改成 Lazy 修卡死）。
+                    LazyHStack(spacing: 12) {
+                        ForEach(newsongs.indices, id: \.self) { index in
+                            Button {
+                                Task { await player.playInQueue(newsongs, startAt: index) }
+                            } label: {
+                                newsongCard(newsongs[index])
+                            }
+                            .buttonStyle(AevisPressStyle(scale: 0.95))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    private func newsongCard(_ song: NeteaseSong) -> some View {
+        let current = player.song?.id == song.id
+        return VStack(alignment: .leading, spacing: 6) {
+            CoverImage(url: song.cover, size: 108, radius: 16,
+                       cacheKey: MusicArtworkCache.songKey(song.id))
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: current && player.isPlaying ? "waveform" : "play.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(Color.black.opacity(0.42), in: Circle())
+                        .padding(6)
+                }
+
+            Text(song.name)
+                .font(.system(size: 12.5, weight: current ? .semibold : .medium))
+                .foregroundStyle(current ? AE.accent : AE.textPrimary)
+                .lineLimit(1)
+                .frame(width: 108, alignment: .leading)
+
+            Text(song.artist)
+                .font(.system(size: 10.5))
+                .foregroundStyle(AE.textSecondary)
+                .lineLimit(1)
+                .frame(width: 108, alignment: .leading)
+        }
+        .frame(width: 108)
+    }
+
+    // MARK: 排行榜
+
+    /// 榜单卡片**直接复用 `playlistCard`**（和推荐歌单同一套样式），点开就是整单曲目。
+    private var topBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("排行榜", note: "点开看整单")
+
+            if topsLoading {
+                loadingRow
+            } else if !topsError.isEmpty || tops.isEmpty {
+                Text("排行榜没拿到")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(tops) { list in
+                            Button {
+                                opened = list
+                                Task { await loadTracks(list) }
+                            } label: {
+                                playlistCard(list)
+                            }
+                            .buttonStyle(AevisPressStyle(scale: 0.95))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
     }
 
     // MARK: 推荐歌单
@@ -1857,6 +1975,32 @@ struct MusicCloudBrowser: View {
             listError = message(error)
         }
         listLoading = false
+    }
+
+    @MainActor
+    private func loadNewsongs(force: Bool = false) async {
+        if !force, !newsongs.isEmpty { return }
+        newsongsLoading = true
+        newsongsError = ""
+        do {
+            newsongs = try await NeteaseAPI.recommendSongs(limit: 12)
+        } catch {
+            newsongsError = message(error)
+        }
+        newsongsLoading = false
+    }
+
+    @MainActor
+    private func loadTops(force: Bool = false) async {
+        if !force, !tops.isEmpty { return }
+        topsLoading = true
+        topsError = ""
+        do {
+            tops = try await NeteaseAPI.toplists()
+        } catch {
+            topsError = message(error)
+        }
+        topsLoading = false
     }
 
     @MainActor

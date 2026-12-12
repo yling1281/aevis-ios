@@ -335,6 +335,9 @@ actor NeteaseCache {
     private var urls: [Int64: (at: Date, url: URL)] = [:]
     private var lists: [String: (at: Date, playlists: [NeteasePlaylist])] = [:]
     private var details: [Int64: (at: Date, songs: [NeteaseSong])] = [:]
+    /// 推荐新歌：5 分钟。`personalized/newsong` 是网易云**按天/按时段**刷的，
+    /// 缓存太久会让用户觉得「一直没变」，太短又变成每次进页面都打一次。
+    private var newsongs: [String: (at: Date, songs: [NeteaseSong])] = [:]
     /// 歌词基本不变，缓存一天；只留最近 30 首，别让缓存无限长。
     private var lyrics: [Int64: (at: Date, text: String)] = [:]
     /// 解析好的歌词文档（含词曲信息），同样缓存一天
@@ -343,6 +346,8 @@ actor NeteaseCache {
     private let searchTTL: TimeInterval = 600
     private let urlTTL: TimeInterval = 300
     private let listTTL: TimeInterval = 900
+    /// 推荐新歌专用 TTL（5 分钟，比歌单短：新歌本来就是「今天推什么」）
+    private let newsongTTL: TimeInterval = 300
 
     func searchHit(_ key: String) -> [NeteaseSong]? {
         guard let row = search[key], Date().timeIntervalSince(row.at) < searchTTL else { return nil }
@@ -370,6 +375,20 @@ actor NeteaseCache {
     }
 
     func putPlaylists(_ key: String, _ value: [NeteasePlaylist]) { lists[key] = (Date(), value) }
+
+    /// 推荐新歌命中（5 分钟）
+    func newsongsHit(_ key: String) -> [NeteaseSong]? {
+        guard let row = newsongs[key], Date().timeIntervalSince(row.at) < newsongTTL else { return nil }
+        return row.songs
+    }
+
+    /// 推荐新歌落缓存。只留最近 8 组（`limit` 不同算不同键），别让 actor 无限长。
+    func putNewsongs(_ key: String, _ songs: [NeteaseSong]) {
+        newsongs[key] = (Date(), songs)
+        if newsongs.count > 8 {
+            for k in newsongs.keys.prefix(4) { newsongs.removeValue(forKey: k) }
+        }
+    }
 
     func detailHit(_ id: Int64) -> [NeteaseSong]? {
         guard let row = details[id], Date().timeIntervalSince(row.at) < listTTL else { return nil }
@@ -562,6 +581,49 @@ enum NeteaseAPI {
             // 未登录时极少数情况下 `result` 会被换成别的结构 → 明确报「接口变了」
             throw NeteaseError.changed
         }
+        let lists = rows.compactMap(parsePlaylist)
+        await NeteaseCache.shared.putPlaylists(key, lists)
+        return lists
+    }
+
+    // MARK: 推荐新歌
+
+    /// 推荐新歌（无需登录）。走 eapi `/api/personalized/newsong`，游客也能拿到 12 首。
+    ///
+    /// ⚠️ 响应里 `result` 每一项**可能是包了一层的**：老形态是 `{"song": {...}, "picUrl": ...}`，
+    /// 新形态直接把歌曲字段摊平（`id / name / ar / al / dt`）。两种都认，
+    /// 否则换个 region / 换了版本就整块空 —— 用户看到的就是「网易云页什么都没有」。
+    ///
+    /// 语义和 `recommendPlaylists` 保持一致：`result` 不是数组 → `.changed`（不拿空数组糊过去），
+    /// 是数组但解析为空 → 返回空数组，由界面显示一行灰字。
+    static func recommendSongs(limit: Int = 12) async throws -> [NeteaseSong] {
+        let key = "newsong|\(limit)"
+        if let hit = await NeteaseCache.shared.newsongsHit(key) { return hit }
+
+        let json = try await eapi("/api/personalized/newsong", [
+            "type": "recommend", "limit": limit, "areaId": 0
+        ])
+        guard let rows = json["result"] as? [[String: Any]] else { throw NeteaseError.changed }
+        let songs = rows.compactMap { row -> NeteaseSong? in
+            if let inner = row["song"] as? [String: Any] { return parseSong(inner) }
+            return parseSong(row)
+        }
+        await NeteaseCache.shared.putNewsongs(key, songs)
+        return songs
+    }
+
+    // MARK: 排行榜
+
+    /// 官方排行榜（飙升榜 / 新歌榜 / 原创榜 …），`/api/toplist/detail` 一次给全。
+    ///
+    /// 和推荐歌单**共用 `lists` 缓存**，键前缀 `toplist|`，互不覆盖。
+    /// `parsePlaylist` 已经认 `coverImgUrl` / `trackCount` / `playCount`，这里不重复造轮子。
+    static func toplists() async throws -> [NeteasePlaylist] {
+        let key = "toplist|1000"
+        if let hit = await NeteaseCache.shared.playlistsHit(key) { return hit }
+
+        let json = try await eapi("/api/toplist/detail", ["n": 1000])
+        guard let rows = json["list"] as? [[String: Any]] else { throw NeteaseError.changed }
         let lists = rows.compactMap(parsePlaylist)
         await NeteaseCache.shared.putPlaylists(key, lists)
         return lists
