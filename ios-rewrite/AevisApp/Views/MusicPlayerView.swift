@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - 播放页（spec §4）
 //
@@ -22,8 +23,16 @@ struct MusicPlayerView: View {
     @State private var toast = ""
     @State private var showQueue = false
     @State private var showAnnotations = false
+    /// 网易云解析出来的歌词文档（逐行 + 作词作曲）。**不用歌手名兜底**。
+    @State private var doc: MusicLyricDocument?
+    /// 背景大图（本地缓存优先，不在每次打开时重新拉）
+    @State private var backdropImage: UIImage?
 
-    private var lines: [MusicLyricLine] { store.lines(for: player.song?.id) }
+    /// 歌词行：优先用播放页自己拉到的那份（解析更全），退回本机存的（手动绑定的 LRC）
+    private var lines: [MusicLyricLine] {
+        if let doc, !doc.lines.isEmpty { return doc.lines }
+        return store.lines(for: player.song?.id)
+    }
     private var currentIndex: Int? { MusicLRC.index(in: lines, at: player.elapsed) }
     private var total: Double {
         player.duration > 0 ? player.duration : (player.song?.seconds ?? 0)
@@ -43,12 +52,13 @@ struct MusicPlayerView: View {
             }
         }
         .background(Color.black)
-        .aeSwipeBack(enabled: true) { dismiss() }
+        .aeEdgeSwipeBack { dismiss() }
         .sheet(isPresented: $showQueue) { MusicQueueSheet() }
         .sheet(isPresented: $showAnnotations) {
             MusicAnnotationSheet(songID: player.song?.id, songName: player.song?.name ?? "")
         }
         .overlay(alignment: .bottom) { toastView }
+        .task(id: player.song?.id) { await loadLyricsAndArtwork() }
     }
 
     // MARK: 背景
@@ -56,18 +66,14 @@ struct MusicPlayerView: View {
     private var backdrop: some View {
         ZStack {
             Color.hex(0x14141A)
-            if let cover = player.song?.cover {
-                AsyncImage(url: cover) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Color.clear
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .blur(radius: 60)
-                .opacity(0.9)
+            if let image = backdropImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .blur(radius: 60)
+                    .opacity(0.9)
             }
             Color.black.opacity(0.45)
         }
@@ -78,15 +84,18 @@ struct MusicPlayerView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
+            // 标准导航返回（不是「收起」箭头）：圆形浅底 + chevron.left + 44×44。
             Button { dismiss() } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 16, weight: .semibold))
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .background(Circle().fill(Color.white.opacity(0.14)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("收起播放页")
+            .accessibilityLabel("返回")
 
             VStack(spacing: 1) {
                 Text(player.song?.name ?? "还没有选歌")
@@ -126,12 +135,17 @@ struct MusicPlayerView: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 28)
+        // 形态切换：只在**竖向**滑动时切，且歌词态交给 ScrollView 自己滚（不然歌词滚不动）
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
                 .onEnded { value in
-                    if value.translation.height < -44 {
+                    guard mode != .lyrics else { return }
+                    let dy = value.translation.height
+                    let dx = value.translation.width
+                    guard abs(dy) > abs(dx) * 1.5 else { return }
+                    if dy < -44 {
                         withAnimation(.easeInOut(duration: 0.22)) { mode = .lyrics }
-                    } else if value.translation.height > 44 {
+                    } else if dy > 44 {
                         withAnimation(.easeInOut(duration: 0.22)) { mode = .cover }
                     }
                 }
@@ -141,7 +155,8 @@ struct MusicPlayerView: View {
     private var coverState: some View {
         VStack(spacing: 16) {
             Spacer(minLength: 12)
-            CoverImage(url: player.song?.cover, size: 300, radius: 16)
+            CoverImage(url: player.song?.cover, size: 300, radius: 16,
+                       cacheKey: player.song.map { MusicArtworkCache.songKey($0.id) })
                 .shadow(color: Color.black.opacity(0.35), radius: 24, y: 12)
                 .onTapGesture {
                     withAnimation(.easeInOut(duration: 0.22)) { mode = .lyrics }
@@ -149,7 +164,8 @@ struct MusicPlayerView: View {
             Text(creditLine)
                 .font(.system(size: 12))
                 .foregroundStyle(Color.white.opacity(0.55))
-                .lineLimit(1)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             Text("点封面看歌词，往下滑收起")
                 .font(.system(size: 10.5))
@@ -158,39 +174,53 @@ struct MusicPlayerView: View {
         .padding(.bottom, 8)
     }
 
-    /// `作曲：X`：网易云这套接口没回 credits，按 spec 允许的兜底显示专辑名。
+    /// `作词：X　作曲：X`：**只显示网易云 LRC 里真实解析到的**。
+    /// 解析不到就不显示这一行（绝不拿歌手名糊），退回专辑名。
     private var creditLine: String {
+        if let doc, !doc.writerLine.isEmpty { return doc.writerLine }
+        if let doc, !doc.creditSummary.isEmpty { return doc.creditSummary }
         guard let song = player.song else { return "" }
-        return song.album.isEmpty ? "未知专辑" : "专辑：\(song.album)"
+        return song.album.isEmpty ? "" : "专辑：\(song.album)"
     }
 
     private var lyricState: some View {
         ZStack {
             if lines.isEmpty {
                 VStack(spacing: 8) {
-                    Text("这首歌还没有歌词")
+                    Text("暂无歌词")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("在批注本旁边「绑定歌词」贴上 LRC，这里就会逐行滚动。")
+                    Text("网易云这首没有给歌词（纯音乐 / 未收录）。点右上角「批注本」旁的绑定入口可以自己贴 LRC。")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.white.opacity(0.55))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 40)
                 }
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 20) {
-                            ForEach(lines.indices, id: \.self) { index in
-                                lyricRow(index: index, line: lines[index])
-                                    .id(index)
-                            }
-                        }
-                        .padding(.vertical, 220)
-                        .padding(.horizontal, 24)
+                VStack(spacing: 0) {
+                    // 词曲信息放在歌词顶部（有才显示；没有就不占高度）
+                    if let doc, !doc.creditSummary.isEmpty {
+                        Text(doc.creditSummary)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.white.opacity(0.35))
+                            .lineLimit(1)
+                            .padding(.bottom, 6)
                     }
-                    .onAppear { scroll(proxy, animated: false) }
-                    .onChange(of: currentIndex) { _ in scroll(proxy, animated: true) }
+
+                    ScrollViewReader { proxy in
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: 20) {
+                                ForEach(lines.indices, id: \.self) { index in
+                                    lyricRow(index: index, line: lines[index])
+                                        .id(index)
+                                }
+                            }
+                            .padding(.vertical, 200)
+                            .padding(.horizontal, 24)
+                        }
+                        .onAppear { scroll(proxy, animated: false) }
+                        .onChange(of: currentIndex) { _ in scroll(proxy, animated: true) }
+                    }
                 }
             }
         }
@@ -223,7 +253,8 @@ struct MusicPlayerView: View {
     private var singleState: some View {
         VStack(spacing: 22) {
             Spacer(minLength: 12)
-            CoverImage(url: player.song?.cover, size: 260, radius: 18)
+            CoverImage(url: player.song?.cover, size: 260, radius: 18,
+                       cacheKey: player.song.map { MusicArtworkCache.songKey($0.id) })
                 .shadow(color: Color.black.opacity(0.35), radius: 24, y: 12)
                 .onTapGesture {
                     withAnimation(.easeInOut(duration: 0.22)) { mode = .lyrics }
@@ -477,6 +508,38 @@ struct MusicPlayerView: View {
     }
 
     // MARK: - 动作
+
+    /// 拉一次歌词文档 + 背景大图。两者都走本地缓存，第二次进来是**同步命中**，不再发请求。
+    @MainActor
+    private func loadLyricsAndArtwork() async {
+        doc = nil
+        backdropImage = nil
+        guard let song = player.song else { return }
+
+        // 封面：内存 → 磁盘 → 网络（失败保留纯色底）
+        if song.id != 0 {
+            let key = MusicArtworkCache.songKey(song.id)
+            if let memory = MusicArtworkCache.shared.memoryImage(for: key) {
+                backdropImage = memory
+            } else {
+                backdropImage = await MusicArtworkCache.shared.image(for: key, url: song.cover)
+            }
+        }
+
+        // 本地导入的音频没有网易云歌词：只用本机绑定的那份
+        guard song.id > 0 else { return }
+
+        // 先让 MusicStore 也拉一份（首页三行区 / 全局字幕浮层都读 store）
+        await store.fetchRemoteLyricsIfNeeded(for: song)
+        if let fetched = try? await NeteaseAPI.lyricDocument(id: song.id) {
+            doc = fetched
+            // 播放页解析到的逐行歌词回填给本机：退出到首页 / 字幕浮层也能立刻用，
+            // 而且 MusicStore 那边不会再重复请求一次。
+            if !fetched.lines.isEmpty {
+                store.adoptParsedLyrics(fetched.lines, for: song.id)
+            }
+        }
+    }
 
     @MainActor
     private func collect(_ text: String) {

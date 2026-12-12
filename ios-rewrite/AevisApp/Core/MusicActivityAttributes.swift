@@ -35,6 +35,11 @@ struct MusicActivityAttributes: ActivityAttributes {
         var duration: Double
         /// 开始播放的那个时间点（用于让系统自己推进度，不要每秒 update）
         var startedAt: Date
+        /// 写这次 state 时**已经播到第几秒**。
+        /// 播放中不用它（进度由 `startedAt + 系统计时` 推算）；
+        /// **暂停时必须用它** —— `ProgressView(timerInterval:)` 不会自己冻住，
+        /// 不用 elapsed 冻结的话，暂停后卡片进度条还在往前走（用户报「显示的还是在播放」）。
+        var elapsed: Double = 0
     }
 
     /// 歌曲 id，整场 Live Activity 的生命周期标识

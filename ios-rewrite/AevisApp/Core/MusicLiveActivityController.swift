@@ -64,7 +64,8 @@ enum MusicLiveActivity {
             lyricLine: lyricLine,
             isPlaying: true,
             duration: duration,
-            startedAt: startedAt
+            startedAt: startedAt,
+            elapsed: 0
         )
         guard let fitted = fitted(state) else { return }
 
@@ -94,7 +95,8 @@ enum MusicLiveActivity {
         lyricLine: String,
         isPlaying: Bool,
         duration: Double,
-        startedAt: Date
+        startedAt: Date,
+        elapsed: Double = 0
     ) async {
 
         let state = MusicActivityAttributes.ContentState(
@@ -104,7 +106,8 @@ enum MusicLiveActivity {
             lyricLine: lyricLine,
             isPlaying: isPlaying,
             duration: duration,
-            startedAt: startedAt
+            startedAt: startedAt,
+            elapsed: max(elapsed, 0)
         )
         guard let fitted = fitted(state) else { return }
 

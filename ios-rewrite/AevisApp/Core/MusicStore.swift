@@ -123,6 +123,18 @@ final class MusicStore: ObservableObject {
 
     func hasLyrics(_ songID: Int64?) -> Bool { !lines(for: songID).isEmpty }
 
+    /// 播放页已经解析好的逐行歌词，直接交给本机一份（不重复请求、不重复解析）。
+    ///
+    /// 背景：网易云歌词有两条通道（eapi / 普通 GET），播放页自己拿到后就该让
+    /// 首页三行区、全局字幕浮层、灵动岛都立刻能用 —— 否则会出现
+    /// 「播放页有歌词，退出到首页就没了」。
+    func adoptParsedLyrics(_ rows: [MusicLyricLine], for songID: Int64) {
+        guard songID > 0, !rows.isEmpty, parsedLyrics[songID] == nil else { return }
+        parsedLyrics[songID] = rows
+        // `parsedLyrics` 故意不是 @Published（0.5s tick 会把整页刷崩），这里手动通知一次
+        objectWillChange.send()
+    }
+
     /// 手动绑定 LRC（粘贴文本）
     func bindLyrics(_ raw: String, for songID: Int64) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -135,7 +147,8 @@ final class MusicStore: ObservableObject {
     /// 本机没有歌词时向网易云要一次；失败静默（歌词不是硬需求，界面走「还没有歌词」）。
     func fetchRemoteLyricsIfNeeded(for song: NeteaseSong) async {
         let id = song.id
-        guard id > 0, lyricText[id] == nil, !remoteRequested.contains(id) else { return }
+        guard id > 0, lyricText[id] == nil, parsedLyrics[id] == nil,
+              !remoteRequested.contains(id) else { return }
         remoteRequested.insert(id)
         do {
             let raw = try await NeteaseAPI.lyric(id: id)
@@ -144,7 +157,10 @@ final class MusicStore: ObservableObject {
             parsedLyrics[id] = MusicLRC.parse(raw)
             saveSoon()
         } catch {
-            // 纯音乐 / 无版权 / 接口变了 —— 都不弹错，界面自己显示空状态
+            // 纯音乐 / 无版权 / 接口变了 —— 都不弹错，界面自己显示空状态。
+            // 但**失败不能永久拉黑这首歌**：旧版把 id 提前塞进 `remoteRequested`，
+            // 一次网络抖动之后这首歌就再也不会有歌词了（用户报「歌词你也没有搞」）。
+            remoteRequested.remove(id)
         }
     }
 

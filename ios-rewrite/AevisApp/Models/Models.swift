@@ -203,6 +203,12 @@ struct Msg: Identifiable, Codable, Equatable {
     var img: String = ""    // 图片地址（本地或服务端相对路径）
     var skip: Bool = false  // 从上下文移除
     var quote: String = ""
+    /// 写入本机的时间（秒级时间戳，2026-12-12 新增）。
+    ///
+    /// 用途只有一个：角色设置页推算「加好友天数」——取这里**最早**的一条当关系起点。
+    /// 老数据（没有 `t` 字段）加载后是 0，不参与计算；下次 `LocalStore.save` 会给 0 的行
+    /// 补上当时的写入时间，所以升级后新产生的消息一定有值。
+    var ts: Double = 0
 
     enum CodingKeys: String, CodingKey {
         case role, content
@@ -210,12 +216,26 @@ struct Msg: Identifiable, Codable, Equatable {
         case img = "i"
         case skip = "x"
         case quote = "q"
+        case ts = "t"
     }
 
     init(role: String, content: String, img: String = "") {
         self.role = role
         self.content = content
         self.img = img
+    }
+
+    /// 手写 decode：老文件没有 `t`（ts）字段，缺字段按 0 处理，不能整条丢。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = UUID()
+        role = try c.decode(String.self, forKey: .role)
+        content = try c.decode(String.self, forKey: .content)
+        who = try c.decodeIfPresent(String.self, forKey: .who) ?? ""
+        img = try c.decodeIfPresent(String.self, forKey: .img) ?? ""
+        skip = try c.decodeIfPresent(Bool.self, forKey: .skip) ?? false
+        quote = try c.decodeIfPresent(String.self, forKey: .quote) ?? ""
+        ts = try c.decodeIfPresent(Double.self, forKey: .ts) ?? 0
     }
 }
 
@@ -239,11 +259,15 @@ enum LocalStore {
             m.img = row["i"] as? String ?? ""
             m.skip = (row["x"] as? String) == "1"
             m.quote = row["q"] as? String ?? ""
+            // 老文件没有 `t`：按 0 处理（不参与「加好友天数」，等下次写盘补）
+            m.ts = (row["t"] as? NSNumber)?.doubleValue
+                ?? (row["t"] as? Double) ?? 0
             return m
         }
     }
 
     static func save(pid: String, msgs: [Msg]) {
+        let now = Date().timeIntervalSince1970
         var dict = (try? Data(contentsOf: url))
             .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
         dict[pid] = msgs.map { m -> [String: Any] in
@@ -251,6 +275,9 @@ enum LocalStore {
             if !m.img.isEmpty { row["i"] = m.img }
             if m.skip { row["x"] = "1" }
             if !m.quote.isEmpty { row["q"] = m.quote }
+            // 写入时间：已有就沿用（内存里的老行可能是从磁盘加载的），没有就记「现在」。
+            // 只给缺的补，保证同一条消息反复写盘时间戳不会被刷新。
+            row["t"] = m.ts > 0 ? m.ts : now
             return row
         }
         if let data = try? JSONSerialization.data(withJSONObject: dict) {
@@ -263,6 +290,16 @@ enum LocalStore {
     /// 该会话最后活跃时间（没有就 0）。
     static func lastAt(_ pid: String) -> Date? {
         let t = UserDefaults.standard.double(forKey: "convAt_\(pid)")
+        return t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+
+    /// 该会话**最早**一条消息的写入时间（2026-12-12）。
+    ///
+    /// 用来推算「加好友天数」：用户加好友第一件事就是发消息 / 收到开场问候，
+    /// 所以本地最早的那条消息时间最接近「加好友」这个时刻。
+    /// 老数据（升级前写的行）没有时间戳 → 返回 nil，调用方退回 `aevisFirstSeen_<pid>`。
+    static func firstMessageAt(_ pid: String) -> Date? {
+        let t = load(pid: pid).map(\.ts).filter { $0 > 0 }.min() ?? 0
         return t > 0 ? Date(timeIntervalSince1970: t) : nil
     }
 

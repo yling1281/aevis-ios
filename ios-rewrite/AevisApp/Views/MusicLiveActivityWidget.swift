@@ -79,15 +79,8 @@ struct AevisMusicLiveActivity: Widget {
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                         // 不要自己算百分比：系统按时间区间自己走（`label:` 显式给空，兼容性最好）
-                        ProgressView(
-                            timerInterval: context.state.progressRange,
-                            countsDown: false
-                        ) {
-                            EmptyView()
-                        }
-                        .progressViewStyle(.linear)
-                        .tint(Color.white.opacity(0.9))
-                        .labelsHidden()
+                        // 暂停时必须换成静态进度（见 `MusicProgress`）：`timerInterval` 版不会冻住。
+                        MusicProgress(state: context.state)
                     }
                     .padding(.bottom, 2)
                 }
@@ -162,15 +155,7 @@ private struct MusicLockScreenCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 9) {
-                ProgressView(
-                    timerInterval: state.progressRange,
-                    countsDown: false
-                ) {
-                    EmptyView()
-                }
-                .progressViewStyle(.linear)
-                .tint(Color.white.opacity(0.9))
-                .labelsHidden()
+                MusicProgress(state: state)
 
                 // 只读显示播放状态，锁屏上不做可点交互（点开 App 再控）
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
@@ -226,6 +211,36 @@ private struct MusicCover: View {
     }
 }
 
+// MARK: - 进度条
+//
+// 播放中：`ProgressView(timerInterval:)` 让系统自己走秒（App 端不用每秒 update）。
+// **暂停中**：必须换成 `ProgressView(value:)` 的静态值 —— `timerInterval` 版本没有 pause 参数，
+// 暂停后它照样往前走，看起来像"还在播放"（用户原话：「从灵动岛点进去会暂停音乐，
+// 但是你显示的还是在播放」）。静态值取 App 端写进来的 `elapsed`。
+private struct MusicProgress: View {
+    let state: MusicActivityAttributes.ContentState
+
+    var body: some View {
+        Group {
+            if state.isPlaying {
+                ProgressView(timerInterval: state.progressRange, countsDown: false) {
+                    EmptyView()
+                }
+                .progressViewStyle(.linear)
+                .tint(Color.white.opacity(0.9))
+                .labelsHidden()
+            } else {
+                ProgressView(value: state.frozenFraction) {
+                    EmptyView()
+                }
+                .progressViewStyle(.linear)
+                .tint(Color.white.opacity(0.9))
+                .labelsHidden()
+            }
+        }
+    }
+}
+
 // MARK: - state 的展示用派生值
 
 private extension MusicActivityAttributes.ContentState {
@@ -238,6 +253,13 @@ private extension MusicActivityAttributes.ContentState {
 
     var progressRange: ClosedRange<Date> {
         startedAt...endAt
+    }
+
+    /// 暂停时那根**不动**的进度条：App 端写进来的已播秒数 / 总时长
+    var frozenFraction: Double {
+        let total = (duration.isFinite && duration > 1) ? duration : 1
+        let played = (elapsed.isFinite && elapsed > 0) ? elapsed : 0
+        return min(max(played / total, 0), 1)
     }
 
     /// 歌词行；空串时给一个空格占位，保证卡片高度不跳

@@ -95,11 +95,29 @@ final class MusicSubtitleSettings: ObservableObject {
 // MARK: - 全局字幕浮层（spec §10）
 
 /// 放歌时三行歌词浮在 App 各个页面上（音乐模块自己的页面除外）。
-/// 挂在 `AevisApp` 根视图最上层，**只读**播放器状态，不参与任何点击。
+/// 挂在 `AevisApp` 根视图最上层，**只读**播放器状态。
+///
+/// 2026-12-12 用户要求：「显示字幕如果位置是不固定的话懂吗？就是可以拖动的」。
+/// 所以这一版：
+/// - 字幕卡**可以拖**（想放哪放哪），松手后把**归一化坐标**存进 `UserDefaults`
+///   （`aevis.lyricOverlay.pos`），下次启动 / 换页面都按存的位置显示；
+/// - 拖出安全区会被**夹回来**（`safeAreaInsets` + 卡片自身尺寸），不会跑到刘海或 Dock 下面；
+/// - 面板里选「顶部/中间/底部」预设 → 清掉记忆位置，回到预设；
+/// - 面板里打开「位置固定」→ 禁止拖动（只是锁住，不改已存坐标）。
+///
+/// 同一层里还挂了**全 App 悬浮迷你播放器**（`MusicMiniPlayerBar`）：
+/// 用户在主页 / 聊天 / 设置里也能看到当前这首歌、点一下进播放页。
 struct MusicSubtitleOverlay: View {
     @ObservedObject private var player = MusicPlayer.shared
     @ObservedObject private var settings = MusicSubtitleSettings.shared
     @ObservedObject private var store = MusicStore.shared
+
+    /// 归一化坐标（0…1）。nil = 还没拖过 → 用面板里的预设位置。
+    @State private var pos: CGPoint? = MusicSubtitleOverlay.loadPosition()
+    /// 本次拖动中的位移
+    @State private var drag: CGSize = .zero
+
+    private static let posKey = "aevis.lyricOverlay.pos"
 
     private var lines: [MusicLyricLine] { store.lines(for: player.song?.id) }
     private var index: Int? { MusicLRC.index(in: lines, at: player.elapsed) }
@@ -111,27 +129,103 @@ struct MusicSubtitleOverlay: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            if visible {
-                switch settings.position {
-                case .top:
+        GeometryReader { geo in
+            let cardWidth = min(max(geo.size.width - 56, 200), 460)
+            ZStack(alignment: .bottom) {
+                if visible {
                     card
-                    Spacer(minLength: 0)
-                case .middle:
-                    Spacer(minLength: 0)
-                    card
-                    Spacer(minLength: 0)
-                case .bottom:
-                    Spacer(minLength: 0)
-                    card.padding(.bottom, 92)
+                        .frame(width: cardWidth)
+                        .position(center(geo, cardWidth: cardWidth))
+                        .gesture(dragGesture(geo, cardWidth: cardWidth))
+                        .disabled(settings.pinned)
+                        .opacity(settings.opacity)
+                        .transition(.opacity)
                 }
+                MusicMiniPlayerBar()
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 6)
-        .opacity(visible ? settings.opacity : 0)
         .animation(.easeInOut(duration: 0.22), value: visible)
-        .allowsHitTesting(false)
+        .onChange(of: settings.position) { _ in
+            // 用户选了预设位置 → 清掉拖拽记忆，立刻按预设走
+            pos = nil
+            MusicSubtitleOverlay.clearPosition()
+        }
+    }
+
+    // MARK: 位置
+
+    private static func loadPosition() -> CGPoint? {
+        guard let raw = UserDefaults.standard.string(forKey: posKey) else { return nil }
+        let parts = raw.split(separator: ",")
+        guard parts.count == 2,
+              let x = Double(parts[0]), let y = Double(parts[1]),
+              x.isFinite, y.isFinite else { return nil }
+        return CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
+    }
+
+    private static func savePosition(_ p: CGPoint) {
+        UserDefaults.standard.set("\(p.x),\(p.y)", forKey: posKey)
+    }
+
+    private static func clearPosition() {
+        UserDefaults.standard.removeObject(forKey: posKey)
+    }
+
+    /// 基准中心点（未拖动时）
+    private func basePoint(_ geo: GeometryProxy) -> CGPoint {
+        if let pos {
+            return CGPoint(x: pos.x * geo.size.width, y: pos.y * geo.size.height)
+        }
+        switch settings.position {
+        case .top: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.17)
+        case .middle: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.5)
+        case .bottom: return CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.78)
+        }
+    }
+
+    private func center(_ geo: GeometryProxy, cardWidth: CGFloat) -> CGPoint {
+        clamped(
+            CGPoint(x: basePoint(geo).x + drag.width, y: basePoint(geo).y + drag.height),
+            geo: geo,
+            cardWidth: cardWidth
+        )
+    }
+
+    /// 夹在安全区内：左右留 12pt，顶部避开状态栏 / 返回键，底部避开迷你播放器 + Dock。
+    private func clamped(_ point: CGPoint, geo: GeometryProxy, cardWidth: CGFloat) -> CGPoint {
+        let inset = geo.safeAreaInsets
+        let halfWidth = cardWidth / 2
+        let minX = halfWidth + 12
+        let maxX = max(geo.size.width - halfWidth - 12, minX)
+        let minY = inset.top + 56
+        let maxY = max(geo.size.height - 168, minY)
+        return CGPoint(
+            x: min(max(point.x, minX), maxX),
+            y: min(max(point.y, minY), maxY)
+        )
+    }
+
+    private func dragGesture(_ geo: GeometryProxy, cardWidth: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .onChanged { value in
+                drag = value.translation
+            }
+            .onEnded { value in
+                let base = basePoint(geo)
+                let target = clamped(
+                    CGPoint(x: base.x + value.translation.width, y: base.y + value.translation.height),
+                    geo: geo,
+                    cardWidth: cardWidth
+                )
+                let normalized = CGPoint(
+                    x: min(max(target.x / max(geo.size.width, 1), 0), 1),
+                    y: min(max(target.y / max(geo.size.height, 1), 0), 1)
+                )
+                pos = normalized
+                MusicSubtitleOverlay.savePosition(normalized)
+                drag = .zero
+            }
     }
 
     private var card: some View {
@@ -154,12 +248,101 @@ struct MusicSubtitleOverlay: View {
         .lineLimit(2)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(
+            Color.black.opacity(0.22),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var currentText: String {
-        guard let i = index, lines.indices.contains(i) else { return player.song?.name ?? "" }
+        guard let i = index, lines.indices.contains(i) else { return lines.first?.text ?? "" }
         return lines[i].text
+    }
+}
+
+// MARK: - 全 App 悬浮迷你播放器
+
+/// 迷你播放器：**音乐页以外**常驻在底部胶囊 Dock 上方（主页 / 聊天 / 设置 / 二级页都能看到）。
+///
+/// 用户原话「还有这个就是那个悬浮的那个」。只读 `MusicPlayer.shared`：
+/// 封面 + 歌名 + 歌手 + 播放键 + 细进度条；点整行进播放页，点播放键直接播/停。
+/// 高度卡在 Dock 上方 88pt，不压胶囊；没有歌 / 正在音乐模块里时自动隐藏。
+struct MusicMiniPlayerBar: View {
+    @ObservedObject private var player = MusicPlayer.shared
+    @State private var showPlayer = false
+
+    private var visible: Bool {
+        player.song != nil && !player.musicScreenVisible
+    }
+
+    var body: some View {
+        Group {
+            if visible { bar }
+        }
+    }
+
+    private var bar: some View {
+        HStack(spacing: 10) {
+            CoverImage(url: player.song?.cover, size: 40, radius: 9,
+                       cacheKey: player.song.map { MusicArtworkCache.songKey($0.id) })
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.song?.name ?? "")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if player.isLoading {
+                ProgressView().controlSize(.small)
+            } else {
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(AE.accent)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(alignment: .bottom) {
+            GeometryReader { geo in
+                Capsule()
+                    .fill(AE.accent.opacity(0.55))
+                    .frame(width: max(geo.size.width * player.progress, 0), height: 2)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            .allowsHitTesting(false)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .onTapGesture {
+            if player.song != nil { showPlayer = true }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 88)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .fullScreenCover(isPresented: $showPlayer) { MusicPlayerView() }
+    }
+
+    private var subtitle: String {
+        if player.isLoading { return "正在取播放地址…" }
+        if !player.errorText.isEmpty { return player.errorText }
+        let artist = player.song?.artist ?? ""
+        return artist.isEmpty ? MusicTime.full(player.elapsed) : "\(artist) · \(MusicTime.full(player.elapsed))"
     }
 }
 
@@ -613,7 +796,7 @@ struct MusicSubtitleSheet: View {
                         .pickerStyle(.segmented)
 
                         HStack(spacing: 8) {
-                            Text("位置固定")
+                            Text("位置固定（禁止拖动）")
                                 .font(.system(size: 13))
                                 .foregroundStyle(AE.textPrimary)
                             Spacer(minLength: 0)
@@ -623,9 +806,10 @@ struct MusicSubtitleSheet: View {
                     .padding(12)
                     .glassCard(cornerRadius: 16)
 
-                    Text("也可以在 App 里直接上下拖动字幕，松手后记住位置。")
+                    Text("也可以直接在 App 里拖动字幕：松手后位置会记住，下次打开还在那儿；拖出屏幕边缘会自动夹回安全区。选了上面三个预设位置会清掉拖拽记忆。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
