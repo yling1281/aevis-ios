@@ -116,6 +116,19 @@ struct ChatView: View {
     @State private var atBottom = true
     /// 首次进入是否已经做过「无动画定位到底」。
     @State private var didInitialScroll = false
+    /// 2026-12-12：用户手动拖过列表、且还没真正回到底部。
+    /// 为 true 时所有自动贴底一律停手 —— 上翻历史的人一秒都不该被拽回去。
+    @State private var stickyPaused = false
+    /// 输入栏顶边（全局坐标）。用来算「列表被输入栏/键盘盖住多少」，补到列表末尾。
+    @State private var inputBarTopY: CGFloat = 0
+
+    /// 贴底判定阈值：距底部哨兵 < 一个「自己发的气泡」的高度（约 120pt）就算贴底。
+    /// 2026-12-12 用户口径：**以最后一条消息的底为底**，不是它的顶。
+    private static let stickThreshold: CGFloat = 120
+    /// 列表末尾哨兵的 id。滚动目标永远是它 —— 而不是 `msgs.last.id`：
+    /// 发送后立即追加的那条空 assistant 占位是**不渲染**的（见 `isPendingAssistant`），
+    /// `scrollTo(last.id)` 找不到这个 id 会整次静默失效，这就是「发完停在原地」的主因。
+    private static let bottomAnchorID = "__BOTTOM__"
 
     /// 每角色独立的 UserDefaults key。
     private var modelKey: String { "aevisModel_\(persona.id)" }
@@ -163,6 +176,8 @@ struct ChatView: View {
                 // 用 GeometryReader 拿视口高度，配合底部哨兵算出「离底部多远」→ 判断是否贴底。
                 // iOS 16 没有 onScrollGeometryChange，只能用坐标对比这一套。
                 GeometryReader { geo in
+                    // 列表底边被输入栏盖住多少（正常版式下输入栏占位不浮层 → 0）
+                    let coverInset = bottomCoverInset(viewportBottom: geo.frame(in: .global).maxY)
                     ScrollView {
                         LazyVStack(spacing: 10) {
                             // 2026-12-03「Q 弹」：列表插入/删除走同一条弹簧。
@@ -191,19 +206,24 @@ struct ChatView: View {
                                 }
                                 .padding(.horizontal, 14)
                             }
-                            // 底部哨兵：取它的**上沿 minY**。
-                            //   · 贴底：minY ≈ 视口高 → minY-vh ≈ 0
-                            //   · 上翻：minY > 视口高（哨兵被推到屏幕下方）
-                            //   · 内容比屏幕短：minY < 视口高 → 负数
-                            // 用 (minY - vh) < 80 判定：贴底和「短内容」都算贴底，上翻多了才算离开。
+                            // 2026-12-12 输入栏补偿：只有列表**真的**被输入栏/键盘盖住时才 >0。
+                            // 正常版式里输入栏在 VStack 里占位、不浮层 → coverInset 恒为 0，不留空白；
+                            // 一旦哪天改成 overlay（或系统把它压到列表上），这里自动补出对应高度，
+                            // 保证「最后一条的底」始终露在输入栏上沿之上。
+                            if coverInset > 0 {
+                                Color.clear.frame(height: coverInset)
+                            }
+                            // 底部哨兵：滚动目标就是**它的底边**。
+                            //   · 贴底：底边 ≈ 视口底 → 距离 ≈ 0（内容不足一屏时为负数）
+                            //   · 上翻：底边被推到视口底之下 → 距离 = 上翻了多少
                             Color.clear
                                 .frame(height: 1)
-                                .id("__BOTTOM__")
+                                .id(Self.bottomAnchorID)
                                 .background(
                                     GeometryReader { g in
                                         Color.clear.preference(
                                             key: BottomEdgeKey.self,
-                                            value: g.frame(in: .named("chatScroll")).minY
+                                            value: g.frame(in: .named("chatScroll")).maxY
                                         )
                                     }
                                 )
@@ -211,30 +231,53 @@ struct ChatView: View {
                         .padding(.vertical, 10)
                     }
                     .coordinateSpace(name: "chatScroll")
-                    .onPreferenceChange(BottomEdgeKey.self) { bottomMinY in
-                        atBottom = (bottomMinY - geo.size.height) < 80
+                    // 用户手动拖列表（≥5pt）→ 立刻停掉所有自动贴底，绝不把他拽回底部。
+                    // 只有真正回到「距底 < 16pt」时（见下面的 onPreferenceChange）才恢复跟随。
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 5)
+                            .onChanged { _ in if !stickyPaused { stickyPaused = true } }
+                    )
+                    .onPreferenceChange(BottomEdgeKey.self) { bottomMaxY in
+                        // 距底部哨兵的距离（0 = 正好贴住；负数 = 内容不足一屏）
+                        let dist = bottomMaxY - geo.size.height
+                        let stick = dist < Self.stickThreshold   // 120pt ≈ 一个自己发的气泡高
+                        // 只在结论变化时写状态：滚动时这个回调每帧都来，
+                        // 不判等的话整页 body 会跟着每帧重算。
+                        if atBottom != stick { atBottom = stick }
+                        if dist < 16 && stickyPaused { stickyPaused = false }  // 真贴住了才恢复跟随
                     }
                 }
-                // 首次进入：定位到最后一条，**不带动画**（用户明确不要「直接滑到底」的动效）
+                // 首次进入：钉到最后一条的底部，**不带动画**（用户明确不要「直接滑到底」的动效）
                 .onChange(of: msgs.count) { _ in
-                    guard let last = msgs.last else { return }
                     if !didInitialScroll {
-                        proxy.scrollTo(last.id, anchor: .bottom)
                         didInitialScroll = true
-                    } else if atBottom {
-                        // 2026-12-10：新消息滚到底走弹簧（不是 .linear 那种生硬平移）
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                            proxy.scrollTo(last.id, anchor: .bottom)
+                        stickyPaused = false
+                        // 历史还没完成布局，一次 scrollTo 会落短：三拍都非动画，一次到位
+                        scrollToBottom(proxy, animated: false)
+                        DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                            scrollToBottom(proxy, animated: false)
                         }
+                    } else if atBottom && !stickyPaused {
+                        // 2026-12-10：新消息滚到底走弹簧（不是 .linear 那种生硬平移）
+                        settleToBottom(proxy, animated: true)
                     }
                 }
-                // 流式增量（msgs.count 不变、content 变）：只在贴底时才跟随，
+                // 流式收尾（msgs.count 不变、content 变）：只在贴底时才跟随，
                 // 用户往上翻历史看的时候绝不把他拽回底部。
                 .onChange(of: scrollTick) { _ in
-                    guard let last = msgs.last, atBottom else { return }
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
+                    guard atBottom, !stickyPaused else { return }
+                    settleToBottom(proxy, animated: true)
+                }
+                // 「正在输入…」这一行出现/消失会改内容高度：贴底时补一拍，别让最后一条被顶下去。
+                .onChange(of: sending) { _ in
+                    guard atBottom, !stickyPaused else { return }
+                    DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
+                }
+                // 键盘弹出/收起、错误条出现/消失 → 视口高度变了，贴底时重新钉一次（不动画）。
+                .onChange(of: geo.size.height) { _ in
+                    guard atBottom, !stickyPaused else { return }
+                    DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
                 }
             }
 
@@ -335,6 +378,20 @@ struct ChatView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
+            // 2026-12-12：量一把输入栏顶边（全局坐标）。列表若被它盖住，
+            // `bottomCoverInset` 会把这段高度补到列表末尾，保证最后一条的底露在它上沿之上。
+            .background(
+                GeometryReader { g in
+                    Color.clear.preference(
+                        key: InputBarTopKey.self,
+                        value: g.frame(in: .global).minY
+                    )
+                }
+            )
+        }
+        // 输入栏顶边变化 → 重算列表底部补偿（只在真的被盖住时才补）。
+        .onPreferenceChange(InputBarTopKey.self) { top in
+            if abs(top - inputBarTopY) > 0.5 { inputBarTopY = top }
         }
         // 与主页**同一张**全局背景图（2026-12-11：去掉「聊天背景单独设置」后不再有第二套），
         // 只有膜更薄（AEGlass.veilChat）；改背景请走面板里的「聊天背景」→ 同一个 ThemeSettingsView。
@@ -513,6 +570,50 @@ struct ChatView: View {
             poppedIDs = Set(msgs.map { $0.id.uuidString })
             reloadPersonaConfig()
         }
+    }
+
+    // MARK: - 滚到底（2026-12-12：修「发完消息没到最底」）
+    //
+    // 用户口径：「发消息的话你要到最底，以**最后一条消息的底**为标准，不是上面那个底」。
+    // 三处根治：
+    //   1. 滚动目标从 `msgs.last.id` 换成底部哨兵 —— 发送后立刻追加的空 assistant 占位
+    //      是**不渲染**的（`isPendingAssistant`），`scrollTo(last.id)` 命不中 id，整次静默失效；
+    //   2. 哨兵上方留出「输入栏盖住的高度」（正常版式下为 0），滚到哨兵底边 = 最后一条完整可见；
+    //   3. 三拍贴底（立刻 + 下一 runloop + 160ms），解决新行/长文本还没布局完就滚、落短的问题。
+
+    /// 滚到「最后一条消息的底部」。
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool, fast: Bool = false) {
+        let go = { proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
+        if animated {
+            withAnimation(.spring(response: fast ? 0.22 : 0.36,
+                                  dampingFraction: fast ? 0.95 : 0.86)) { go() }
+        } else {
+            go()
+        }
+    }
+
+    /// 三拍贴底。每一拍之前都看 `stickyPaused`：用户这期间动手往上翻，
+    /// 后两拍直接放弃 —— 宁可少贴一次，也不能把人从历史里拽回来。
+    private func settleToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
+        scrollToBottom(proxy, animated: animated)
+        DispatchQueue.main.async {
+            guard !stickyPaused else { return }
+            scrollToBottom(proxy, animated: animated, fast: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            guard !stickyPaused else { return }
+            scrollToBottom(proxy, animated: animated, fast: true)
+        }
+    }
+
+    /// 列表底部被输入栏/键盘盖住的高度。
+    /// 正常版式：输入栏在 `VStack` 里占位、不浮层 → 返回 0（不会凭空多出一块空白）。
+    /// 只有真的压在列表上时（改成 overlay / 系统压上来）才返回覆盖高度，最多 320pt 兜底。
+    private func bottomCoverInset(viewportBottom: CGFloat) -> CGFloat {
+        guard inputBarTopY > 0 else { return 0 }
+        let overlap = viewportBottom - inputBarTopY
+        guard overlap > 1 else { return 0 }
+        return min(overlap, 320)
     }
 
     // MARK: - 每角色配置读取
@@ -806,6 +907,7 @@ struct ChatView: View {
             msgs.append(m)
             LocalStore.save(pid: persona.id, msgs: msgs)
             atBottom = true
+            stickyPaused = false
             plusTip = ""
             showPlusPanel = false
         } catch {
@@ -862,6 +964,7 @@ struct ChatView: View {
         LocalStore.save(pid: persona.id, msgs: msgs)
         showPlusPanel = false
         atBottom = true
+        stickyPaused = false
     }
 
     /// 这一轮 AI 回复还没吐完（占位气泡 content 为空）→ 列表里先不渲染。
@@ -1362,6 +1465,7 @@ struct ChatView: View {
         }
         input = ""
         atBottom = true                     // 用户主动发送 → 允许回到底部跟随
+        stickyPaused = false                // 主动发送也解除「用户在上翻」的暂停
         // 输入条回弹：先压到 0.98，下一个 runloop 再用 0.18s 的弹簧弹回 1
         inputBounce = true
         DispatchQueue.main.async {
@@ -1614,6 +1718,14 @@ struct ChatView: View {
 
 /// 底部哨兵的位置偏好键（判断「是否贴底」用）。
 private struct BottomEdgeKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+/// 输入栏顶边（全局坐标）偏好键：用来判断列表有没有被输入栏/键盘盖住。
+private struct InputBarTopKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
