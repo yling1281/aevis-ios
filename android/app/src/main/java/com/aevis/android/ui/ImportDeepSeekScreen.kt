@@ -58,8 +58,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipInputStream
@@ -71,7 +73,7 @@ import java.util.zip.ZipInputStream
  * 也能添加聊天记录，也能单开一个角色。对话应该叫对话框。」
  *
  * 流程：**选对话框 → 选角色 → 选落法（合并 / 新建对话框）→ 导入 → 报结果**。
- *   · 解析：本机读字节（≤32MB）→ `java.util.zip` + `org.json`，**不调 `/v1/import/deepseek/…`**；
+ *   · 解析：本机读文件（≤128MB，zip 逐 entry 流式）→ `java.util.zip` + `org.json`，**不调 `/v1/import/deepseek/…`**；
  *   · 粘链接：App 自己下字节（`HttpURLConnection`）再本地解，也不经服务器；
  *   · 落库：`Api.loadConv` / `Api.saveConv`（工程现成的一套，一人一条 `conv_<pid>`）。
  *
@@ -104,6 +106,9 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
     var history by remember { mutableStateOf(dsHistory(ctx)) }
     var historyTick by remember { mutableStateOf(0) }
 
+    /** 上一次解析的汇总（「共识别 578 个对话框，跳过 M 个空会话」），导入成功后一起展示。*/
+    var parseSummary by remember { mutableStateOf("") }
+
     LaunchedEffect(Unit) {
         personas = withContext(Dispatchers.IO) {
             runCatching { PersonaLib.localList() }.getOrElse { emptyList() }
@@ -113,21 +118,27 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
 
     fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 
-    /** 一份字节 → 解析结果。**在 IO 线程里调用**，状态回 UI 线程落。*/
-    fun ingest(bytes: ByteArray, fallbackTitle: String) {
-        val r = runCatching { dsParse(bytes, fallbackTitle) }
-            .getOrElse { DsParsed(emptyList(), note = "解析失败：${it.message ?: "未知错误"}") }
-        scope.launch {
-            busy = false
-            phase = ""
-            if (r.convs.isEmpty()) {
-                err = r.note.ifBlank { tr("这个文件里没有解析出对话框（不是 DeepSeek 导出的包？）") }
-            } else {
-                err = ""
-                parsed = r
-                importErr = ""
-                mode = "merge"
-                selected = r.convs.map { it.key }.toSet()
+    /** 解析进度回 UI（`11/582` 这种）。解析在 IO 线程跑，这里切回主线程落状态。*/
+    val onProgress: (String) -> Unit = { msg -> scope.launch { if (busy) phase = msg } }
+
+    /** 解析结果 → UI 状态。**在主线程调用**。*/
+    fun ingest(r: DsParsed) {
+        busy = false
+        phase = ""
+        if (r.convs.isEmpty()) {
+            err = r.note.ifBlank { tr("这个文件里没有解析出对话框（不是 DeepSeek 导出的包？）") }
+        } else {
+            err = ""
+            parsed = r
+            importErr = ""
+            mode = "merge"
+            selected = r.convs.map { it.key }.toSet()
+            parseSummary = buildString {
+                if (r.found > 0) append(tr("共识别 %d 个对话框", r.found))
+                if (r.skippedEmpty > 0) {
+                    if (isNotEmpty()) append("，")
+                    append(tr("跳过 %d 个空会话", r.skippedEmpty))
+                }
             }
         }
     }
@@ -144,20 +155,11 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
         err = ""
         phase = tr("正在读取文件…")
         scope.launch {
-            val (bytes, e) = withContext(Dispatchers.IO) { dsReadUri(ctx, uri) }
-            if (bytes == null) {
-                busy = false
-                phase = ""
-                err = e.ifBlank { tr("读不到这个文件") }
-                return@launch
-            }
-            if (bytes.size > 8 * 1024 * 1024) {
-                phase = tr("文件较大（%d MB），正在解析…", bytes.size / 1048576)
-            }
             val name = withContext(Dispatchers.IO) {
                 dsDisplayName(ctx, uri).substringBeforeLast('.')
             }
-            withContext(Dispatchers.IO) { ingest(bytes, name) }
+            val r = withContext(Dispatchers.IO) { dsParseUri(ctx, uri, name, onProgress) }
+            ingest(r)
         }
     }
 
@@ -180,12 +182,12 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
                     fontSize = V2.body, fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(8.dp))
-                DsStep("1", tr("在 DeepSeek 里点「分享」复制链接；或用「导出数据」拿到 zip"))
-                DsStep("2", tr("粘贴链接，或直接选那个 zip / json 文件（都在本机解析）"))
+                DsStep("1", tr("在 DeepSeek 里点「分享」复制链接；或用「设置 → 数据导出」拿到 zip"))
+                DsStep("2", tr("粘贴分享链接，或直接选那个 zip / json（都在本机解析）"))
                 DsStep("3", tr("勾要搬的对话框 → 选角色 → 合并到现有对话框，或单开一个"))
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    tr("单个文件上限 32MB，单次最多 5000 条消息。不上传服务器。"),
+                    tr("单个文件上限 128MB，最多 60 个对话框 / 5000 条消息。分享链接和导出 zip 两种都支持，不上传服务器。"),
                     fontSize = V2.micro, lineHeight = 17.sp, color = ink.copy(alpha = 0.4f)
                 )
             }
@@ -206,6 +208,13 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
                         ),
                         fontSize = V2.micro, lineHeight = 18.sp, color = ink.copy(alpha = 0.6f)
                     )
+                    if (parseSummary.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "$parseSummary · " + tr("导入 %d 条消息", r.added),
+                            fontSize = V2.micro, lineHeight = 17.sp, color = ink.copy(alpha = 0.45f)
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         DsButton(
@@ -252,33 +261,22 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     DsButton(
-                        text = if (busy && phase.startsWith(tr("正在下载"))) tr("正在下载…")
-                        else tr("下载并解析"),
+                        text = if (busy) tr("处理中…") else tr("下载并解析"),
                         enabled = !busy && url.trim().isNotEmpty(),
                         modifier = Modifier.weight(1f)
                     ) {
                         if (busy) return@DsButton
                         busy = true
                         err = ""
-                        phase = tr("正在下载…")
+                        phase = if (dsShareId(url) != null) tr("正在读取分享链接…") else tr("正在下载…")
                         scope.launch {
-                            val (bytes, e) = withContext(Dispatchers.IO) { dsDownload(url.trim()) }
-                            if (bytes == null) {
-                                busy = false
-                                phase = ""
-                                err = e.ifBlank { tr("下载失败") }
-                                return@launch
-                            }
-                            if (bytes.size > 8 * 1024 * 1024) {
-                                phase = tr("文件较大（%d MB），正在解析…", bytes.size / 1048576)
-                            }
-                            withContext(Dispatchers.IO) { ingest(bytes, "DeepSeek 对话框") }
+                            val r = withContext(Dispatchers.IO) { dsLoadUrl(ctx, url.trim(), onProgress) }
+                            ingest(r)
                         }
                     }
                     Spacer(Modifier.width(10.dp))
                     DsButton(
-                        text = if (busy && !phase.startsWith(tr("正在下载"))) tr("正在读取…")
-                        else tr("选本地文件"),
+                        text = if (busy) tr("处理中…") else tr("选本地文件"),
                         enabled = !busy,
                         modifier = Modifier.weight(1f),
                         solid = false
@@ -524,10 +522,32 @@ private fun DsImportSheet(
                 tr("共 %d 条消息 · 已勾 %d 条", parse.msgCount, pickedCount),
                 fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
             )
+            if (parse.found > 0) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    buildString {
+                        append(tr("共识别 %d 个对话框", parse.found))
+                        append("，")
+                        append(tr("可导入 %d 个", parse.convs.size))
+                        if (parse.skippedEmpty > 0) {
+                            append("，")
+                            append(tr("跳过 %d 个空会话", parse.skippedEmpty))
+                        }
+                    },
+                    fontSize = V2.micro, color = ink.copy(alpha = 0.45f)
+                )
+            }
+            if (parse.convCapped) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    tr("对话框超过 60 个，只取了最新的 60 个，其余未导入"),
+                    fontSize = V2.micro, color = V2.alert
+                )
+            }
             if (parse.truncated) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    tr("超过 5000 条，只读了前面 5000 条"),
+                    tr("超过 5000 条，只读了前面 5000 条，超出部分未导入"),
                     fontSize = V2.micro, color = V2.alert
                 )
             }
@@ -588,7 +608,11 @@ private fun DsImportSheet(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                tr("%d 条消息 · %s", c.count, dsTimeText(c.firstTs)),
+                                tr(
+                                    "%d 条消息 · %s",
+                                    c.count,
+                                    dsTimeText(if (c.updatedAt > 0) c.updatedAt else c.firstTs)
+                                ),
                                 fontSize = V2.micro, color = ink.copy(alpha = 0.4f)
                             )
                         }
@@ -802,7 +826,13 @@ private fun DsButton(
 internal data class DsLine(val msg: Api.Msg, val ts: Long)
 
 /** 本地解析出的一个**对话框**。`key` 只用于界面多选。*/
-internal data class DsConv(val key: String, val title: String, val lines: List<DsLine>) {
+internal data class DsConv(
+    val key: String,
+    val title: String,
+    val lines: List<DsLine>,
+    /** 会话级 `updated_at`（导出包 / 分享接口给的，用来排序和显示「最近一次说话」）。*/
+    val updatedAt: Long = 0L
+) {
     val count: Int get() = lines.size
 
     /** 这条对话框的第一条带时间的消息（界面上显示「07-12 09:31」用它）。*/
@@ -812,8 +842,14 @@ internal data class DsConv(val key: String, val title: String, val lines: List<D
 internal data class DsParsed(
     val convs: List<DsConv>,
     val truncated: Boolean = false,
-    /** 给人看的备注（比如「压缩包里 2 个 json，1 个读不出来」）。*/
-    val note: String = ""
+    /** 给人看的备注（比如「压缩包里 582 个条目，认出 578 个对话框，跳过 2 个空会话」）。*/
+    val note: String = "",
+    /** 包里共认出多少个对话框（含空会话、含超出上限没导入的）。*/
+    val found: Int = 0,
+    /** 0 条消息被跳过的空会话数。*/
+    val skippedEmpty: Int = 0,
+    /** 对话框数超过 60，多出来的没导入。*/
+    val convCapped: Boolean = false
 ) {
     val msgCount: Int get() = convs.sumOf { it.count }
 }
@@ -836,40 +872,67 @@ internal fun dsTimeText(ts: Long): String =
 
 // ---------------------------------------------------------------- 本地读字节
 
-/** 32MB 上限（用户口径「超过 32MB 本地拦下」）。*/
-private const val DS_MAX_BYTES = 32L * 1024L * 1024L
+/**
+ * 单个文件上限 **128MB**。旧值 32MB 会把 43.3MB 的实测导出包整包拦死
+ * （用户原话「能看但是点不动」就是这个分支直接 return 了）。
+ */
+private const val DS_MAX_BYTES = 128L * 1024L * 1024L
 
 /** 单次最多 5000 条（对齐后端 `MAX_MSGS`）。*/
 private const val DS_MAX_MSGS = 5000
 
-/** 单个 zip entry 最多读 8MB（会话 json 通常几十 KB，不陪超大文件赌内存）。*/
+/** 一次最多搬 60 个对话框，超出部分在界面上明说「未导入」。*/
+private const val DS_MAX_CONVS = 60
+
+/** 单个 zip entry 最多读 8MB（会话 json 通常几十 KB，DeepSeek 最大实测 427KB）。*/
 private const val DS_ENTRY_MAX = 8L * 1024L * 1024L
 
-/** 选中的文件 → 字节。超 32MB 直接拦（先看 provider 报的大小，再看实际读到的）。*/
-private fun dsReadUri(ctx: Context, uri: Uri): Pair<ByteArray?, String> {
+/** 非 zip（纯 json 文本）要在内存里整体解码，单独给一个更小的上限。*/
+private const val DS_TEXT_MAX = 48L * 1024L * 1024L
+
+/** DeepSeek 包里的元数据文件 —— 不是会话，别当对话框解析（旧版会产出标题为「manifest」的空会话）。*/
+private val DS_META_FILES = setOf("manifest.json", "user.json", "chat_session_index.json")
+
+private fun dsMb(bytes: Long): String = "${bytes / 1048576}MB"
+
+/** 选中的文件 → 缓存里的临时文件（流式拷贝，**不把整包读进内存**；超 128MB 直接拦）。*/
+private fun dsCopyUriToTemp(ctx: Context, uri: Uri): Pair<File?, String> {
     val declared = runCatching {
         ctx.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
             if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
         } ?: -1L
     }.getOrDefault(-1L)
     if (declared > DS_MAX_BYTES) {
-        return null to "文件太大了（${declared / 1048576}MB，上限 32MB）"
+        return null to "文件太大了（${dsMb(declared)}，上限 128MB）"
     }
+    val tmp = runCatching { File.createTempFile("ds_src_", ".bin", ctx.cacheDir) }
+        .getOrElse { return null to "缓存目录不可写：${it.message ?: "未知错误"}" }
     return try {
-        val bos = ByteArrayOutputStream()
         val ins = ctx.contentResolver.openInputStream(uri) ?: return null to "读不到这个文件"
         ins.use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                bos.write(buf, 0, n)
-                if (bos.size().toLong() > DS_MAX_BYTES) return null to "文件太大了（上限 32MB）"
+            FileOutputStream(tmp).use { out ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > DS_MAX_BYTES) {
+                        runCatching { tmp.delete() }
+                        return null to "文件太大了（上限 128MB）"
+                    }
+                    out.write(buf, 0, n)
+                }
             }
         }
-        val b = bos.toByteArray()
-        if (b.size < 4) null to "文件是空的" else b to ""
+        if (tmp.length() < 4) {
+            runCatching { tmp.delete() }
+            null to "文件是空的"
+        } else {
+            tmp to ""
+        }
     } catch (e: Exception) {
+        runCatching { tmp.delete() }
         null to "读取文件失败：${e.message ?: "未知错误"}"
     }
 }
@@ -881,15 +944,52 @@ private fun dsDisplayName(ctx: Context, uri: Uri): String = runCatching {
         .orEmpty()
 }.getOrDefault("")
 
-/** 按链接把文件下到内存（App 自己下，不转给服务器）。*/
-private fun dsDownload(rawUrl: String): Pair<ByteArray?, String> {
+/**
+ * 粘的链接 → 解析结果。**在 IO 线程调用**。
+ *
+ * 两条路：
+ *   · `chat.deepseek.com/share/<shareId>` → 反查分享接口（[dsParseShare]，免登录）；
+ *   · 其它直链（导出包的下载地址）→ 流式下到缓存文件再按 zip / json 解析。
+ */
+private fun dsLoadUrl(ctx: Context, rawUrl: String, onProgress: (String) -> Unit): DsParsed {
     val u = rawUrl.trim()
     if (!u.startsWith("http", true)) {
-        return null to "链接要以 http:// 或 https:// 开头（也可以直接选本地文件）"
+        return DsParsed(emptyList(), note = "链接要以 http:// 或 https:// 开头（也可以直接选本地文件）")
     }
-    var conn: HttpURLConnection? = null
+    dsShareId(u)?.let { return dsParseShare(it, onProgress) }
+    val (f, e) = dsDownloadToTemp(u, ctx.cacheDir)
+    if (f == null) return DsParsed(emptyList(), note = e.ifBlank { "下载失败" })
     return try {
-        conn = (URL(u).openConnection() as HttpURLConnection).apply {
+        dsParseFile(f, "DeepSeek 对话框", onProgress)
+    } finally {
+        runCatching { f.delete() }
+    }
+}
+
+/** 本地选中的文件 → 解析结果（先流式拷到缓存，解析完删掉）。**在 IO 线程调用**。*/
+private fun dsParseUri(
+    ctx: Context,
+    uri: Uri,
+    fallbackTitle: String,
+    onProgress: (String) -> Unit
+): DsParsed {
+    val (f, e) = dsCopyUriToTemp(ctx, uri)
+    if (f == null) return DsParsed(emptyList(), note = e.ifBlank { "读不到这个文件" })
+    return try {
+        dsParseFile(f, fallbackTitle, onProgress)
+    } catch (ex: Exception) {
+        DsParsed(emptyList(), note = "解析失败：${ex.message ?: "未知错误"}")
+    } finally {
+        runCatching { f.delete() }
+    }
+}
+
+/** 按链接流式下到缓存文件（App 自己下，不转给服务器；**边下边写，不攒 ByteArray**）。*/
+private fun dsDownloadToTemp(rawUrl: String, dir: File): Pair<File?, String> {
+    var conn: HttpURLConnection? = null
+    var tmp: File? = null
+    return try {
+        conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000
             readTimeout = 30000
             instanceFollowRedirects = true
@@ -905,124 +1005,533 @@ private fun dsDownload(rawUrl: String): Pair<ByteArray?, String> {
             }
         }
         val len = conn.contentLengthLong
-        if (len > DS_MAX_BYTES) return null to "文件太大了（${len / 1048576}MB，上限 32MB）"
-        val bos = ByteArrayOutputStream()
+        if (len > DS_MAX_BYTES) return null to "文件太大了（${dsMb(len)}，上限 128MB）"
+        val f = File.createTempFile("ds_dl_", ".bin", dir)
+        tmp = f
         conn.inputStream.use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                bos.write(buf, 0, n)
-                if (bos.size().toLong() > DS_MAX_BYTES) return null to "文件太大了（上限 32MB）"
+            FileOutputStream(f).use { out ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > DS_MAX_BYTES) {
+                        runCatching { f.delete() }
+                        return null to "文件太大了（上限 128MB）"
+                    }
+                    out.write(buf, 0, n)
+                }
             }
         }
-        val b = bos.toByteArray()
-        if (b.isEmpty()) null to "下载到的是空文件" else b to ""
+        if (f.length() < 4L) {
+            runCatching { f.delete() }
+            null to "下载到的是空文件"
+        } else {
+            f to ""
+        }
     } catch (e: Exception) {
+        runCatching { tmp?.delete() }
         null to "下载失败：${e.message ?: "网络不通"}"
     } finally {
         runCatching { conn?.disconnect() }
     }
 }
 
+// ---------------------------------------------------------------- 分享链接
+
+/** `https://chat.deepseek.com/share/67praowcygm8m2ob52` → `67praowcygm8m2ob52`。*/
+private val DS_SHARE_RE = Regex("""chat\.deepseek\.com/share/([A-Za-z0-9_-]+)""")
+
+internal fun dsShareId(raw: String): String? =
+    DS_SHARE_RE.find(raw.trim())?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+
+/**
+ * 一条分享链接 → 一个对话框。走 DeepSeek 自己的分享接口（**免登录**，实测 HTTP 200）：
+ * `GET https://chat.deepseek.com/api/v0/share/content?share_id=<shareId>`
+ * 返回 `{"code":0,"data":{"biz_code":0,"biz_data":{"title":…,"messages":[…]}}}`，
+ * `messages` 与导出包里的 `messages[]` 结构完全相同。
+ *
+ * 注意：`chat.deepseek.com/share/xxx` 直接下是 10KB 的 HTML 外壳，当 zip/json 解必然失败，
+ * 所以链接必须先认到 shareId 再走这个接口。
+ */
+private fun dsParseShare(shareId: String, onProgress: (String) -> Unit): DsParsed {
+    onProgress(tr("正在读取分享链接…"))
+    var conn: HttpURLConnection? = null
+    val body = try {
+        val api = "https://chat.deepseek.com/api/v0/share/content?share_id=" +
+            java.net.URLEncoder.encode(shareId, "UTF-8")
+        conn = (URL(api).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 30000
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Referer", "https://chat.deepseek.com/share/$shareId")
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+            )
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            return DsParsed(
+                emptyList(),
+                note = if (code == 404) "这条分享不存在或已删除（HTTP 404）"
+                else "分享链接打不开（HTTP $code），请确认链接是 chat.deepseek.com/share/…"
+            )
+        }
+        val bos = ByteArrayOutputStream()
+        conn.inputStream.use { input ->
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > 8 * 1024 * 1024) {
+                    return DsParsed(emptyList(), note = "分享接口返回的数据异常（超过 8MB）")
+                }
+                bos.write(buf, 0, n)
+            }
+        }
+        bos.toString("UTF-8")
+    } catch (e: java.io.IOException) {
+        return DsParsed(emptyList(), note = "分享链接下载失败：${e.message ?: "网络不通"}")
+    } finally {
+        runCatching { conn?.disconnect() }
+    }
+
+    val root = runCatching { JSONObject(body.trim()) }.getOrNull()
+        ?: return DsParsed(emptyList(), note = "分享接口返回的不是 JSON（可能被风控拦了）")
+    val code = root.optInt("code", -1)
+    if (code != 0) {
+        val msg = root.optString("msg").trim()
+        val tail = if (msg.isNotEmpty()) " · $msg" else ""
+        return DsParsed(emptyList(), note = "分享链接打不开（code=$code$tail）")
+    }
+    val data = root.optJSONObject("data")
+        ?: return DsParsed(emptyList(), note = "分享接口没给 data")
+    val bizCode = data.optInt("biz_code", 0)
+    if (bizCode != 0) {
+        val msg = data.optString("biz_msg").trim()
+        val tail = if (msg.isNotEmpty()) " · $msg" else ""
+        return DsParsed(emptyList(), note = "分享已失效（biz_code=$bizCode$tail）")
+    }
+    val biz = data.optJSONObject("biz_data")
+        ?: return DsParsed(emptyList(), note = "分享接口没给 biz_data")
+    val arr = biz.optJSONArray("messages")
+        ?: return DsParsed(emptyList(), note = "这条分享里没有消息")
+    val lines = dsDsMessages(arr)
+    if (lines.isEmpty()) {
+        return DsParsed(emptyList(), note = "这条分享里没有可读的消息（可能只有附件）")
+    }
+    val rawTitle = biz.optString("title").trim()
+    val title = if (rawTitle.isBlank() || rawTitle.equals("Shared Conversation", true)) {
+        "分享的对话 · " + java.text.SimpleDateFormat("MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+    } else {
+        rawTitle.take(120)
+    }
+    return DsParsed(
+        listOf(DsConv("c0", title, lines, dsConvTs(biz))),
+        note = "来自分享链接 · $shareId",
+        found = 1
+    )
+}
+
+
 // ---------------------------------------------------------------- 本地解析
 
 /**
- * 字节 → 对话框列表。zip（`PK\x03\x04`）逐个 entry 认 `.json` / `.jsonl`，
- * 其它当纯文本（JSON 或 JSON Lines）解。
+ * 本地文件 → 对话框列表。zip（`PK\x03\x04`）用 [ZipInputStream] **逐 entry 流式**读，
+ * 绝不把整包读进内存；非 zip 的纯文本再整体解码（另有 48MB 上限）。
  */
-internal fun dsParse(bytes: ByteArray, fallbackTitle: String): DsParsed {
-    val isZip = bytes.size >= 4 && bytes[0] == 'P'.code.toByte() &&
-        bytes[1] == 'K'.code.toByte() && bytes[2] == 3.toByte() && bytes[3] == 4.toByte()
-
-    val convs = ArrayList<DsConv>()
-    var files = 0
-    var failed = 0
-
-    fun accept(list: List<DsConv>, titleFallback: String) {
-        list.forEach { c ->
-            if (convs.size >= 60) return@forEach
-            val title = c.title.ifBlank { titleFallback }.ifBlank { "和 DeepSeek 的对话框" }
-            convs.add(DsConv("c${convs.size}", title, c.lines))
-        }
+private fun dsParseFile(
+    file: File,
+    fallbackTitle: String,
+    onProgress: (String) -> Unit
+): DsParsed {
+    val len = file.length()
+    if (len < 4L) return DsParsed(emptyList(), note = "文件是空的")
+    if (len > DS_MAX_BYTES) {
+        return DsParsed(emptyList(), note = "文件太大了（${dsMb(len)}，上限 128MB）")
     }
-
-    if (!isZip) {
-        val text = dsDecode(bytes) ?: return DsParsed(emptyList(), note = "文件不是 UTF-8 / GB18030 文本")
-        val got = dsParseText(text)
-        files = 1
-        if (got.isEmpty()) failed = 1
-        accept(got, fallbackTitle)
-    } else {
-        try {
-            ZipInputStream(ByteArrayInputStream(bytes).buffered()).use { zis ->
-                var next = zis.nextEntry
-                while (next != null && convs.size < 60) {
-                    val e = next
-                    val name = e.name.orEmpty()
-                    val lower = name.lowercase()
-                    val usable = !e.isDirectory && (lower.endsWith(".json") || lower.endsWith(".jsonl"))
-                    if (usable) {
-                        val text = runCatching {
-                            val bos = ByteArrayOutputStream()
-                            val buf = ByteArray(32 * 1024)
-                            var total = 0L
-                            while (true) {
-                                val n = zis.read(buf)
-                                if (n < 0) break
-                                total += n
-                                if (total > DS_ENTRY_MAX) break
-                                bos.write(buf, 0, n)
-                            }
-                            dsDecode(bos.toByteArray())
-                        }.getOrNull()
-                        if (text.isNullOrBlank()) {
-                            failed++
-                        } else {
-                            files++
-                            val entryTitle = name.substringAfterLast('/').substringBeforeLast('.')
-                            // 一个 entry 可能就是一个对话框，也可能是整包 conversations.json
-                            val got = dsParseText(text, entryTitle)
-                            if (got.isEmpty()) failed++ else accept(got, entryTitle)
-                        }
-                    }
-                    zis.closeEntry()
-                    next = zis.nextEntry
-                }
-            }
-        } catch (ex: Exception) {
-            return DsParsed(emptyList(), note = "压缩包读不出来：${ex.message ?: "文件可能坏了"}")
+    val isZip = runCatching {
+        FileInputStream(file).use { ins ->
+            val b = ByteArray(4)
+            ins.read(b) == 4 &&
+                b[0] == 'P'.code.toByte() && b[1] == 'K'.code.toByte() &&
+                b[2] == 3.toByte() && b[3] == 4.toByte()
         }
+    }.getOrDefault(false)
+    if (!isZip) return dsParsePlain(file, len, fallbackTitle)
+    return try {
+        FileInputStream(file).buffered().use { ins ->
+            dsParseZip(ZipInputStream(ins.buffered()), fallbackTitle, dsZipEntryCount(file), onProgress)
+        }
+    } catch (ex: Exception) {
+        DsParsed(emptyList(), note = "压缩包读不出来：${ex.message ?: "文件可能坏了"}")
     }
+}
 
-    if (convs.isEmpty()) {
+/** 非 zip：整段文本（JSON / JSON Lines）。纯文本要在内存里解码，所以单独限 48MB。*/
+private fun dsParsePlain(file: File, size: Long, fallbackTitle: String): DsParsed {
+    if (size > DS_TEXT_MAX) {
         return DsParsed(
             emptyList(),
-            note = if (isZip) "压缩包里没有能认的对话框 json（DeepSeek 导出包里应有 conversations.json）"
-            else "解析不了这个文件，请确认是 DeepSeek 导出的 zip / json"
+            note = "纯文本 json 太大了（${dsMb(size)}，上限 ${dsMb(DS_TEXT_MAX)}）—— 导出包请用 zip"
+        )
+    }
+    val bytes = runCatching {
+        val bos = ByteArrayOutputStream()
+        FileInputStream(file).use { ins ->
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > DS_TEXT_MAX) return DsParsed(
+                    emptyList(),
+                    note = "纯文本 json 太大了（上限 ${dsMb(DS_TEXT_MAX)}）—— 导出包请用 zip"
+                )
+                bos.write(buf, 0, n)
+            }
+        }
+        bos.toByteArray()
+    }.getOrElse { return DsParsed(emptyList(), note = "读取文件失败：${it.message ?: "未知错误"}") }
+
+    val text = dsDecode(bytes) ?: return DsParsed(emptyList(), note = "文件不是 UTF-8 / GB18030 文本")
+    val got = dsParseText(text, fallbackTitle)
+    if (got.isEmpty()) {
+        return DsParsed(emptyList(), note = "解析不了这个文件，请确认是 DeepSeek 导出的 zip / json")
+    }
+    val convs = got.mapIndexed { i, c -> DsConv("c$i", c.title, c.lines) }
+    return dsCap(convs, found = convs.size, empty = 0, big = 0, failed = 0, isZip = false, entries = 1)
+}
+
+/**
+ * DeepSeek 导出包（实测 582 entries）→ 对话框列表。
+ *
+ * 目录形状：
+ * ```
+ * manifest.json                 {"export_format_version":3}          ← 元数据，跳过
+ * user.json                     {"user_id":…,"email":…}              ← 元数据，跳过
+ * chat_session_index.json       [{id,title,pinned,message_count,updated_at}, …]
+ * chat_sessions/<uuid>.json     [{id,title,updated_at,messages:[{role,fragments}]}, …] × 578
+ * ```
+ * 一次顺序扫完（不能随机访问，所以索引可能出现在会话之后 —— 先收着，扫完再补标题/时间），
+ * 最后按 `updated_at` **倒序**（新的在前）排，再走 [dsCap] 收口 60 个 / 5000 条。
+ */
+private fun dsParseZip(
+    zis: ZipInputStream,
+    fallbackTitle: String,
+    totalEntries: Int,
+    onProgress: (String) -> Unit
+): DsParsed {
+    /**
+     * 只保留「最新的 60 个」：510 个会话全收下来再排序会吃掉上百 MB 内存，
+     * 所以用一个小顶堆边扫边淘汰最旧的（堆顶 = `updated_at` 最小的那个）。
+     */
+    val keep = java.util.PriorityQueue<DsRaw>(compareBy<DsRaw> { it.updatedAt })
+    val generic = ArrayList<DsConv>()
+    val seen = HashSet<String>()
+    var index = emptyMap<String, JSONObject>()
+    var entries = 0
+    var withMsgs = 0
+    var empty = 0
+    var big = 0
+    var failed = 0
+    val totalHint = if (totalEntries > 0) "/$totalEntries" else ""
+
+    while (true) {
+        val e = runCatching { zis.nextEntry }.getOrNull() ?: break
+        val name = e.name.orEmpty()
+        if (e.isDirectory) {
+            runCatching { zis.closeEntry() }
+            continue
+        }
+        entries++
+        val lower = name.lowercase()
+        val base = name.substringAfterLast('/')
+        if (!lower.endsWith(".json") && !lower.endsWith(".jsonl")) {
+            runCatching { zis.closeEntry() }
+            continue
+        }
+        val (text, over) = dsReadEntry(zis)
+        runCatching { zis.closeEntry() }
+        // 进度：`11/582` 这种，别让用户对着转圈
+        if (entries % 8 == 1) {
+            onProgress(tr("正在解析 %d%s 个条目 · 已认 %d 个对话框", entries, totalHint, withMsgs))
+        }
+        if (over) { big++; continue }
+        if (text.isNullOrBlank()) { failed++; continue }
+
+        // ★ 元数据文件不是会话：旧版会把 manifest / user / index 当会话解析出空壳，这里显式跳过
+        if (base.equals("chat_session_index.json", true)) {
+            index = dsIndexOf(text)
+            continue
+        }
+        if (DS_META_FILES.any { it.equals(base, true) }) continue
+
+        val raw = dsSessionOf(text, base)
+        if (raw != null) {
+            if (raw.lines.isEmpty()) {
+                empty++
+            } else {
+                withMsgs++
+                keep.add(raw)
+                if (keep.size > DS_MAX_CONVS) keep.poll()
+            }
+            continue
+        }
+        // 其它形状（旧版整包 conversations.json / ChatGPT 风格）走通用解析兜底
+        val got = dsParseText(text, base.substringBeforeLast('.'))
+        if (got.isEmpty()) failed++
+        else got.forEach { dsAddGeneric(it, fallbackTitle, generic, seen) }
+    }
+
+    // 索引补标题 / 时间（会话文件里本来就带 title 和 updated_at，缺了才用索引兜）
+    if (index.isNotEmpty() && keep.isNotEmpty()) {
+        for (r in keep) {
+            val o = index[r.key] ?: continue
+            if (r.title.isBlank()) r.title = dsTitleOf(o)
+            if (r.updatedAt <= 0) r.updatedAt = dsConvTs(o)
+        }
+    }
+
+    val found = withMsgs + empty + generic.size
+    if (keep.isEmpty() && generic.isEmpty()) {
+        return DsParsed(
+            emptyList(),
+            note = if (entries == 0) "压缩包是空的"
+            else "压缩包里没有能认的对话框（DeepSeek 导出包里应有 chat_sessions/<id>.json）",
+            found = found,
+            skippedEmpty = empty
         )
     }
 
-    // 总量封顶 5000 条：按对话框顺序截断
+    // 按 updated_at 倒序：新的在前（稳定排序，没有时间的排在最后）
+    val ordered = keep.sortedByDescending { it.updatedAt }
+    val all = ArrayList<DsConv>(ordered.size + generic.size)
+    ordered.forEach { r ->
+        all.add(
+            DsConv(
+                key = "c${all.size}",
+                title = r.title.ifBlank { fallbackTitle }.ifBlank { "和 DeepSeek 的对话框" },
+                lines = r.lines,
+                updatedAt = r.updatedAt
+            )
+        )
+    }
+    all.addAll(generic)
+    return dsCap(all, found, empty, big, failed, isZip = true, entries = entries)
+}
+
+/** 上限统一收口：60 个对话框 / 5000 条消息，并把「跳过了什么」写进 note。*/
+private fun dsCap(
+    convs: List<DsConv>,
+    found: Int,
+    empty: Int,
+    big: Int,
+    failed: Int,
+    isZip: Boolean,
+    entries: Int
+): DsParsed {
+    if (convs.isEmpty()) {
+        return DsParsed(
+            emptyList(),
+            note = "这个文件里没有解析出对话框（不是 DeepSeek 导出的包？）",
+            found = found,
+            skippedEmpty = empty
+        )
+    }
+    // 有内容的对话框数 > 60 就是「超出部分未导入」（包里只留了最新的 60 个，所以看 found 而不是 convs.size）
+    val convCapped = convs.size > DS_MAX_CONVS || (found - empty) > DS_MAX_CONVS
+    val kept = if (convCapped) convs.take(DS_MAX_CONVS) else convs
     var total = 0
-    var truncated = false
-    val cut = ArrayList<DsConv>(convs.size)
-    for (c in convs) {
-        if (total >= DS_MAX_MSGS) { truncated = true; break }
+    var msgsCapped = false
+    val cut = ArrayList<DsConv>(kept.size)
+    for (c in kept) {
+        if (total >= DS_MAX_MSGS) { msgsCapped = true; break }
         val room = DS_MAX_MSGS - total
-        val lines = if (c.lines.size <= room) c.lines else c.lines.take(room)
-        if (lines.size < c.lines.size) truncated = true
+        val lines = if (c.lines.size <= room) c.lines else {
+            msgsCapped = true
+            c.lines.take(room)
+        }
         total += lines.size
-        cut.add(DsConv(c.key, c.title, lines))
+        cut.add(c.copy(key = "c${cut.size}", lines = lines))
     }
     val note = buildString {
-        if (isZip) append("压缩包里认了 ${files} 个 json")
+        if (isZip) append("压缩包里 $entries 个条目，认出 $found 个对话框")
+        if (empty > 0) {
+            if (isNotEmpty()) append("，")
+            append("跳过 $empty 个空会话")
+        }
+        if (big > 0) {
+            if (isNotEmpty()) append("，")
+            append("跳过 $big 个超大条目")
+        }
         if (failed > 0) {
             if (isNotEmpty()) append("，")
             append("$failed 个读不出来已跳过")
         }
     }
-    return DsParsed(cut, truncated, note)
+    return DsParsed(
+        cut, truncated = msgsCapped, note = note,
+        found = found, skippedEmpty = empty, convCapped = convCapped
+    )
+}
+
+/** 包内一个会话的中间形态（排序 / 索引补全用）。*/
+private class DsRaw(
+    var title: String,
+    val key: String,
+    val lines: List<DsLine>,
+    var updatedAt: Long
+)
+
+/**
+ * 一个 `chat_sessions/<uuid>.json` → 会话。不是这种结构（没有 `messages` 数组）返回 null，
+ * 交给通用解析兜底。
+ */
+private fun dsSessionOf(text: String, base: String): DsRaw? {
+    val o = runCatching { JSONObject(text.trim().removePrefix("\uFEFF")) }.getOrNull() ?: return null
+    val arr = o.optJSONArray("messages") ?: return null
+    val id = o.optString("id").trim().ifBlank { base.substringBeforeLast('.') }
+    if (id.isBlank()) return null
+    return DsRaw(
+        title = dsTitleOf(o),
+        key = id,
+        lines = dsDsMessages(arr),
+        updatedAt = dsConvTs(o)
+    )
+}
+
+/**
+ * DeepSeek 的 `messages[]` → 消息行。
+ *
+ * 正文在 `fragments[]` 里 `type == "RESPONSE"` 的 `content`；`role` 是**大写** `USER` / `ASSISTANT`
+ * （也兼容小写）。`type == "FILE"` 只是附件元数据（`export_path` 常为 null，包里没有文件本体）
+ * → **跳过，不算失败**。`SYSTEM` / `TOOL` 这类角色也丢。
+ */
+private fun dsDsMessages(arr: JSONArray): List<DsLine> {
+    val out = ArrayList<DsLine>(arr.length())
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val role = when (o.optString("role").trim().lowercase()) {
+            "user", "human" -> "user"
+            "assistant", "ai", "model", "bot" -> "assistant"
+            else -> continue
+        }
+        val sb = StringBuilder()
+        val frs = o.optJSONArray("fragments")
+        if (frs != null) {
+            for (j in 0 until frs.length()) {
+                val f = frs.optJSONObject(j) ?: continue
+                if (!f.optString("type").equals("RESPONSE", true)) continue
+                val c = dsContentOf(f.opt("content")).trim()
+                if (c.isEmpty()) continue
+                if (sb.isNotEmpty()) sb.append("\n\n")
+                sb.append(c)
+            }
+        }
+        var content = sb.toString()
+        // 分享接口里偶尔是裸 content 字符串，兜一下
+        if (content.isBlank()) content = dsContentOf(o.opt("content")).trim()
+        if (content.isBlank()) continue
+        out.add(
+            DsLine(
+                Api.Msg(role = role, content = content.take(8000), who = o.optString("who")),
+                dsTsOf(o)
+            )
+        )
+    }
+    return out
+}
+
+/** 会话级时间：`updated_at` 优先（排序用），其次 `inserted_at` / `created_at`。*/
+private fun dsConvTs(o: JSONObject): Long {
+    for (k in listOf("updated_at", "inserted_at", "create_time", "created_at")) {
+        if (!o.has(k)) continue
+        val t = when (val v = o.opt(k)) {
+            is Number -> dsTsNum(v.toDouble())
+            is String -> dsTsStr(v)
+            else -> 0L
+        }
+        if (t > 0) return t
+    }
+    return 0L
+}
+
+/** `chat_session_index.json` → `{id: 那一条索引}`。*/
+private fun dsIndexOf(text: String): Map<String, JSONObject> {
+    val arr = runCatching { JSONArray(text.trim().removePrefix("\uFEFF")) }.getOrNull() ?: return emptyMap()
+    val m = HashMap<String, JSONObject>(arr.length() * 2)
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val id = o.optString("id").trim()
+        if (id.isNotEmpty()) m[id] = o
+    }
+    return m
+}
+
+/** 读一个 entry 的文本；第二个值 = 因为超过 8MB 被放弃（要计入「跳过超大条目」，不能静默）。*/
+private fun dsReadEntry(zis: ZipInputStream): Pair<String?, Boolean> = runCatching {
+    val bos = ByteArrayOutputStream()
+    val buf = ByteArray(32 * 1024)
+    var total = 0L
+    while (true) {
+        val n = zis.read(buf)
+        if (n < 0) break
+        total += n
+        if (total > DS_ENTRY_MAX) return@runCatching null to true
+        bos.write(buf, 0, n)
+    }
+    dsDecode(bos.toByteArray()) to false
+}.getOrElse { null to false }
+
+/** 从 zip 末尾的 EOCD 读总条目数（只用于「11/582」这种进度，读不出来返回 0）。*/
+private fun dsZipEntryCount(file: File): Int = runCatching {
+    java.io.RandomAccessFile(file, "r").use { r ->
+        val len = r.length()
+        val n = minOf(64L * 1024L, len).toInt()
+        if (n < 22) return@use 0
+        r.seek(len - n)
+        val buf = ByteArray(n)
+        r.readFully(buf)
+        var i = n - 22
+        while (i >= 0) {
+            if (buf[i] == 0x50.toByte() && buf[i + 1] == 0x4b.toByte() &&
+                buf[i + 2] == 0x05.toByte() && buf[i + 3] == 0x06.toByte()
+            ) {
+                val total = (buf[i + 10].toInt() and 0xFF) or ((buf[i + 11].toInt() and 0xFF) shl 8)
+                return@use if (total == 0xFFFF) 0 else total
+            }
+            i--
+        }
+        0
+    }
+}.getOrDefault(0)
+
+/** 通用解析出来的对话框收进列表（同一份文件里重复出现只留一份）。*/
+private fun dsAddGeneric(
+    c: DsConv,
+    fallbackTitle: String,
+    out: MutableList<DsConv>,
+    seen: MutableSet<String>
+) {
+    if (c.lines.isEmpty() || out.size >= DS_MAX_CONVS) return
+    val key = c.lines.first().msg.content.take(60) + "|" + c.lines.size
+    if (!seen.add(key)) return
+    out.add(
+        DsConv(
+            "g${out.size}",
+            c.title.ifBlank { fallbackTitle }.ifBlank { "和 DeepSeek 的对话框" },
+            c.lines
+        )
+    )
 }
 
 /** utf-8 优先，坏了再 GB18030（Windows 上导出的文件偶尔是这个）。*/
