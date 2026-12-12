@@ -246,6 +246,13 @@ struct ChatView: View {
                         if atBottom != stick { atBottom = stick }
                         if dist < 16 && stickyPaused { stickyPaused = false }  // 真贴住了才恢复跟随
                     }
+                    // 键盘弹出/收起、错误条出现/消失 → 视口高度变了，贴底时重新钉一次（不动画）。
+                    // 2026-12-12 编译修复：这一段必须挂在 GeometryReader 内部才有 `geo`；
+                    // 放到外面（ScrollViewReader 层）会报 cannot find 'geo' in scope。
+                    .onChange(of: geo.size.height) { _ in
+                        guard atBottom, !stickyPaused else { return }
+                        DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
+                    }
                 }
                 // 首次进入：钉到最后一条的底部，**不带动画**（用户明确不要「直接滑到底」的动效）
                 .onChange(of: msgs.count) { _ in
@@ -271,11 +278,6 @@ struct ChatView: View {
                 }
                 // 「正在输入…」这一行出现/消失会改内容高度：贴底时补一拍，别让最后一条被顶下去。
                 .onChange(of: sending) { _ in
-                    guard atBottom, !stickyPaused else { return }
-                    DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
-                }
-                // 键盘弹出/收起、错误条出现/消失 → 视口高度变了，贴底时重新钉一次（不动画）。
-                .onChange(of: geo.size.height) { _ in
                     guard atBottom, !stickyPaused else { return }
                     DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
                 }
