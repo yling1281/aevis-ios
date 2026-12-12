@@ -125,17 +125,73 @@ final class AppUpdateCenter: ObservableObject {
         return false
     }
 
-    /// 打开安装入口。OTA 优先；否则把 IPA 交给系统下载（用户再到「文件」里签名安装）。
+    /// 打开安装入口。OTA 优先；否则**先唤起全能签**（`nsk-sign://web?url=<IPA 直链>`），
+    /// 没装全能签再回落浏览器下载（用户再到「文件」里签名安装）。
     func openInstall() {
-        guard let info = latest else { return }
+        guard let info = latest else {
+            QualifiedSignLauncher.open(QualifiedSignLauncher.fallbackIPAURL)
+            return
+        }
         if info.hasOTA, let u = URL(string: info.otaURL) {
             UIApplication.shared.open(u)
             return
         }
-        if let u = URL(string: info.ipaURL), !info.ipaURL.isEmpty {
-            UIApplication.shared.open(u)
-        }
+        QualifiedSignLauncher.open(info.ipaURL.isEmpty
+                                   ? QualifiedSignLauncher.fallbackIPAURL
+                                   : info.ipaURL)
     }
 
     func dismiss() { dismissed = true }
+}
+
+// MARK: - 全能签唤起
+
+/// 「点更新 → 直接在全能签里下载并安装」。
+///
+/// 依据全能签官方 API 页（`https://signall-api.nuosike.com/url/api.php`，2026-12 实测）：
+/// - `nsk-sign://web?url=<网址>`：唤起全能签打开网址；**url 是 IPA 直链时会下载并导入**；
+/// - scheme 是 `nsk-sign`，不是网上教程常写的 `sign://`。
+///
+/// 为什么不用 `canOpenURL` 做前置判断：iOS 9 起对未写进 `LSApplicationQueriesSchemes`
+/// 的 scheme 一律返回 `false`（假阴性），判断不可靠还要改 Info.plist；
+/// `open(_:options:completionHandler:)` 的 completion 会如实给出「没装 → false」，
+/// 拿它做回落既准确又零配置。
+enum QualifiedSignLauncher {
+    static let scheme = "nsk-sign"
+
+    /// 兜底 IPA 直链（`/v1/app/update` 还没拿到数据时用），与线上分发包一致。
+    static let fallbackIPAURL = "https://aevis.cn/dl/Aevis-2.85-build92-unsigned.ipa"
+
+    /// query value 编码：`.urlQueryAllowed` **不**转义 `?` `&` `=` `+` `#` `%`，
+    /// 直接用它拼参数，IPA 地址一旦带查询串就会把 `url` 参数拦腰截断。
+    private static var queryValueAllowed: CharacterSet {
+        var cs = CharacterSet.urlQueryAllowed
+        cs.remove(charactersIn: "?&=+#%")
+        return cs
+    }
+
+    static func encoded(_ raw: String) -> String {
+        raw.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? raw
+    }
+
+    /// `nsk-sign://web?url=<percent-encoded>`
+    static func webURL(_ target: String) -> URL? {
+        let t = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        return URL(string: "\(scheme)://web?url=\(encoded(t))")
+    }
+
+    /// 先唤起全能签；设备上没装（completion 为 `false`）→ 回落原浏览器打开 IPA 直链。
+    static func open(_ target: String) {
+        guard let nsk = webURL(target) else { return }
+        UIApplication.shared.open(nsk, options: [:]) { opened in
+            guard !opened else { return }
+            // completion 不保证在主线程回调，跳回主线程再开浏览器。
+            DispatchQueue.main.async {
+                if let direct = URL(string: target) {
+                    UIApplication.shared.open(direct)
+                }
+            }
+        }
+    }
 }

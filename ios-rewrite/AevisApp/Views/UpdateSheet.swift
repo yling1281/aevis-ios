@@ -61,10 +61,10 @@ struct UpdateSheet: View {
 
                                 nextStep("1", info.hasOTA
                                          ? "点下方按钮跳转系统安装页"
-                                         : "点下方按钮下载 IPA（会存到「文件」里）")
+                                         : "点下方按钮，在全能签中下载并安装")
                                 nextStep("2", info.hasOTA
                                          ? "按系统提示完成安装"
-                                         : "用签名工具（全能签等）对它签名安装")
+                                         : "没装全能签会自动改用浏览器下载，再用签名工具安装")
                                 nextStep("3", "装好后重新打开 App 即可继续使用")
                             }
                             .padding(14)
@@ -108,7 +108,7 @@ struct UpdateSheet: View {
                                     .padding(.top, 2)
                                 Text(info.hasOTA
                                      ? "将跳转到系统安装页完成更新。"
-                                     : "将下载安装包（.ipa）。iOS 不允许 App 自行安装，下载后请在「文件」中用签名工具安装。")
+                                     : "点更新会打开全能签下载安装；没装全能签会走浏览器下载，下载后再用签名工具安装。")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(AE.textSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -153,11 +153,11 @@ struct UpdateSheet: View {
     }
 
     /// 主按钮文案。
-    /// 强制 + 手动装包时叫「下载 IPA」——「确定」两个字在这里没有信息量；
-    /// OTA 走系统安装页，叫「去更新」；非强制保留原来的「确定」。
+    /// 手动装包走全能签，按钮直接写「打开全能签更新」——「确定」两个字在这里没有信息量；
+    /// OTA 走系统安装页，叫「去更新」。
     private var mainButtonTitle: String {
-        guard let info = center.latest, info.force else { return "确定" }
-        return info.hasOTA ? "去更新" : "下载 IPA"
+        guard let info = center.latest else { return "确定" }
+        return info.hasOTA ? "去更新" : "打开全能签更新"
     }
 
     /// 强制更新的分步指引行：序号圆点 + 说明。

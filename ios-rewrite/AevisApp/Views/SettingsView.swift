@@ -327,6 +327,16 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             hairline
+            // 主动升级入口（2026-12-13）：门禁没弹窗时用户也能自己更新。
+            // 走 `QualifiedSignLauncher`：先唤起全能签（nsk-sign://web?url=<IPA>），
+            // 没装再回落浏览器下载 —— 与更新弹窗里的按钮完全同一套逻辑。
+            Button {
+                QualifiedSignLauncher.open(updateIPAURL)
+            } label: {
+                rowLabel(icon: "shippingbox", title: "在全能签中打开更新", value: "推荐")
+            }
+            .buttonStyle(.plain)
+            hairline
             NavigationLink(value: SettingsSection.benefit) {
                 rowLabel(icon: "gift", title: "福利与记录")
             }
@@ -397,6 +407,12 @@ struct SettingsView: View {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.69"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "69"
         return "\(short) (\(build))"
+    }
+
+    /// 「在全能签中打开更新」用的 IPA 直链：优先用门禁返回的最新包，没有就用兜底直链。
+    private var updateIPAURL: String {
+        let fromGate = AppUpdateCenter.shared.latest?.ipaURL ?? ""
+        return fromGate.isEmpty ? QualifiedSignLauncher.fallbackIPAURL : fromGate
     }
 
     /// 我的墨点右值：真实 `/v1/points` 余额，千分位；没取到显示「—」。
