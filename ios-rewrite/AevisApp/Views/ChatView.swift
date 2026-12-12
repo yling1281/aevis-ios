@@ -393,7 +393,9 @@ struct ChatView: View {
         }
         // 输入栏顶边变化 → 重算列表底部补偿（只在真的被盖住时才补）。
         .onPreferenceChange(InputBarTopKey.self) { top in
-            if abs(top - inputBarTopY) > 0.5 { inputBarTopY = top }
+            // 2026-12-12 编译修复：本文件 1440 行有个 `private func abs(_ path: String) -> String`
+            // 会遮蔽 Swift 全局 `abs` → 这里必须显式写 `Swift.abs`，否则报 String/Double 类型错误。
+            if Swift.abs(top - inputBarTopY) > 0.5 { inputBarTopY = top }
         }
         // 与主页**同一张**全局背景图（2026-12-11：去掉「聊天背景单独设置」后不再有第二套），
         // 只有膜更薄（AEGlass.veilChat）；改背景请走面板里的「聊天背景」→ 同一个 ThemeSettingsView。
