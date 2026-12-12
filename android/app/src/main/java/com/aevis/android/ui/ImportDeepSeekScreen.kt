@@ -187,7 +187,7 @@ fun ImportDeepSeekScreen(onBack: () -> Unit, onOpenChat: (String) -> Unit = {}) 
                 DsStep("3", tr("勾要搬的对话框 → 选角色 → 合并到现有对话框，或单开一个"))
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    tr("单个文件上限 128MB，最多 60 个对话框 / 5000 条消息。分享链接和导出 zip 两种都支持，不上传服务器。"),
+                    tr("单个文件上限 128MB，最多 60 个对话框 / 20000 条消息。分享链接和导出 zip 两种都支持，不上传服务器。"),
                     fontSize = V2.micro, lineHeight = 17.sp, color = ink.copy(alpha = 0.4f)
                 )
             }
@@ -547,7 +547,7 @@ private fun DsImportSheet(
             if (parse.truncated) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    tr("超过 5000 条，只读了前面 5000 条，超出部分未导入"),
+                    tr("超过 20000 条，只读了前面 20000 条，超出部分未导入"),
                     fontSize = V2.micro, color = V2.alert
                 )
             }
@@ -878,8 +878,12 @@ internal fun dsTimeText(ts: Long): String =
  */
 private const val DS_MAX_BYTES = 128L * 1024L * 1024L
 
-/** 单次最多 5000 条（对齐后端 `MAX_MSGS`）。*/
-private const val DS_MAX_MSGS = 5000
+/**
+ * 单次最多 20000 条（原 5000 → 2026-12-12 提到 20000）。
+ * 理由：60 个最新会话实测就有 5,215 条，5000 会把最新那个对话截掉一半；
+ * 39,794 条纯文本落本地也就 ~20MB，截断对话比多存 20MB 更糟。
+ */
+private const val DS_MAX_MSGS = 20000
 
 /** 一次最多搬 60 个对话框，超出部分在界面上明说「未导入」。*/
 private const val DS_MAX_CONVS = 60
@@ -1222,7 +1226,7 @@ private fun dsParsePlain(file: File, size: Long, fallbackTitle: String): DsParse
  * chat_sessions/<uuid>.json     [{id,title,updated_at,messages:[{role,fragments}]}, …] × 578
  * ```
  * 一次顺序扫完（不能随机访问，所以索引可能出现在会话之后 —— 先收着，扫完再补标题/时间），
- * 最后按 `updated_at` **倒序**（新的在前）排，再走 [dsCap] 收口 60 个 / 5000 条。
+ * 最后按 `updated_at` **倒序**（新的在前）排，再走 [dsCap] 收口 60 个 / 20000 条。
  */
 private fun dsParseZip(
     zis: ZipInputStream,
@@ -1329,7 +1333,7 @@ private fun dsParseZip(
     return dsCap(all, found, empty, big, failed, isZip = true, entries = entries)
 }
 
-/** 上限统一收口：60 个对话框 / 5000 条消息，并把「跳过了什么」写进 note。*/
+/** 上限统一收口：60 个对话框 / 20000 条消息，并把「跳过了什么」写进 note。*/
 private fun dsCap(
     convs: List<DsConv>,
     found: Int,
@@ -1467,7 +1471,7 @@ private fun dsDsMessages(arr: JSONArray): List<DsLine> {
         // 分享接口里偶尔是裸 content 字符串，兜一下
         if (content.isBlank()) content = dsContentOf(o.opt("content")).trim()
         if (content.isBlank()) {
-            // 纯附件轮：只给 USER 留占位（占位也是普通消息，照样算进 5000 条上限）
+            // 纯附件轮：只给 USER 留占位（占位也是普通消息，照样算进 20000 条上限）
             if (role != "user" || files.isEmpty()) continue
             content = dsFilePlaceholder(files)
         }
