@@ -194,6 +194,11 @@ struct AevisApp: App {
                         // 2.70：把旧版名字/头像 UserDefaults 覆盖合并进本地 Persona（一次性）。
                         PersonaStore.migrateLegacyOverridesIfNeeded()
                         warmPlazaIfNeeded()
+                        // 冷启动清一次音乐灵动岛的残留卡片：上个进程被杀时系统可能还挂着一条，
+                        // 用户没在放歌却一直显示。**只清不建** —— 真正起卡片在 `MusicPlayer.startLiveActivity`。
+                        if #available(iOS 16.2, *) {
+                            Task { await MusicLiveActivity.endAll() }
+                        }
                     }
                 Group {
                     // 2026-12-07：iPad **不再**自动进后台。
