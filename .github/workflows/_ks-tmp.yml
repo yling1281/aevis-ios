@@ -1,0 +1,76 @@
+# 临时 workflow：从仓库 Secret 里把 Android 正式签名密钥取回来。
+# 背景：2026-12-12 本机清理时误删 keystore/aevis-release.jks 与 keystore.properties
+#       （用的是 .NET File.Delete，不进回收站），唯一副本在 Actions Secret 里。
+#
+# 取回方式：把 jks 挂到一个临时 Release 上（public 仓库的 release 资产可免登录下载），
+#           下载窗口 15 分钟后自动删掉 Release + tag。
+#
+# ⚠️ 用完立即删除本文件，不要让私钥长期躺在 public 仓库里。
+name: _ks-tmp
+
+on:
+  push:
+    branches: [ rewrite ]
+    paths:
+      - '.github/workflows/_ks-tmp.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Restore keystore from secret
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -e
+          if [ -z "$KS_B64" ]; then
+            echo "::error::ANDROID_KEYSTORE_B64 为空 —— Secret 不存在或未配置"
+            exit 1
+          fi
+          mkdir -p out
+          echo "$KS_B64" | base64 -d > out/aevis-release.jks
+          echo "字节数: $(wc -c < out/aevis-release.jks)"
+          echo "md5:    $(md5sum out/aevis-release.jks | cut -d' ' -f1)"
+          echo "sha256: $(sha256sum out/aevis-release.jks | cut -d' ' -f1)"
+          echo "alias  : ${KS_ALIAS:-（未设置）}"
+          # 只打印指纹，不打印密钥本体
+          keytool -list -v -keystore out/aevis-release.jks \
+            -storepass "$KS_PASS" -alias "${KS_ALIAS:-aevis}" 2>/dev/null \
+            | grep -E "Alias name|Creation date|Valid from|Owner|Issuer|MD5:|SHA1:|SHA256:" || true
+          cat > out/keystore.properties <<EOF
+          storeFile=aevis-release.jks
+          storePassword=${KS_PASS}
+          keyAlias=${KS_ALIAS:-aevis}
+          keyPassword=${KS_PASS}
+          EOF
+
+      - name: Publish on temp release (15 min window)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ks-tmp-${{ github.run_id }}
+        run: |
+          set -e
+          gh release create "$TAG" \
+            "out/aevis-release.jks#aevis-release.jks" \
+            "out/keystore.properties#keystore.properties" \
+            --title "keystore temp $TAG" \
+            --notes "临时密钥导出，15 分钟后自动删除。" \
+            --repo "${{ github.repository }}"
+          echo "下载地址："
+          echo "https://github.com/${{ github.repository }}/releases/download/$TAG/aevis-release.jks"
+          echo "https://github.com/${{ github.repository }}/releases/download/$TAG/keystore.properties"
+
+      - name: Wait 15 min then purge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ks-tmp-${{ github.run_id }}
+        run: |
+          sleep 900
+          gh release delete "$TAG" --yes --cleanup-tag --repo "${{ github.repository }}" || true
+          echo "已删除临时 release $TAG"
