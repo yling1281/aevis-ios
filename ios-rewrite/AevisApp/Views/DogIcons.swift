@@ -11,6 +11,12 @@ import SwiftUI
 // - 描边 #2B3345、线宽 4.2、端点/转角都 `.round`，默认不填充（除指定的实心件）；
 // - 腮红 #F6B8C4；点缀色只有墨紫 #7C6BD6 / 藕粉 #E7A6C4 / 薄荷 #9FD8CE；皇冠 #F5C86B。
 //
+// 明暗两套（2026-12-12 深色返工，用户反馈「白脸黑窟窿像戴头套」）：
+// - 浅色：白脸 + 墨蓝描边 #2B3345（品牌 logo 原样）；
+// - 深色：**亮描边 + 暗脸** —— 描边 #E9ECF5，脸只叠 10% 白（别填纯白！），
+//   五官跟描边同色，腮红 55%，点缀色提亮一档，皇冠 90%。
+//   对比度（卡片 #1E2028 底）：描边 13.7:1、脸 1.35:1、五官 vs 脸 10.2:1。
+//
 // ⚠️ 安卓 `ui/DogIcons.kt` 用的是同一套坐标，改动请两边同步（否则两端图标会走形）。
 // ⚠️ 九个图标共用同一张狗脸（`DogPainter.face(...)`），别在单个图标里复制一份。
 
@@ -29,14 +35,18 @@ enum DogIcon: String, CaseIterable {
 }
 
 /// 用法：`DogIconView(icon: .music)`，默认 26pt；宫格/列表里改 `size` 即可。
+/// 明暗两套色走 `DogInk` 里的 `Color.adaptive`，这里读 `colorScheme` 只为
+/// `avatar` 那张渐变（Gradient 不吃动态色，必须显式分支）。
 struct DogIconView: View {
     let icon: DogIcon
     var size: CGFloat = 26
 
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         Canvas { ctx, sz in
             let s = min(sz.width, sz.height) / DogMetrics.canvas
-            DogPainter.paint(icon, into: &ctx, s: s)
+            DogPainter.paint(icon, into: &ctx, s: s, dark: scheme == .dark)
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -54,17 +64,23 @@ private enum DogMetrics {
     static let faceCenter = CGPoint(x: 48, y: 48)
 }
 
-/// 调色板。深色模式只做两件事：描边提亮、脸/气泡底色下沉，
-/// 其余点缀色（墨紫/藕粉/薄荷/皇冠）保持品牌原值。
+/// 调色板（2026-12-12 深色返工）：**深色靠「亮描边 + 暗脸」出层次，绝不填死白**。
+/// 浅色是「白脸 + 墨蓝描边」；深色是「10% 白叠在卡片上 + 浅雾白描边」。
+/// 之前深色填纯白 + 五官纯黑，在深色卡片上像白色头套戴黑面具（用户原话「吓人」），已修。
 private enum DogInk {
-    static let stroke = Color.adaptive(dark: Color.hex(0xE9E4F4), light: Color.hex(0x2B3345))
-    /// 狗脸 / 气泡 / 袋子 / 信封的底色：浅色纯白（logo 就是白脸），深色跟卡片一起下沉
-    static let face = Color.adaptive(dark: Color.hex(0x1E2028), light: .white)
-    static let blush = Color.hex(0xF6B8C4)
-    static let purple = Color.hex(0x7C6BD6)
-    static let rose = Color.hex(0xE7A6C4)
-    static let mint = Color.hex(0x9FD8CE)
-    static let crown = Color.hex(0xF5C86B)
+    /// 描边：浅色深墨靛 #2B3345；深色浅雾白 #E9ECF5（不要纯白 #FFFFFF，纯白会刺眼）
+    static let stroke = Color.adaptive(dark: Color.hex(0xE9ECF5), light: Color.hex(0x2B3345))
+    /// 狗脸 / 气泡 / 袋子 / 信封底色：浅色纯白（logo 就是白脸）；
+    /// 深色只叠 10% 白，透出底下的深色块面（对比度 1.35:1，能看出块面又不抢描边）
+    static let face = Color.adaptive(dark: Color.white.opacity(0.10), light: .white)
+    /// 腮红：深色降到 55%，降饱和不发光
+    static let blush = Color.adaptive(dark: Color.hex(0xF6B8C4, alpha: 0.55), light: Color.hex(0xF6B8C4))
+    /// 点缀色：深色整体提亮一档（只用这三个）
+    static let purple = Color.adaptive(dark: Color.hex(0xA99BF0), light: Color.hex(0x7C6BD6))
+    static let rose = Color.adaptive(dark: Color.hex(0xF0B6D0), light: Color.hex(0xE7A6C4))
+    static let mint = Color.adaptive(dark: Color.hex(0x8FE0D2), light: Color.hex(0x9FD8CE))
+    /// 皇冠：深色 90% 不抢镜
+    static let crown = Color.adaptive(dark: Color.hex(0xF5C86B, alpha: 0.9), light: Color.hex(0xF5C86B))
 }
 
 // MARK: - 狗脸（九个图标共用的公共部分）
@@ -97,7 +113,7 @@ private enum DogPainter {
 
     // MARK: 入口
 
-    static func paint(_ icon: DogIcon, into ctx: inout GraphicsContext, s: CGFloat) {
+    static func paint(_ icon: DogIcon, into ctx: inout GraphicsContext, s: CGFloat, dark: Bool = false) {
         switch icon {
         case .music:
             drawFace(&ctx, face(), s: s)
@@ -213,17 +229,19 @@ private enum DogPainter {
             stroke(&ctx, flap, s: s, color: DogInk.purple)
 
         case .avatar:
-            // 头像占位：藕粉/丁香渐变圆底 + 白脸小狗（这块底色恒为浅色，描边也用浅色墨）
+            // 头像占位：圆底渐变 + 等比缩小的狗脸
+            // 浅色：丁香 → 藕粉 → 暖白（品牌原值）；深色：深紫 → 深藕（不能再用浅色渐变，太亮）
             let circle = Path(ellipseIn: R(6, 6, 84, 84))
-            let gradient = Gradient(colors: [Color.hex(0xEFE6FF),
-                                             Color.hex(0xFBE8F1),
-                                             Color.hex(0xFFF2E6)])
+            let stops: [Color] = dark
+                ? [Color.hex(0x2A2438), Color.hex(0x3A2C3E)]
+                : [Color.hex(0xEFE6FF), Color.hex(0xFBE8F1), Color.hex(0xFFF2E6)]
+            let gradient = Gradient(colors: stops)
             ctx.fill(circle.applying(T(s)),
                      with: .linearGradient(gradient,
                                            startPoint: CGPoint(x: 6 * s, y: 6 * s),
                                            endPoint: CGPoint(x: 90 * s, y: 90 * s)))
-            drawFace(&ctx, face(), s: s, k: 0.86,
-                     fill: .white, ink: Color.hex(0x2B3345))
+            // 狗脸跟其它图标同一套规范：深色 = 10% 白叠在渐变上 + 浅雾白描边
+            drawFace(&ctx, face(), s: s, k: 0.86)
         }
     }
 
