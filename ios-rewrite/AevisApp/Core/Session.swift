@@ -60,11 +60,12 @@ final class Session: ObservableObject {
     func save(token: String, email: String) {
         Keychain.write(service: service, account: account, value: token)
         UserDefaults.standard.set(email, forKey: "email")
+        let previous = self.email
         self.token = token
         self.email = email
-        // 换账号时先把上一个人的头像清掉，再接回这个账号自己的本机头像；
-        // 不清的话 `syncAvatar` 会以为「本机已有头像」而拒收新账号的服务端头像。
-        self.avatar = ""
+        // 只有**换账号**才清掉上一个人的头像；同一账号重登不清 ——
+        // 否则断网时 `refreshAvatar` 拉不回来，头像会退回占位。
+        if previous.lowercased() != email.lowercased() { self.avatar = "" }
         restoreLocalAvatar()
     }
 
