@@ -1,7 +1,11 @@
 package com.aevis.android.ui
 
+import android.content.Context
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,6 +89,32 @@ fun EmojiPackScreen(onBack: () -> Unit) {
     var detailErr by remember { mutableStateOf("") }
     var detailLoading by remember { mutableStateOf(false) }
     var savedIds by remember { mutableStateOf(plazaDownloadedPacks(ctx)) }
+
+    // ---------- 本地导入的表情包（只在本机，`filesDir/emoji_local`）----------
+    var localPacks by remember { mutableStateOf(localEmojiPacks(ctx)) }
+    var localBusy by remember { mutableStateOf(false) }
+    var localErr by remember { mutableStateOf("") }
+    var previewing by remember { mutableStateOf<String?>(null) }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) {
+            localBusy = false
+            return@rememberLauncherForActivityResult
+        }
+        localBusy = true
+        localErr = ""
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { importLocalEmoji(ctx, uris) }
+            localBusy = false
+            if (r.second.isNotBlank()) localErr = r.second
+            if (r.first != null) {
+                localPacks = localEmojiPacks(ctx)
+                Toast.makeText(ctx, tr("已导入 %d 张到本机", r.first!!.files.size), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     fun load(reset: Boolean) {
         if (reset) {
@@ -220,6 +250,70 @@ fun EmojiPackScreen(onBack: () -> Unit) {
 
         Spacer(Modifier.height(10.dp))
 
+        // ---------- 我的（本机）表情包 ----------
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = V2.gutter),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                tr("我的表情包 · 本机 %d 套", localPacks.size),
+                fontSize = V2.micro, fontWeight = FontWeight.Medium,
+                color = ink.copy(alpha = 0.5f),
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                if (localBusy) tr("正在导入…") else tr("＋ 本地导入"),
+                fontSize = V2.tiny, fontWeight = FontWeight.Medium,
+                color = if (localBusy) ink.copy(alpha = 0.4f) else V2.accent,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(ink.copy(alpha = 0.06f))
+                    .tapable(enabled = !localBusy) {
+                        runCatching {
+                            importLauncher.launch(arrayOf("image/*"))
+                        }.onFailure { localErr = tr("没有可用的文件选择器") }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+        if (localErr.isNotBlank()) {
+            Text(
+                localErr, fontSize = V2.micro, lineHeight = 17.sp, color = V2.alert,
+                modifier = Modifier.padding(horizontal = V2.gutter, vertical = 3.dp)
+            )
+        }
+        if (localPacks.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                // 只铺最近两套（本机几百张时不能把云端列表顶出屏幕）
+                localPacks.take(2).forEach { pack ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            tr("%s · %d 张", pack.name, pack.files.size),
+                            fontSize = V2.micro, color = ink.copy(alpha = 0.6f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            tr("删除"), fontSize = V2.micro, color = V2.alert,
+                            modifier = Modifier.tapable {
+                                localEmojiDelete(ctx, pack.id)
+                                localPacks = localEmojiPacks(ctx)
+                            }.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                    EmojiGrid(
+                        urls = pack.files,
+                        onTap = { u -> previewing = u },
+                        modifier = Modifier.padding(horizontal = V2.gutter)
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+
         val list = items
         when {
             list == null && loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -295,6 +389,12 @@ fun EmojiPackScreen(onBack: () -> Unit) {
             }
         }
     }
+
+    // 本机表情大图预览（本地导入那些没有详情页，点开看大图）
+    val pv = previewing
+    if (pv != null) {
+        EmojiPreviewSheet(url = pv, onDismiss = { previewing = null })
+    }
 }
 
 /** 三列网格里的一个封面 + 名字 + 张数。*/
@@ -365,30 +465,41 @@ private fun EmojiPackDetail(
     var busy by remember { mutableStateOf(false) }
     var fail by remember { mutableStateOf("") }
     var savedNow by remember { mutableStateOf(saved) }
+    var cacheNote by remember { mutableStateOf("") }
+    var preview by remember { mutableStateOf<String?>(null) }
 
     fun download() {
         val p = pack ?: return
         if (busy || savedNow) return
         busy = true
         fail = ""
+        cacheNote = ""
         scope.launch {
             val (added, e) = withContext(Dispatchers.IO) {
                 runCatching { Api.emojiPackDownload(p.id) }
                     .getOrElse { 0 to "请求失败：${it.message ?: "未知错误"}" }
             }
-            busy = false
             if (e.isNotBlank()) {
+                busy = false
                 fail = e
-            } else {
-                plazaMarkPackDownloaded(ctx, p.id)
-                savedNow = true
-                onSaved()
-                Toast.makeText(
-                    ctx,
-                    if (added > 0) tr("已保存 %d 张表情", added) else tr("已保存到本地"),
-                    Toast.LENGTH_SHORT
-                ).show()
+                return@launch
             }
+            // 云端只记账，图还是要落到本机才算「下过」—— 逐张塞进表情缓存（`img:` 键，
+            // 跟聊天页/表情面板读的是同一份缓存），断网也能显示、能发。
+            if (p.items.isNotEmpty()) {
+                cacheNote = tr("正在存到本机（%d 张）…", p.items.size)
+                val ok = withContext(Dispatchers.IO) { cacheEmojiItems(ctx, p.items) }
+                cacheNote = tr("已存到本机 %d / %d 张", ok, p.items.size)
+            }
+            busy = false
+            plazaMarkPackDownloaded(ctx, p.id)
+            savedNow = true
+            onSaved()
+            Toast.makeText(
+                ctx,
+                if (added > 0) tr("已保存 %d 张表情", added) else tr("已保存到本地"),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -439,7 +550,7 @@ private fun EmojiPackDetail(
             } else {
                 EmojiGrid(
                     urls = pack.items,
-                    onTap = {},
+                    onTap = { u -> preview = u },
                     modifier = Modifier.padding(horizontal = V2.gutter)
                 )
             }
@@ -486,6 +597,13 @@ private fun EmojiPackDetail(
                     modifier = Modifier.padding(horizontal = V2.gutter)
                 )
             }
+            if (cacheNote.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    cacheNote, fontSize = V2.micro, color = ink.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(horizontal = V2.gutter)
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Text(
                 tr("保存后在聊天页点输入框左边的表情按钮就能直接发。"),
@@ -495,4 +613,120 @@ private fun EmojiPackDetail(
             Spacer(Modifier.height(28.dp))
         }
     }
+
+    val pv = preview
+    if (pv != null) {
+        EmojiPreviewSheet(url = pv, onDismiss = { preview = null })
+    }
+}
+
+// ---------------------------------------------------------------- 本机表情包（本地导入）
+
+/**
+ * 本机一套表情包：`filesDir/emoji_local/<id>/` 下的图片，绝对路径存进 prefs。
+ *
+ * 为什么不建一个「云端包」：用户口径是「云端砍」—— 本地导入的东西只在本地，
+ * 不上传、不发布；聊天面板读云端列表，所以这些包在**本页**可用（预览 / 发送链接）。
+ */
+internal data class LocalEmojiPack(
+    val id: String,
+    val name: String,
+    val files: List<String>,
+    val at: Long = 0L
+)
+
+private const val EMOJI_LOCAL_PREFS = "aevis_emoji_local"
+private const val EMOJI_LOCAL_KEY = "packs"
+
+internal fun localEmojiPacks(ctx: Context): List<LocalEmojiPack> {
+    val raw = ctx.getSharedPreferences(EMOJI_LOCAL_PREFS, Context.MODE_PRIVATE)
+        .getString(EMOJI_LOCAL_KEY, "") ?: return emptyList()
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val arr = org.json.JSONArray(raw)
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val fa = o.optJSONArray("f") ?: org.json.JSONArray()
+            val files = ArrayList<String>(fa.length())
+            for (j in 0 until fa.length()) {
+                val f = fa.optString(j)
+                // 文件被系统清掉 / 用户手动删了 → 不显示死格
+                if (f.isNotBlank() && java.io.File(f).exists()) files.add(f)
+            }
+            if (files.isEmpty()) return@mapNotNull null
+            LocalEmojiPack(
+                id = o.optString("id"),
+                name = o.optString("n").ifBlank { tr("本地表情") },
+                files = files,
+                at = o.optLong("t", 0L)
+            )
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveLocalEmojiPacks(ctx: Context, packs: List<LocalEmojiPack>) {
+    val arr = org.json.JSONArray()
+    packs.forEach { p ->
+        val fa = org.json.JSONArray()
+        p.files.forEach { fa.put(it) }
+        arr.put(
+            org.json.JSONObject().put("id", p.id).put("n", p.name)
+                .put("f", fa).put("t", p.at)
+        )
+    }
+    ctx.getSharedPreferences(EMOJI_LOCAL_PREFS, Context.MODE_PRIVATE)
+        .edit().putString(EMOJI_LOCAL_KEY, arr.toString()).apply()
+}
+
+/** 选中的图片 → 拷进 `filesDir/emoji_local/<id>/`。返回 `(新包, 错误)`；错误不影响已成功的部分。*/
+private fun importLocalEmoji(ctx: Context, uris: List<Uri>): Pair<LocalEmojiPack?, String> {
+    if (uris.isEmpty()) return null to "没有选中图片"
+    val id = "local-" + System.currentTimeMillis().toString(36)
+    val dir = java.io.File(java.io.File(ctx.filesDir, "emoji_local"), id)
+    if (!dir.exists() && !dir.mkdirs()) return null to "本机存不下了（建目录失败）"
+    val files = ArrayList<String>()
+    var failed = 0
+    uris.take(120).forEachIndexed { i, uri ->
+        runCatching {
+            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null || bytes.size < 32) { failed++; return@forEachIndexed }
+            val ext = com.aevis.android.core.ChatArchive.extOf(bytes, "png")
+            val f = java.io.File(dir, "%03d.%s".format(i + 1, ext))
+            f.outputStream().use { o -> o.write(bytes) }
+            files.add(f.absolutePath)
+        }.onFailure { failed++ }
+    }
+    if (files.isEmpty()) return null to "这些图片都读不出来"
+    val pack = LocalEmojiPack(id = id, name = "本地 ${files.size} 张", files = files, at = System.currentTimeMillis())
+    saveLocalEmojiPacks(ctx, localEmojiPacks(ctx) + pack)
+    return pack to if (failed > 0) "有 $failed 张没读进来" else ""
+}
+
+private fun localEmojiDelete(ctx: Context, id: String) {
+    val packs = localEmojiPacks(ctx)
+    packs.firstOrNull { it.id == id }?.let { p ->
+        p.files.forEach { f -> runCatching { java.io.File(f).delete() } }
+        runCatching { java.io.File(java.io.File(ctx.filesDir, "emoji_local"), id).deleteRecursively() }
+    }
+    saveLocalEmojiPacks(ctx, packs.filterNot { it.id == id })
+}
+
+/**
+ * 把一套表情的每张图塞进表情缓存（键 `img:<原地址>`，跟 `EmojiImage` / 聊天面板同一份）。
+ *
+ * 这样「下载到本地」才是真的落地：断网时表情面板里照样能显示、能发出去。
+ * 单张失败跳过（不影响其他的），返回成功张数。**IO 线程调用。**
+ */
+private fun cacheEmojiItems(ctx: Context, urls: List<String>): Int {
+    var ok = 0
+    urls.take(120).forEach { u ->
+        if (u.isBlank()) return@forEach
+        val key = "img:" + u
+        if (com.aevis.android.core.SecureCache.getBytes(ctx, key) != null) { ok++; return@forEach }
+        val bytes = runCatching { Api.fetchImageRaw(u) }.getOrNull() ?: return@forEach
+        if (bytes.size < 64) return@forEach
+        runCatching { com.aevis.android.core.SecureCache.putBytes(ctx, key, bytes) }
+            .onSuccess { ok++ }
+    }
+    return ok
 }

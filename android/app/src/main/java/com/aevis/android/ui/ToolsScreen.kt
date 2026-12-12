@@ -66,18 +66,18 @@ private const val TOOLS_KEY = "tools"
  */
 internal class AevisTool(val id: String, val name: String, val desc: String, val group: String)
 
-/** 10 项工具，顺序即界面顺序；分组见 [group]。*/
+/** 10 项工具，顺序即界面顺序；分组见 [group]。每一项都写清楚「它具体干什么」。*/
 internal fun aevisTools(): List<AevisTool> = listOf(
-    AevisTool("sticker", "表情包", "聊天时发表情包", "聊天增强"),
-    AevisTool("search", "联网搜索", "查新闻、时事和网页", "聊天增强"),
-    AevisTool("mood", "情绪控制", "更明确地表达情绪", "聊天增强"),
-    AevisTool("revise", "修改设定", "按你的要求改自己的设定", "聊天增强"),
-    AevisTool("memory", "记忆检索", "想起你们以前聊过的事", "记忆"),
-    AevisTool("notebook", "笔记本", "把你说过的事记下来", "记忆"),
-    AevisTool("profile", "资料卡", "看你的资料和偏好", "记忆"),
-    AevisTool("diary", "日记与周记", "写日记、整理这一周", "记忆"),
-    AevisTool("wake", "唤醒器", "该说话的时候主动找你", "陪伴"),
-    AevisTool("silence", "适时不回", "不方便的时候就先不说话", "陪伴")
+    AevisTool("sticker", "表情包", "聊天时自己挑表情包发给你，不只是发文字", "聊天增强"),
+    AevisTool("search", "联网搜索", "遇到新闻、时事、要查证的事，会去搜网页再回答", "聊天增强"),
+    AevisTool("mood", "情绪控制", "让 TA 的情绪有起伏，高兴会明显高兴、不高光也看得出来", "聊天增强"),
+    AevisTool("revise", "修改设定", "你说「以后别这样」，TA 能按你的要求改自己的人设并记住", "聊天增强"),
+    AevisTool("memory", "记忆检索", "会主动翻你们以前的聊天，把相关的事想起来再说", "记忆"),
+    AevisTool("notebook", "笔记本", "把你说过的重要的事记进本子，下次直接拿出来用", "记忆"),
+    AevisTool("profile", "资料卡", "记下你的名字、喜好、忌讳，说话时顺着你的习惯来", "记忆"),
+    AevisTool("diary", "日记与周记", "每天/每周写一篇关于你们的日记，你能在成长里看到", "记忆"),
+    AevisTool("wake", "唤醒器", "隔一阵没说话时，TA 会主动来找你（不用你先开口）", "陪伴"),
+    AevisTool("silence", "适时不回", "你在忙或半夜时，TA 会忍住不打扰，而不是一直发", "陪伴")
 )
 
 private fun toolsSp(ctx: Context) =
@@ -111,24 +111,37 @@ fun ToolsScreen(onBack: () -> Unit) {
 
     var tools by remember { mutableStateOf(loadGlobalTools(ctx)) }
     var saving by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    /** 服务端那份能不能对上（`null` = 还没来得及回读；`false` = 断网 / 没登录，画的是缓存）。*/
+    var synced by remember { mutableStateOf<Boolean?>(null) }
 
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show()
+
+    /** 用服务端 `status.tools` 覆盖本地（缺的键按默认开）。返回服务端到底有没有给这份表。*/
+    fun adoptRemote(st: Api.QqStatus?): Boolean {
+        val remote = st?.tools.orEmpty()
+        if (remote.isEmpty()) return false
+        val merged = LinkedHashMap<String, Boolean>()
+        aevisTools().forEach { t -> merged[t.id] = remote[t.id] ?: true }
+        tools = merged
+        saveGlobalTools(ctx, merged)
+        return true
+    }
 
     // 冷启动：先用本地缓存画出来（未登录也有东西看），再拿服务端那份校准
     LaunchedEffect(Unit) {
         val st = withContext(Dispatchers.IO) { runCatching { Api.qqStatus() }.getOrNull() }
-        val remote = st?.tools.orEmpty()
-        if (remote.isNotEmpty()) {
-            val merged = LinkedHashMap<String, Boolean>()
-            aevisTools().forEach { t -> merged[t.id] = remote[t.id] ?: true }
-            tools = merged
-            saveGlobalTools(ctx, merged)
-        }
+        synced = adoptRemote(st)
+        if (st == null) err = Api.lastQqError.ifBlank { "" }
     }
 
     val onCount = tools.count { it.value }
 
-    /** 改动即整份提交；失败回滚到上一份（不做「已生效」的假承诺）。*/
+    /**
+     * 改动即整份提交 → **再回读一次** `GET /v1/qqbot/status` 校验。
+     * 服务端没存上（或回读与提交不一致）就回滚并显示**服务端原话**，
+     * 不做「看起来生效了」的假承诺。
+     */
     fun setTool(id: String, on: Boolean) {
         if (saving) return
         val prev = tools
@@ -136,16 +149,40 @@ fun ToolsScreen(onBack: () -> Unit) {
         next[id] = on
         tools = next
         saving = true
+        err = ""
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { Api.qqSetTools(next) }.getOrDefault(false)
+            val res = withContext(Dispatchers.IO) {
+                val ok = runCatching { Api.qqSetTools(next) }.getOrDefault(false)
+                if (!ok) {
+                    false to (Api.lastQqError.ifBlank { "保存失败" })
+                } else {
+                    // 回读：服务端真的把这一项存成 on 了吗
+                    val st = runCatching { Api.qqStatus() }.getOrNull()
+                    val remote = st?.tools.orEmpty()
+                    when {
+                        st == null -> false to (Api.lastQqError.ifBlank { "已提交，但回读状态失败" })
+                        remote.isEmpty() -> false to "服务端没返回工具状态，无法确认是否生效"
+                        remote[id] != null && remote[id] != on ->
+                            false to "服务端回读是「${if (remote[id] == true) "开" else "关"}」，没有按你的选择保存"
+                        else -> true to ""
+                    }
+                }
             }
             saving = false
-            if (ok) {
+            if (res.first) {
                 saveGlobalTools(ctx, next)
+                synced = true
             } else {
-                tools = prev
-                toast(Api.lastQqError.ifBlank { tr("保存失败") })
+                // 回读能拿到就以服务端为准（可能别人在别的端改过），拿不到就退回上一份
+                if (!adoptRemote(withContext(Dispatchers.IO) {
+                        runCatching { Api.qqStatus() }.getOrNull()
+                    })
+                ) {
+                    tools = prev
+                }
+                synced = false
+                err = res.second.ifBlank { "保存失败" }
+                toast(err)
             }
         }
     }
@@ -197,6 +234,31 @@ fun ToolsScreen(onBack: () -> Unit) {
                             color = ink.copy(alpha = 0.45f)
                         )
                     }
+                }
+
+                // ---------- 保存状态 / 服务端原话 ----------
+                if (saving) {
+                    Text(
+                        tr("正在保存并回读校验…"),
+                        fontSize = V2.micro, color = ink.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)
+                    )
+                }
+                if (err.isNotBlank()) {
+                    Text(
+                        err, fontSize = V2.micro, lineHeight = 17.sp, color = V2.alert,
+                        modifier = Modifier.padding(
+                            start = V2.gutter, end = V2.gutter, top = 6.dp
+                        )
+                    )
+                } else if (synced == false && !saving) {
+                    Text(
+                        tr("现在画的是本机缓存，没和服务端对上 —— 连上服务器后再改一次就会同步。"),
+                        fontSize = V2.micro, lineHeight = 17.sp, color = ink.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(
+                            start = V2.gutter, end = V2.gutter, top = 6.dp
+                        )
+                    )
                 }
 
                 // ---------- 分组开关 ----------

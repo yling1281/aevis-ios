@@ -13,9 +13,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -554,11 +554,14 @@ fun Shell(onSignOut: () -> Unit) {
         }
         val localAt = withContext(Dispatchers.IO) { Api.lastLocalChatAt() }
         val auto = com.aevis.android.core.ChatPrefs.autoRestore
+        // 2026-12-12：本机删过会话 → 本地为空是「用户删光了」，不是「新设备」，
+        // 不能自动把云端的整包灌回来（用户报的「删了会话切个 tab 又回来」）。
+        val hasDeletes = withContext(Dispatchers.IO) { Api.deletedConvPids().isNotEmpty() }
         restoreMeta = meta
         restoreLocalEmpty = localEmpty
         when {
             // ① 首次安装 / 清数据 → 自动恢复，不打断
-            localEmpty && auto -> {
+            localEmpty && auto && !hasDeletes -> {
                 // 等首页画完再动手，别跟启动动画抢主线程
                 kotlinx.coroutines.delay(300)
                 restoreMeta = meta
@@ -751,7 +754,9 @@ fun Shell(onSignOut: () -> Unit) {
         if (sub != null) goBack()
     }
 
-    val open by animateFloatAsState(
+    // 2026-12-12：从 `by` 改成显式持有 State —— 只有这样才能把 `openState.value`
+    // 交给 `depthBlur` 的 progress lambda（deferred read，不触发重组）。
+    val openState = animateFloatAsState(
         targetValue = if (sub != null) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 320f),
         label = "pageOpen"
@@ -765,14 +770,18 @@ fun Shell(onSignOut: () -> Unit) {
         // 这里不再重复铺 —— 重复铺等于把背景图解码两遍。
 
         // ---------- 主页（常驻，二级页打开时后退一点）----------
+        // 2026-12-12：二级页盖上来时主页**临时**糊一下（depthBlur），到位自动撤掉
+        // （progress > 0.98 或 < 0.02 时 renderEffect 置 null，滚动不重采样）。
         Box(
-            Modifier.fillMaxSize().graphicsLayer {
-                val s = 1f - 0.035f * open
-                scaleX = s
-                scaleY = s
-                translationX = -26.dp.toPx() * open
-                alpha = 1f - 0.32f * open
-            }
+            Modifier.fillMaxSize()
+                .depthBlur({ openState.value })
+                .graphicsLayer {
+                    val s = 1f - 0.035f * openState.value
+                    scaleX = s
+                    scaleY = s
+                    translationX = -26.dp.toPx() * openState.value
+                    alpha = 1f - 0.32f * openState.value
+                }
         ) {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
@@ -918,25 +927,34 @@ fun Shell(onSignOut: () -> Unit) {
                     AnimatedContent(
                         targetState = idx,
                         transitionSpec = {
-                            // 2026-11-29 对齐 iOS：切 tab 也走左右方向（不再上下），
-                            // 位移只取 1/12 宽，比整页翻页克制；曲线统一 AEMotion 220ms。
-                            val forward = targetState > initialState
+                            // 2026-12-12：用户「切换的那些动效，我们都感觉好怪怪的」——
+                            // 之前的 1/12 宽横移被否掉了。改成**零位移**的淡 + 微缩放，
+                            // 真正的主体动作交给内容层的 `motionAppear`（糊 → 清）。
                             (
-                                fadeIn(tween(190)) +
-                                    slideInHorizontally(
-                                        animationSpec = AEMotion.slideSpec(),
-                                        initialOffsetX = { w -> if (forward) w / 12 else -w / 12 }
+                                fadeIn(tween(200, easing = Motion.easeOut)) +
+                                    scaleIn(
+                                        initialScale = 0.985f,
+                                        animationSpec = tween(220, easing = Motion.easeOut)
                                     )
                                 ).togetherWith(
-                                    fadeOut(tween(120)) + slideOutHorizontally(
-                                        animationSpec = AEMotion.slideSpec(),
-                                        targetOffsetX = { w -> if (forward) -w / 12 else w / 12 }
-                                    )
+                                    fadeOut(tween(120)) +
+                                        scaleOut(
+                                            targetScale = 0.995f,
+                                            animationSpec = tween(120, easing = Motion.easeIn)
+                                        )
                                 )
                         },
                         label = "tab"
                     ) { i ->
-                        // 125：**每个 tab 自己铺背景**（跟二级页同一套），切 tab 时跟着重绘
+                      // 125：**每个 tab 自己铺背景**（跟二级页同一套），切 tab 时跟着重绘
+                      // 2026-12-12：外层套 motionAppear —— 新 tab 从 12dp 糊到清晰，
+                      // 只跑 220ms，滚动态里没有常驻 blur。
+                      Box(
+                          Modifier.fillMaxSize().motionAppear(
+                              fromBlur = 12.dp, fromScale = 0.99f,
+                              fromOffsetYDp = 0f, durationMillis = 220
+                          )
+                      ) {
                         PageBackdrop {
                         when (i) {
                             // 所有"点了就跳"的入口都走 goLater：等按压的果冻弹回来再推页
@@ -977,29 +995,60 @@ fun Shell(onSignOut: () -> Unit) {
                             )
                         }
                         }
+                      }
                     }
                 }
             }
         }
 
         // ---------- 二级页覆盖层 ----------
-        // 2026-11-29 对齐 iOS AEMotion：整页右进 / 返回右出，easeInOut 220ms，不弹跳。
+        // 2026-12-12：用户「二级页横着甩过来怪怪的」—— 去掉整页横向滑动，
+        // 改成 淡 + 从 0.94 收到 1 的缩放，页面本身再由 motionAppear 做「糊 → 清」。
         AnimatedVisibility(
             visible = sub != null,
-            enter = AEMotion.enterForward,
-            exit = AEMotion.exitBackward
+            enter = fadeIn(tween(Motion.PAGE, easing = Motion.easeOut)) +
+                scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = tween(Motion.PAGE, easing = Motion.easeOut)
+                ),
+            exit = fadeOut(tween(180)) +
+                scaleOut(
+                    targetScale = 0.97f,
+                    animationSpec = tween(180, easing = Motion.easeIn)
+                )
         ) {
             // 兜一层底色：滑动过程中不能透出下面的主页。
             // ChatScreen / GroupChatScreen 自己带背景，设置类页面靠这层兜底。
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            // 2026-12-12：底色外面再挂 motionAppear —— 二级页进场时整页从 16dp 糊到清晰，
+            // 这才是用户要的「渐渐对焦」；`Motion.PAGE`(300ms) 跑完即回 null，不留常驻 blur。
+            Box(
+                Modifier.fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .motionAppear(
+                        fromBlur = Motion.ENTER_BLUR_DP.dp, fromScale = 0.98f,
+                        fromOffsetYDp = 0f, durationMillis = Motion.PAGE
+                    )
+            ) {
                 // 页面内再套一层：chat → chatlook / persona → personaedit 这种「页中页」
-                // 也要有过渡，不能硬切。这里用很轻的竖向淡入，别抢横向主转场。
-                // ⚠️ 只认 `lastSub`，**不要再读 `sub`** —— 退场时 sub 已经是 null，读了就白屏。
+                // 也要有过渡，不能硬切。⚠️ 只认 `lastSub`，**不要再读 `sub`** ——
+                // 退场时 sub 已经是 null，读了就白屏。
                 AnimatedContent(
                     targetState = lastSub,
                     transitionSpec = {
-                        // 2026-11-29 对齐 iOS AEMotion：子页走左右翻页，不再上下冒出
-                        AEMotion.enterForward.togetherWith(AEMotion.exitBackward)
+                        // 2026-12-12：页中页也去掉横向位移，改淡 + 微缩放（同主转场一套口径）
+                        (
+                            fadeIn(tween(Motion.PAGE, easing = Motion.easeOut)) +
+                                scaleIn(
+                                    initialScale = 0.97f,
+                                    animationSpec = tween(Motion.PAGE, easing = Motion.easeOut)
+                                )
+                            ).togetherWith(
+                                fadeOut(tween(180)) +
+                                    scaleOut(
+                                        targetScale = 0.98f,
+                                        animationSpec = tween(180, easing = Motion.easeIn)
+                                    )
+                            )
                     },
                     label = "subPage"
                 ) { route ->
@@ -1482,7 +1531,9 @@ private fun SubPageHost(
         route == "emojipack" -> FeatureGate("stickers", back) { EmojiPackScreen(onBack = back) }
         route == "invite" -> FeatureGate("invite", back) { InviteScreen(onBack = back) }
         route == "promotion" -> FeatureGate("growth", back) { PromotionScreen(onBack = back) }
-        route == "importdeepseek" -> FeatureGate("chat", back) { ImportDeepSeekScreen(onBack = back) }
+        route == "importdeepseek" -> FeatureGate("chat", back) {
+            ImportDeepSeekScreen(onBack = back, onOpenChat = { go("chat:" + it) })
+        }
         // 2026-11-16：表情包不再是「即将上线」，接的是能看的那一版
         route == "emoji" -> FeatureGate("stickers", back) { EmojiScreen(onBack = back) }
         // 资源库（2026-11-16，129）：本地消息里的照片 / 视频 / 文档
@@ -2513,13 +2564,19 @@ private fun ChatTab(
         val persons = list.orEmpty()
         val mixed = remember(persons, groups, q, sortTick) {
             val out = ArrayList<ChatListRow>()
+            // 删过的会话（2026-12-12）：读一次就够，别每行都解一遍 JSON
+            val dead = Api.deletedConvPids().toSet()
             groups.forEach { g ->
                 if (q.isNotBlank() && !g.name.contains(q, true)) return@forEach
+                // 2026-12-12：删过的会话不再出现在列表里（消息又聊出来后标记自动清掉）
+                if (dead.contains(g.id) && Api.loadConv(g.id).isEmpty()) return@forEach
                 val conv = Api.convAt(g.id)
                 out.add(ChatListRow(g.id, g, null, if (conv > 0) conv else g.updatedAt))
             }
             persons.forEach { p ->
                 if (q.isNotBlank() && !p.name.contains(q, true)) return@forEach
+                // 2026-12-12：同上 —— 用户删掉的会话，切 tab 回来也不能再冒出来
+                if (dead.contains(p.id) && Api.loadConv(p.id).isEmpty()) return@forEach
                 val conv = Api.convAt(p.id)
                 val fallback = LocalPersonaStore.find(p.id)?.updatedAt ?: 0L
                 out.add(ChatListRow(p.id, null, p, if (conv > 0) conv else fallback))
@@ -2681,12 +2738,11 @@ private fun ChatTab(
                         when (ask.action) {
                             RowAction.CLEAR -> Api.clearConv(id)
                             RowAction.DISSOLVE -> {
-                                GroupStore.remove(id)
-                                Api.clearConv(id)
+                                GroupStore.remove(id)   // 里面已经 deleteConv
                             }
                             RowAction.REMOVE -> {
                                 LocalPersonaStore.remove(id)
-                                Api.clearConv(id)
+                                Api.deleteConv(id)      // 本地 + 云端一起删（2026-12-12）
                                 // 立刻从「我的角色」里拿掉，不等重新进页面
                                 list = list?.filterNot { it.id == id }
                             }

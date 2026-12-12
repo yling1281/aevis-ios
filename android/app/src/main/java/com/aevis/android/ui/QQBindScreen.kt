@@ -48,6 +48,12 @@ import kotlinx.coroutines.withContext
  * 二维码**不由客户端画**：`qr` 指向服务器现出的图，`Api.fetchQrBitmap` 只负责下载 + 解码。
  * 未绑定态的机器人 QQ 号取自 `bind/start` 的 `bot_uin`（此时 `/status` 里可能还没有）。
  *
+ * 2026-12-12：未绑定态**上面再加四步引导** —— QQ 开放平台只认机器人作者本人，
+ * 用户得自己去 `q.qq.com` 把机器人建出来（创建/拿 AppID+AppSecret/沙箱加自己）。
+ * 但绑定仍然只走扫码 → QQ 里确认，**不让他把 AppID / AppSecret 抄回 App**
+ * （用户原话：「不是填回来直接扫码就是绑定确认」）。
+ * 服务端 `need_verify=true`（扫码连上、还没发码）时切大字验证码卡片，那一态不能算已绑定。
+ *
  * 已绑定态的「发言方式 / 表情包 / 模型 / 人设」都是**真的能改**（各自走自己的接口）；
  * 「可用工具」**不归这一页管** —— 用户 2026-12-11 明确：「工具是所有的、全局的」，
  * 所以那行只是跳到 `ToolsScreen`（全局一份，见 `ui/ToolsScreen.kt`）。
@@ -68,9 +74,14 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
     var linkState by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     var justBound by remember { mutableStateOf(false) }
+    // 已连上、但还没把验证码发进 QQ（服务端 need_verify / stage=verify）。
+    // 这一态**不能算已绑定** —— 网关还不接 AI，显示成「已绑定」用户会以为好了。
+    var needVerify by remember { mutableStateOf(false) }
 
     // ---- 扫码会话 ----
     var code by remember { mutableStateOf("") }
+    // 官方扫码任务的 id（2026-12-12）：轮询必须带它，否则永远停在 pending。
+    var taskId by remember { mutableStateOf("") }
     var qrBmp by remember { mutableStateOf<Bitmap?>(null) }
     var qrLoading by remember { mutableStateOf(false) }
     var qrErr by remember { mutableStateOf("") }
@@ -116,7 +127,9 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
             return
         }
         enabled = st.enabled
-        bound = st.boundMine || st.bound
+        needVerify = st.needVerify
+        // 待验证不算「已绑定」：bound 只认真的能聊天的那一态
+        bound = (st.boundMine || st.bound) && !st.needVerify
         if (st.botUin.isNotBlank()) botUin = st.botUin
         botName = st.botName.ifBlank { st.qqNick }
         linkState = st.state
@@ -134,6 +147,23 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
         }
     }
 
+    /**
+     * 把人设**连同正文**一起送上去（2026-12-12）。
+     *
+     * 本地人设的正文只在手机里（`PersonaLib.toPersona` 特意把它塞进 `tagline`），
+     * 服务端 `qq_bot_bind.persona_prompt` 是空的；服务端 `_persona_from_pid` 拿不到正文
+     * 就一路回退，最后用 `im_channel` 里那条 QQ 记录的昵称 —— 用户就投诉「机器人又自己
+     * 跑去找到那个人设（霍书沉）」。云端人设传空串，走服务端自己那份正文。
+     */
+    suspend fun pushPersona() {
+        val pid = persona
+        if (pid.isBlank()) return
+        val prompt = if (pid.startsWith("local-")) {
+            persons.firstOrNull { it.id == pid }?.tagline ?: ""
+        } else ""
+        withContext(Dispatchers.IO) { runCatching { Api.qqSetPersona(pid, prompt) } }
+    }
+
     suspend fun startScan() {
         qrLoading = true
         qrErr = ""
@@ -146,6 +176,7 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
             return
         }
         code = r.code
+        taskId = r.taskId
         if (r.botUin.isNotBlank()) botUin = r.botUin
         val bmp = withContext(Dispatchers.IO) { Api.fetchQrBitmap(r.qr) }
         qrBmp = bmp
@@ -176,18 +207,38 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
     }
 
     // 出码：进页面 / 点了「重新获取」/ 解绑后回到扫码态
-    LaunchedEffect(nonce, ready, bound, enabled) {
-        if (!ready || !enabled || bound) return@LaunchedEffect
+    LaunchedEffect(nonce, ready, bound, enabled, needVerify) {
+        if (!ready || !enabled || bound || needVerify) return@LaunchedEffect
         startScan()
     }
 
-    // 轮询绑定结果
-    LaunchedEffect(code, bound) {
-        if (code.isBlank() || bound) return@LaunchedEffect
+    // 待验证态：码由服务端发，App 只负责摆出来 + 盯着服务端什么时候算真绑上
+    LaunchedEffect(needVerify) {
+        if (!needVerify) return@LaunchedEffect
+        while (true) {
+            val live = withContext(Dispatchers.IO) {
+                runCatching { Api.qqBindCode() }.getOrNull()
+            }
+            if (!live.isNullOrBlank()) code = live
+            val st = withContext(Dispatchers.IO) { runCatching { Api.qqStatus() }.getOrNull() }
+            if (st != null && !st.needVerify && (st.boundMine || st.bound)) {
+                needVerify = false
+                bound = true
+                justBound = true
+                return@LaunchedEffect
+            }
+            delay(3000)
+        }
+    }
+
+    // 轮询绑定结果（task_id 优先：官方扫码只有这条会返 done）
+    LaunchedEffect(taskId, code, bound) {
+        if (bound) return@LaunchedEffect
+        if (taskId.isBlank() && code.isBlank()) return@LaunchedEffect
         while (true) {
             delay(2000)
             val st = withContext(Dispatchers.IO) {
-                runCatching { Api.qqBindPoll(code) }.getOrNull()
+                runCatching { Api.qqBindPoll(taskId, code) }.getOrNull()
             }
             when (st) {
                 "done" -> {
@@ -196,12 +247,28 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
                     justBound = true
                     return@LaunchedEffect
                 }
+                "cred" -> {
+                    // 已连上、等用户把验证码发进 QQ：顺手对一次服务端当前活着的码，
+                    // 免得后台也出过码把这一张顶掉了，用户抄到一张废码。
+                    val live = withContext(Dispatchers.IO) {
+                        runCatching { Api.qqBindCode() }.getOrNull()
+                    }
+                    if (!live.isNullOrBlank()) code = live
+                }
                 "expired" -> {
                     expired = true
                     return@LaunchedEffect
                 }
             }
         }
+    }
+
+    // 人设正文同步（2026-12-12）：绑定成立的那一刻（bound false → true）以及之后每次换人设，
+    // 都把本地人设正文补给服务端。首次进页面就已经绑着的老账号也会补一次 ——
+    // 库里 persona_prompt 空着的那批（account=28 / local-F2E5EC42）就靠这一下修回来。
+    LaunchedEffect(persona, bound) {
+        if (!ready || !bound) return@LaunchedEffect
+        pushPersona()
     }
 
     LaunchedEffect(justBound) {
@@ -305,8 +372,72 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
                             ) { askUnbind = true }
                         }
                     }
+                } else if (needVerify) {
+                    // ---------------- 已连上，等验证码 ----------------
+                    // 2026-12-12：这一态最容易让人误判。机器人已经绑到账号上了，
+                    // 但用户没把 6 位码发进 QQ 之前，网关**根本不接 AI**。
+                    // 所以这里不出二维码，只把码摆出来，提醒「去 QQ 里发这句话」。
+                    GlassSurface(
+                        dark = dark,
+                        modifier = Modifier.padding(horizontal = V2.gutter),
+                        corner = 18.dp
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                tr("最后一步：把验证码发进 QQ"), fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold, color = ink
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                tr("打开刚连上的那个 QQ 机器人，把下面这 6 位数发给它，发完就能正常聊天了"),
+                                fontSize = 12.sp, color = ink.copy(alpha = 0.55f),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                code.ifBlank { "——————" },
+                                fontSize = 30.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 6.sp,
+                                color = V2.accent,
+                                modifier = Modifier.tapable {
+                                    if (code.isNotBlank()) copy(code, "QQ 验证码")
+                                }
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                tr("点数字可复制"), fontSize = 10.5.sp,
+                                color = ink.copy(alpha = 0.35f)
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                tr("码失效了？点这里换一张"), fontSize = 12.sp, color = V2.accent,
+                                modifier = Modifier.tapable {
+                                    scope.launch {
+                                        val live = withContext(Dispatchers.IO) {
+                                            runCatching { Api.qqBindCode() }.getOrNull()
+                                        }
+                                        if (!live.isNullOrBlank()) {
+                                            code = live
+                                            toast(tr("已换成最新验证码"))
+                                        } else {
+                                            toast(tr("没拿到新码，稍后再试"))
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    if (err.isNotBlank()) QqErrLine(err)
                 } else {
-                    // ---------------- 未绑定：扫码 ----------------
+                    // ---------------- 未绑定：四步自建机器人 + 扫码确认 ----------------
+                    // 2026-12-12：四步引导照参考包（QQ 开放平台必须本人在自己号上建机器人，
+                    // 谁都代不了）；但绑定**不手抄 AppID / AppSecret**，还是扫码 → QQ 里确认。
+                    // 建完把这张码扫一下、再把下面的 6 位数发进 QQ，就真能聊了。
                     GlassSurface(
                         dark = dark,
                         modifier = Modifier.padding(horizontal = V2.gutter),
@@ -314,37 +445,49 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
                     ) {
                         Column(Modifier.fillMaxWidth().padding(16.dp)) {
                             Text(
-                                tr("用手机 QQ 扫码绑定"), fontSize = 16.sp,
+                                tr("先把你的机器人建出来"), fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold, color = ink
                             )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                tr("QQ 开放平台只认机器人作者本人，这一步只能你自己来，建完扫码就接上。"),
+                                fontSize = 11.sp, lineHeight = 16.sp,
+                                color = ink.copy(alpha = 0.45f)
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            QqStep(
+                                1,
+                                tr("用手机 QQ 扫 q.qq.com 登录，第一次按提示完成开发者认证（选「个人」）"),
+                                ink
+                            )
+                            QqStep(
+                                2,
+                                tr("「应用管理」→「创建机器人」，名称、头像、简介随你填"),
+                                ink
+                            )
+                            QqStep(
+                                3,
+                                tr("「开发设置」里记下 AppID，点「生成」拿到 AppSecret（只显示一次，不用抄到 App 里，等下扫码就行）"),
+                                ink
+                            )
+                            QqStep(
+                                4,
+                                tr("「沙箱配置」→「添加成员」，填你自己的 QQ 号"),
+                                ink
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                tr("打开 QQ 开放平台 →"),
+                                fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                                color = V2.accent,
+                                modifier = Modifier.tapable { openUrl(ctx, "https://q.qq.com") }
+                            )
                             Spacer(Modifier.height(10.dp))
-                            listOf(
-                                tr("用手机 QQ 扫下面的码"),
-                                tr("在 QQ 里打开机器人，把下面这 6 位验证码发给它"),
-                                tr("发完自动绑定，不用回来点确认")
-                            ).forEachIndexed { i, t ->
-                                Row(
-                                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Box(
-                                        Modifier.padding(top = 1.dp).size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(V2.accent.copy(alpha = 0.12f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            "${i + 1}", fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold, color = V2.accent
-                                        )
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        t, fontSize = 12.5.sp, lineHeight = 18.sp,
-                                        color = ink.copy(alpha = 0.6f)
-                                    )
-                                }
-                            }
+                            Text(
+                                tr("沙箱阶段只有你自己能私聊机器人，别人加不了。"),
+                                fontSize = 10.5.sp, lineHeight = 15.sp,
+                                color = ink.copy(alpha = 0.35f)
+                            )
                         }
                     }
 
@@ -439,8 +582,27 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                tr("点验证码可复制"), fontSize = 10.5.sp,
+                                tr("扫完码之后，把这 6 位数发给机器人，点它可复制"),
+                                fontSize = 10.5.sp, textAlign = TextAlign.Center,
                                 color = ink.copy(alpha = 0.35f)
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                tr("码失效了？点这里换一张"),
+                                fontSize = 11.sp, color = V2.accent,
+                                modifier = Modifier.tapable {
+                                    scope.launch {
+                                        val live = withContext(Dispatchers.IO) {
+                                            runCatching { Api.qqBindCode() }.getOrNull()
+                                        }
+                                        if (!live.isNullOrBlank()) {
+                                            code = live
+                                            toast(tr("已换成最新验证码"))
+                                        } else {
+                                            startScan()
+                                        }
+                                    }
+                                }
                             )
                         }
                     }
@@ -671,8 +833,11 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
                         if (p.id == cur || personaSaving) return@QqPickRow
                         personaSaving = true
                         scope.launch {
+                            // 2026-12-12：本地人设把正文一起送，别让服务端回退成别人的名字
+                            val prompt = if (p.id.startsWith("local-")) p.tagline else ""
                             val ok = withContext(Dispatchers.IO) {
-                                runCatching { Api.qqSetPersona(p.id) }.getOrDefault(false)
+                                runCatching { Api.qqSetPersona(p.id, prompt) }
+                                    .getOrDefault(false)
                             }
                             personaSaving = false
                             if (ok) {
@@ -694,7 +859,7 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
                 title = { Text(tr("解绑 QQ？")) },
                 text = {
                     Text(
-                        tr("解绑后 QQ 里就找不到 TA 了，聊天记录仍留在 App 里。想再用要重新扫码绑定。"),
+                        tr("解绑后 QQ 里就找不到 TA 了，聊天记录仍留在 App 里，想再用要回来重新扫码绑定。"),
                         fontSize = 12.5.sp, color = ink.copy(alpha = 0.6f), lineHeight = 18.sp
                     )
                 },
@@ -1057,5 +1222,31 @@ private fun openInQq(ctx: Context, uin: String) {
         Toast.makeText(
             ctx, tr("没装 QQ 或版本不支持，直接搜上面的号"), Toast.LENGTH_LONG
         ).show()
+    }
+}
+
+/** 引导里的一行：序号圆点 + 文案。*/
+@Composable
+private fun QqStep(n: Int, text: String, ink: Color) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            Modifier.padding(top = 1.dp).size(18.dp)
+                .clip(CircleShape)
+                .background(V2.accent.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "$n", fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold, color = V2.accent
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text, fontSize = 12.5.sp, lineHeight = 18.sp,
+            color = ink.copy(alpha = 0.6f)
+        )
     }
 }

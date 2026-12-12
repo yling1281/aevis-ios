@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.sp
 import com.aevis.android.core.I18n.tr
 import com.aevis.android.core.SdkConsent
 import org.json.JSONObject
-import java.util.regex.Pattern
 
 /**
  * 第三方 SDK 清单（2026-12-11）：**逐项可关**。
@@ -56,7 +55,22 @@ data class SdkEntry(
     val url: String
 )
 
-private val SDK_MARK = Pattern.compile("<!--\\s*sdk\\s*:\\s*(\\{.*?})\\s*-->", Pattern.DOTALL)
+// ⚠️ 2026-12-12：**这里绝对不能用正则**。
+//
+// 原来是一行顶层 `val`：
+//   private val SDK_MARK = Pattern.compile("<!--\\s*sdk\\s*:\\s*(\\{.*?})\\s*-->", DOTALL)
+// 顶层 val 会被编进 `SdkListScreenKt` 的**静态初始化块**。这条正则在这个项目的 ICU 正则
+// 实现上直接抛：
+//   java.util.regex.PatternSyntaxException: Syntax error in regexp pattern near index 24
+// → 类初始化失败（ExceptionInInitializerError）→ 之后**每次**打开「第三方 SDK 清单」
+// 都必闪退，且一条崩溃栈都进不了我们自己的 try/catch。
+// 实证：福建机 `/opt/aevis/logs/crash.log` 2026-12-12T07:41:22Z，ver=229（1.1.128），
+// 设备 V2507A / Android 16（API 36），栈：LegalScreen.kt:92 → SdkListScreenKt.<clinit>。
+//
+// 改法：纯字符串扫描。不可能抛，也没有贪婪/转义/DOTALL 这堆坑。
+private const val SDK_OPEN = "<!--"
+private const val SDK_TAG = "sdk"
+private const val MARK_END = "-->"
 
 /**
  * 从服务端文档里抠出 SDK 条目。
@@ -66,9 +80,28 @@ private val SDK_MARK = Pattern.compile("<!--\\s*sdk\\s*:\\s*(\\{.*?})\\s*-->", P
 fun parseSdkEntries(html: String?): List<SdkEntry> {
     if (html.isNullOrBlank()) return emptyList()
     val out = ArrayList<SdkEntry>()
-    val m = SDK_MARK.matcher(html)
-    while (m.find()) {
-        val raw = m.group(1) ?: continue
+    var i = 0
+    while (i < html.length) {
+        val open = html.indexOf(SDK_OPEN, i)
+        if (open < 0) break
+        // `<!--` 后面：允许空白 → 必须是 sdk → 允许空白 → 必须是 `:`
+        var p = open + SDK_OPEN.length
+        while (p < html.length && html[p].isWhitespace()) p++
+        if (!html.startsWith(SDK_TAG, p)) {
+            i = open + SDK_OPEN.length
+            continue
+        }
+        p += SDK_TAG.length
+        while (p < html.length && html[p].isWhitespace()) p++
+        if (p >= html.length || html[p] != ':') {
+            i = open + SDK_OPEN.length
+            continue
+        }
+        p++
+        val end = html.indexOf(MARK_END, p)
+        if (end < 0) break
+        val raw = html.substring(p, end).trim()
+        i = end + MARK_END.length
         val o = runCatching { JSONObject(raw) }.getOrNull() ?: continue
         val key = o.optString("key").trim()
         val name = o.optString("name").trim()

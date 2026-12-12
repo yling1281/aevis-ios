@@ -17,12 +17,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -215,8 +216,14 @@ fun ChatScreen(
 
     // 角色级外观设置：uiVersion 变了就重组，设置页改完返回立刻生效。
     val uiVer = ChatPrefs.uiVersion
-    val fontSp = remember(pid, uiVer) { ChatPrefs.msgFontSpOf(pid) }
-    val lineSp = remember(pid, uiVer) { ChatPrefs.msgLineSpOf(pid) }
+    // 气泡排版（2026-12-12）：默认档 15sp 太挤 —— 拉到 15.5sp，行高固定 ×1.55（≈24sp），
+    // 再给 0.2sp 字距。用户自己选过 13.5 / 17 两档的**保持原值**，只调默认档；
+    // 行高一律按新系数（1.45 让中英混排贴在一起）。
+    val fontSp = remember(pid, uiVer) {
+        val base = ChatPrefs.msgFontSpOf(pid)
+        if (base == 15f) 15.5f else base
+    }
+    val lineSp = remember(pid, uiVer) { fontSp * 1.55f }
     val annotDim = remember(pid, uiVer) { ChatPrefs.annotDimOf(pid) }
     val avatarMode = remember(pid, uiVer) { ChatPrefs.avatarModeOf(pid) }
     val enterSend = remember(pid, uiVer) { ChatPrefs.enterSendOf(pid) }
@@ -237,19 +244,38 @@ fun ChatScreen(
     val glassFill = if (dark) Color(0xFF232630).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.72f)
     val veil = if (dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.32f)
 
-    // 气泡：iOS 浅色双方都是白玻璃；深色才分深靛蓝 / 深灰。用户自定义色优先。
+    // 气泡配色（2026-12-12 用户：「颜色太淡 / 两边太像」）——
+    // 根因：浅色下双方都是 `Color.White.copy(alpha = 0.70f)`，压在背景上谁说的分不清。
+    // 现在默认色改成**我方靛蓝实色 / 对方白玻璃 + 描边**，深色也是两条不同的灰蓝。
+    // 用户自定义色（ChatPrefs.mineBubble / aiBubble）优先级不变：自定义就整块用它、不描边。
+    fun bubbleIsCustom(mine: Boolean): Boolean {
+        val custom = if (mine) ChatPrefs.mineBubble else ChatPrefs.aiBubble
+        return if (mine) custom != 0xFF9B8AF0.toInt() else custom != 0
+    }
+
     fun bubbleFill(mine: Boolean): Color {
         val custom = if (mine) ChatPrefs.mineBubble else ChatPrefs.aiBubble
-        if (mine && custom != 0xFF9B8AF0.toInt()) return Color(custom)
-        if (!mine && custom != 0) return Color(custom)
+        if (bubbleIsCustom(mine)) return Color(custom)
         return when {
-            mine && dark -> Color(0xFF2E3A57).copy(alpha = 0.68f)
-            mine -> Color.White.copy(alpha = 0.70f)
-            dark -> Color(0xFF232630).copy(alpha = 0.62f)
-            else -> Color.White.copy(alpha = 0.70f)
+            mine && dark -> Color(0xFF3A4770)           // 深色我方：比旧 0x2E3A57 亮一档，别糊成一坨黑
+            mine -> Color(0xFF2F3A56)                   // 浅色我方：品牌靛蓝实色（不透明）
+            dark -> Color(0xFF262A36)                   // 深色对方：深灰实色
+            else -> Color.White.copy(alpha = 0.86f)     // 浅色对方：白玻璃
         }
     }
-    val bubbleText = if (dark) Color(0xFFF2F1EC) else Color(0xFF1C2231)
+
+    /** 气泡描边：默认底色才描（对方侧），自定义色不描 —— 免得框住用户自己选的颜色。*/
+    fun bubbleBorder(mine: Boolean): Color {
+        if (bubbleIsCustom(mine) || mine) return Color.Transparent
+        return if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.55f)
+    }
+
+    /**
+     * 文字颜色**跟着气泡底色走**（以前是一个全局 `bubbleText`，深色底上也会写深灰，
+     * 括号内心 OS 用 `dimInk` 更是直接看不见）。浅底 → 深字，深底 → 白字。
+     */
+    fun bubbleTextFor(mine: Boolean): Color =
+        if (bubbleFill(mine).luminance() > 0.55f) Color(0xFF1C2231) else Color.White
 
     // ---------- 语音两步式（2026-12-04，照 iOS 交互）----------
     // 点 mic 切模式 → 输入框整块换成「按住 说话」→ 只有在这个大按钮上长按才开录；
@@ -486,11 +512,18 @@ fun ChatScreen(
     }
 
     val screenW = LocalConfiguration.current.screenWidthDp.dp
-    val maxBubble = (screenW * widthPct - avatarSize - bubbleGap - 16.dp).coerceAtLeast(160.dp)
-    val bubbleShape = when (bubbleStyle) {
-        1 -> RoundedCornerShape(8.dp)
-        2 -> RoundedCornerShape(3.dp)
-        else -> squircle(V2.bubbleRadius)
+    val maxBubble = (screenW * widthPct - avatarSize - bubbleGap - 16.dp).coerceAtLeast(180.dp)
+    // 形状（2026-12-12）：**朝头像那一侧的底角收小**，四周同圆角看不出是谁说的。
+    // RoundedCornerShape 的参数顺序是 (左上, 右上, 右下, 左下)：
+    //   我方头像在右 → 右下收小；对方头像在左 → 左下收小。
+    // 三档语义保留：0 圆润 / 1 小圆角 / 2 方档（半径更小）。
+    fun bubbleShape(mine: Boolean): RoundedCornerShape = when (bubbleStyle) {
+        1 -> if (mine) RoundedCornerShape(14.dp, 14.dp, 5.dp, 14.dp)
+        else RoundedCornerShape(14.dp, 14.dp, 14.dp, 5.dp)
+        2 -> if (mine) RoundedCornerShape(10.dp, 10.dp, 4.dp, 10.dp)
+        else RoundedCornerShape(10.dp, 10.dp, 10.dp, 4.dp)
+        else -> if (mine) RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)
+        else RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -624,6 +657,10 @@ fun ChatScreen(
                         mine -> avatarMode == 0
                         else -> avatarMode != 2
                     }
+                    // 2026-12-12：同一方连续多条（机器人分段发 5 句）不再逐条做进场动效 ——
+                    // 5 次淡入+位移看着很吵。只有「换了说话人」的第一条才动。
+                    val prevSameSide = index > 0 &&
+                        (render[index - 1].role == "user") == mine
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
@@ -634,14 +671,16 @@ fun ChatScreen(
                             Spacer(Modifier.width(bubbleGap))
                         }
                         if (mine) Spacer(Modifier.weight(1f, fill = false).widthIn(min = 24.dp))
-                        // 气泡弹跳进场（2026-12-03）：只有新到/新发的那条 animate=true，
-                        // 滚动复用重新 compose 时 animate=false，不会重复弹。
-                        BubblePopIn(animate = isNew) {
+                        // 气泡进场（2026-12-12）：淡入 + 上移 8dp，180ms。**去掉了缩放** ——
+                        // scaleIn 在长列表里会抖；同一方连发也不动（见 prevSameSide）。
+                        BubblePopIn(animate = isNew && !prevSameSide) {
+                            val shape = bubbleShape(mine)
                             Box(
                                 Modifier.widthIn(max = maxBubble)
-                                    .clip(bubbleShape)
+                                    .clip(shape)
                                     .background(bubbleFill(mine))
-                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    .border(1.dp, bubbleBorder(mine), shape)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
                                 if (m.img.isNotBlank()) {
                                     EmojiImage(
@@ -650,13 +689,18 @@ fun ChatScreen(
                                         radius = V2.bubbleRadius
                                     )
                                 } else {
+                                    // 正文色跟气泡底色走；括号内心 OS 用同色的 62% 透明
+                                    // （原来是 dimInk，深底上等于隐形）。
+                                    val tc = bubbleTextFor(mine)
                                     Text(
                                         text = chatAnnotated(
-                                            m.content, bubbleText, dimInk,
+                                            m.content, tc, tc.copy(alpha = 0.62f),
                                             visibleLen = visibleLen,
                                             dimEnabled = annotDim
                                         ),
-                                        fontSize = fontSp.sp, lineHeight = lineSp.sp
+                                        fontSize = fontSp.sp,
+                                        lineHeight = lineSp.sp,
+                                        letterSpacing = 0.2.sp
                                     )
                                 }
                             }
@@ -1068,29 +1112,35 @@ private class AndroidSpeech(
     }
 }
 /**
- * 气泡弹跳进场（2026-12-03）。
+ * 气泡进场（2026-12-12 改安静版）。
  *
- * `AnimatedVisibility + scaleIn(0.86 → 1, spring(dampingRatio = 0.68, StiffnessMediumLow)) + fadeIn`
- * —— 与 iOS 的 `scaleEffect 0.86→1 + spring(0.34, 0.68)` 同一套手感。
+ * 旧版是「弹跳」：`scaleIn(0.86 → 1, spring(0.68, StiffnessMediumLow))`。
+ * 用户觉得吵 —— 机器人在微信模式下一条回复会拆成 3–8 条消息，等于连着弹好几次，
+ * 长列表里缩放还会抖。现在只做 **透明度 0→1 + 上移 8dp→0，180ms，FastOutSlowIn**：
+ * 有「新消息出现」的感觉，但不抢注意力。
  *
- * `animate = false`（历史消息 / 滚动复用）时初始就是 `visible = true`，一帧都不播，
- * 避免「往上翻历史，每屏气泡重新弹一次」这种廉价感。
+ * `animate = false`（历史消息 / 滚动复用 / 同一方连发）时初始就 `visible = true`，
+ * 一帧都不播 —— 往上翻历史不会整屏重演。
  */
 @Composable
 private fun BubblePopIn(animate: Boolean, content: @Composable () -> Unit) {
     var visible by remember { mutableStateOf(!animate) }
+    // `initialOffsetY` 是普通 (Int) -> Int lambda，**没有 Density 接收者**，
+    // 所以在里面写 `8.dp.roundToPx()` 编译不过（Unresolved reference: roundToPx）。
+    // 密度这里取一次，lambda 里直接用 px —— 不能写成 `8.dp.value.toInt()`，
+    // 那是把 dp 当 px 用，高密度屏上位移几乎为零。
+    val risePx = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
     LaunchedEffect(animate) {
         if (animate) visible = true
     }
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + scaleIn(
-            initialScale = 0.86f,
-            animationSpec = spring(
-                dampingRatio = 0.68f,
-                stiffness = Spring.StiffnessMediumLow
-            )
-        )
+        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+            slideInVertically(
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                initialOffsetY = { risePx }
+            ),
+        exit = fadeOut(tween(120))
     ) { content() }
 }
 

@@ -479,7 +479,8 @@ fun RoleSetScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    Api.clearConv(pid)
+                    // 2026-12-12：删角色要连云端那份会话一起删，否则重装/恢复时又回来
+                    Api.deleteConv(pid)
                     runCatching { AvatarStore.reset(pid) }
                     LocalPersonaStore.remove(pid)
                     msgCount = 0

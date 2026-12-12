@@ -141,7 +141,8 @@ object GroupStore {
     /** 解散：群定义 + 这个群的会话记录一起清掉。*/
     fun remove(id: String) {
         writeAll(readAll().filterNot { it.id == id })
-        runCatching { Api.clearConv(id) }
+        // 2026-12-12：用 deleteConv（不是 clearConv）—— 解散的群不许被云端备份恢复回来
+        runCatching { Api.deleteConv(id) }
     }
 
     fun newId(): String = "grp_" + System.currentTimeMillis()

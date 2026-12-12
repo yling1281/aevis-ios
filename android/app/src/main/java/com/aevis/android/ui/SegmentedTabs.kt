@@ -3,7 +3,8 @@ package com.aevis.android.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -126,21 +127,33 @@ internal fun SegmentedContent(
         targetState = selected,
         modifier = modifier,
         transitionSpec = {
-            val forward = targetState > initialState
-            // 2026-11-29 对齐 iOS AEMotion：统一 220ms 翻页曲线（原 tween 220 数值相同，
-            // 这里只是收敛到同一处 token，方向保持左右、位移 w/12 不变）
+            // 2026-12-12：去掉横向位移（用户嫌「怪怪的」），改淡 + 微缩放，
+            // 内容本身再由 `motionAppear` 做 8dp 糊 → 清。
             (
-                fadeIn(tween(180)) +
-                    slideInHorizontally(
-                        animationSpec = AEMotion.slideSpec(),
-                        initialOffsetX = { w -> if (forward) w / 12 else -w / 12 }
+                fadeIn(tween(200, easing = Motion.easeOut)) +
+                    scaleIn(
+                        initialScale = 0.985f,
+                        animationSpec = tween(200, easing = Motion.easeOut)
                     )
                 )
-                .togetherWith(fadeOut(tween(120)))
+                .togetherWith(
+                    fadeOut(tween(140, easing = Motion.easeIn)) +
+                        scaleOut(
+                            targetScale = 0.985f,
+                            animationSpec = tween(140, easing = Motion.easeIn)
+                        )
+                )
                 // 切换时**不要裁切**：内容高度不一样时（会员卡 vs 六行套餐）
                 // 默认的 clip 会在过渡中把内容切掉一截，看着像闪了一下
                 .using(androidx.compose.animation.SizeTransform(clip = false))
         },
         label = "segContent"
-    ) { i -> content(i) }
+    ) { i ->
+        Box(
+            Modifier.motionAppear(
+                fromBlur = 8.dp, fromScale = 0.99f,
+                fromOffsetYDp = 0f, durationMillis = 200
+            )
+        ) { content(i) }
+    }
 }

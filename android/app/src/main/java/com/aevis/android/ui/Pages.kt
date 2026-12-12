@@ -52,7 +52,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -136,6 +141,20 @@ private fun PageScaffold(
  *
  * `startTab` 让首页的「充值」直接落到墨点那一段（`mallpt`），少点一次。
  */
+/**
+ * 广场/商城「详情页」全屏覆盖的进出（2026-12-12）。
+ *
+ * 原来用 `AEMotion.enterForward/exitForward`（整页横向滑），用户嫌「怪怪的」——
+ * 改成零位移的 淡 + 微缩放；真正的「对焦感」交给详情页上的 `motionAppear`（糊 → 清）。
+ */
+private val detailEnter =
+    fadeIn(tween(200, easing = Motion.easeOut)) +
+        scaleIn(initialScale = 0.985f, animationSpec = tween(200, easing = Motion.easeOut))
+
+private val detailExit =
+    fadeOut(tween(140, easing = Motion.easeIn)) +
+        scaleOut(targetScale = 0.99f, animationSpec = tween(140, easing = Motion.easeIn))
+
 @Composable
 fun MallScreen(
     onBack: () -> Unit,
@@ -763,16 +782,23 @@ fun MallScreen(
     }
 
     // ---------------- 广场详情：页面内全屏覆盖 ----------------
-    // 走 state + AnimatedContent（横向滑入 + 淡入），**不改 Screens.kt 的路由**。
-    // 这两个 Composable 是 MallScreen 的「兄弟节点」，由外层 `PageBackdrop` 的 Box 叠在上面，
-    // 所以后发射 = 盖住整页（含上下安全区，详情页自己加 padding）。
+    // 走 state + AnimatedContent，**不改 Screens.kt 的路由**。
+    // 2026-12-12：横向滑入改成 淡 + 微缩放（无位移），详情页自身再 eat 一层 motionAppear
+    // （8dp 糊 → 清）。这两个 Composable 是 MallScreen 的「兄弟节点」，由外层
+    // `PageBackdrop` 的 Box 叠在上面，所以后发射 = 盖住整页（含上下安全区，详情页自己加 padding）。
     androidx.compose.animation.AnimatedContent(
         targetState = selectedPersona,
         modifier = Modifier.fillMaxSize(),
-        transitionSpec = { AEMotion.enterForward togetherWith AEMotion.exitForward },
+        transitionSpec = { detailEnter togetherWith detailExit },
         label = "plazaPersonaDetail"
     ) { p ->
         if (p != null) {
+            Box(
+                Modifier.fillMaxSize().motionAppear(
+                    fromBlur = 8.dp, fromScale = 0.99f,
+                    fromOffsetYDp = 0f, durationMillis = 200
+                )
+            ) {
             PlazaPersonaDetail(
                 persona = p,
                 onBack = { selectedPersona = null },
@@ -783,21 +809,29 @@ fun MallScreen(
                     }
                 }
             )
+            }
         }
     }
 
     androidx.compose.animation.AnimatedContent(
         targetState = selectedPack,
         modifier = Modifier.fillMaxSize(),
-        transitionSpec = { AEMotion.enterForward togetherWith AEMotion.exitForward },
+        transitionSpec = { detailEnter togetherWith detailExit },
         label = "plazaPackDetail"
     ) { p ->
         if (p != null) {
+            Box(
+                Modifier.fillMaxSize().motionAppear(
+                    fromBlur = 8.dp, fromScale = 0.99f,
+                    fromOffsetYDp = 0f, durationMillis = 200
+                )
+            ) {
             PlazaPackDetail(
                 pack = p,
                 onBack = { selectedPack = null },
                 onDownloaded = { downloadedPacks = downloadedPacks + p.id }
             )
+            }
         }
     }
 
