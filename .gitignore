@@ -36,3 +36,10 @@ android/keystore.properties
 !ios-admin/AevisAdmin.xcodeproj/project.pbxproj
 !ios-admin/AevisAdmin.xcodeproj/xcshareddata
 !ios-admin/AevisAdmin.xcodeproj/xcshareddata/**
+
+# JVM 崩溃转储 / 编译日志 / 临时备份（2026-12-12 清出版本库）
+android/hs_err_pid*.log
+android/replay_pid*.log
+android/.kotlin/
+android/_*.log
+*.bak-*
