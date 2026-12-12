@@ -255,6 +255,10 @@ struct AppBackground: View {
     ///   - 基准值 = 0（现在默认）：`dim` 直接当**绝对强度**（0…0.6），否则乘出来永远是 0，
     ///     用户拖滑杆就没反应了 —— 这正是「默认原图、想压暗得自己调」的落点；
     /// - 深色模式封顶 0.55 —— 黑膜再厚照片就彻底看不见了。
+    /// - 深色模式下限 **0.28**（2026-12-12 暗色修复）：以前基准全为 0 + 默认不压暗，
+    ///   用户换成亮照片后卡面上的 `textPrimary` 实测只有 **1.24:1**（白字完全看不见）。
+    ///   兜底 ≠ 关掉用户的调节：`aevisBgDim` 拖得更大就取更大的值（上限仍是 0.55），
+    ///   浅色模式这条下限不生效，一个像素都不变。
     private var veilOpacity: Double {
         let base = min(max(intensity, 0), 0.95)
         let value: Double
@@ -264,7 +268,9 @@ struct AppBackground: View {
         } else {
             value = base
         }
-        return scheme == .dark ? min(value, 0.55) : value
+        guard scheme == .dark else { return value }
+        let floor: Double = 0.28
+        return min(max(value, floor), 0.55)
     }
 
     // MARK: - 图层

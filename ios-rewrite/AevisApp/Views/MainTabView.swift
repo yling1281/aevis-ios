@@ -18,6 +18,8 @@ import UIKit
 /// 商城 / 会员 / 广场都是同层 ZStack 整页覆盖（从右往左），本来就整屏盖住 Dock。
 struct MainTabView: View {
     @EnvironmentObject private var session: Session
+    /// 2026-12-12 暗色修复：导航栏底色要分模式（深色用磨砂，不再糊 97% 纸色）。
+    @Environment(\.colorScheme) private var scheme
     /// 功能开关（2026-12-01）：服务端一改，这一层要**立刻**重绘。
     /// `AevisHosts` 是纯 static 没有 `objectWillChange`，靠 `featuresTick` 这个信号驱动。
     @ObservedObject private var gate = AppGate.shared
@@ -94,7 +96,7 @@ struct MainTabView: View {
         .tint(AE.accent)   // 选中项跟随品牌墨靛蓝（深色模式自动提亮，不用固定 accentDeep）
         // 2026-12-05 用户报「往上滑顶部变透明」：导航栏同样强制可见 + 纸色底。
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarBackground(Color.paper.opacity(0.97), for: .navigationBar)
+        .toolbarBackground(navigationBarFill, for: .navigationBar)
 
         // MARK: 整页二级页（2026-12-12 转场统一）
         // 口径：**进页面 = 从右往左**，**开面板 = 从下往上**。
@@ -165,6 +167,25 @@ struct MainTabView: View {
             withAnimation(AEMotion.pageAnimation) { showPlaza = true }
         }
     }
+    // MARK: - 导航栏底色（2026-12-12 暗色修复）
+
+    /// 导航栏底：**浅色一字未改**（纸色 0.97，实测与照片落差 1.37:1，看着正常）。
+    ///
+    /// 深色以前也是这条 `Color.paper.opacity(0.97)` —— 但 `Color.paper` 是 adaptive 的，
+    /// 深色值 `#141416` 压 97% 合成 `#1A1A1B`，与下面照片落差 **11.60:1**：
+    /// 不是白条，是**一条硬黑边**（滚到图就断）。
+    /// 深色改用系统超薄磨砂：模糊跟着下方内容走，不再有硬切；
+    /// 估算「模糊 ≈ 背景 + 黑 0.40」时名义落差 ~2.6:1（改前 11.60），
+    /// 17pt semibold 标题在其上 ~3.5:1（大字号口径 3.0 ✅）。
+    @ViewBuilder
+    private var navigationBarFill: some View {
+        if scheme == .dark {
+            Rectangle().fill(.ultraThinMaterial)
+        } else {
+            Color.paper.opacity(0.97)
+        }
+    }
+
     // MARK: - 自绘胶囊 Dock（2026-12-06）
 
     private struct DockItem: Identifiable {
@@ -254,10 +275,22 @@ struct MainTabView: View {
 /// 这里保留给仍挂着 `.modifier(ClearTabBarBackground())` 的页面做兜底，
 /// 万一系统 bar 又出现，也不会是一条透明白带。
 private struct ClearTabBarBackground: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    @ViewBuilder
+    private var fill: some View {
+        // 深色下与导航栏同口径：纸色 0.97 在深色里是一块死黑，换磨砂（浅色一字未改）
+        if scheme == .dark {
+            Rectangle().fill(.ultraThinMaterial)
+        } else {
+            Color.paper.opacity(0.97)
+        }
+    }
+
     func body(content: Content) -> some View {
         content
             .toolbarBackground(.visible, for: .tabBar)
-            .toolbarBackground(Color.paper.opacity(0.97), for: .tabBar)
+            .toolbarBackground(fill, for: .tabBar)
     }
 }
 
@@ -269,6 +302,23 @@ private struct GlassDockBackground: ViewModifier {
     // （编译报 "has no member 'glassEffect'"），所以全版本统一用
     // 「超薄材质 + 顶部高光 + 渐变描边」模拟玻璃，视觉上接近 Liquid Glass。
     // 等 SDK 支持后再加 `#available(iOS 26.0, *)` 分支换系统实现。
+    //
+    // ⚠️ 2026-12-12 暗色修复：高光/描边原本是写死的白（0.55 / 0.70），深色下
+    // 描边 vs Dock 底 **5.96:1** —— 像在深色胶囊上贴了一圈白胶带。现在按模式分开：
+    // 深色 高光 0.28/0.06、描边 0.34/0.08（实测描边落差 5.96 → 2.65）；浅色数值一字未改。
+    private var highlightTop: Color {
+        Color.adaptive(dark: Color.white.opacity(0.28), light: Color.white.opacity(0.55))
+    }
+    private var highlightMid: Color {
+        Color.adaptive(dark: Color.white.opacity(0.06), light: Color.white.opacity(0.10))
+    }
+    private var strokeTop: Color {
+        Color.adaptive(dark: Color.white.opacity(0.34), light: Color.white.opacity(0.70))
+    }
+    private var strokeBottom: Color {
+        Color.adaptive(dark: Color.white.opacity(0.08), light: Color.white.opacity(0.15))
+    }
+
     func body(content: Content) -> some View {
         content
             .background(
@@ -281,8 +331,8 @@ private struct GlassDockBackground: ViewModifier {
                 Capsule(style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.55),
-                                     Color.white.opacity(0.10),
+                            colors: [highlightTop,
+                                     highlightMid,
                                      Color.clear],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -294,8 +344,7 @@ private struct GlassDockBackground: ViewModifier {
                 Capsule(style: .continuous)
                     .stroke(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.70),
-                                     Color.white.opacity(0.15)],
+                            colors: [strokeTop, strokeBottom],
                             startPoint: .top, endPoint: .bottom
                         ),
                         lineWidth: 1

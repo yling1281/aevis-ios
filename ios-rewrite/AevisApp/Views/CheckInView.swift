@@ -80,7 +80,10 @@ struct CheckInView: View {
                     if s.memberBoost {
                         Text("会员 ×\(s.multiplier)")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
+                            // 2026-12-12 暗色修复：白字 on memberBadge #E8A353 只有 2.14:1
+                            // （10pt 小字直接糊掉）。底是品牌橙、不动它，字改成深棕：
+                            // #3A2408 on #E8A353 = 6.82:1 ✅（原白字浅/深两模式都是 2.14）。
+                            .foregroundStyle(Color.hex(0x3A2408))
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(AE.memberBadge, in: Capsule())
                     }
@@ -105,7 +108,12 @@ struct CheckInView: View {
                 } label: {
                     Text(buttonTitle)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        // 2026-12-12 暗色修复：白字 on brandPurple #9B8AF0 只有 **2.88:1**
+                        // （要求 4.5，浅色深色都不合格）。品牌紫是固定色不改，
+                        // 所以把字改成深墨 #1C2231：on #9B8AF0 = **5.82:1** ✅。
+                        // 已签到态底色换成 accentSoft（浅 #EAEDF4 / 深 #2B3346），字跟着语义色走
+                        // （textPrimary：浅 13.6 / 深 8.6），不再是一块白字浮在浅底上。
+                        .foregroundStyle(status?.done == true ? AE.textPrimary : Color.hex(0x1C2231))
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
                         .background(

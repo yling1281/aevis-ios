@@ -14,7 +14,9 @@ import SwiftUI
 // ⚠️ 2026-12-12 用户第三次纠正：「IOS 15到18 就是我们现在用的这种静态磨砂，
 //    但是要你那个透明度没有降下来知道吗？你是纯色，你没有降透明度。」
 //    根因就是 `cardFillOpacity` 被写成了 **0.62**（62% 白盖在磨砂上）—— 观感等于实心白板。
-//    现在改成 0.16 / 深色 0.22：膜只负责偏色，透光全靠 Material。
+//    现在改成 0.10 / 深色 0.32（深色走黑膜）：膜只负责偏色，透光全靠 Material。
+//    ⚠️ 2026-12-12 二次修正：`legacy()` 里两层 `.background` 的顺序反了，
+//    Material 采样到的是纯白膜 → 模糊形同虚设、卡片就是一块白。已改成同一个 ZStack。
 //
 // 所有数值集中在这里：以后用户再调质感，只改这个 enum，不动页面。
 enum AEGlass {
@@ -24,11 +26,18 @@ enum AEGlass {
     ///
     /// 2026-11-25 定的是 0.62（当时按参考图「有点透但不是特别透」）；
     /// 2026-12-12 用户明确说「你是纯色，没有降透明度」→ 降到 **0.16**。
-    /// 这层只负责把冷白调到我们自己的暖白，**不能承担遮罩职责**。
-    static let cardFillOpacity: Double = 0.16
-    /// 卡片提亮层不透明度：深色模式（深色下用黑罩，避免整片发灰）。
-    /// 0.34 → **0.22**：深色下再低会糊成一片，这个值是「还能看清字」的下限。
-    static let cardDarkFillOpacity: Double = 0.22
+    /// 2026-12-12 再降：0.16 → **0.10**。修好堆叠顺序后，材质能真正采样到背景图，
+    /// 薄膜只剩「把冷白调成自家暖白」的职责，0.16 在浅底上仍然发白。
+    /// 这层不能承担遮罩职责（遮罩靠模糊 + 阴影）。
+    static let cardFillOpacity: Double = 0.10
+    /// 卡片**压暗**层不透明度：深色模式（深色下用**黑**罩，避免整片发灰）。
+    ///
+    /// 2026-12-12 暗色修复：以前 `GlassCard` 把浅色的 `tintOpacity` 直接当深色值传进来，
+    /// 于是深色下每张卡盖的是 14%~22% **白**膜 → 实测卡面 `#4E4E4F`，`textSecondary` 只剩 3.27:1。
+    /// 现在深色一律走这条：`tint = 黑` + 本值。
+    /// 0.22 → **0.32**：黑膜 0.32 压 Material(#2C2C2E) 合成 `#1E1E1F`，
+    /// `textPrimary` 15.6 / `textSecondary` 6.9 / `accent` 8.8，且与页面底 `#141416` 只差 1.09（有层次不糊）。
+    static let cardDarkFillOpacity: Double = 0.32
     /// 卡片描边不透明度。参考图**无描边**，故为 0；
     /// 若用户回退到「要 1px 高光」，把这里改成 0.45 即可（全局生效）。
     static let strokeOpacity: Double = 0
@@ -68,7 +77,7 @@ enum AEGlass {
 //   `Glass.regular` 是系统标准档；形状传进去是什么就是什么，默认 `DefaultGlassEffectShape` 是 Capsule。
 //   ⚠️ 这一支被 `#if compiler(>=6.2)` 包着 —— 用 Xcode 16（Swift 6.1）编译时整段会被**剥掉**，
 //   不会因为「找不到 glassEffect 符号」而编译失败；等 CI 换成 Xcode 26 自动生效，不用再改代码。
-// - **其他版本** → `Material` 做模糊 + 极薄同色膜提亮（`AEGlass.cardFillOpacity`，已降到 0.16）。
+// - **其他版本** → `Material` 做模糊 + 极薄同色膜提亮（`AEGlass.cardFillOpacity`，已降到 0.10）。
 struct AEGlassSurface<S: Shape>: ViewModifier {
     /// 玻璃形状。传 `RoundedRectangle(cornerRadius:style:)` 就是圆角卡，传 `Capsule()` 就是果冻胶囊。
     var shape: S
@@ -104,6 +113,12 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
     }
 
     /// iOS 15–18：模糊靠 Material，颜色只靠一层很薄的膜。
+    ///
+    /// ⚠️ 2026-12-12 修「浅色卡片是一块纯白」：
+    /// 原来是 `.background(材质)` 再 `.background(膜)` —— SwiftUI 的 `.background` **越靠后越在下面**，
+    /// 实际堆叠成了「膜 → 材质 → 内容」，Material 采样到的是那层纯白膜而不是页面背景，
+    /// 于是模糊完全失效、卡片变成一块白板（用户原话：「你是一个纯白的一个卡片」）。
+    /// 现在两层放进**同一个** `background { ZStack }`：材质在最底（采样真正的页面背景），膜在它之上、内容之下。
     private func legacy(_ content: Content) -> some View {
         let light = fillOpacity ?? AEGlass.cardFillOpacity
         let dark = darkFillOpacity ?? AEGlass.cardDarkFillOpacity
@@ -111,8 +126,12 @@ struct AEGlassSurface<S: Shape>: ViewModifier {
         let amount = scheme == .dark ? dark : light
         let stroke = scheme == .dark ? strokeDarkOpacity : strokeOpacity
         return content
-            .background(shape.fill(material))
-            .background(shape.fill(fill.opacity(amount)))
+            .background {
+                ZStack {
+                    shape.fill(material)                 // 最底：材质，采样页面背景
+                    shape.fill(fill.opacity(amount))     // 其上：薄膜，只压亮度
+                }
+            }
             .overlay {
                 if stroke > 0 {
                     shape.stroke(Color.white.opacity(stroke), lineWidth: 1)
@@ -180,12 +199,24 @@ extension View {
 /// Text("说明").glassCard()
 /// ```
 /// `Material`（`.ultraThin` / `.thin` / `.regular`）为 iOS 15+ API，本工程最低 iOS 16 可用；
-/// 材质本身随深浅模式自适应，填充色 `tint` 默认白色并叠加低透明度。
+/// 材质本身随深浅模式自适应。
+///
+/// ⚠️ 2026-12-12 暗色修复（P0）：
+/// - `tint` 默认从 `.white` 改成 `nil` → 由 `AEGlassSurface` 按模式取色（**浅色白 / 深色黑**）。
+///   深色下再盖白膜，卡面会从 `#2C2C2E` 被打成 `#4E4E4F`，`textSecondary` 掉到 3.27:1（要求 4.5）。
+/// - 深色填充量不再复用 `tintOpacity`（那是浅色值），统一用 `AEGlass.cardDarkFillOpacity`。
+/// - 浅色这边**只动了两处数值/顺序**：`cardFillOpacity` 0.16 → 0.10、默认材质 `.thin` → `.ultraThinMaterial`，
+///   以及 `legacy()` 的堆叠顺序修正（膜原来压在材质下面，把模糊挡死了）。页面调用点一个字没改。
 struct GlassCard<Content: View>: View {
     var cornerRadius: CGFloat = 16
-    var material: Material = .thin
-    /// 覆盖在材质上的轻填充色，用来提亮（浅色模式）或统一色调
-    var tint: Color = .white
+    /// 2026-12-12：`.thin` → **`.ultraThinMaterial`**。`.thin` 本身偏白偏厚，
+    /// 盖上去就是「一块白卡片」；`.ultraThin` 才是能看见底下图的磨砂。
+    /// 怕读不清的调用点自己传 `.regular`（不受影响）。
+    var material: Material = .ultraThinMaterial
+    /// 覆盖在材质上的膜色：`nil` = 跟模式走（浅色白 / 深色黑，推荐）；
+    /// 传了固定色就两个模式都用它（历史调用点兼容）。
+    var tint: Color? = nil
+    /// **浅色**膜的不透明度。深色不看它，看 `AEGlass.cardDarkFillOpacity`。
     var tintOpacity: CGFloat = 0.16
     var strokeColor: Color = .white
     /// 参考图卡片无描边 → 默认 0（`AEGlass.strokeOpacity`）。传 >0 才画。
@@ -201,7 +232,8 @@ struct GlassCard<Content: View>: View {
                 material: material,
                 tint: tint,
                 fillOpacity: Double(tintOpacity),
-                darkFillOpacity: Double(tintOpacity),
+                // 深色留 nil → 落到 `AEGlass.cardDarkFillOpacity`（黑膜 0.32）。
+                darkFillOpacity: nil,
                 strokeOpacity: Double(strokeOpacity))
     }
 }
@@ -210,8 +242,10 @@ struct GlassCard<Content: View>: View {
 extension View {
     func glassCard(
         cornerRadius: CGFloat = 16,
-        material: Material = .thin,
-        tint: Color = .white,
+        /// 默认 `.ultraThinMaterial`，与 `GlassCard` 保持一致（原来是 `.thin`，偏白偏厚）。
+        material: Material = .ultraThinMaterial,
+        /// `nil` = 浅色白 / 深色黑（见 `GlassCard` 的暗色修复说明）。
+        tint: Color? = nil,
         tintOpacity: CGFloat = 0.16,
         strokeColor: Color = .white,
         strokeOpacity: CGFloat = CGFloat(AEGlass.strokeOpacity)

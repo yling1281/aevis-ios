@@ -178,7 +178,17 @@ struct HomeView: View {
 
     private var greeting: some View {
         HStack(spacing: 12) {
-            avatarView
+            // 2026-12-12 用户：「默认我们点开我们的头像应该是个人资料」——头像就是个人资料入口，
+            // 与设置页「个人资料」、设置页头像打开的是同一个 `ProfileEditView`（push，从右往左）。
+            NavigationLink {
+                ProfileEditView()
+                    .environmentObject(session)
+            } label: {
+                avatarView
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开个人资料")
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(greetingTitle)
@@ -237,7 +247,11 @@ struct HomeView: View {
         }
         .frame(width: 44, height: 44)
         .clipShape(Circle())
-        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
+        // 2026-12-12 暗色修复：白环 0.9 在深色下 vs 页面底 **14.95:1** = 头像描了一道荧光。
+        // 深色降到 0.22（落差 2.0，像正常的一圈浅描边），浅色 0.9 一字未改。
+        .overlay(Circle().stroke(
+            Color.adaptive(dark: Color.white.opacity(0.22), light: Color.white.opacity(0.9)),
+            lineWidth: 2))
         .shadow(color: AE.shadowColor, radius: 4, y: 2)
     }
 
@@ -344,9 +358,14 @@ struct HomeView: View {
     }
 
     /// 进度条填充：参考图 #BFD9F5 → #7EA8DC
+    ///
+    /// 2026-12-12 暗色修复：这组固定浅蓝在深色卡上是「一条发光的荧光条」
+    /// （最暗端 vs 轨道 #3A3A3E 仍有 4.59:1）。深色降一档到 #8FB4E0 → #5C86BC
+    /// （暗端 vs 轨道 3.03:1，仍 ≥3 能看清，但不抢眼）；浅色一字未改。
     private var usageFill: LinearGradient {
         LinearGradient(
-            colors: [Color.hex(0xBFD9F5), Color.hex(0x7EA8DC)],
+            colors: [Color.adaptive(dark: Color.hex(0x8FB4E0), light: Color.hex(0xBFD9F5)),
+                     Color.adaptive(dark: Color.hex(0x5C86BC), light: Color.hex(0x7EA8DC))],
             startPoint: .leading, endPoint: .trailing
         )
     }
@@ -472,7 +491,9 @@ struct HomeView: View {
     private func mascotBadge(hasQuota: Bool) -> some View {
         ZStack {
             Circle()
-                .fill(Color.white)
+                // 2026-12-12 暗色修复：纯白圆片在深卡上 **16.25:1** —— 深色里是一个亮点。
+                // 深色换成和卡面同族的 #2A2D36（1.28，只比卡面亮一档），浅色仍是纯白。
+                .fill(Color.adaptive(dark: Color.hex(0x2A2D36), light: .white))
                 .frame(width: 26, height: 26)
                 .shadow(color: Color.black.opacity(0.06), radius: 4, x: 0, y: 1)
             AevisMascotMark(pose: hasQuota ? .front : .sleep, size: 18)
@@ -509,10 +530,17 @@ struct HomeView: View {
                     .background(Color.hex(0xE5484D), in: Capsule())
             }
         }
-        .foregroundStyle(AE.accentDeep)
+        // 2026-12-12 暗色修复：黄底 + accentDeep 字是浅色口径。深色下这块黄 @0.85 合成 #D5C086，
+        // 比深卡亮 **9.04:1** —— 深色界面里两块刺眼亮斑。深色换成暗琥珀底 + 亮金字
+        // （#F0D48A on #3E3722 = 8.16:1，胶囊 vs 卡面只差 1.37，是「面」不是「灯」）。浅色一字未改。
+        .foregroundStyle(Color.adaptive(dark: Color.hex(0xF0D48A), light: AE.accentDeep))
         .padding(.horizontal, 9)
         .frame(height: 26)
-        .background(Color.hex(0xF5DC96).opacity(0.85), in: Capsule())
+        .background(
+            Color.adaptive(dark: Color.hex(0x3E3722),
+                           light: Color.hex(0xF5DC96).opacity(0.85)),
+            in: Capsule()
+        )
         .contentShape(Capsule())
     }
 
