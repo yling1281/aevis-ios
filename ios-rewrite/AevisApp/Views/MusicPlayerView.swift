@@ -219,36 +219,54 @@ struct MusicPlayerView: View {
     ///
     /// 判断标准：**每一段紧挨下一段，中间没有一整块空白，底部没有悬浮容器**。
     private func togetherPage(_ geo: GeometryProxy) -> some View {
-        VStack(spacing: 0) {
+        // 2026-12-13 五改：中间歌词区**只许吃剩下的高度**，绝不许反过来挤顶栏和底行。
+        // 真机证据（用户两张图对比）：
+        //   · 暂无歌词 → 顶栏 X / 人物胶囊 / 右上四个圆按钮全在，底行五个图标全在；
+        //   · 一有歌词 → 顶栏整条被顶出屏幕上方、底行最外侧两个图标被裁掉，
+        //     整体看起来「胀起来」。原因是歌词 ScrollView 按内容宽度/高度外扩，
+        //     VStack 溢出后整体居中，上下同时被切。
+        // 现在：歌词区宽度按「屏宽 - 2×呼吸位」钉死并 `.clipped()`，
+        // 顶栏与底行给更高布局优先级，永远不被压缩。
+        let lyricWidth = max(1, geo.size.width - sidePadding * 2)
+
+        return VStack(spacing: 0) {
             if immersive {
                 collapseBar
                     .frame(height: topBarHeight)
                     .padding(.horizontal, sidePadding)
                     .padding(.top, 4)
+                    .layoutPriority(3)
             } else {
                 topBar
                     .frame(height: topBarHeight)
                     .padding(.horizontal, sidePadding)
                     .padding(.top, 4)
+                    .layoutPriority(3)
                 togetherHead
                     .padding(.top, 8)
+                    .layoutPriority(3)
             }
 
             // 中段：歌词吃掉「顶栏 / ∞」与「进度区」之间的全部剩余高度（这里就是 ≥45% 的那块）
-            lyricStage(width: geo.size.width)
+            lyricStage(width: lyricWidth)
                 .padding(.horizontal, sidePadding)
                 .padding(.top, immersive ? 2 : 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .layoutPriority(0)
 
             bottomProgressArea
                 .padding(.top, 8)
+                .layoutPriority(3)
             bottomControlRow
                 .padding(.horizontal, sidePadding)
                 .padding(.top, 10)
+                .layoutPriority(3)
             bottomSecondaryRow
                 .padding(.horizontal, sidePadding)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
+                .layoutPriority(3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -782,9 +800,12 @@ struct MusicPlayerView: View {
 
     /// 一起听页的歌词区：**吃掉中间所有剩余高度**，多行居中，上下各 40pt 线性渐隐。
     ///
-    /// 三条硬要求（用户「还是横屏」的投诉就是这里没做到）：
-    /// - 单行 `.lineLimit(1)` + `.minimumScaleFactor(0.75)`：长句压字号，不换行、不撑高；
-    /// - 字号 `clamp(22, W × 0.068, 30)`：跟着屏宽走，**不写死 28/30**；
+    /// 四条硬要求（用户「还是横屏」「一有歌词就胀起来」的投诉就是这里没做到）：
+    /// - 文本宽度**必须钉死在这块的宽度上**（`frame(width: area.size.width)`），
+    ///   不许让长句按自己的理想宽度把整页撑宽 —— 一旦撑宽，整页横向居中后
+    ///   顶栏和底行最外侧的按钮会被裁到屏幕外（2026-12-13 五改的真凶）；
+    /// - 滚动容器同样**必须钉死宽高**（`frame(width:height:)`），不许按内容涨；
+    /// - 字号 `clamp(18, W × 5.2%, 24)`，`lineLimit(2)`：长句折行，不切边；
     /// - 行距 1.4（即额外 `.4 × 字号`），当前行加粗提亮，其余降到 0.36。
     private func lyricStage(width w: CGFloat) -> some View {
         // 2026-12-13 三改：原来字号取「屏宽 × 6.8%」（393pt 上 = 26.7pt）且 `lineLimit(1)`，
@@ -830,6 +851,8 @@ struct MusicPlayerView: View {
                                         .lineLimit(2)
                                         .minimumScaleFactor(0.8)
                                         .padding(.horizontal, 12)
+                                        // 宽度跟着格子走，绝不按文字理想宽度外扩
+                                        .frame(maxWidth: .infinity)
                                         .contentShape(Rectangle())
                                         .onTapGesture { player.seek(to: lines[index].time) }
                                         .onLongPressGesture { collect(lines[index].text) }
@@ -838,9 +861,17 @@ struct MusicPlayerView: View {
                             }
                             // 上下各留 40：首句 / 末句也能滚到中间，不被渐隐吃掉
                             .padding(.vertical, 40)
-                            .frame(maxWidth: .infinity)
+                            // 2026-12-13 五改：宽度**钉死**成这块区域的宽度。
+                            // 原来这里是 `.frame(maxWidth: .infinity)`，在 ScrollView 里
+                            // 等于「随内容理想宽度走」—— 一句长歌词就能把整页撑得比屏幕宽，
+                            // 整页居中后顶栏最左的 X、底行最外侧的喜欢/分享全被裁到屏幕外。
+                            .frame(width: max(1, area.size.width))
                             .frame(minHeight: area.size.height, alignment: .center)
                         }
+                        // 滚动容器同样钉死宽高，不许按内容涨（这就是「一有歌词就胀起来」的根）
+                        .frame(width: max(1, area.size.width),
+                               height: max(1, area.size.height))
+                        .clipped()
                         .onAppear { scroll(proxy, animated: false) }
                         .onChange(of: currentIndex) { _ in scroll(proxy, animated: true) }
                         .mask(lyricFade)
@@ -849,6 +880,8 @@ struct MusicPlayerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 兜底：这一块永远不许多占一像素，溢出直接裁掉，绝不外扩去挤顶栏 / 底行
+        .clipped()
     }
 
     /// 一起听页的上下渐隐：各 40pt 线性过渡（不是按百分比，短屏长屏都是同一段手感）。
