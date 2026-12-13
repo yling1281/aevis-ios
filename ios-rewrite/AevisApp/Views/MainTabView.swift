@@ -282,7 +282,10 @@ struct MainTabView: View {
         .frame(height: 46)
         .background {
             if on {
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                // 2026-12-13 用户：「下面那个都是圆的，为啥这个划过去还是方的」——
+                // 外层 Dock 是 Capsule，高亮却是圆角矩形，滑起来就显得棱角。统一成 Capsule，
+                // 跟整条 Dock 的轮廓同一形状，滑动时不会在两端透出方角。
+                Capsule(style: .continuous)
                     .fill(AE.accent.opacity(0.14))
                     .matchedGeometryEffect(id: "dockHighlight", in: dockNS)
             }
