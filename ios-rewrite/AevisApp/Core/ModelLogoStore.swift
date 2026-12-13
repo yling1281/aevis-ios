@@ -16,7 +16,7 @@ private let modelLogoHandlerName = "aevisLogo"
 /// 缓存目录：`Caches/model-logos/<sha1(url)>.png` + 同名 `.ver` 记录版本号。
 /// `ver` 没变就不重新下载、也不重新栅格化。
 @MainActor
-final class ModelLogoStore: NSObject {
+final class ModelLogoStore: NSObject, WKScriptMessageHandler {
     static let shared = ModelLogoStore()
 
     /// 一张新图落盘后发出，视图据此把 `UIImage` 换上（不依赖单元格重建）。
@@ -214,8 +214,8 @@ final class ModelLogoStore: NSObject {
         }
     }
 
-    nonisolated func userContentController(_ userContentController: WKUserContentController,
-                                           didReceive message: WKScriptMessage) {
+    @objc nonisolated func userContentController(_ userContentController: WKUserContentController,
+                                                 didReceive message: WKScriptMessage) {
         guard message.name == modelLogoHandlerName,
               let obj = message.body as? [String: Any],
               let key = obj["k"] as? String else { return }
