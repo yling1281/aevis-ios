@@ -1018,8 +1018,17 @@ struct QQBindView: View {
               let d = j["data"] as? [String: Any] else { return }
 
         enabled = (d["enabled"] as? Bool) ?? true
-        // 只认 bound=active：服务端已按这个口径算好，客户端不再自己 OR 别的字段
-        bound = (d["bound"] as? Bool) ?? false
+        // 2026-12-13 修「扫码完直接显示接入成功，根本没有验证码」：
+        // 服务端扫码完成后 `bound`（= user_bound）就已经是 true，但 `verified=0` ——
+        // 这时**聊天通道通了、AI 还没接**，网关只受理 6 位验证码
+        // （见 `aevis_qqbot.py:2631` 的 `need_verify` / `stage="verify"`）。
+        // 原来这里直接把 `bound` 置 true，立刻命中下面那句 `if bound { return }` 提前返回，
+        // 「等验证码」那张卡片永远显示不出来 —— 用户看到的就是「直接绑定成功」。
+        // 现在：need_verify 时**不算已绑定**，让它走「等验证码」那一支。
+        let needVerifyFlag = ((d["need_verify"] as? Bool)
+            ?? ((d["need_verify"] as? NSNumber)?.boolValue ?? false))
+            || ((d["stage"] as? String) == "verify")
+        bound = (((d["bound"] as? Bool) ?? false) && !needVerifyFlag)
         botName = (d["bot_name"] as? String) ?? ""
         appid = (d["bot_appid"] as? String) ?? (d["appid"] as? String) ?? ""
         linkState = (d["state"] as? String) ?? ""
@@ -1072,12 +1081,18 @@ struct QQBindView: View {
         // 另带布尔 `need_verify`。**原来这里认的 `code_pending` 服务端从来不发**，
         // 于是 need_verify=true 时一个分支都不进 → `bindStage = .none`，
         // 用户退出再进页面（taskID 被 @State 清空）就永远看不到那张 6 位码卡片。
-        // 现在按服务端真实字段判断；`verified` 不在这里当「等验证码」——那是已绑定（上面 bound 已拦）。
+        // 现在按服务端真实字段判断；`verified` 不在这里当「等验证码」——那是已绑定。
         let needVerify = (d["need_verify"] as? Bool)
             ?? ((d["need_verify"] as? NSNumber)?.boolValue ?? false)
         let stage = (d["stage"] as? String) ?? ""
-        if needVerify || stage == "verify" || stage == "cred" {
-            // 顺序要紧：startBind 会把 verifyCode 清空，所以先补码再取码
+        if needVerify || stage == "verify" {
+            // 「机器人已连上、只差 6 位码」这个状态**不要**再走 bind/start ——
+            // 服务端此时已经有 active 记录，会回 4004「已经绑定过」，
+            // 反而把流程打回原点。这里只需要把那张已经存在的码取出来显示。
+            if verifyCode.isEmpty { await fetchBindCode() }
+            bindStage = .code
+        } else if stage == "cred" {
+            // L1 刚成、码还没发：正常走一遍 start + 取码
             if taskID.isEmpty && enabled { await startBind() }
             if bound { return }      // 补码时服务端说 4004（已经绑过了）→ 上面的 loadStatus 已切成已绑定
             if verifyCode.isEmpty { await fetchBindCode() }
