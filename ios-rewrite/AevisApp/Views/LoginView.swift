@@ -386,7 +386,9 @@ struct LoginView: View {
                 .font(.ae(size: 16))
                 .foregroundStyle(AE.brandInk)
                 .textInputAutocapitalization(.never)
-                .keyboardType(.emailAddress)
+                // iOS 26 中文输入法下 .emailAddress 键盘的 @ / . 会被拼音组合态吞掉，
+                // 改用 asciiCapable 保证 ABC 字母页能稳定输入 @ . 等邮箱标点
+                .keyboardType(.asciiCapable)
                 .autocorrectionDisabled()
                 .textContentType(.emailAddress)
                 .focused($focused, equals: .account)
@@ -772,7 +774,9 @@ struct ForgotPasswordPage: View {
                                 .font(.ae(size: 16))
                                 .foregroundStyle(AE.brandInk)
                                 .textInputAutocapitalization(.never)
-                                .keyboardType(.emailAddress)
+                                // iOS 26 中文输入法下 .emailAddress 键盘的 @ / . 会被拼音组合态吞掉，
+                                // 改用 asciiCapable 保证 ABC 字母页能稳定输入 @ . 等邮箱标点
+                                .keyboardType(.asciiCapable)
                                 .autocorrectionDisabled()
                                 .textContentType(.emailAddress)
                                 .focused($focused, equals: .email)
@@ -1158,7 +1162,9 @@ struct RegisterPage: View {
                     .font(.ae(size: 16))
                     .foregroundStyle(AE.brandInk)
                     .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
+                    // iOS 26 中文输入法下 .emailAddress 键盘的 @ / . 会被拼音组合态吞掉，
+                    // 改用 asciiCapable 保证 ABC 字母页能稳定输入 @ . 等邮箱标点
+                    .keyboardType(.asciiCapable)
                     .autocorrectionDisabled()
                     .textContentType(.emailAddress)
                     .focused($focused, equals: .account)
