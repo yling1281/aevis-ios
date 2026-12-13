@@ -127,7 +127,9 @@ struct PlazaView: View {
                         Button { Task { await load() } } label: {
                             Text("重试").font(.system(size: 13, weight: .medium)).foregroundStyle(AE.accent)
                                 .padding(.horizontal, 16).frame(height: 32)
-                                .background(AE.accentSoft, in: Capsule())
+                                // 2026-12-13：`AE.accentSoft` 实心胶囊 → 玻璃胶囊（品牌色只做 tint）。
+                                .glassSurface(in: Capsule(), tint: AE.accent, fillOpacity: 0.16,
+                                              glassTint: AE.accent, interactive: true)
                         }
                         .buttonStyle(.plain)
                     }
@@ -268,8 +270,9 @@ struct PlazaView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(Color.primary.opacity(0.05),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        // 2026-12-13（液态玻璃补全）：原来是 `Color.primary.opacity(0.05)` 一块扁平灰底。
+        // 搜索框是「承载内容 + 可点」的控件，统一走玻璃底座；高度 / 圆角 12 / 内边距一个没动。
+        .glassSurface(cornerRadius: 12, interactive: true)
     }
 
     // MARK: - 二级胶囊

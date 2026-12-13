@@ -58,8 +58,18 @@ struct SegmentedTabs: View {
 
                 ZStack(alignment: .leading) {
                     // ① 底槽
+                    //
+                    // 2026-12-13（液态玻璃补全）：原来是 `Color.primary.opacity(trackOpacity)`
+                    // 一块半透明纯色圆角块 —— 全 App 二十多处分段控件（广场顶部 46 / 二级 40 /
+                    // 商城 / 会员…）都是这种扁平观感，与已经做了玻璃的卡片不一致。
+                    // 改成统一玻璃底座后：iOS 26 走系统液态玻璃（能跟背景图贴合），
+                    // 老系统走超薄磨砂 + 0.10 薄膜。**形状 / 圆角 / 高度一个都没动**，
+                    // 只有材质换了；`trackOpacity` 参数保留但不再参与绘制（历史调用点不传即可）。
+                    // 选中态的深藏青胶囊仍是实色 `AE.accentDeep`（白字压在上面必须压得住，
+                    // 且它是「选中指示器」而不是面板），这一层不动。
                     RoundedRectangle(cornerRadius: trackRadius, style: .continuous)
-                        .fill(Color.primary.opacity(trackOpacity))
+                        .fill(Color.clear)
+                        .glassSurface(in: RoundedRectangle(cornerRadius: trackRadius, style: .continuous))
 
                     // ② 滑动胶囊：target 立即跳新值、pos 由 spring 插值，两者之差驱动形变
                     SlidingPill(

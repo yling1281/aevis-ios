@@ -237,7 +237,11 @@ struct HomeView: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 30, height: 30)
-                    .background(AE.accentSoft, in: Circle())
+                    // 2026-12-13（液态玻璃补全）：原来是 `AE.accentSoft` 实心小圆 ——
+                    // 顶栏这颗签到按钮是主页上最容易「一眼看出扁平」的地方之一。
+                    // 换成玻璃圆钮（品牌色只做 tint 薄染），直径 30 / 图标字号没动。
+                    .glassSurface(in: Circle(), tint: AE.accent, fillOpacity: 0.16,
+                                  darkFillOpacity: 0.22, glassTint: AE.accent, interactive: true)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("每日签到")
@@ -337,7 +341,10 @@ struct HomeView: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        // 2026-12-13（液态玻璃补全）：天气小胶囊原来是一块实色 `AE.accentSoft` 圆角块。
+        // 换成玻璃（品牌色做 tint 薄染）；圆角 11 / 内外边距 / 三行文字一字未改。
+        .glassSurface(cornerRadius: 11, tint: AE.accent, fillOpacity: 0.16,
+                      darkFillOpacity: 0.22)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(w.place) \(info.text) \(w.tempC) 度" + (weatherAgeText.map { "，\($0)" } ?? ""))
     }
@@ -559,11 +566,20 @@ struct HomeView: View {
         .foregroundStyle(Color.adaptive(dark: Color.hex(0xF0D48A), light: AE.accentDeep))
         .padding(.horizontal, 9)
         .frame(height: 26)
-        .background(
-            Color.adaptive(dark: Color.hex(0x3E3722),
-                           light: Color.hex(0xF5DC96).opacity(0.85)),
-            in: Capsule()
-        )
+        // 2026-12-13（液态玻璃补全）：这两枚黄色胶囊（用量提升 / 按次计费）原来是
+        // 一块实色黄（浅 #F5DC96@0.85 / 深 #3E3722）—— 卡片里最扎眼的扁平块。
+        // 改成玻璃胶囊：**底色完全沿用原值**（`fillOpacity` 0.85 / 深 1.0 保住原来的明暗与
+        // 「黄色灯」的分量感，2026-12-12 的暗色对比度结论 #F0D48A on #3E3722 = 8.16:1 不变），
+        // iOS 26 上再叠一层同色 `glassTint` 让系统玻璃跟着染色。高 26 / 圆角胶囊没动。
+        .glassSurface(
+            in: Capsule(),
+            tint: Color.adaptive(dark: Color.hex(0x3E3722),
+                                 light: Color.hex(0xF5DC96)),
+            fillOpacity: 0.85,
+            darkFillOpacity: 1.0,
+            glassTint: Color.adaptive(dark: Color.hex(0xF0D48A),
+                                      light: Color.hex(0xF5DC96)),
+            interactive: true)
         .contentShape(Capsule())
     }
 
@@ -780,7 +796,10 @@ struct HomeView: View {
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(AE.accent)
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(AE.accentSoft, in: Capsule())
+            // 2026-12-13（液态玻璃补全）：同 `quotaCapsule` —— 实色 `AE.accentSoft` 胶囊 → 玻璃胶囊。
+            // （本函数目前没有调用点，一起改是为了避免将来用起来又是一块纯色。）
+            .glassSurface(in: Capsule(), tint: AE.accent, fillOpacity: 0.16,
+                          darkFillOpacity: 0.22, glassTint: AE.accent)
     }
 
     // MARK: - 分区标题（可折叠）
@@ -1033,7 +1052,10 @@ struct HomeView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        // 2026-12-13（液态玻璃补全）：公告条原来是实色 `AE.accentSoft` 圆角块。
+        // 换成玻璃（品牌色薄染 0.16），圆角 12 / 内外边距没动；右侧 × 仍是独立按钮。
+        .glassSurface(cornerRadius: 12, tint: AE.accent, fillOpacity: 0.16,
+                      darkFillOpacity: 0.22)
     }
 
     private var serviceGrid: some View {

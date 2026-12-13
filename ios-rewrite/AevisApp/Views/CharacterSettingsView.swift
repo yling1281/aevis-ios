@@ -264,8 +264,9 @@ struct CharacterSettingsView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background(Color.primary.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            // 2026-12-13（液态玻璃补全）：搜索框原来是 `Color.primary.opacity(0.05)` 扁平淡底。
+            // 换成玻璃底座；高度 40 / 圆角 12 / 内边距没动。
+            .glassSurface(cornerRadius: 12, interactive: true)
         }
         .buttonStyle(.plain)
     }
@@ -289,7 +290,8 @@ struct CharacterSettingsView: View {
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.06), in: Capsule())
+                            // 2026-12-13：模型小胶囊原来是 `Color.primary.opacity(0.06)` 扁平块。
+                            .glassSurface(in: Capsule(), interactive: true)
                     }
                     .buttonStyle(.plain)
                 }
@@ -309,7 +311,8 @@ struct CharacterSettingsView: View {
                 }
                 .foregroundStyle(AE.accent)
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Color.primary.opacity(0.05), in: Capsule())
+                // 2026-12-13：编辑胶囊按钮同上，扁平淡底 → 玻璃胶囊（可点）。
+                .glassSurface(in: Capsule(), interactive: true)
             }
             .buttonStyle(.plain)
         }
@@ -351,7 +354,9 @@ struct CharacterSettingsView: View {
                     Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
                         .foregroundStyle(AE.textSecondary)
                         .frame(width: 24, height: 24)
-                        .background(AE.accentSoft, in: Circle())
+                        // 2026-12-13：实心 accentSoft 小圆 → 玻璃圆钮。
+                        .glassSurface(in: Circle(), tint: AE.accent, fillOpacity: 0.16,
+                                      darkFillOpacity: 0.22, glassTint: AE.accent, interactive: true)
                 }
                 .buttonStyle(.plain)
             }
@@ -361,7 +366,10 @@ struct CharacterSettingsView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(AE.textPrimary)
                 .padding(.horizontal, 12).frame(height: 40)
-                .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                // 2026-12-13（液态玻璃补全）：人设编辑输入框原来是实心 `AE.accentSoft`。
+                // 换成玻璃底（品牌色薄染），高度 40 / 圆角 10 没动。
+                .glassSurface(cornerRadius: 10, tint: AE.accent, fillOpacity: 0.16,
+                              darkFillOpacity: 0.22)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("人设设定（聊天时作为她的性格与说话方式）")
@@ -372,7 +380,9 @@ struct CharacterSettingsView: View {
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 90)
                     .padding(6)
-                    .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    // 2026-12-13：人设正文编辑器同上，实心 accentSoft → 品牌色薄染玻璃。
+                    .glassSurface(cornerRadius: 10, tint: AE.accent, fillOpacity: 0.16,
+                                  darkFillOpacity: 0.22)
             }
 
             HStack(spacing: 10) {
@@ -1393,7 +1403,9 @@ struct MemoryCenterView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            // 2026-12-13（液态玻璃补全）：空态提示卡原来是实色 `AE.card`（浅色纯白 / 深 #1E2028）
+            // —— 背景图一点透不出来，是用户说的「扁平块」。换成统一玻璃底座，圆角 16 不变。
+            .glassSurface(cornerRadius: 16)
         } else {
             ForEach(blocks) { block in
                 blockCard(block)
@@ -1429,7 +1441,8 @@ struct MemoryCenterView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // 2026-12-13：记忆区块卡原来是实色 `AE.card` → 玻璃底座（圆角 16 不变）。
+        .glassSurface(cornerRadius: 16)
     }
 
     // MARK: 两个全宽操作（左图标 + 文字，只有分隔线，无填充）
@@ -1458,7 +1471,8 @@ struct MemoryCenterView: View {
             .buttonStyle(.plain)
             .disabled(compressBusy || undoBusy)
         }
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // 2026-12-13：操作组原来是实色 `AE.card` → 玻璃底座（圆角 16 不变）。
+        .glassSurface(cornerRadius: 16)
     }
 
     private func actionRow(icon: String, title: String, busy: Bool) -> some View {

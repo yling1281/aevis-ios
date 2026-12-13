@@ -514,7 +514,11 @@ struct SettingsView: View {
                     .autocorrectionDisabled()
                     .padding(.horizontal, 12)
                     .frame(height: 42)
-                    .background(AE.brandWell, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    // 2026-12-13（液态玻璃补全）：输入框原来是实色 `AE.brandWell`（米白砖）。
+                    // 换成玻璃底（品牌米色只做 tint，薄膜 0.55 保住「暖白输入井」的观感），
+                    // 外面那道 `LK.hairline` 细描边保留 —— 输入区需要一个明确的边界。
+                    .glassSurface(cornerRadius: 10, tint: AE.brandWell,
+                                  fillOpacity: 0.55, darkFillOpacity: 0.55)
                     .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .stroke(LK.hairline, lineWidth: 1)
@@ -552,12 +556,10 @@ struct SettingsView: View {
                     .foregroundStyle(AE.brandInk)
                     .padding(.horizontal, 16)
                     .frame(height: 34)
-                    .background(AE.brandCard,
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(LK.hairline, lineWidth: 1)
-                    )
+                    // 2026-12-13：次要按钮（保存）原来是实色 `AE.brandCard` + 一道 hairline，
+                    // 就是一块扁平米白块。换成玻璃（品牌米色只做 tint），文字色不变。
+                    .glassSurface(cornerRadius: 9, tint: AE.brandCard,
+                                  fillOpacity: 0.5, darkFillOpacity: 0.5, interactive: true)
                     }
                     .buttonStyle(.plain)
                     .disabled(barkSaving || barkTesting)
@@ -1069,14 +1071,18 @@ struct SettingsView: View {
                 .foregroundStyle(AE.accent)
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
-                .background(AE.accentSoft)
-                .clipShape(RoundedRectangle(cornerRadius: AE.buttonRadius, style: .continuous))
+                // 2026-12-13（液态玻璃补全）：原来是实心 `AE.accentSoft` 胶囊块。
+                // 这是**卡片里的次要动作**，改成品牌色薄染玻璃（0.16），字色 accent 不变，
+                // 与外面同一套材质；只换底，圆角（AE.buttonRadius）/ 热区 / 高度没动。
+                .glassSurface(in: RoundedRectangle(cornerRadius: AE.buttonRadius, style: .continuous),
+                              tint: AE.accent, fillOpacity: 0.16,
+                              darkFillOpacity: 0.22, glassTint: AE.accent, interactive: true)
         }
         .buttonStyle(AevisPressStyle(scale: 0.97))
         .padding(14)
         .frame(maxWidth: .infinity)
-        // 磨砂玻璃卡；内部「退出登录」按钮背景 AE.accentSoft 保持实心，保留按钮对比度
-        // 2026-12-12：外层同样换成真磨砂（0.12 薄膜），背景能透上来
+        // 2026-12-12：外层换成真磨砂（0.12 薄膜），背景能透上来。
+        // 2026-12-13：内部按钮也从实心 accentSoft 改成玻璃（见上面的 `.glassSurface`）。
         .glassCard(cornerRadius: 18, tintOpacity: 0.12)
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
@@ -1119,10 +1125,11 @@ private struct SettingsSegment: View {
             }
         }
         .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(AE.accentSoft.opacity(0.85))
-        )
+        // 2026-12-13（液态玻璃补全）：整条轨道原来是 `AE.accentSoft.opacity(0.85)` 的扁平淡紫块，
+        // 跟它下面那些玻璃卡片格格不入。换成玻璃槽（品牌色做 tint，0.16 的薄染），
+        // 圆角 12 / 内边距 3 / 高度 34 全都没动；选中项的白色滑块保持实色（它是指示器）。
+        .glassSurface(cornerRadius: 12, tint: AE.accent, fillOpacity: 0.16,
+                      darkFillOpacity: 0.22)
     }
 }
 
@@ -1465,15 +1472,15 @@ struct SettingsAboutView: View {
             .rotationEffect(.degrees(tiltDeg))
             .rotation3DEffect(.degrees(spinDeg), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
             .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(cfg?.logoBg ?? AE.brandCream.opacity(0.9))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(AE.textSecondary.opacity(0.15), lineWidth: 1)
-            )
-            .shadow(color: AE.shadowColor, radius: 8, y: 3)
+            // 2026-12-13（液态玻璃补全）：logo 底板原来是实色圆角块（云端 `logoBg` 或米色 0.9）
+            // + 一道自制描边 + 自制阴影。改成统一玻璃底座：云端底色仍作为 tint 保留（0.75 薄膜，
+            // 观感几乎不变），描边/阴影交给 `AEGlassSurface` 统一画，不再手搓。
+            // 这块是**可点**的（点一下摇、长按转一圈），所以 interactive: true。
+            .glassSurface(cornerRadius: 18,
+                          tint: cfg?.logoBg ?? AE.brandCream,
+                          fillOpacity: 0.75,
+                          darkFillOpacity: 0.75,
+                          interactive: true)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .onTapGesture { tapLogo() }
             .onLongPressGesture(minimumDuration: 0.4) { spinLogo() }

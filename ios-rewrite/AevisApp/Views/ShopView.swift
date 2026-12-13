@@ -919,7 +919,9 @@ struct ShopView: View {
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(AE.textSecondary)
                             .frame(width: 28, height: 28)
-                            .background(AE.accentSoft, in: Circle())
+                            // 2026-12-13：`AE.accentSoft` 实心小圆 → 玻璃圆钮（品牌色只做 tint）。
+                            .glassSurface(in: Circle(), tint: AE.accent, fillOpacity: 0.16,
+                                          glassTint: AE.accent, interactive: true)
                     }
                     .buttonStyle(.plain)
                 }

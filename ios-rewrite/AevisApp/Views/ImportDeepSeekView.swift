@@ -163,7 +163,8 @@ struct ImportDeepSeekView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // 2026-12-13（液态玻璃补全）：实色 `AE.card` 面板 → 统一玻璃底座；圆角 16 不变。
+        .glassSurface(cornerRadius: 16)
     }
 
     private func stepRow(_ n: Int, _ text: String) -> some View {
@@ -227,7 +228,8 @@ struct ImportDeepSeekView: View {
             .disabled(!canSubmit || parsing)
         }
         .padding(14)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // 2026-12-13（液态玻璃补全）：实色 `AE.card` 面板 → 统一玻璃底座；圆角 16 不变。
+        .glassSurface(cornerRadius: 16)
     }
 
     private var canSubmit: Bool {
@@ -416,7 +418,8 @@ struct ImportDeepSeekView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-                .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                // 2026-12-13（液态玻璃补全）：实色 `AE.card` 面板 → 统一玻璃底座；圆角 14 不变。
+                .glassSurface(cornerRadius: 14)
             } else {
                 ForEach(packs) { pack in
                     packRow(pack)
@@ -486,7 +489,8 @@ struct ImportDeepSeekView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        // 2026-12-13（液态玻璃补全）：实色 `AE.card` 面板 → 统一玻璃底座；圆角 14 不变。
+        .glassSurface(cornerRadius: 14)
     }
 
     private func packDetailRow(_ key: String, _ value: String) -> some View {
@@ -1754,7 +1758,8 @@ private struct DSSessionSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        // 2026-12-13（液态玻璃补全）：实色 `AE.card` 面板 → 统一玻璃底座；圆角 14 不变。
+        .glassSurface(cornerRadius: 14)
     }
 
     private var headerText: String {

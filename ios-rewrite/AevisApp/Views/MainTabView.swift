@@ -41,6 +41,12 @@ struct MainTabView: View {
     @State private var plazaTab = 0
     /// 二级页是否要求收起 Dock（由被 push 的页面通过 preference 上报）。
     @State private var dockHidden = false
+    /// Dock 选中高亮的滑动命名空间：整块高亮在三个位置之间「滑」过去，
+    /// 不是每个按钮各亮一下（用户要的「biu 一下」就是这个）。
+    @Namespace private var dockNS: Namespace.ID
+    /// 每一项的「被点次数」——只当弹跳动画的触发器用。
+    /// 用字典而不是单值，是为了让**同一时刻只有被点的那个**弹，别的项不动。
+    @State private var dockTaps: [Int: Int] = [:]
 
     var body: some View {
         ZStack {
@@ -201,34 +207,34 @@ struct MainTabView: View {
     }
 
     private var dockItems: [DockItem] {
-        // 2026-12-13 用户：「你那个点击还有文字，你把那个文字取消掉，然后你把那些 logo 的话改一下吧……
-        // 反正就是说比较怪怪的吧。」→ 选中项不再显示文字（只留图标），
-        // 图标从 `.fill` 实心胖图换成**线条**版，和全 App 其余图标（`AEIcon` 2.5pt 线宽）同一套语汇。
-        var items: [DockItem] = [DockItem(id: 0, title: "主页", icon: "house")]
+        // 2026-12-13 照 Telegram（纸飞机）那套重做：**每一项都是「图标 + 文字」，一直显示**，
+        // 选中不靠「展开成实心胶囊」，靠颜色 + 一块会滑过去的高亮。
+        // 用户原话：「就是一条直接切换过去……直接 biu 一下切换过去，跟纸飞机的那个 Dock 栏一样」。
+        var items: [DockItem] = [DockItem(id: 0, title: "主页", icon: "house.fill")]
         if AevisHosts.featureEnabled("chat") {
-            items.append(DockItem(id: 1, title: "聊天", icon: "bubble.left.and.bubble.right"))
+            items.append(DockItem(id: 1, title: "聊天", icon: "bubble.left.and.bubble.right.fill"))
         }
-        items.append(DockItem(id: 2, title: "设置", icon: "gearshape"))
+        items.append(DockItem(id: 2, title: "设置", icon: "gearshape.fill"))
         return items
     }
 
-    /// 浮动胶囊：选中项展开成实底胶囊，未选中只有图标。
+    /// 浮动胶囊：**一条通栏的玻璃条**（照 Telegram 的比例，左右各留 16，不再是一条窄窄的小胶囊）。
     ///
     /// 2026-12-13（液态玻璃补全）：整条 Dock 是**一块**胶囊，所以背景直接走 `AEGlassSurface`
     /// （`glassSurface(in: Capsule())`）—— iOS 26 上就是系统液态玻璃（折射 / 边缘高光系统自己画），
     /// 老系统仍是原来那套「超薄磨砂 + 薄膜 + 细描边 + 内高光」（同一个 `legacy`，不再有第二份实现）。
-    /// ⚠️ 这里**不**包 `AEGlassMerge`：三个图标不是各自独立的玻璃块（只有选中项是一块品牌色实底胶囊，
-    /// 那是填充不是玻璃），没有可融合的相邻玻璃；硬包一层只会多一次离屏合成，白掉帧。
+    /// ⚠️ 这里**不**包 `AEGlassMerge`：三个图标不是各自独立的玻璃块，没有可融合的相邻玻璃，
+    /// 硬包一层只会多一次离屏合成，白掉帧。
     private var capsuleDock: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 4) {
             ForEach(dockItems) { item in
                 dockButton(item)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 7)
         .glassSurface(in: Capsule(style: .continuous))
-        .padding(.horizontal, 34)
+        .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 8)
     }
@@ -237,10 +243,15 @@ struct MainTabView: View {
     private func dockButton(_ item: DockItem) -> some View {
         let on = (selected == item.id)
         Button {
-            if !on {
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.80)) {
-                    selected = item.id
-                }
+            // 用户口径（2026-12-13）：「点一下这个是肯定动的」——
+            // 所以**点当前这项也要弹**，不能因为「已经选中」就什么都不发生。
+            dockTaps[item.id, default: 0] += 1
+            guard !on else { return }
+            // 「biu 一下」：高亮块不是每个按钮自己亮一下，而是用 `matchedGeometryEffect`
+            // 从上一个位置**滑**到新位置（同一块视图换坐标），走弹簧曲线。
+            // 参数照 Telegram 的手感：起步快、收尾略有回弹，但不过冲。
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                selected = item.id
             }
         } label: {
             dockLabel(item, on: on)
@@ -248,30 +259,61 @@ struct MainTabView: View {
         .buttonStyle(.plain)
     }
 
-    /// **三项等宽**（56）：没有文字之后选中/未选中宽度一致，切换 tab 不会有任何挤动。
-    /// 选中态靠「一块品牌色实底胶囊 + 图标提亮 + 字重加粗」表态，不再靠变宽和文字。
+    /// 每一项：图标在上、文字在下，**三个都常驻显示**（不再只有选中项带文字）。
+    /// 选中态只改颜色（品牌色）+ 底下那块滑动高亮，宽度三项完全等分，切换时不会有任何挤动。
     @ViewBuilder
     private func dockLabel(_ item: DockItem, on: Bool) -> some View {
-        Image(systemName: item.icon)
-            .font(.system(size: 21, weight: on ? .semibold : .regular))
-            // 2026-12-12 暗色修复：未选中图标 0.55 压在亮照片上的 Dock 上只剩 **2.51:1**（<3）。
-            // 深色提到 0.78（3.44:1）；浅色仍是 0.55。
-            .foregroundStyle(on ? Color.white
-                                : Color.adaptive(dark: AE.textPrimary.opacity(0.78),
-                                                 light: AE.textPrimary.opacity(0.55)))
-            .frame(width: 56, height: 46)
-            // 选中态收成**一块纯色**（品牌色）：不描边、不投影、不做双色渐变。
-            // 液态玻璃时代靠颜色和字重表态，不靠高光和厚度。
-            .background(
-                Group {
-                    if on {
-                        Capsule(style: .continuous).fill(AE.accent)
-                    }
+        VStack(spacing: 3) {
+            Image(systemName: item.icon)
+                .font(.system(size: 20, weight: .semibold))
+                .frame(height: 22)
+            Text(item.title)
+                .font(.system(size: 10, weight: on ? .semibold : .medium))
+                .lineLimit(1)
+        }
+        // 2026-12-12 暗色修复口径不变：未选中在亮照片上要够看得见（深色 0.72 / 浅色 0.52）。
+        .foregroundStyle(on ? AE.accent
+                            : Color.adaptive(dark: AE.textPrimary.opacity(0.72),
+                                             light: AE.textPrimary.opacity(0.52)))
+        // 图标 + 文字一起弹（高亮块不参与，所以挂在 `foregroundStyle` 之后、
+        // 撑满宽度之前 —— 缩放只作用于这一组内容，不会把底下的高亮一起缩放）
+        .modifier(DockBounce(trigger: dockTaps[item.id] ?? 0))
+        .frame(maxWidth: .infinity)
+        .frame(height: 46)
+        .background {
+            if on {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(AE.accent.opacity(0.14))
+                    .matchedGeometryEffect(id: "dockHighlight", in: dockNS)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+    }
+}
+
+/// Dock 图标的「点一下弹一下」。
+///
+/// 为什么自己写：`symbolEffect(.bounce)` 是 **iOS 17+** 的 API，本工程部署目标 iOS 16，
+/// 用它会在老系统上直接不可用（而且 `_ios_selfcheck` 里 symbolEffect 是禁用的）。
+/// 这里用「先压扁 → 弹簧回弹」两拍模拟，阻尼给到 0.45 才有明显的过冲弹跳感。
+///
+/// `trigger` 一变就弹一次：所以**点当前已选中的项也会弹**（用户要求「点一下这个是肯定动的」），
+/// 切换 tab 时新选中项同时也弹（用户要求「切换过去那个图标有动效」）。
+private struct DockBounce: ViewModifier {
+    var trigger: Int
+    @State private var scale: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(scale)
+            .onChange(of: trigger) { _ in
+                withAnimation(.easeOut(duration: 0.08)) { scale = 0.84 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.45)) { scale = 1 }
                 }
-            )
-            .contentShape(Capsule())
-            .accessibilityLabel(item.title)
-            .accessibilityAddTraits(on ? [.isSelected] : [])
+            }
     }
 }
 

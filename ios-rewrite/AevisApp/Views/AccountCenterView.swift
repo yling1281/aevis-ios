@@ -960,8 +960,10 @@ struct ProfileEditView: View {
                 // 右下角相机 = 换头像（2026-12-12 起只存本机：选完立刻落盘并刷新）
                 PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
                     ZStack {
-                        Circle().fill(AE.card)
-                        Circle().strokeBorder(AE.textSecondary.opacity(0.16), lineWidth: 1)
+                        // 2026-12-13（液态玻璃补全）：原来是 `Circle().fill(AE.card)` 实色小圆
+                        // + 自制描边 —— 头像右下角这颗「换头像」按钮是全页唯一还是扁平的圆形钮。
+                        // 换成玻璃圆钮（可点），直径 34 / 偏心 -2,-3 完全不变。
+                        Color.clear
                         if uploading {
                             ProgressView().controlSize(.small)
                         } else {
@@ -971,6 +973,7 @@ struct ProfileEditView: View {
                         }
                     }
                     .frame(width: 34, height: 34)
+                    .glassSurface(in: Circle(), interactive: true)
                 }
                 .buttonStyle(.plain)
                 .disabled(uploading || saving)
@@ -1358,7 +1361,10 @@ struct ProfileEditView: View {
                 .foregroundStyle(AE.textPrimary)
                 .padding(.horizontal, 14)
                 .frame(height: 46)
-                .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                // 2026-12-13（液态玻璃补全）：原来是实心 `AE.accentSoft` 圆角块。
+                // 换成玻璃底（品牌色只做 tint 薄染），高度 / 圆角 12 / 内边距没动。
+                .glassSurface(cornerRadius: 12, tint: AE.accent, fillOpacity: 0.16,
+                              darkFillOpacity: 0.22)
                 .onChange(of: statusDraft) { value in
                     if value.count > 30 { statusDraft = String(value.prefix(30)) }
                 }
@@ -1373,7 +1379,9 @@ struct ProfileEditView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity).frame(height: 44)
-                        .background(AE.accentSoft, in: Capsule())
+                        // 2026-12-13：实心 `AE.accentSoft` 胶囊 → 品牌色薄染玻璃胶囊。
+                        .glassSurface(in: Capsule(), tint: AE.accent, fillOpacity: 0.16,
+                                      darkFillOpacity: 0.22, glassTint: AE.accent, interactive: true)
                 }
                 .buttonStyle(AevisPressStyle(scale: 0.98))
 
@@ -1774,7 +1782,11 @@ struct ChangePasswordView: View {
                 .foregroundStyle(AE.textPrimary)
                 .padding(.horizontal, 14)
                 .frame(height: 44)
-                .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                // 2026-12-13（液态玻璃补全）：实心 `AE.accentSoft` → 玻璃底，与本页昵称输入框
+                // （上面 `nameBlock` 那处 `.glassSurface(cornerRadius: 16)`）同一套材质。
+                // 高度 / 圆角 12 不变；聚焦描边保留。
+                .glassSurface(cornerRadius: 12, tint: AE.accent, fillOpacity: 0.16,
+                              darkFillOpacity: 0.22)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(focused == field ? AE.accent.opacity(0.55) : Color.clear, lineWidth: 1)

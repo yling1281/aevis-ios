@@ -365,16 +365,18 @@ struct ChatView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(Color.adaptive(
-                            // 2026-12-12 暗色修复：0.72 压在亮照片上合成 #56565B，
-                            // 占位符（系统 secondaryLabel ≈ textSecondary #9EA2AE）只剩 **2.86:1**。
-                            // 0.90 时合成 #353740 → 4.76:1。浅色仍是白 0.72，一个像素没动。
-                            dark: Color.hex(0x232630).opacity(0.90),
-                            light: Color.white.opacity(0.72)
-                        ))
-                )
+                // 2026-12-13（液态玻璃补全）：这条输入栏原来是**一块纯色半透圆角块**
+                // （`RoundedRectangle(22).fill(白 0.72 / 深 0x232630 0.90)`）—— 用户说的
+                // 「有些地方还是用的是扁平化」就包括它。改成统一玻璃底座：
+                // iOS 26 走系统液态玻璃（随背景图流动），老系统走超薄磨砂 + 同一层薄膜。
+                // ⚠️ 膜色/膜量**沿用原值**（浅白 0.72 / 深 0x232630 0.90）：
+                // 输入框上直接坐占位符，2026-12-12 那次暗色对比度修复（0.72→0.90）必须保留。
+                // 圆角 22 连续圆角、内边距、高度一个都没动。
+                .glassSurface(
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous),
+                    tint: Color.adaptive(dark: Color.hex(0x232630), light: .white),
+                    fillOpacity: 0.72,
+                    darkFillOpacity: 0.90)
                 // 发送瞬间输入条轻微回弹 0.98 → 1（2026-12-03 用户要的「Q 弹」）
                 .scaleEffect(inputBounce ? 0.98 : 1)
             }
@@ -489,11 +491,13 @@ struct ChatView: View {
                 }
                 .font(.system(size: 13, weight: .medium))
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(
-                    Capsule().fill(Color.adaptive(
-                        dark: Color.hex(0x262C3A), light: .white).opacity(0.94))
-                )
-                .shadow(color: AE.shadowColor, radius: 8, y: 3)
+                // 2026-12-13：多选浮条原来是「白 0.94 实心胶囊」——浮层却是一块纯色。
+                // 换成玻璃胶囊；膜量沿用 0.94（上面压着红色「删除所选」，必须够实）。
+                .glassSurface(
+                    in: Capsule(),
+                    tint: Color.adaptive(dark: Color.hex(0x262C3A), light: .white),
+                    fillOpacity: 0.94,
+                    darkFillOpacity: 0.94)
                 .padding(.horizontal, 16)
                 .padding(.top, 56)
             }
@@ -718,7 +722,9 @@ struct ChatView: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(AE.accent)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(AE.accent.opacity(0.12)))
+                    // 2026-12-13：`Circle().fill(accent 0.12)` 实心小圆 → 玻璃圆钮。
+                    .glassSurface(in: Circle(), tint: AE.accent, fillOpacity: 0.12,
+                                  glassTint: AE.accent, interactive: true)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -789,16 +795,19 @@ struct ChatView: View {
     }
 
     /// 单个功能块：60×60 圆角方块底 + SF Symbol + 下方小字（微信加号面板的形态）。
+    ///
+    /// 2026-12-13（液态玻璃补全）：底板原来是 `RoundedRectangle(16).fill(accent 0.12)` ——
+    /// 加号面板里四块全是一样的扁平紫灰方块。改成玻璃底座（图标从 `overlay` 变成直接坐在
+    /// 玻璃上，热区 / 尺寸 / 圆角 16 完全不变）。
     private func plusTile(icon: String, label: String) -> some View {
         VStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(AE.accent.opacity(0.12))
-                .overlay(
-                    Image(systemName: icon)
-                        .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(AE.accent)
-                )
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(AE.accent)
                 .frame(width: 60, height: 60)
+                .glassSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                              tint: AE.accent, fillOpacity: 0.12,
+                              glassTint: AE.accent, interactive: true)
             Text(label)
                 .font(.system(size: 12))
                 .foregroundStyle(AE.textSecondary)
@@ -1278,12 +1287,14 @@ struct ChatView: View {
             }
             .padding(.horizontal, 14)
             .frame(height: 32)
-            .background(
-                Capsule().fill(Color.adaptive(
-                    dark: Color.hex(0x2A2D36).opacity(0.75),
-                    light: Color.white.opacity(0.75)
-                ))
-            )
+            // 2026-12-13：原来是 `Capsule().fill(白 0.75 / 深 0x2A2D36 0.75)` 一块半透纯色胶囊。
+            // 换成玻璃胶囊（可点），膜色 / 膜量沿用原值，观感不变、多了模糊与边缘反光。
+            .glassSurface(
+                in: Capsule(),
+                tint: Color.adaptive(dark: Color.hex(0x2A2D36), light: .white),
+                fillOpacity: 0.75,
+                darkFillOpacity: 0.75,
+                interactive: true)
         }
         .buttonStyle(.plain)
         .transition(.move(edge: .bottom).combined(with: .opacity))
