@@ -619,38 +619,50 @@ struct InkIcon: View {
 ///
 /// **iPhone 全系（最宽 16 Pro Max 440pt）都走原样分支，版式一个像素都不变。**
 private struct PhoneCanvasModifier: ViewModifier {
-    /// 手机画布最大宽度：iPhone 16 Pro Max 是 440，取 393 作上限（iPhone 15/16 Pro 的实际宽度），
-    /// 这样在 iPad 上锁出来的形状最贴近用户自己的手机。
-    let maxWidth: CGFloat
-    /// 高宽比：19.5:9 约等于 2.1667，取 2.16（iPhone 15/16 全系）
-    let aspect: CGFloat
+    /// 手机画布的基准尺寸：iPhone 15/16 Pro 的屏幕点尺寸（含安全区）。
+    /// iPad 上按这个尺寸排版，再**整体等比缩放**放进去 —— 比例永远是手机的，不裁切。
+    let designWidth: CGFloat
+    let designHeight: CGFloat
 
-    /// iPad / Mac 才算"宽设备"。iPhone 上无论容器怎么撑，都必须按手机宽度收住。
     private var isPhone: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
     }
 
     func body(content: Content) -> some View {
         GeometryReader { geo in
-            // 2026-12-13 二次修：真机上容器宽度可能被某个子视图撑得比屏幕还宽
-            // （截图里顶栏右侧 4 个圆按钮、控制行「下一首/队列」全被挤出屏幕）。
-            // 所以 iPhone 上**宽度硬封顶到屏幕物理宽**，不再信 `geo.size.width`。
-            let screenW = UIScreen.main.bounds.width
-            let w = isPhone ? min(geo.size.width, screenW) : min(maxWidth, geo.size.width)
-            let h = isPhone ? geo.size.height : min(geo.size.height, w * aspect)
+            let screen = UIScreen.main.bounds.size
 
-            content
-                .frame(width: w, height: h)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(isPhone ? Color.clear : Color.black)
+            if isPhone {
+                // iPhone：宽度硬封顶到屏幕物理宽。
+                // 容器可能被某个子视图撑到 700+（截图里顶栏右侧 4 个圆按钮、
+                // 控制行「下一首 / 队列」全被挤出屏幕），这里用 frame 重新向
+                // 子视图提议屏幕宽度，里面的 `.infinity` / Spacer 会跟着重算。
+                // 高度用安全区高，不硬拉满，免得被状态栏 / 小白条压住。
+                content
+                    .frame(width: min(geo.size.width, screen.width),
+                           height: geo.size.height)
+            } else {
+                // iPad / 宽容器：先按手机尺寸排版，再整体等比缩放到放得下。
+                // 用 min 而不是 max —— 宁可四周留一点边，也**不许裁切内容**，
+                // 更不会出现「右边一半被切掉」。
+                let scale = min(geo.size.width / designWidth,
+                                geo.size.height / designHeight)
+                content
+                    .frame(width: designWidth, height: designHeight)
+                    .scaleEffect(scale, anchor: .center)
+                    .frame(width: designWidth * scale, height: designHeight * scale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+            }
         }
     }
 }
 
 extension View {
-    /// 把内容强制锁进手机画布（宽不超过 maxWidth、比例 19.5:9、居中）。
-    /// iPhone 上宽度封顶到屏幕物理宽，内容再也不会被撑宽；iPad 上变成有黑边的手机形状。
-    func phoneCanvas(maxWidth: CGFloat = 393) -> some View {
-        modifier(PhoneCanvasModifier(maxWidth: maxWidth, aspect: 2.16))
+    /// 把内容锁进手机比例：
+    /// - iPhone：宽度硬封顶到屏幕物理宽，高度取安全区；
+    /// - iPad：按 393×852 排版后等比缩放，比例永远是手机，不裁切。
+    func phoneCanvas(design: CGSize = CGSize(width: 393, height: 852)) -> some View {
+        modifier(PhoneCanvasModifier(designWidth: design.width, designHeight: design.height))
     }
 }
