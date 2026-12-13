@@ -129,24 +129,33 @@ struct MusicPlayerView: View {
     private let topBarHeight: CGFloat = 44
 
     var body: some View {
-        ZStack {
-            backdrop
-
-            GeometryReader { geo in
-                Group {
-                    if together {
-                        togetherPage(geo)
-                    } else {
-                        // 2026-12-13：单播放态**整页重做**（照用户给的 5 张竞品截图），
-                        // 和一起听态是两套版式：一起听＝∞ 双头像 + 大号歌词 + 上抬玻璃卡；
-                        // 单播放＝顶部歌词胶囊 + 标题行 + 歌词/封面两视图 + 进度 + 控制 + 底部 5 图标。
-                        soloPage(geo)
-                    }
+        // 2026-12-13 六改：**背景从 ZStack 子视图改成 `.background`**。
+        //
+        // 真凶就在这里：`backdrop` 自己带 `.ignoresSafeArea()`，它作为 ZStack 的**兄弟节点**
+        // 参与布局 —— ZStack 取「最大的那个子视图」作为自己的尺寸，于是 ZStack 被撑成
+        // 「安全区高 + 顶部 59 + 底部 34」。里面的 GeometryReader 拿到的 `geo.size.height`
+        // 就比真实可视高度多出 90 多 pt，内容按这个更大的高度排版 → 上下各溢出 45pt：
+        // 顶栏整条被推出屏幕上方、底行最外侧被裁掉。
+        // 没有歌词时内容是居中的、不占满，所以看不出来；**一有歌词它就把多出来的高度吃掉**，
+        // 溢出就暴露了 —— 用户说的「一有歌词就胀起来」「全屏之后就开始扩展」就是这一条。
+        // `.background` 的内容不参与布局，所以背景仍然是整屏铺满，但再也不会把页面撑大。
+        GeometryReader { geo in
+            Group {
+                if together {
+                    togetherPage(geo)
+                } else {
+                    // 2026-12-13：单播放态**整页重做**（照用户给的 5 张竞品截图），
+                    // 和一起听态是两套版式：一起听＝∞ 双头像 + 大号歌词 + 上抬玻璃卡；
+                    // 单播放＝顶部歌词胶囊 + 标题行 + 歌词/封面两视图 + 进度 + 控制 + 底部 5 图标。
+                    soloPage(geo)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(headAnimation, value: together)
             }
+            // 宽高都钉死在几何代理拿到的尺寸上，任何子视图外溢直接裁掉，绝不允许反过来撑大页面
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .animation(headAnimation, value: together)
         }
+        .background { backdrop }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
         // 2026-12-13 三改：**撤掉 `phoneCanvas()`**（原来这里和 MusicView 各套了一层）。
@@ -220,56 +229,60 @@ struct MusicPlayerView: View {
     ///
     /// 判断标准：**每一段紧挨下一段，中间没有一整块空白，底部没有悬浮容器**。
     private func togetherPage(_ geo: GeometryProxy) -> some View {
-        // 2026-12-13 五改：中间歌词区**只许吃剩下的高度**，绝不许反过来挤顶栏和底行。
-        // 真机证据（用户两张图对比）：
-        //   · 暂无歌词 → 顶栏 X / 人物胶囊 / 右上四个圆按钮全在，底行五个图标全在；
-        //   · 一有歌词 → 顶栏整条被顶出屏幕上方、底行最外侧两个图标被裁掉，
-        //     整体看起来「胀起来」。原因是歌词 ScrollView 按内容宽度/高度外扩，
-        //     VStack 溢出后整体居中，上下同时被切。
-        // 现在：歌词区宽度按「屏宽 - 2×呼吸位」钉死并 `.clipped()`，
-        // 顶栏与底行给更高布局优先级，永远不被压缩。
+        // 2026-12-13 六改：**五段全部给固定高度，一段都不许弹性**。
+        //
+        // 之前每一段里都有 `.frame(maxHeight: .infinity)` / `.frame(maxWidth: .infinity)`，
+        // 只要容器尺寸被算大一点点（背景 ignoresSafeArea 撑大 ZStack 就是这种情况），
+        // 弹性段就会把多出来的空间吃掉，把上下两端顶出屏幕。
+        // 现在：顶栏 / ∞区 / 进度 / 控制 / 次行 都是写死高度，歌词区 = 总高 − 其余，
+        // 再夹一个下限（矮机型也不会把歌词压成一条）。
         let lyricWidth = max(1, geo.size.width - sidePadding * 2)
+
+        let barH: CGFloat = topBarHeight                 // 44
+        let headH: CGFloat = immersive ? 0 : 84          // 双头像 56 + 状态行 + 间距
+        let progH: CGFloat = 30                          // 轨道 3 + 时间行 11 + 间距
+        let ctrlH: CGFloat = 72                          // 播放键 72
+        let secH: CGFloat = 28                           // 次行图标
+        let gaps: CGFloat = 4 + 8 + 6 + 8 + 10 + 12 + 8  // 各段上下 padding 之和
+        let fixed = barH + headH + progH + ctrlH + secH + gaps
+        let lyricH = max(120, geo.size.height - fixed)
 
         return VStack(spacing: 0) {
             if immersive {
                 collapseBar
-                    .frame(height: topBarHeight)
+                    .frame(height: barH)
                     .padding(.horizontal, sidePadding)
                     .padding(.top, 4)
-                    .layoutPriority(3)
             } else {
                 topBar
-                    .frame(height: topBarHeight)
+                    .frame(height: barH)
                     .padding(.horizontal, sidePadding)
                     .padding(.top, 4)
-                    .layoutPriority(3)
                 togetherHead
+                    .frame(height: headH)
                     .padding(.top, 8)
-                    .layoutPriority(3)
             }
 
-            // 中段：歌词吃掉「顶栏 / ∞」与「进度区」之间的全部剩余高度（这里就是 ≥45% 的那块）
+            // 中段：高度已经是算好的定值，既不会被内容撑大，也不会把上下两段挤出去
             lyricStage(width: lyricWidth)
-                .padding(.horizontal, sidePadding)
+                .frame(width: lyricWidth, height: lyricH)
                 .padding(.top, immersive ? 2 : 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .layoutPriority(0)
 
             bottomProgressArea
+                .frame(height: progH)
                 .padding(.top, 8)
-                .layoutPriority(3)
             bottomControlRow
+                .frame(height: ctrlH)
                 .padding(.horizontal, sidePadding)
                 .padding(.top, 10)
-                .layoutPriority(3)
             bottomSecondaryRow
+                .frame(height: secH)
                 .padding(.horizontal, sidePadding)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
-                .layoutPriority(3)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        .clipped()
     }
 
     // MARK: - 单播放态（2026-12-13 照用户 5 张竞品截图重做）
