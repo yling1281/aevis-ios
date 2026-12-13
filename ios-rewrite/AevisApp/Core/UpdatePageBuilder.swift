@@ -73,6 +73,70 @@ enum UpdatePageBuilder {
         return out
     }
 
+    /// 更新弹窗里那颗图标：**用 App 真实图标**（用户 2026-12-13：「更新 Logo 用真实 Logo」）。
+    ///
+    /// 图标是以 `AppIcon60x60@2x/@3x.png` 直接放进 bundle 根目录的（见 pbxproj 的
+    /// Resources 阶段），不在 asset catalog 里，所以 `UIImage(named: "AppIcon")` 拿不到，
+    /// 要按文件名取。取到后转 `data:` URL **内嵌**进 HTML —— 不依赖把 PNG 复制到
+    /// `Documents/AevisUpdate/`，也就不会出现「文件没复制成功、页面上一块白」。
+    ///
+    /// 全部取不到时退回自绘 svg（纯墨靛蓝底 + 白色 A），保证永远有图，不留空框。
+    static func logoHTML() -> String {
+        var iconData: Data?
+
+        // 路径一：按名字精确取。注意 `@3x` 后缀在 Bundle 里可能被当成缩放标记，
+        // 所以三个名字都试，取到即用。
+        let candidates: [(String, String)] = [
+            ("AppIcon60x60@3x", "png"),   // 180x180，优先（最清晰）
+            ("AppIcon60x60@2x", "png"),   // 120x120
+            ("icon-source", "png")        // 兜底：源图（若将来登记进 Resources）
+        ]
+        for (name, ext) in candidates {
+            if let url = Bundle.main.url(forResource: name, withExtension: ext),
+               let d = try? Data(contentsOf: url), !d.isEmpty {
+                iconData = d
+                break
+            }
+        }
+
+        // 路径二：扫 bundle 根目录里所有 `AppIcon*.png`，挑字节数最大的那个。
+        // 这条路不依赖 Bundle 对 `@2x/@3x` 的解析规则，只要图标进了包就一定拿得到。
+        if iconData == nil,
+           let root = Bundle.main.resourceURL,
+           let items = try? FileManager.default.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            let icons = items
+                .filter { $0.lastPathComponent.hasPrefix("AppIcon") && $0.pathExtension == "png" }
+                .sorted { lhs, rhs in
+                    let l = (try? lhs.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    let r = (try? rhs.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    return l > r
+                }
+            for url in icons {
+                if let d = try? Data(contentsOf: url), !d.isEmpty {
+                    iconData = d
+                    break
+                }
+            }
+        }
+
+        if let data = iconData {
+            let b64 = data.base64EncodedString()
+            return "<img class=\"logo-img\" alt=\"Aevis\" src=\"data:image/png;base64," + b64 + "\">"
+        }
+        return fallbackLogoSVG
+    }
+
+    /// 兜底图标：墨靛蓝圆角方块 + 白色 A + 暖色墨点（无渐变，不用外部资源）。
+    static let fallbackLogoSVG: String = {
+        var s = "<svg viewBox=\"0 0 46 46\" width=\"44\" height=\"44\" aria-hidden=\"true\">"
+        s += "<rect x=\"0\" y=\"0\" width=\"46\" height=\"46\" rx=\"13\" fill=\"#2F3A56\"></rect>"
+        s += "<path d=\"M22.6 12.4 L31.2 33.4 L26.5 33.4 L22.6 22.9 L18.7 33.4 L14 33.4 Z\" fill=\"#FBF8F2\"></path>"
+        s += "<circle cx=\"33.2\" cy=\"14.2\" r=\"2.4\" fill=\"#E8B08A\"></circle>"
+        s += "</svg>"
+        return s
+    }()
+
     /// 更新说明 → `<li>` 列表。空行丢掉；整段为空时给一句兜底文案（不许出现空列表）。
     static func notesItems(_ notes: String) -> String {
         var items: [String] = []
@@ -117,6 +181,9 @@ enum UpdatePageBuilder {
         html = html.replacingOccurrences(of: "__LATER_DISPLAY__", with: laterDisplay)
         html = html.replacingOccurrences(of: "__FORCE_DISPLAY__", with: forceBlockDisplay)
         html = html.replacingOccurrences(of: "__HINT__", with: escape(hint))
+        // 真实 App 图标（data: URL）。这一段是**受控的 HTML 片段**，不是用户输入，
+        // 所以不做 escape —— escape 会把标签和 base64 里的字符全毁掉。
+        html = html.replacingOccurrences(of: "__LOGO__", with: logoHTML())
         return html
     }
 
@@ -186,13 +253,22 @@ enum UpdatePageBuilder {
             flex: 0 0 auto;
           }
           .logo {
-            width: 44px;
-            height: 44px;
-            flex: 0 0 44px;
-            border-radius: 14px;
+            width: 46px;
+            height: 46px;
+            flex: 0 0 46px;
+            /* iOS 图标圆角约 22.5%，46 * 0.225 ≈ 10.4，取 11 最像屏幕上那颗 */
+            border-radius: 11px;
             overflow: hidden;
+            background: rgba(47, 58, 86, 0.06);
+            box-shadow: 0 3px 10px rgba(20, 24, 36, 0.10);
           }
-          .logo svg { display: block; width: 44px; height: 44px; }
+          .logo-img,
+          .logo svg {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+          }
           .titles {
             min-width: 0;
             display: flex;
@@ -383,13 +459,7 @@ enum UpdatePageBuilder {
         <body>
           <div class="card">
             <div class="head">
-              <div class="logo">
-                <svg viewBox="0 0 46 46" width="44" height="44" aria-hidden="true">
-                  <rect x="0" y="0" width="46" height="46" rx="13" fill="#2F3A56"></rect>
-                  <path d="M22.6 12.4 L31.2 33.4 L26.5 33.4 L22.6 22.9 L18.7 33.4 L14 33.4 Z" fill="#FBF8F2"></path>
-                  <circle cx="33.2" cy="14.2" r="2.4" fill="#E8B08A"></circle>
-                </svg>
-              </div>
+              <div class="logo">__LOGO__</div>
               <div class="titles">
                 <div class="title">Aevis __LATEST__ 更新</div>
                 <div class="subline">
