@@ -9,7 +9,21 @@ import SwiftUI
 /// 不在 App 内被调用。
 final class CloudBackup: ObservableObject {
     static let shared = CloudBackup()
-    private init() {}
+
+    /// 换账号通知的订阅句柄（单例常驻，不需要移除）。
+    private var scopeObserver: NSObjectProtocol?
+
+    private init() {
+        // 2026-12-13：换账号时把还没发出去的推送掐掉。
+        // 推送任务里的 token 是 A 的，但 payload 是**执行那一刻**才读 `LocalStore`；
+        // 2 秒去抖窗口正好跨过换账号，就会把 B 的（空）会话推进 A 的云备份里。
+        scopeObserver = NotificationCenter.default.addObserver(
+            forName: .aevisAccountScopeChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.pushTask?.cancel()
+            self?.pushTask = nil
+        }
+    }
 
     /// 设置页显示用："云端已同步 N 条会话"。
     @Published var lastSyncText: String = ""

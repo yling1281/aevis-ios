@@ -40,7 +40,18 @@ final class NeteaseSession: ObservableObject {
     @Published private(set) var uid: String = NeteaseAPI.profileUID
     @Published private(set) var loggedIn: Bool = NeteaseAPI.isLoggedIn
 
-    private init() {}
+    /// 换账号通知的订阅句柄（单例常驻，不需要移除）。
+    private var scopeObserver: NSObjectProtocol?
+
+    private init() {
+        // 2026-12-13：网易云登录态按 Aevis 账号隔离（键带账号短标识），
+        // 换账号 / 退出登录后这里必须重新读一遍，否则界面还显示上一个人的昵称头像。
+        scopeObserver = NotificationCenter.default.addObserver(
+            forName: .aevisAccountScopeChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+    }
 
     func refresh() {
         nickname = NeteaseAPI.profileNickname

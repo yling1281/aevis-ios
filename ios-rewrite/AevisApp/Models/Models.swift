@@ -245,12 +245,16 @@ struct Msg: Identifiable, Codable, Equatable {
     }
 }
 
-/// 本地会话存储：`Documents/convs.json`，`{pid: [Msg]}`。
+/// 本地会话存储：`Documents/u-<账号>/convs.json`，`{pid: [Msg]}`。
 /// 骨架阶段没有 Core Data，够用且好排查。
+///
+/// 2026-12-13：从「全局单文件」改成**按登录账号分目录**（`AccountScope`）——
+/// 以前 A 的聊天 B 登录后照样能看到，用户明确报障过。
 enum LocalStore {
     private static var url: URL {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return dir.appendingPathComponent("convs.json")
+        // 换账号后第一次读写前把老数据搬进新目录（幂等，迁过就立刻返回）。
+        AccountScope.migrateIfNeeded()
+        return AccountScope.file(AccountScope.convsFile)
     }
 
     static func load(pid: String) -> [Msg] {

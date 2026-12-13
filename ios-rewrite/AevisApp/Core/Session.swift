@@ -35,6 +35,9 @@ final class Session: ObservableObject {
 
     private init() {
         token = Keychain.read(service: service, account: account)
+        // 2026-12-13：老数据（全局 convs.json / 网易云 cookie）只属于「升级时登录的那个账号」，
+        // 先把这个 email 记下来，迁移时才有据可查 —— 不然 B 登录会把 A 的聊天搬过去。
+        AccountScope.rememberLegacyOwner(UserDefaults.standard.string(forKey: "email") ?? "")
         // 2026-12-12：头像改纯本地后，`avatar` 只在内存里重启就没了 —— 冷启动先把
         // 本机存过的那张接回来（文件是真源，UserDefaults 只记 `local://<id>`）。
         if let saved = UserDefaults.standard.string(forKey: localAvatarKey),
@@ -63,10 +66,18 @@ final class Session: ObservableObject {
         let previous = self.email
         self.token = token
         self.email = email
+        let accountChanged = previous.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            != email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         // 只有**换账号**才清掉上一个人的头像；同一账号重登不清 ——
         // 否则断网时 `refreshAvatar` 拉不回来，头像会退回占位。
-        if previous.lowercased() != email.lowercased() { self.avatar = "" }
+        if accountChanged { self.avatar = "" }
         restoreLocalAvatar()
+        // 2026-12-13：账号落盘之后广播一次 —— 本机数据是按账号分的（`AccountScope`），
+        // 聊天记录 / 人设 / 网易云登录态都要当场换成新账号的那份，
+        // 不然 B 登录后列表里还挂着 A 的会话。同一账号重登也广播（此时各 Store 会
+        // 发现「scope 没变」而只落盘不重载，见 `MusicStore.reloadForAccountScope`），
+        // 但**不清**网易云 cookie 罐，免得用户每次重登都要重扫码。
+        AccountScope.notifyChanged(purgeNeteaseCookies: accountChanged)
     }
 
     /// 本机头像的持久化键：按账号隔离（换账号不串图）。
@@ -91,6 +102,10 @@ final class Session: ObservableObject {
         self.token = nil
         self.avatar = ""
         self.signOutCode = reasonCode
+        // 2026-12-13：token 一没，`AccountScope.key` 立刻回到 `anon`，
+        // 这里广播一次让内存里的聊天列表 / 播放器 / 网易云登录态都换成「未登录」那份，
+        // 不给下一个登录的人留下上一个人的内容。
+        AccountScope.notifyChanged()
     }
 
     /// 登录页横幅的关闭按钮：清掉原因，不让它一直挂在那儿。

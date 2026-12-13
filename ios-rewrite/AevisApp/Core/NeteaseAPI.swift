@@ -465,6 +465,17 @@ actor NeteaseCache {
             for k in documents.keys.prefix(10) { documents.removeValue(forKey: k) }
         }
     }
+
+    /// 换账号：把「跟账号走」的缓存清掉。
+    ///
+    /// 推荐歌单 / 推荐新歌是 `personalized/*`，返回的是这个网易云号的内容；
+    /// 搜索也可能是登录后才有的结果。歌词、播放地址跟歌走，不涉及串号，保留。
+    func clearForAccountScope() {
+        search.removeAll()
+        lists.removeAll()
+        newsongs.removeAll()
+        details.removeAll()
+    }
 }
 
 // MARK: - 接口
@@ -580,11 +591,14 @@ enum NeteaseAPI {
 
     // MARK: 登录态（只在本机 UserDefaults，绝不经过自家后端）
 
+    /// 2026-12-13：四个键都按**登录账号**分（`aevisNeteaseCookie#<账号短标识>`）。
+    /// 以前是全局键 —— A 在 Aevis 上登录的网易云，B 登录 Aevis 后直接就是 A 的号，
+    /// 这既是串号也是隐私问题。调用点（`StoreKey.cookie` 等）一个字都不用改。
     private enum StoreKey {
-        static let cookie = "aevisNeteaseCookie"
-        static let nickname = "aevisNeteaseNickname"
-        static let avatar = "aevisNeteaseAvatar"
-        static let uid = "aevisNeteaseUID"
+        static var cookie: String { AccountScope.key("aevisNeteaseCookie") }
+        static var nickname: String { AccountScope.key("aevisNeteaseNickname") }
+        static var avatar: String { AccountScope.key("aevisNeteaseAvatar") }
+        static var uid: String { AccountScope.key("aevisNeteaseUID") }
     }
 
     /// `MUSIC_U=…; __csrf=…` 整串 cookie。**空串 = 游客态**。
@@ -615,6 +629,29 @@ enum NeteaseAPI {
     }
 
     static var isLoggedIn: Bool { !sessionCookie.isEmpty }
+
+    /// 换账号（Aevis 账号）时由 `AccountScope.notifyChanged()` 调一次。
+    ///
+    /// 登录态本身是**读时现算**的（键里带账号），这里只需要做两件事：
+    /// 1. 清掉内存缓存里「按账号推」的几份 `personalized/*`（推荐歌单 / 推荐新歌）和搜索结果，
+    ///    否则 B 登录后 5~15 分钟内还能看到 A 的推荐；歌词 / 播放地址跟歌走，留着无妨。
+    /// 2. `purgeCookies == true` 时把 `music.163.com` 的 cookie 罐清干净 ——
+    ///    WebView 与 `HTTPCookieStorage` 都是设备级的，不清就会出现「B 打开网易云
+    ///    网页登录页时直接带着 A 的 MUSIC_U」。
+    static func scopeDidChange(purgeCookies: Bool = true) {
+        Task { await NeteaseCache.shared.clearForAccountScope() }
+        guard purgeCookies else { return }
+        purgeCookieJars()
+    }
+
+    /// 清 163 的 cookie（URLSession 罐 + WebKit 罐），不碰 UserDefaults 里的按账号 cookie。
+    static func purgeCookieJars() {
+        if let host = URL(string: "https://music.163.com"),
+           let all = HTTPCookieStorage.shared.cookies(for: host) {
+            for c in all { HTTPCookieStorage.shared.deleteCookie(c) }
+        }
+        NeteaseWebCookies.purge()
+    }
 
     /// 真请求用的 cookie。
     ///
@@ -649,12 +686,8 @@ enum NeteaseAPI {
         [StoreKey.cookie, StoreKey.nickname, StoreKey.avatar, StoreKey.uid].forEach {
             d.removeObject(forKey: $0)
         }
-        if let host = URL(string: "https://music.163.com"),
-           let all = HTTPCookieStorage.shared.cookies(for: host) {
-            for c in all { HTTPCookieStorage.shared.deleteCookie(c) }
-        }
-        // WKWebView 那份 cookie 存在另一个罐子里，交给 WebKit 那边清（同一个模块，不额外引依赖）
-        NeteaseWebCookies.purge()
+        // 两个 cookie 罐一起清，否则下次打开网页登录页还认着上一个号
+        purgeCookieJars()
     }
 
     /// 独立 session：网易云不认我们自家线路/证书锁定那一套，不能复用 `APIClient` 的 session。

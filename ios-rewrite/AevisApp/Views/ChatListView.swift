@@ -103,6 +103,17 @@ struct ChatListView: View {
             .onReceive(NotificationCenter.default.publisher(for: PersonaStore.changed)) { _ in
                 Task { await reload() }
             }
+            // 2026-12-13：换账号（登录 / 退出）—— 聊天记录和人设都在 `AccountScope` 的
+            // 账号目录里，重读一次就是新账号的列表；顺手把上一个人的二级面板全关掉。
+            .onReceive(NotificationCenter.default.publisher(for: .aevisAccountScopeChanged)) { _ in
+                openPersona = nil
+                settingsPersona = nil
+                menuPersona = nil
+                editPersona = nil
+                renameTarget = nil
+                actionToast = ""
+                Task { await reload() }
+            }
             // 点通知：打开对应角色；冷启动时 onAppear/onChange 都能兜到。
             .onAppear { consumePendingPush() }
             .onChange(of: push.pendingPersonaID) { _ in consumePendingPush() }

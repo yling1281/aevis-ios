@@ -106,9 +106,55 @@ final class MusicStore: ObservableObject {
     /// 已经向网易云要过歌词的歌，失败也别反复重试
     private var remoteRequested = Set<Int64>()
     private var saveTask: Task<Void, Never>?
-    private let storageKey = "aevisMusicStoreV1"
+    /// 2026-12-13：这份数据（批注 / 喜欢的歌 / 播放次数 / 本地导入）是**按账号**的，
+    /// 键里带当前账号短标识 —— 换账号不能看到上一个人的歌单和批注。
+    private var storageKey: String { AccountScope.key("aevisMusicStoreV1") }
+    /// 换账号通知的订阅句柄（单例常驻，不需要移除）。
+    private var scopeObserver: NSObjectProtocol?
+    /// 当前内存里这份数据是从哪个账号的键读出来的（用来识别「同账号重登」）。
+    private var loadedForKey = ""
 
-    private init() { load() }
+    private init() {
+        load()
+        loadedForKey = storageKey
+        // 换账号：内存里这份是上一个人的，必须整份换成新账号的（重新读盘，不是清空了事）。
+        scopeObserver = NotificationCenter.default.addObserver(
+            forName: .aevisAccountScopeChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.reloadForAccountScope() }
+        }
+    }
+
+    /// 换账号后重新加载本机那份（`AccountScope` 已经把键换成新账号的了）。
+    ///
+    /// 先把内存里上一个人的东西全扔掉再读盘 —— `load()` 在「新账号没有文件」时是直接
+    /// return 的，不复位就会留着 A 的批注和喜欢的歌。
+    func reloadForAccountScope() {
+        let k = storageKey
+        guard k != loadedForKey else {
+            // 同一账号重登（token 刷新）：内存里就是这份数据，别清空；
+            // 只把防抖里还没落盘的那点改动先写掉，免得丢用户刚敲的字。
+            saveTask?.cancel()
+            saveTask = nil
+            saveNow()
+            return
+        }
+        saveTask?.cancel()
+        saveTask = nil
+        feelings = [:]
+        notes = [:]
+        likedLines = [:]
+        likedSongs = []
+        playCounts = [:]
+        lyricText = [:]
+        parsedLyrics = [:]
+        remoteRequested = []
+        totalListenSeconds = 0
+        localTracks = []
+        prunedCount = 0
+        load()
+        loadedForKey = k
+    }
 
     // MARK: 歌词
 

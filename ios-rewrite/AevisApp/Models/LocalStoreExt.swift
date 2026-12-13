@@ -4,20 +4,24 @@ import UIKit
 import CryptoKit
 
 /// LocalStore 的合并 / 导出扩展（2026-11-17，133）。
-/// 不修改 Models.swift：这里自带 convs.json 路径（LocalStore.url 是 private，
-/// 跨文件扩展访问不到），只读写 convs.json，不碰其它 UserDefaults 数据。
+/// 不修改 Models.swift 的业务：这里自带账号目录下的 convs.json 路径
+/// （`LocalStore.url` 是 private，跨文件扩展访问不到），只读写 convs.json。
+///
+/// 2026-12-13：两个路径都改成 `AccountScope` 的账号目录 —— 聊天记录 / 人设
+/// 从此按登录账号隔离（A 的会话 B 登录后看不到）。
 extension LocalStore {
     private static var convsURL: URL {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return dir.appendingPathComponent("convs.json")
+        // 换账号后第一次读写前把老的全局文件复制进本账号目录（幂等）。
+        AccountScope.migrateIfNeeded()
+        return AccountScope.file(AccountScope.convsFile)
     }
 
     // MARK: - 角色列表本地缓存（2026-11-24，断网也能看会话列表）
 
-    /// 角色列表缓存文件：`Documents/aevis-personas.json`。
+    /// 角色列表缓存文件：`Documents/u-<账号>/aevis-personas.json`。
     private static var personasURL: URL {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return dir.appendingPathComponent("aevis-personas.json")
+        AccountScope.migrateIfNeeded()
+        return AccountScope.file(AccountScope.personasFile)
     }
 
     /// 把角色列表写到本地。**允许空数组**（2.70 起人设是本地唯一真源，

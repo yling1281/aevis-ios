@@ -23,6 +23,10 @@ import SwiftUI
 @MainActor
 final class PersonaCloudSync: ObservableObject {
     static let shared = PersonaCloudSync()
+
+    /// 换账号通知的订阅句柄（单例常驻，不需要移除）。
+    private var scopeObserver: NSObjectProtocol?
+
     private init() {
         let d = UserDefaults.standard
         lastAtText = d.string(forKey: Key.at) ?? ""
@@ -33,6 +37,26 @@ final class PersonaCloudSync: ObservableObject {
         let ids = d.string(forKey: Key.ids) ?? ""
         pushedOK = Set(ids.split(separator: ",").map(String.init).filter { !$0.isEmpty })
         if !pushedOK.isEmpty { syncedPersonas = pushedOK.count }
+        // 2026-12-13：换账号 —— 排队中的补推必须掐掉（token 是上一个人的，
+        // payload 却在执行时才读本机，正好跨过换账号就会把新账号的空数据推给旧账号），
+        // 节流指纹也一起清空，别让新账号的人设被上一个人的「30 秒内推过」挡住。
+        scopeObserver = NotificationCenter.default.addObserver(
+            forName: .aevisAccountScopeChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.resetScopeState() }
+        }
+    }
+
+    /// 换账号后清掉内存里的节流状态（不动已经落盘的统计数字）。
+    private func resetScopeState() {
+        trailingConvTask?.cancel()
+        trailingConvTask = nil
+        lastPushed.removeAll()
+        lastConvPushAt = nil
+        lastFullPushAt = nil
+        pushedOK.removeAll()
+        // 新账号一个都还没推过：别把上一个人的「已同步 N 个」挂在设置页上。
+        syncedPersonas = 0
     }
 
     /// 持久化 key：杀 App 重进设置页也要能看到上次状态（任务书指定命名）。

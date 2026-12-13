@@ -533,6 +533,12 @@ struct ChatView: View {
             let p = livePersona
             titleName = p.name
         }
+        // 2026-12-13：换账号 —— 这一页可能还挂在导航栈里，先把内存里上一个人的消息换掉，
+        // 重新从本机读（`LocalStore` 现在读的是当前账号目录下的 convs.json）。
+        .onReceive(NotificationCenter.default.publisher(for: .aevisAccountScopeChanged)) { _ in
+            msgs = LocalStore.load(pid: persona.id)
+            poppedIDs = Set(msgs.map { $0.id.uuidString })
+        }
         // 2026-12-11：对方主动找你（服务端 /v1/proactive/pending）会把那句话**写进本地会话**，
         // 但如果用户正停在这个聊天页，得当场把新消息接进来，不能等下次退出重进。
         .onReceive(NotificationCenter.default.publisher(for: ProactiveCenter.arrived)) { note in
