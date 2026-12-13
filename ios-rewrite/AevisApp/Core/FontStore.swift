@@ -127,6 +127,16 @@ enum FontStore {
         return Font.custom(f.postScriptName, size: size)
     }
 
+    /// 当前自定义字体 + 指定字重；没选字体 / 取不到名字 → 返回 nil（调用方回落系统字体）。
+    ///
+    /// 为什么要单独一个带 weight 的：全 App 的排版全是 `.system(size:weight:)`，
+    /// 只换字号不换字重会让「标题 semibold / 正文 regular」的层级全塌掉。
+    static func font(size: CGFloat, weight: Font.Weight) -> Font? {
+        guard let f = current() else { return nil }
+        guard UIFont(name: f.postScriptName, size: size) != nil else { return nil }
+        return Font.custom(f.postScriptName, size: size).weight(weight)
+    }
+
     /// 当前字体对象（列表里打勾用）
     static func current() -> AevisFont? {
         let id = currentID()
@@ -269,6 +279,20 @@ enum FontStore {
     private static func fallbackName(_ url: URL) -> String {
         let base = (url.lastPathComponent as NSString).deletingPathExtension
         return base.isEmpty ? "自定义字体" : base
+    }
+}
+
+// MARK: - 全 App 字体入口
+
+extension Font {
+    /// 全 App 唯一的字体入口。
+    /// 用户选了自定义字体 → 走它；没选 / 取不到 → 原样回落 `.system(size:weight:design:)`。
+    /// 语义和 `.system(size:weight:design:)` 完全对齐，所以调用点可以直接替换，不用改布局。
+    static func ae(size: CGFloat,
+                   weight: Font.Weight = .regular,
+                   design: Font.Design = .default) -> Font {
+        if let custom = FontStore.font(size: size, weight: weight) { return custom }
+        return .system(size: size, weight: weight, design: design)
     }
 }
 

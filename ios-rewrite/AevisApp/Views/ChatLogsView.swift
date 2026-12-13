@@ -26,7 +26,7 @@ struct ChatLogsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("和这个角色的每一轮对话：时间、实际回答的模型、用量。"
                      + "所选模型出错、改由别的模型回复时，这里会列出试过的模型。")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 2)
@@ -65,13 +65,13 @@ struct ChatLogsView: View {
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(headLine(entry))
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
                 Text(mainLine(entry))
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.ae(size: 13, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -110,10 +110,10 @@ struct ChatLogsView: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 26))
+                .font(.ae(size: 26))
                 .foregroundStyle(AE.textSecondary)
             Text(loaded ? "这个角色还没有对话记录" : "加载中…")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
         }
@@ -131,7 +131,7 @@ struct ChatLogsView: View {
                 HStack(spacing: 6) {
                     if loading { ProgressView().controlSize(.mini) }
                     Text(loading ? "加载中…" : "加载更多")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.ae(size: 12, weight: .medium))
                         .foregroundStyle(AE.accent)
                 }
                 .frame(maxWidth: .infinity)
@@ -290,24 +290,24 @@ private struct ChatLogSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("本条明细")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.ae(size: 17, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)
                         Spacer(minLength: 0)
                         if entry.chars > 0 {
                             Text("\(ChatLogText.thousands(entry.chars)) 字")
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textSecondary)
                         }
                     }
 
                     Text(ChatLogText.stamp(entry) + " · " + ChatLogText.kind(entry))
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
 
                     if ChatLogText.hasBars(entry) {
                         SegmentedBar(values: entry.bars)
                         Text("内容分布 · 本条正文切 \(entry.bars.count) 段")
-                            .font(.system(size: 10))
+                            .font(.ae(size: 10))
                             .foregroundStyle(AE.textSecondary)
                     }
 
@@ -333,14 +333,14 @@ private struct ChatLogSheet: View {
 
                     if entry.est == 1 {
                         Text("这一轮的 token 是历史估算值，不计入用量统计，所以这里显示「—」。")
-                            .font(.system(size: 11))
+                            .font(.ae(size: 11))
                             .foregroundStyle(AE.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if !entry.content.isEmpty {
                         Text(entry.content)
-                            .font(.system(size: 13))
+                            .font(.ae(size: 13))
                             .foregroundStyle(AE.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
@@ -354,7 +354,7 @@ private struct ChatLogSheet: View {
                         dismiss()
                     } label: {
                         Text("知道了")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.ae(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 44)
@@ -386,12 +386,12 @@ private struct ChatLogSheet: View {
                     .fill(AE.textSecondary.opacity(0.35))
                     .frame(width: 5, height: 5)
                 Text(label)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
             }
             .frame(width: 84, alignment: .leading)
             Text(value)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)

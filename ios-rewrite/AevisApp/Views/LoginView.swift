@@ -138,7 +138,7 @@ struct LoginView: View {
                     AevisMascotMark(pose: .front, size: 66, tint: AE.brandInk)
                         .padding(.top, 14)
                     Text("欢迎回来")
-                        .font(.system(size: 28, weight: .semibold))
+                        .font(.ae(size: 28, weight: .semibold))
                         .foregroundStyle(AE.brandInk)
                         .padding(.top, 14)
                     formCard
@@ -214,7 +214,7 @@ struct LoginView: View {
             Spacer(minLength: 0)
             Button { showServers = true } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.ae(size: 15, weight: .medium))
                     .foregroundStyle(AE.brandInk)
                     .frame(width: 38, height: 38)
                     .glassSurface(
@@ -240,16 +240,16 @@ struct LoginView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "person.crop.circle.badge.exclamationmark")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                 Text(APIError.userFacingMessage(code: code))
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.ae(size: 13, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { session.clearSignOutReason() }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.ae(size: 11, weight: .semibold))
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -260,7 +260,7 @@ struct LoginView: View {
             if let hint = APIError.accountStatusHint(code: code) {
                 HStack(spacing: 6) {
                     Text(hint)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if APIError.isAccountStatusCode(code) {
@@ -268,7 +268,7 @@ struct LoginView: View {
                             tip = "请联系 Aevis 客服（客服 QQ 3951214172），提供注册邮箱即可申请复核。"
                         } label: {
                             Text("联系客服")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.ae(size: 12, weight: .medium))
                                 .lineLimit(1)
                                 .underline()
                         }
@@ -308,7 +308,7 @@ struct LoginView: View {
                     showForgot = true
                 } label: {
                     Text("忘记密码?")
-                        .font(.system(size: 12.5))
+                        .font(.ae(size: 12.5))
                         .foregroundStyle(AE.textSecondary)
                         .contentShape(Rectangle())
                 }
@@ -318,9 +318,9 @@ struct LoginView: View {
             if let hint = accountHint {
                 HStack(spacing: 6) {
                     Image(systemName: "info.circle")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.ae(size: 12, weight: .medium))
                     Text(hint)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
@@ -345,7 +345,7 @@ struct LoginView: View {
     ) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.textSecondary)
                 .frame(width: 20)
             content()
@@ -361,7 +361,7 @@ struct LoginView: View {
     private var accountField: some View {
         inputBar(symbol: "person") {
             TextField("用户名 / 手机号 / 邮箱", text: $email)
-                .font(.system(size: 16))
+                .font(.ae(size: 16))
                 .foregroundStyle(AE.brandInk)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.emailAddress)
@@ -386,7 +386,7 @@ struct LoginView: View {
         inputBar(symbol: "lock") {
             HStack(spacing: 4) {
                 passwordInput
-                    .font(.system(size: 16))
+                    .font(.ae(size: 16))
                     .foregroundStyle(AE.brandInk)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -399,7 +399,7 @@ struct LoginView: View {
                     showPassword.toggle()
                 } label: {
                     Image(systemName: showPassword ? "eye.slash" : "eye")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .foregroundStyle(AE.textSecondary)
                         .frame(width: 32, height: 40)
                         .contentShape(Rectangle())
@@ -416,7 +416,7 @@ struct LoginView: View {
         return HStack(spacing: 8) {
             inputBar(symbol: "number") {
                 TextField("6 位验证码", text: $code)
-                    .font(.system(size: 16))
+                    .font(.ae(size: 16))
                     .monospacedDigit()
                     .foregroundStyle(AE.brandInk)
                     .keyboardType(.numberPad)
@@ -430,7 +430,7 @@ struct LoginView: View {
                 Task { await sendCode() }
             } label: {
                 Text(sendCodeTitle)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.ae(size: 12.5, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .foregroundStyle(locked ? AE.textSecondary : AE.brandInk)
@@ -456,7 +456,7 @@ struct LoginView: View {
                         .tint(canSubmit ? Color.white : AE.textSecondary)
                 }
                 Text(buttonTitle)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ae(size: 16, weight: .semibold))
             }
             .foregroundStyle(canSubmit ? Color.white : AE.textSecondary)
             .frame(maxWidth: .infinity)
@@ -475,11 +475,11 @@ struct LoginView: View {
     private var registerLine: some View {
         HStack(spacing: 4) {
             Text("还没有账号?")
-                .font(.system(size: 13.5))
+                .font(.ae(size: 13.5))
                 .foregroundStyle(AE.textSecondary)
             Button { showRegister = true } label: {
                 Text("注册")
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.ae(size: 13.5, weight: .semibold))
                     .foregroundStyle(AE.brandInk)
                     .contentShape(Rectangle())
             }
@@ -508,7 +508,7 @@ struct LoginView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("用小程序登录，两端各出一个配对码")
         }
-        .font(.system(size: 12.5))
+        .font(.ae(size: 12.5))
         .foregroundStyle(AE.textSecondary)
         .lineLimit(1)
         .minimumScaleFactor(0.85)
@@ -517,7 +517,7 @@ struct LoginView: View {
     private func sectionLabel(_ text: String) -> some View {
         HStack(spacing: 10) {
             Rectangle().fill(LK.hairline).frame(height: 1)
-            Text(text).font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+            Text(text).font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
             Rectangle().fill(LK.hairline).frame(height: 1)
         }
     }
@@ -530,9 +530,9 @@ struct LoginView: View {
             Button { qqSheet = true } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "bubble.left")
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                     Text("QQ 登录")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                 }
                 .foregroundStyle(AE.brandInk)
                 .frame(maxWidth: .infinity)
@@ -554,9 +554,9 @@ struct LoginView: View {
         let isGood = tip.contains("已发送") || tip.contains("成功")
         return HStack(alignment: .top, spacing: 6) {
             Image(systemName: isGood ? "checkmark.circle" : "exclamationmark.circle")
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
             Text(tip)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -728,18 +728,18 @@ struct ForgotPasswordPage: View {
                 VStack(spacing: 0) {
                     backBar
                     Text("找回密码")
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.ae(size: 24, weight: .semibold))
                         .foregroundStyle(AE.brandInk)
                         .padding(.top, 2)
                     Text("输入注册邮箱，我们会发验证码")
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .padding(.top, 8)
 
                     VStack(alignment: .leading, spacing: 12) {
                         inputBar(symbol: "envelope") {
                             TextField("注册邮箱", text: $email)
-                                .font(.system(size: 16))
+                                .font(.ae(size: 16))
                                 .foregroundStyle(AE.brandInk)
                                 .textInputAutocapitalization(.never)
                                 .keyboardType(.emailAddress)
@@ -750,7 +750,7 @@ struct ForgotPasswordPage: View {
                         HStack(spacing: 8) {
                             inputBar(symbol: "number") {
                                 TextField("6 位验证码", text: $code)
-                                    .font(.system(size: 16))
+                                    .font(.ae(size: 16))
                                     .monospacedDigit()
                                     .foregroundStyle(AE.brandInk)
                                     .keyboardType(.numberPad)
@@ -763,7 +763,7 @@ struct ForgotPasswordPage: View {
                                 Task { await sendCode() }
                             } label: {
                                 Text(sendCodeTitle)
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.ae(size: 12.5, weight: .semibold))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                                     .foregroundStyle(sendLocked ? AE.textSecondary : AE.brandInk)
@@ -779,7 +779,7 @@ struct ForgotPasswordPage: View {
                         inputBar(symbol: "lock") {
                             HStack(spacing: 4) {
                                 passwordInput
-                                    .font(.system(size: 16))
+                                    .font(.ae(size: 16))
                                     .foregroundStyle(AE.brandInk)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
@@ -789,7 +789,7 @@ struct ForgotPasswordPage: View {
                                     showPassword.toggle()
                                 } label: {
                                     Image(systemName: showPassword ? "eye.slash" : "eye")
-                                        .font(.system(size: 15))
+                                        .font(.ae(size: 15))
                                         .foregroundStyle(AE.textSecondary)
                                         .frame(width: 32, height: 40)
                                         .contentShape(Rectangle())
@@ -811,7 +811,7 @@ struct ForgotPasswordPage: View {
                     )
 
                     Text("验证码 60 秒内只能发送一次；重置成功后会用新密码直接登录。")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .multilineTextAlignment(.center)
                         .padding(.top, 16)
@@ -833,9 +833,9 @@ struct ForgotPasswordPage: View {
             Button { dismiss() } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                     Text("登录")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                 }
                 .foregroundStyle(AE.brandInk)
                 .frame(height: 44)
@@ -861,7 +861,7 @@ struct ForgotPasswordPage: View {
     ) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.textSecondary)
                 .frame(width: 20)
             content()
@@ -877,9 +877,9 @@ struct ForgotPasswordPage: View {
     private var tipRow: some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: isGoodTip ? "checkmark.circle" : "exclamationmark.circle")
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
             Text(tip)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -897,7 +897,7 @@ struct ForgotPasswordPage: View {
                         .tint(canSubmit ? Color.white : AE.textSecondary)
                 }
                 Text("重置密码")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ae(size: 16, weight: .semibold))
             }
             .foregroundStyle(canSubmit ? Color.white : AE.textSecondary)
             .frame(maxWidth: .infinity)
@@ -1059,22 +1059,22 @@ struct RegisterPage: View {
                 VStack(spacing: 0) {
                     backBar
                     Text("创建账号")
-                        .font(.system(size: 26, weight: .semibold))
+                        .font(.ae(size: 26, weight: .semibold))
                         .foregroundStyle(AE.brandInk)
                         .padding(.top, 2)
                     Text("我们会向你的手机发送验证码")
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .padding(.top, 8)
                     formCard
                         .padding(.top, 22)
                     HStack(spacing: 4) {
                         Text("已有账号?")
-                            .font(.system(size: 13.5))
+                            .font(.ae(size: 13.5))
                             .foregroundStyle(AE.textSecondary)
                         Button { dismiss() } label: {
                             Text("登录")
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.ae(size: 13.5, weight: .semibold))
                                 .foregroundStyle(AE.brandInk)
                                 .contentShape(Rectangle())
                         }
@@ -1099,9 +1099,9 @@ struct RegisterPage: View {
             Button { dismiss() } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                     Text("登录")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                 }
                 .foregroundStyle(AE.brandInk)
                 .frame(height: 44)
@@ -1118,7 +1118,7 @@ struct RegisterPage: View {
             // 1) 用户名（2–32 个字符）
             inputBar(symbol: "person") {
                 TextField("用户名（2–32 个字符）", text: $username)
-                    .font(.system(size: 16))
+                    .font(.ae(size: 16))
                     .foregroundStyle(AE.brandInk)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -1127,7 +1127,7 @@ struct RegisterPage: View {
             // 2) 手机号（中国大陆）—— 也接受邮箱，见类型注释
             inputBar(symbol: "iphone") {
                 TextField("手机号（中国大陆）", text: $account)
-                    .font(.system(size: 16))
+                    .font(.ae(size: 16))
                     .foregroundStyle(AE.brandInk)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.emailAddress)
@@ -1138,7 +1138,7 @@ struct RegisterPage: View {
             inputBar(symbol: "lock") {
                 HStack(spacing: 4) {
                     passwordInput
-                        .font(.system(size: 16))
+                        .font(.ae(size: 16))
                         .foregroundStyle(AE.brandInk)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -1148,7 +1148,7 @@ struct RegisterPage: View {
                         showPassword.toggle()
                     } label: {
                         Image(systemName: showPassword ? "eye.slash" : "eye")
-                            .font(.system(size: 15))
+                            .font(.ae(size: 15))
                             .foregroundStyle(AE.textSecondary)
                             .frame(width: 32, height: 40)
                             .contentShape(Rectangle())
@@ -1160,7 +1160,7 @@ struct RegisterPage: View {
             // 4) 邀请码（选填）
             inputBar(symbol: "gift") {
                 TextField("邀请码（选填）", text: $invite)
-                    .font(.system(size: 16))
+                    .font(.ae(size: 16))
                     .foregroundStyle(AE.brandInk)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
@@ -1171,7 +1171,7 @@ struct RegisterPage: View {
                 HStack(spacing: 8) {
                     inputBar(symbol: "number") {
                         TextField("6 位验证码", text: $code)
-                            .font(.system(size: 16))
+                            .font(.ae(size: 16))
                             .monospacedDigit()
                             .foregroundStyle(AE.brandInk)
                             .keyboardType(.numberPad)
@@ -1183,7 +1183,7 @@ struct RegisterPage: View {
                         Task { await requestCode() }
                     } label: {
                         Text(sendTitle)
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.ae(size: 12.5, weight: .semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .foregroundStyle(resendLeft > 0 ? AE.textSecondary : AE.brandInk)
@@ -1219,7 +1219,7 @@ struct RegisterPage: View {
     ) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.textSecondary)
                 .frame(width: 20)
             content()
@@ -1255,7 +1255,7 @@ struct RegisterPage: View {
                         .frame(width: 20, height: 20)
                     if agree {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.ae(size: 11, weight: .bold))
                             .foregroundStyle(.white)
                     }
                 }
@@ -1274,7 +1274,7 @@ struct RegisterPage: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(AE.brandInk)
             }
-            .font(.system(size: 13))
+            .font(.ae(size: 13))
             .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 0)
@@ -1285,9 +1285,9 @@ struct RegisterPage: View {
     private var tipRow: some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: isGoodTip ? "checkmark.circle" : "exclamationmark.circle")
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
             Text(tip)
-                .font(.system(size: 12.5))
+                .font(.ae(size: 12.5))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -1310,7 +1310,7 @@ struct RegisterPage: View {
                         .tint(enabled ? Color.white : AE.textSecondary)
                 }
                 Text(sent ? "完成注册" : sendTitle)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ae(size: 16, weight: .semibold))
             }
             .foregroundStyle(enabled ? Color.white : AE.textSecondary)
             .frame(maxWidth: .infinity)
@@ -1441,7 +1441,7 @@ struct PrivacyPolicyPage: View {
                     Spacer(minLength: 0)
                     Button { dismiss() } label: {
                         Text("完成")
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.ae(size: 15, weight: .medium))
                             .foregroundStyle(AE.brandInk)
                             .frame(height: 44)
                             .contentShape(Rectangle())
@@ -1451,7 +1451,7 @@ struct PrivacyPolicyPage: View {
                 }
                 .padding(.horizontal, 20)
                 Text("用户隐私保护协议")
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.ae(size: 24, weight: .semibold))
                     .foregroundStyle(AE.brandInk)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 20)
@@ -1462,7 +1462,7 @@ struct PrivacyPolicyPage: View {
                         VStack(spacing: 10) {
                             ProgressView()
                             Text("正在读取协议内容…")
-                                .font(.system(size: 12.5))
+                                .font(.ae(size: 12.5))
                                 .foregroundStyle(AE.textSecondary)
                         }
                         .padding(.top, 60)
@@ -1495,12 +1495,12 @@ struct PrivacyPolicyPage: View {
         VStack(alignment: .leading, spacing: 8) {
             if !block.title.isEmpty {
                 Text(block.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.ae(size: 15, weight: .semibold))
                     .foregroundStyle(AE.brandInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(block.body)
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .lineSpacing(5)
                 .foregroundStyle(AE.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1646,18 +1646,18 @@ struct QQSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             Text("QQ 登录")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.ae(size: 17, weight: .semibold))
                 .foregroundStyle(AE.brandInk)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("将打开系统浏览器完成 QQ 授权，完成后自动回到 Aevis。")
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 6)
             if !tip.isEmpty {
                 Text(tip)
-                    .font(.system(size: 13))
+                    .font(.ae(size: 13))
                     .foregroundStyle(AE.textSecondary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1666,7 +1666,7 @@ struct QQSheet: View {
             }
             Spacer(minLength: 4)
             Button("取消") { dismiss() }
-                .font(.system(size: 15, weight: .medium))
+                .font(.ae(size: 15, weight: .medium))
                 .foregroundStyle(AE.brandInk)
                 .frame(maxWidth: .infinity).frame(height: 46)
                 .background(
@@ -1863,7 +1863,7 @@ struct ServerSwitchSheet: View {
             GlassBackdrop()
             VStack(spacing: 0) {
                 Text("切换服务器")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.ae(size: 17, weight: .semibold))
                     .foregroundStyle(AE.brandInk)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 6)
@@ -1888,7 +1888,7 @@ struct ServerSwitchSheet: View {
                                 .tint(.white)
                         }
                         Text(measuring ? "测速中…" : "重新测速")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.ae(size: 16, weight: .semibold))
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -1937,7 +1937,7 @@ struct ServerSwitchSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(line.name)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.ae(size: 15, weight: .medium))
                             .foregroundStyle(AE.brandInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -1949,7 +1949,7 @@ struct ServerSwitchSheet: View {
                         }
                     }
                     Text(subline(probe, line: line))
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                 }
@@ -1958,7 +1958,7 @@ struct ServerSwitchSheet: View {
 
                 // 右侧延迟：等宽数字，按毫秒分档上色；没测到就是「—」
                 Text(latencyText(probe))
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(latencyColor(probe))
                     .lineLimit(1)
@@ -1985,7 +1985,7 @@ struct ServerSwitchSheet: View {
 
     private func tag(_ text: String, tint: Color) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .medium))
+            .font(.ae(size: 10, weight: .medium))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -2003,7 +2003,7 @@ struct ServerSwitchSheet: View {
                 .frame(width: 22, height: 22)
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.ae(size: 11, weight: .bold))
                     .foregroundStyle(.white)
             }
         }

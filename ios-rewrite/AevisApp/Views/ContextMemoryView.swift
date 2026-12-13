@@ -35,11 +35,11 @@ struct ContextMemoryView: View {
                 sectionCard(title: "全局", icon: "globe") {
                     HStack(spacing: 10) {
                         Image(systemName: "switch.2")
-                            .font(.system(size: 15))
+                            .font(.ae(size: 15))
                             .foregroundStyle(AE.accent)
                             .frame(width: 22)
                         Text("跟随全局设置")
-                            .font(.system(size: 14.5))
+                            .font(.ae(size: 14.5))
                             .foregroundStyle(AE.textPrimary)
                         Spacer(minLength: 8)
                         Toggle("", isOn: Binding(
@@ -59,15 +59,15 @@ struct ContextMemoryView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 15))
+                                .font(.ae(size: 15))
                                 .foregroundStyle(AE.accent)
                                 .frame(width: 22)
                             Text("编辑全局设置")
-                                .font(.system(size: 14.5))
+                                .font(.ae(size: 14.5))
                                 .foregroundStyle(AE.textPrimary)
                             Spacer(minLength: 8)
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.ae(size: 12, weight: .semibold))
                                 .foregroundStyle(AE.textSecondary.opacity(0.55))
                         }
                         .frame(height: 34)
@@ -92,7 +92,7 @@ struct ContextMemoryView: View {
                         Task { await save(scope: "user") }
                     }
                     Text(cfg.tierDesc.isEmpty ? "带得多，记得细，花费更高" : cfg.tierDesc)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
 
@@ -120,7 +120,7 @@ struct ContextMemoryView: View {
                 sectionCard(title: "记忆检索", icon: "magnifyingglass") {
                     HStack(spacing: 10) {
                         Text("启用 V2 检索（自动压缩时）")
-                            .font(.system(size: 14))
+                            .font(.ae(size: 14))
                             .foregroundStyle(AE.textPrimary)
                         Spacer(minLength: 8)
                         Toggle("", isOn: .constant(true))
@@ -135,14 +135,14 @@ struct ContextMemoryView: View {
                 sectionCard(title: "前提摘要", icon: "doc.text") {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(premise.versionLabel)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.ae(size: 15, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)
                         Text("\(premise.dateRange) 的 \(premise.msgCount) 条聊天 · \(premise.segments) 段 · 约≈\(premise.chars) 字")
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                         if !premise.summary.isEmpty {
                             Text(premise.summary)
-                                .font(.system(size: 11.5))
+                                .font(.ae(size: 11.5))
                                 .foregroundStyle(AE.textSecondary)
                                 .lineLimit(3)
                         }
@@ -158,7 +158,7 @@ struct ContextMemoryView: View {
 
                     if !billLine.isEmpty {
                         Text(billLine)
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.ae(size: 11.5, weight: .medium))
                             .foregroundStyle(AE.accent)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -178,7 +178,7 @@ struct ContextMemoryView: View {
 
                 if !tip.isEmpty {
                     Text(tip)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -213,10 +213,10 @@ struct ContextMemoryView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.accent)
                 Text(title)
-                    .font(.system(size: AE.sectionTitle, weight: .semibold))
+                    .font(.ae(size: AE.sectionTitle, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
             }
             content()
@@ -229,7 +229,7 @@ struct ContextMemoryView: View {
 
     private func hint(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5))
+            .font(.ae(size: 11.5))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -249,7 +249,7 @@ struct ContextMemoryView: View {
                     onPick(item.0)
                 } label: {
                     Text(item.1)
-                        .font(.system(size: 12.5, weight: selected == item.0 ? .semibold : .regular))
+                        .font(.ae(size: 12.5, weight: selected == item.0 ? .semibold : .regular))
                         .foregroundStyle(selected == item.0 ? .white : AE.textPrimary)
                         .frame(maxWidth: .infinity, minHeight: 32)
                         .background(
@@ -265,14 +265,14 @@ struct ContextMemoryView: View {
     private func numberRow(_ title: String, key: String) -> some View {
         HStack(spacing: 10) {
             Text(title)
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 8)
             // 空串时把默认值显示成**占位符**（灰字），不写进值里，免得没改也当自定义保存。
             TextField("", text: numberBinding(key), prompt: Text(numberPlaceholder(key)))
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
-                .font(.system(size: 14, weight: .medium))
+                .font(.ae(size: 14, weight: .medium))
                 .foregroundStyle(AE.textPrimary)
                 .frame(width: 110)
                 .onSubmit { Task { await saveNumbers() } }
@@ -313,7 +313,7 @@ struct ContextMemoryView: View {
     private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.ae(size: 12.5, weight: .medium))
                 .foregroundStyle(AE.accent)
                 .frame(maxWidth: .infinity, minHeight: 34)
                 .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -324,7 +324,7 @@ struct ContextMemoryView: View {
     private func fullButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.ae(size: 13.5, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, minHeight: 38)
                 .background(AE.accentDeep, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -460,7 +460,7 @@ struct ContextGlobalEditView: View {
                         Task { await save() }
                     }
                     Text(config.tierDesc.isEmpty ? "带得多，记得细，花费更高" : config.tierDesc)
-                        .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                        .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                 }
                 card(title: "全局每次发送", icon: "arrow.up.message") {
                     numberRow("每次最多带（字）", key: "maxContextChars")
@@ -479,7 +479,7 @@ struct ContextGlobalEditView: View {
                     }
                 }
                 if !tip.isEmpty {
-                    Text(tip).font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                    Text(tip).font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                 }
             }
             .padding(18)
@@ -503,8 +503,8 @@ struct ContextGlobalEditView: View {
                                      @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(systemName: icon).font(.system(size: 15)).foregroundStyle(AE.accent)
-                Text(title).font(.system(size: AE.sectionTitle, weight: .semibold))
+                Image(systemName: icon).font(.ae(size: 15)).foregroundStyle(AE.accent)
+                Text(title).font(.ae(size: AE.sectionTitle, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
             }
             content()
@@ -520,7 +520,7 @@ struct ContextGlobalEditView: View {
             ForEach(items, id: \.0) { item in
                 Button { onPick(item.0) } label: {
                     Text(item.1)
-                        .font(.system(size: 12.5, weight: selected == item.0 ? .semibold : .regular))
+                        .font(.ae(size: 12.5, weight: selected == item.0 ? .semibold : .regular))
                         .foregroundStyle(selected == item.0 ? .white : AE.textPrimary)
                         .frame(maxWidth: .infinity, minHeight: 32)
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -533,14 +533,14 @@ struct ContextGlobalEditView: View {
 
     private func hint(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5))
+            .font(.ae(size: 11.5))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func numberRow(_ title: String, key: String) -> some View {
         HStack(spacing: 10) {
-            Text(title).font(.system(size: 14)).foregroundStyle(AE.textPrimary)
+            Text(title).font(.ae(size: 14)).foregroundStyle(AE.textPrimary)
             Spacer(minLength: 8)
             TextField("", text: Binding(
                 get: { numbers[key] ?? "" },
@@ -548,7 +548,7 @@ struct ContextGlobalEditView: View {
             ), prompt: Text(numberPlaceholder(key)))
             .keyboardType(.numberPad)
             .multilineTextAlignment(.trailing)
-            .font(.system(size: 14, weight: .medium))
+            .font(.ae(size: 14, weight: .medium))
             .foregroundStyle(AE.textPrimary)
             .frame(width: 110)
             .onSubmit { Task { await saveNumbers() } }

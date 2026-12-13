@@ -157,7 +157,7 @@ struct ServerStatusView: View {
                     if !APIClient.hasServerLines {
                         divider
                         Text("线路表尚未由服务器下发，当前显示的是客户端引导线路（仅用于首次建连）。请联系管理员在服务端配置线路。")
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                             .lineSpacing(1.5)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -196,7 +196,7 @@ struct ServerStatusView: View {
                         ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.ae(size: 14, weight: .semibold))
                     }
                 }
                 .disabled(probing || modelsLoading)
@@ -224,10 +224,10 @@ struct ServerStatusView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(currentLineName)
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .font(.ae(size: 17, weight: .semibold, design: .rounded))
                     .foregroundStyle(AE.textPrimary)
                 Text(regionText(for: currentLine))
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
             }
 
@@ -235,7 +235,7 @@ struct ServerStatusView: View {
 
             if autoLine {
                 Text("自动")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.ae(size: 11, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -260,7 +260,7 @@ struct ServerStatusView: View {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Text("正在获取模型数据…")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 0)
             }
@@ -268,10 +268,10 @@ struct ServerStatusView: View {
         } else if modelsFailed {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.ae(size: 10, weight: .semibold))
                     .foregroundStyle(warnOrange)
                 Text("模型数据获取失败，下方标签可能不是最新")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 0)
             }
@@ -281,10 +281,10 @@ struct ServerStatusView: View {
             let stale = (minutes ?? 0) > 10
             HStack(spacing: 6) {
                 Image(systemName: stale ? "clock.badge.exclamationmark" : "clock")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.ae(size: 10.5, weight: .medium))
                     .foregroundStyle(stale ? warnOrange : AE.textSecondary)
                 Text(freshnessText(minutes, stale: stale))
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(stale ? warnOrange : AE.textSecondary)
                 Spacer(minLength: 0)
             }
@@ -331,16 +331,16 @@ struct ServerStatusView: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "wand.and.stars")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.ae(size: 15, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 22)
                 Text("自动选择")
-                    .font(.system(size: 15.5))
+                    .font(.ae(size: 15.5))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 if autoLine {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.ae(size: 13, weight: .bold))
                         .foregroundStyle(AE.accent)
                 }
             }
@@ -360,28 +360,28 @@ struct ServerStatusView: View {
                     .frame(width: 8, height: 8)
 
                 Text(line.name)
-                    .font(.system(size: 15.5))
+                    .font(.ae(size: 15.5))
                     .foregroundStyle(AE.textPrimary)
 
                 // 「最快」按实测动态判定 displayLines.first；不写回 line.note（它保持静态语义）。
                 // 其余短注（备用等）照旧显示，与登录页线路胶囊文案保持一致。
                 if isFastest(line) {
                     Text("最快")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.ae(size: 10.5, weight: .medium))
                         .foregroundStyle(goodGreen)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
                         .background(goodGreen.opacity(0.14), in: Capsule())
                 } else if !line.note.isEmpty && line.note != "最快" {
                     Text(line.note)
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                 }
 
                 // 服务器人多：/v1/ping 的 busy=true 时如实标出来（线路仍可选，不禁用）
                 if busyLines.contains(line.id) {
                     Text("繁忙")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.ae(size: 10.5, weight: .medium))
                         .foregroundStyle(warnOrange)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
@@ -390,7 +390,7 @@ struct ServerStatusView: View {
 
                 if activeID == line.id {
                     Text("使用中")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.ae(size: 10.5, weight: .medium))
                         .foregroundStyle(AE.accent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2.5)
@@ -404,12 +404,12 @@ struct ServerStatusView: View {
                 // 「握手 0ms」既没信息量又像 bug。
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(latencyText(for: line))
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.ae(size: 12.5, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(latencyColor(for: line))
                     if let hs = handshakes[line.id], hs > 0, latencies[line.id] != nil {
                         Text("握手 \(hs) ms")
-                            .font(.system(size: 9.5))
+                            .font(.ae(size: 9.5))
                             .monospacedDigit()
                             .foregroundStyle(AE.textSecondary)
                     }
@@ -417,7 +417,7 @@ struct ServerStatusView: View {
 
                 if activeID == line.id {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.ae(size: 12, weight: .bold))
                         .foregroundStyle(AE.accent)
                 }
             }
@@ -436,12 +436,12 @@ struct ServerStatusView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("模型")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.ae(size: 12.5, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                 Spacer()
                 if !groups.isEmpty {
                     Text(seriesRangeLabel)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
@@ -464,13 +464,13 @@ struct ServerStatusView: View {
         } else if modelsFailed {
             VStack(alignment: .leading, spacing: 10) {
                 Text("状态获取失败")
-                    .font(.system(size: 13.5))
+                    .font(.ae(size: 13.5))
                     .foregroundStyle(AE.textSecondary)
                 Button {
                     Task { await loadModels() }
                 } label: {
                     Text("重试")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.ae(size: 13, weight: .medium))
                         .foregroundStyle(AE.accent)
                         .padding(.horizontal, 14)
                         .frame(height: 32)
@@ -483,7 +483,7 @@ struct ServerStatusView: View {
             .glassCard(cornerRadius: AE.cardRadius, material: .regular, tintOpacity: 0.18)
         } else if groups.isEmpty {
             Text("暂无模型数据")
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 48)
@@ -503,10 +503,10 @@ struct ServerStatusView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(g.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Text("\(g.matched) 个")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 4)
                 countsRow(g)
@@ -515,7 +515,7 @@ struct ServerStatusView: View {
 
             if g.models.isEmpty {
                 Text("暂无调用记录（实时状态见组头汇总）")
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
@@ -547,11 +547,11 @@ struct ServerStatusView: View {
             ForEach(Array(items.enumerated()), id: \.offset) { pair in
                 if pair.offset > 0 {
                     Text("·")
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Text(pair.element.0)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.ae(size: 10.5, weight: .medium))
                     .foregroundStyle(pair.element.1)
                     .lineLimit(1)
             }
@@ -567,7 +567,7 @@ struct ServerStatusView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text(displayName(m.id))
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -577,7 +577,7 @@ struct ServerStatusView: View {
                     statusBadge(m.live)
 
                     Text(m.hasData ? percentText(m.rate) : "—")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .font(.ae(size: 17, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(m.hasData ? percentColor(m.rate) : AE.textSecondary)
                         .layoutPriority(1)
@@ -585,7 +585,7 @@ struct ServerStatusView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 7) {
                         Text(displayName(m.id))
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.ae(size: 15, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -593,7 +593,7 @@ struct ServerStatusView: View {
                         statusBadge(m.live)
                     }
                     Text(m.hasData ? percentText(m.rate) : "—")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(.ae(size: 14, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(m.hasData ? percentColor(m.rate) : AE.textSecondary)
                 }
@@ -602,7 +602,7 @@ struct ServerStatusView: View {
             // 只有服务端给了 avg_latency_sec 才显示，没给就不占位、不编数字
             if let avg = m.avgLatency {
                 Text("平均响应 \(latencySecondsText(avg))")
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
             }
 
@@ -670,7 +670,7 @@ struct ServerStatusView: View {
     private func statusBadge(_ s: LiveStatus) -> some View {
         let tint = statusColor(s)
         return Text(s.text)
-            .font(.system(size: 10, weight: .semibold))
+            .font(.ae(size: 10, weight: .semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
@@ -707,12 +707,12 @@ struct ServerStatusView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.ae(size: 12.5, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                 Spacer()
                 if let trailing {
                     Text(trailing)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
@@ -735,7 +735,7 @@ struct ServerStatusView: View {
 
     private func hint(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5))
+            .font(.ae(size: 11.5))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 4)
@@ -1233,21 +1233,21 @@ extension ServerStatusView {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(m.id)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.ae(size: 13.5, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 HStack(spacing: 8) {
                     Text(m.live.text)
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(dotColor(m.live))
                     if let ms = m.avgLatency {
                         Text(String(format: "%.2fs", ms))
-                            .font(.system(size: 10.5))
+                            .font(.ae(size: 10.5))
                             .monospacedDigit()
                             .foregroundStyle(AE.textSecondary)
                     }
                     Text(coverageLabel)
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
@@ -1255,12 +1255,12 @@ extension ServerStatusView {
             Spacer(minLength: 8)
 
             Text(m.hasData ? "\(Int((m.rate * 100).rounded()))%" : "—")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.ae(size: 13, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(m.hasData ? dotColor(m.live) : AE.textSecondary)
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.ae(size: 10.5, weight: .semibold))
                 .foregroundStyle(AE.textSecondary.opacity(0.6))
         }
         .padding(.horizontal, 14)
@@ -1332,13 +1332,13 @@ private struct ModelDetailSheet: View {
                     if model.recentErrors.isEmpty {
                         // 后端约定：空数组 = 近期没失败。**不是**加载失败，别画成错误态。
                         Text("暂无失败记录")
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textSecondary)
                     } else {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(model.recentErrors, id: \.self) { e in
                                 Text(e)
-                                    .font(.system(size: 12))
+                                    .font(.ae(size: 12))
                                     .foregroundStyle(AE.textPrimary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -1347,7 +1347,7 @@ private struct ModelDetailSheet: View {
 
                     sectionTitle("官方状态来源")
                     Text(model.official.isEmpty ? "未配置官方状态来源" : model.official)
-                        .font(.system(size: 12.5))
+                        .font(.ae(size: 12.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1368,17 +1368,17 @@ private struct ModelDetailSheet: View {
 
     private func sectionTitle(_ s: String) -> some View {
         Text(s)
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.ae(size: 12.5, weight: .semibold))
             .foregroundStyle(AE.textPrimary)
             .padding(.top, 4)
     }
 
     private func info(_ k: String, _ v: String) -> some View {
         HStack(spacing: 12) {
-            Text(k).font(.system(size: 13)).foregroundStyle(AE.textSecondary)
+            Text(k).font(.ae(size: 13)).foregroundStyle(AE.textSecondary)
             Spacer(minLength: 8)
             Text(v)
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.ae(size: 13.5, weight: .medium))
                 .foregroundStyle(AE.textPrimary)
                 .multilineTextAlignment(.trailing)
         }

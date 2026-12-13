@@ -93,15 +93,15 @@ struct MemberView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: "bolt.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.ae(size: 11, weight: .semibold))
                     .foregroundStyle(AE.memberBadge)
                 Text(quotaText)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.ae(size: 12.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 0)
             }
             Text("开通会员可提升每周额度；额度包可额外加满，不占周额度。")
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -142,14 +142,14 @@ struct MemberView: View {
                 // 2026-12-12：返回按钮 44pt 命中区（原来只有 17pt 图标可点，容易点不中）。
                 Button { close() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                         .foregroundStyle(AE.accent)
                         .frame(width: 44, height: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Text("AEVIS 会员").font(.system(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
+                Text("AEVIS 会员").font(.ae(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
                 Spacer()
                 // 右侧占位同宽 44：左右等宽标题才真的居中。
                 Color.clear.frame(width: 44, height: 44)
@@ -169,7 +169,7 @@ struct MemberView: View {
 
             if !tip.isEmpty {
                 Text(tip)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.bottom, 6)
                     .transition(.opacity)
@@ -244,11 +244,11 @@ struct MemberView: View {
                     ForEach(Array(displayedBenefits.enumerated()), id: \.offset) { idx, item in
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 14))
+                                .font(.ae(size: 14))
                                 .foregroundStyle(AE.brandPurple)
                                 .padding(.top, 1)
                             Text(item)
-                                .font(.system(size: 14))
+                                .font(.ae(size: 14))
                                 .foregroundStyle(AE.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
@@ -268,7 +268,7 @@ struct MemberView: View {
                 .padding(.top, 8)
 
                 Text("权益随套餐档位变化，具体以服务端实际到账为准。")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 22)
@@ -281,7 +281,7 @@ struct MemberView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { showBenefits = false }
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.ae(size: 15, weight: .medium))
                         .foregroundStyle(AE.accent)
                 }
             }
@@ -344,7 +344,7 @@ struct MemberView: View {
             VStack(alignment: .leading, spacing: 12) {
                 // 会员定位说明。用量/额度详情在独立的「用量」页，这里不混着讲（2026-11-26 用户要求）
                 Text("一个会员，解锁全部能力。30 天有效，到期不自动续费。")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.horizontal, 2)
                     .padding(.bottom, 2)
@@ -354,11 +354,11 @@ struct MemberView: View {
                     HStack(spacing: 12) {
                         AevisMascot(size: 52)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("当前方案").font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                            Text("当前方案").font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                             AnimatedNumber(value: d, font: .system(size: 19, weight: .bold, design: .rounded), suffix: " 天")
                                 .foregroundStyle(AE.textPrimary)
                             Text("固定 30 天 · 每周一刷新额度")
-                                .font(.system(size: 11.5)).foregroundStyle(AE.textSecondary)
+                                .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
                         }
                         Spacer(minLength: 0)
                     }
@@ -374,17 +374,17 @@ struct MemberView: View {
                 Button { showBenefits = true } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 15))
+                            .font(.ae(size: 15))
                             .foregroundStyle(AE.brandPurple)
                         Text("会员权益")
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(.ae(size: 13.5, weight: .medium))
                             .foregroundStyle(AE.textPrimary)
                         Text("\(displayedBenefits.count) 项")
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.ae(size: 12, weight: .semibold))
                             .foregroundStyle(AE.textSecondary.opacity(0.45))
                     }
                     .padding(.horizontal, 14)
@@ -396,7 +396,7 @@ struct MemberView: View {
                 .buttonStyle(.plain)
 
                 Text("固定 30 天 · 权益立即生效 · 每周一刷新")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(AE.brandPurple)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 1)
@@ -411,7 +411,7 @@ struct MemberView: View {
                 }
                 if products.isEmpty {
                     Text("套餐加载中或暂不可用")
-                        .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                        .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity).padding(.top, 20)
                 }
 
@@ -419,10 +419,10 @@ struct MemberView: View {
                 if let p = selectedProduct {
                     HStack(spacing: 7) {
                         Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 13))
+                            .font(.ae(size: 13))
                             .foregroundStyle(AE.memberAccent)
                         Text("AEVIS 会员 · \(p.days) 天")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.ae(size: 13, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)
                         Spacer(minLength: 6)
                         AnimatedNumber(
@@ -455,24 +455,24 @@ struct MemberView: View {
                 // 档位 + 倍数
                 HStack(alignment: .top, spacing: 6) {
                     Text(tier)
-                        .font(.system(size: 26, weight: .heavy, design: .rounded))
+                        .font(.ae(size: 26, weight: .heavy, design: .rounded))
                         .foregroundStyle(on ? AE.memberAccent : AE.textPrimary)
                         .scaleEffect(on ? 1.04 : 1.0)
                         .animation(.spring(response: 0.32, dampingFraction: 0.82), value: on)
                     Spacer(minLength: 0)
                     if recommended && !on {
                         Text("推荐")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.ae(size: 10, weight: .bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(AE.memberBadge, in: Capsule())
                     } else if on {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 17))
+                            .font(.ae(size: 17))
                             .foregroundStyle(AE.memberAccent)
                     } else if prod.percent > 0 {
                         Text("\(prod.percent)%")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.ae(size: 11, weight: .medium))
                             .foregroundStyle(AE.textSecondary)
                     }
                 }
@@ -485,7 +485,7 @@ struct MemberView: View {
                         color: on ? AE.memberAccent : AE.textPrimary
                     )
                     Text("\(prod.days) 天")
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .padding(.top, 6)
@@ -528,11 +528,11 @@ struct MemberView: View {
     private func benefitRow(_ icon: String, _ text: String) -> some View {
         HStack(spacing: 5) {
             Image(systemName: icon)
-                .font(.system(size: 10))
+                .font(.ae(size: 10))
                 .foregroundStyle(AE.memberAccent.opacity(0.85))
                 .frame(width: 12)
             Text(text)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -549,7 +549,7 @@ struct MemberView: View {
     ) -> some View {
         Button(action: action) {
             label()
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity).frame(height: 50)
                 .background(enabled ? AE.accentDeep : AE.accentDeep.opacity(0.4), in: Capsule())
@@ -649,16 +649,16 @@ struct MemberView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("选择支付方式")
-                            .font(.system(size: 19, weight: .bold, design: .rounded))
+                            .font(.ae(size: 19, weight: .bold, design: .rounded))
                             .foregroundStyle(AE.accent)
                         Text(activePay?.title ?? "到账后立即生效")
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                     }
                     Spacer(minLength: 8)
                     Button { showChannelPicker = false } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.ae(size: 12, weight: .bold))
                             .foregroundStyle(AE.textSecondary)
                             .frame(width: 28, height: 28)
                             .background(AE.accentSoft, in: Circle())
@@ -672,7 +672,7 @@ struct MemberView: View {
                 PayChannelRow(brand: .wechat) { Task { await startPay(.wxpay) } }
 
                 Text("付款完成后回到本页确认到账")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 6)

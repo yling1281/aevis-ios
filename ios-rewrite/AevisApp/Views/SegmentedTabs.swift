@@ -82,7 +82,7 @@ struct SegmentedTabs: View {
                     HStack(spacing: 0) {
                         ForEach(Array(tabs.enumerated()), id: \.offset) { i, name in
                             Text(name)
-                                .font(.system(size: fontSize,
+                                .font(.ae(size: fontSize,
                                               weight: selected == i ? selectedWeight : fontWeight))
                                 .foregroundStyle(selected == i ? .white : Color.primary.opacity(0.5))
                                 .lineLimit(1)

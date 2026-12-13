@@ -266,7 +266,7 @@ struct NoticeSheet: View {
                 // 正文占满剩余高度；全屏形态不再限高，长文自己滚。
                 ScrollView(showsIndicators: false) {
                     Text(bodyText)
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .lineSpacing(8)
                         .foregroundStyle(AE.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -319,14 +319,14 @@ struct NoticeSheet: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(titleText)
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .font(.ae(size: 22, weight: .bold, design: .rounded))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(2)
                     .minimumScaleFactor(0.9)
 
                 if !item.updatedAt.isEmpty {
                     Text(item.updatedAt)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .monospacedDigit()
                 }
@@ -342,7 +342,7 @@ struct NoticeSheet: View {
             if canClose { onClose() }
         } label: {
             Text(buttonTitle)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.ae(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)

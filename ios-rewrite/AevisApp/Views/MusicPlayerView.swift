@@ -392,12 +392,12 @@ struct MusicPlayerView: View {
 
             VStack(spacing: 2) {
                 Text(player.song?.name ?? "还没有选歌")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.ae(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(player.song?.artist ?? "未知歌手")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(Color.white.opacity(0.55))
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -451,7 +451,7 @@ struct MusicPlayerView: View {
                        cacheKey: player.song.map { MusicArtworkCache.songKey($0.id) })
                 .shadow(color: Color.black.opacity(0.38), radius: 26, y: 14)
             Text(creditLine)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(Color.white.opacity(0.5))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -510,7 +510,7 @@ struct MusicPlayerView: View {
                 Spacer(minLength: 0)
                 Text(MusicTime.short(max(total, 0)))
             }
-            .font(.system(size: 13))   // 2026-12-13：12 → 13（用户「下面那个有很小啥的」）
+            .font(.ae(size: 13))   // 2026-12-13：12 → 13（用户「下面那个有很小啥的」）
             .foregroundStyle(Color.white.opacity(0.66))
             .monospacedDigit()
         }
@@ -672,7 +672,7 @@ struct MusicPlayerView: View {
                         PersonaAvatar(persona: p, size: 24)
                     }
                     Text(personaName)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.ae(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -798,7 +798,7 @@ struct MusicPlayerView: View {
             }
 
             Text(togetherLine)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(Color.white.opacity(0.72))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
@@ -865,11 +865,11 @@ struct MusicPlayerView: View {
             if lines.isEmpty {
                 VStack(spacing: 10) {
                     Text("暂无歌词")
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(Color.white.opacity(0.5))
                     Button { showLyricBind = true } label: {
                         Text("绑定歌词")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.ae(size: 12, weight: .semibold))
                             .foregroundStyle(Color.white.opacity(0.9))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
@@ -891,7 +891,7 @@ struct MusicPlayerView: View {
                                 ForEach(lines.indices, id: \.self) { index in
                                     let active = currentIndex == index
                                     Text(lines[index].text)
-                                        .font(.system(size: active ? size : size * 0.86,
+                                        .font(.ae(size: active ? size : size * 0.86,
                                                       weight: active ? .bold : .regular))
                                         .foregroundStyle(Color.white.opacity(active ? 0.96 : 0.36))
                                         .multilineTextAlignment(.center)
@@ -956,11 +956,11 @@ struct MusicPlayerView: View {
                 // 没有歌词：一行小字 + 绑定入口，**不留大片空白**（这一块本身是 flexible 的）
                 VStack(spacing: 10) {
                     Text("暂无歌词")
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(Color.white.opacity(0.5))
                     Button { showLyricBind = true } label: {
                         Text("绑定歌词")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.ae(size: 12, weight: .semibold))
                             .foregroundStyle(Color.white.opacity(0.9))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
@@ -1004,7 +1004,7 @@ struct MusicPlayerView: View {
                           activeOpacity: Double) -> some View {
         let active = currentIndex == index
         return Text(line.text)
-            .font(.system(size: active ? activeSize : restSize, weight: active ? .bold : restWeight))
+            .font(.ae(size: active ? activeSize : restSize, weight: active ? .bold : restWeight))
             .foregroundStyle(Color.white.opacity(active ? activeOpacity : restOpacity))
             .multilineTextAlignment(.center)
             .lineLimit(2)
@@ -1041,7 +1041,7 @@ struct MusicPlayerView: View {
                 Spacer(minLength: 0)
                 Text(MusicTime.remaining(total: total, elapsed: showSeconds))
             }
-            .font(.system(size: 11))
+            .font(.ae(size: 11))
             .foregroundStyle(Color.white.opacity(0.55))
             .monospacedDigit()
             .padding(.horizontal, 20)
@@ -1198,7 +1198,7 @@ struct MusicPlayerView: View {
                 EmptyView()
             } else {
                 Text(toast)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
@@ -1369,7 +1369,7 @@ struct AEMarquee: View {
 
     private var label: some View {
         Text(text)
-            .font(.system(size: size, weight: weight))
+            .font(.ae(size: size, weight: weight))
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize()

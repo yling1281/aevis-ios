@@ -140,7 +140,7 @@ struct NeteaseLoginSheet: View {
                     qrSection
 
                     Text("登录这一步由我们的服务器代发验证码、代换登录态，登录完 cookie 只存在这台手机上；之后听歌、歌单、播放全部直连 music.163.com，不经过服务器。")
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 2)
@@ -170,11 +170,11 @@ struct NeteaseLoginSheet: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("在 App 内登录网易云")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
 
                 Text("打开的就是网易云官方登录页，用真实浏览器指纹提交，风控认它是「真人在手机里登录」，成功率最高。登录在手机上完成，不经过服务器。")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -182,7 +182,7 @@ struct NeteaseLoginSheet: View {
                     openWebLogin()
                 } label: {
                     Text("打开网易官方登录页")
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.ae(size: 13.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
@@ -208,7 +208,7 @@ struct NeteaseLoginSheet: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("直连接口，不走网页。网络出口或设备指纹被网易云盯上时会提示「环境有风险」，那就用上面的官方网页登录。")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
@@ -219,10 +219,10 @@ struct NeteaseLoginSheet: View {
                     } label: {
                         HStack(spacing: 3) {
                             Text("+\(ctcode)")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.ae(size: 13, weight: .medium))
                                 .foregroundStyle(AE.textPrimary)
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 8.5, weight: .semibold))
+                                .font(.ae(size: 8.5, weight: .semibold))
                                 .foregroundStyle(AE.textSecondary)
                         }
                         .padding(.horizontal, 10)
@@ -234,7 +234,7 @@ struct NeteaseLoginSheet: View {
                     TextField("", text: $phone)
                         .keyboardType(.numberPad)
                         .textContentType(.telephoneNumber)
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 10)
@@ -250,7 +250,7 @@ struct NeteaseLoginSheet: View {
                     TextField("", text: $captcha)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 10)
@@ -263,7 +263,7 @@ struct NeteaseLoginSheet: View {
 
                     Button { sendCode() } label: {
                         Text(countdown > 0 ? "\(countdown)秒后重发" : (sending ? "发送中…" : "发送验证码"))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.ae(size: 12, weight: .semibold))
                             .foregroundStyle(canSend ? .white : AE.textSecondary)
                             .frame(minWidth: 96)
                             .padding(.vertical, 10)
@@ -276,7 +276,7 @@ struct NeteaseLoginSheet: View {
 
                 Button { loginByCode() } label: {
                     Text(loggingIn ? "登录中…" : "登录网易云")
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.ae(size: 13.5, weight: .semibold))
                         .foregroundStyle(canSubmit ? .white : AE.textSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
@@ -313,7 +313,7 @@ struct NeteaseLoginSheet: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text("使用网易云音乐扫码登录，同步你的音乐。")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -329,10 +329,10 @@ struct NeteaseLoginSheet: View {
 
                 HStack(spacing: 6) {
                     Text("状态")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                     Text(qrState.text)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.ae(size: 11.5, weight: .medium))
                         .foregroundStyle(qrStateTint)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -349,7 +349,7 @@ struct NeteaseLoginSheet: View {
                             .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                         Text("用网易云音乐 App「扫一扫」")
-                            .font(.system(size: 10.5))
+                            .font(.ae(size: 10.5))
                             .foregroundStyle(AE.textSecondary)
                     }
                     .frame(maxWidth: .infinity)
@@ -380,15 +380,15 @@ struct NeteaseLoginSheet: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.ae(size: 13, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                     Text(note)
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.ae(size: 11, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.7))
             }
             .padding(.horizontal, 10)
@@ -404,10 +404,10 @@ struct NeteaseLoginSheet: View {
     private func successLine(_ text: String) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.accent)
             Text(text)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -418,11 +418,11 @@ struct NeteaseLoginSheet: View {
     private func noticeLine(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.warm)
                 .padding(.top, 1)
             Text(text)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -438,12 +438,12 @@ struct NeteaseLoginSheet: View {
         Button { openWebLogin() } label: {
             HStack(spacing: 6) {
                 Image(systemName: "safari")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.ae(size: 11.5, weight: .semibold))
                 Text("改用官方网页登录")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.ae(size: 12.5, weight: .semibold))
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.ae(size: 10, weight: .semibold))
                     .opacity(0.8)
             }
             .foregroundStyle(.white)

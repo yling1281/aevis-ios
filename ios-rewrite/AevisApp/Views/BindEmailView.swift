@@ -55,10 +55,10 @@ struct BindEmailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("绑定邮箱后即可使用完整账号功能")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .font(.ae(size: 20, weight: .semibold, design: .rounded))
                         .foregroundStyle(AE.textPrimary)
                     Text("邮箱是账号的唯一凭证。绑定后可以用于登录、找回密码和接收通知。")
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -74,7 +74,7 @@ struct BindEmailView: View {
                         .textInputAutocapitalization(.never)
                         .keyboardType(.emailAddress)
                         .autocorrectionDisabled()
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .foregroundStyle(AE.textPrimary)
                         .padding(.horizontal, 14)
                         .frame(height: 46)
@@ -85,14 +85,14 @@ struct BindEmailView: View {
                         TextField("6 位验证码", text: $code)
                             .textFieldStyle(.plain)
                             .keyboardType(.numberPad)
-                            .font(.system(size: 15))
+                            .font(.ae(size: 15))
                             .foregroundStyle(AE.textPrimary)
                             .frame(height: 46)
                         Button {
                             Task { await sendCode() }
                         } label: {
                             Text(resendLeft > 0 ? "\(resendLeft)s" : "获取验证码")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.ae(size: 13, weight: .medium))
                                 .foregroundStyle(AE.accent)
                                 .frame(minWidth: 82, minHeight: 40)
                         }
@@ -107,14 +107,14 @@ struct BindEmailView: View {
                             TextField("6 位验证码", text: $oldCode)
                                 .textFieldStyle(.plain)
                                 .keyboardType(.numberPad)
-                                .font(.system(size: 15))
+                                .font(.ae(size: 15))
                                 .foregroundStyle(AE.textPrimary)
                                 .frame(height: 46)
                             Button {
                                 Task { await sendOldCode() }
                             } label: {
                                 Text(oldResendLeft > 0 ? "\(oldResendLeft)s" : "获取验证码")
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.ae(size: 13, weight: .medium))
                                     .foregroundStyle(AE.accent)
                                     .frame(minWidth: 82, minHeight: 40)
                             }
@@ -128,9 +128,9 @@ struct BindEmailView: View {
                 if !tip.isEmpty {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "exclamationmark.circle")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.ae(size: 12, weight: .medium))
                         Text(tip)
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
@@ -141,7 +141,7 @@ struct BindEmailView: View {
                     Task { await submit() }
                 } label: {
                     Text(busy ? "提交中…" : "确认绑定")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                         .foregroundStyle(canSubmit ? Color.white : AE.textSecondary)
                         .frame(maxWidth: .infinity).frame(height: 46)
                         .background(
@@ -153,7 +153,7 @@ struct BindEmailView: View {
                 .disabled(busy)
 
                 Text("验证码 60 秒内有效；一个邮箱只能绑定一个账号。")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
             }
             .padding(20)
@@ -171,13 +171,13 @@ struct BindEmailView: View {
 
     private func fieldLabel(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12, weight: .medium))
+            .font(.ae(size: 12, weight: .medium))
             .foregroundStyle(AE.textSecondary)
     }
 
     private func infoCard(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12))
+            .font(.ae(size: 12))
             .foregroundStyle(AE.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(12)

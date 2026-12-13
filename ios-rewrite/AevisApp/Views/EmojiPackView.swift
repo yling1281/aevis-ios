@@ -98,9 +98,9 @@ struct EmojiPackView: View {
             Button { dismiss() } label: {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                     Text("表情包")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(AE.textPrimary)
                 .frame(minWidth: 64, minHeight: 44, alignment: .leading)
@@ -115,9 +115,9 @@ struct EmojiPackView: View {
             Button { showPlaza = true } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "square.grid.2x2")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.ae(size: 13, weight: .medium))
                     Text("去广场找")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.ae(size: 13, weight: .medium))
                 }
                 .foregroundStyle(AE.accent)
                 .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
@@ -135,7 +135,7 @@ struct EmojiPackView: View {
     private var statsLine: some View {
         HStack(spacing: 6) {
             Text(statsText)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -171,7 +171,7 @@ struct EmojiPackView: View {
                 // 这个能力在广场 tab 里也提示「请到创作者端」，端内保留一次入口，别把功能删掉。
                 Button { showPublish = true } label: {
                     Text("上传一套到广场")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.ae(size: 12, weight: .medium))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
@@ -190,10 +190,10 @@ struct EmojiPackView: View {
             AevisMascotMark(pose: .sleep, size: 96)
                 .opacity(0.92)
             Text("还没有下载表情包")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text("在广场挑一套，点「下载整组」就会真正存到本机，之后在这里直接看。")
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
@@ -202,9 +202,9 @@ struct EmojiPackView: View {
             Button { showPlaza = true } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "square.grid.2x2")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.ae(size: 13, weight: .semibold))
                     Text("去广场找")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.ae(size: 14, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 22)
@@ -230,7 +230,7 @@ struct EmojiPackView: View {
                     .overlay(alignment: .topTrailing) {
                         if !pack.isLocal {
                             Text("未存本机")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.ae(size: 9, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
@@ -240,12 +240,12 @@ struct EmojiPackView: View {
                     }
 
                 Text(pack.name)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
 
                 Text("\(pack.count) 张")
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
@@ -269,7 +269,7 @@ struct EmojiPackView: View {
                 .fill(AE.accentSoft)
                 .overlay(
                     Text(String(pack.name.prefix(1)))
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.ae(size: 22, weight: .bold))
                         .foregroundStyle(AE.textSecondary)
                 )
         }
@@ -279,7 +279,7 @@ struct EmojiPackView: View {
         Group {
             if !toast.isEmpty {
                 Text(toast)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
@@ -315,13 +315,13 @@ private struct LocalPackPage: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(headerLine)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if !pack.intro.isEmpty {
                         Text(pack.intro)
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textSecondary)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
@@ -364,7 +364,7 @@ private struct LocalPackPage: View {
     private var topBar: some View {
         ZStack {
             Text(pack.name)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.ae(size: 16, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 90)
@@ -372,7 +372,7 @@ private struct LocalPackPage: View {
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .frame(width: 44, height: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -384,7 +384,7 @@ private struct LocalPackPage: View {
 
                 Button { confirmDelete = true } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.ae(size: 15, weight: .medium))
                         .foregroundStyle(AE.warm)
                         .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
@@ -551,12 +551,12 @@ private struct EmojiPackDetailPage: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("\(authorText) · \(urls.count) 张 · \(downloads) 次下载")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
 
                     if !intro.isEmpty {
                         Text(intro)
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textSecondary)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
@@ -564,7 +564,7 @@ private struct EmojiPackDetailPage: View {
 
                     if !listError.isEmpty {
                         Text(listError)
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.warm)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -573,14 +573,14 @@ private struct EmojiPackDetailPage: View {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.mini)
                             Text("正在读取整组…")
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.textSecondary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 30)
                     } else if urls.isEmpty {
                         Text("这包表情暂时没有图片")
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 30)
@@ -604,7 +604,7 @@ private struct EmojiPackDetailPage: View {
 
                     if !tip.isEmpty {
                         Text(tip)
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -633,7 +633,7 @@ private struct EmojiPackDetailPage: View {
     private var topBar: some View {
         ZStack {
             Text(name)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.ae(size: 16, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 80)
@@ -641,7 +641,7 @@ private struct EmojiPackDetailPage: View {
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .frame(width: 44, height: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -653,7 +653,7 @@ private struct EmojiPackDetailPage: View {
 
                 Button { dismiss() } label: {
                     Text("完成")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.ae(size: 15, weight: .medium))
                         .foregroundStyle(AE.accent)
                         .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
@@ -680,10 +680,10 @@ private struct EmojiPackDetailPage: View {
                     ProgressView().controlSize(.mini).tint(.white)
                 } else {
                     Image(systemName: saved ? "checkmark" : "arrow.down.circle")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.ae(size: 14, weight: .semibold))
                 }
                 Text(saveTitle)
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.ae(size: 14.5, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
@@ -806,7 +806,7 @@ private struct EmojiPublishSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("选图后上传到服务器，提交后要人工审核，通过后别人才能在广场里看到。")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -819,9 +819,9 @@ private struct EmojiPublishSheet: View {
                                  photoLibrary: .shared()) {
                         HStack(spacing: 8) {
                             Image(systemName: "photo.on.rectangle.angled")
-                                .font(.system(size: 14, weight: .medium))
+                                .font(.ae(size: 14, weight: .medium))
                             Text(images.isEmpty ? "选择图片（最多 \(maxPhotos) 张）" : "已选 \(images.count) 张，点此重选")
-                                .font(.system(size: 13.5, weight: .medium))
+                                .font(.ae(size: 13.5, weight: .medium))
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(AE.accent)
@@ -834,7 +834,7 @@ private struct EmojiPublishSheet: View {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.mini)
                             Text("正在读取图片…")
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.textSecondary)
                         }
                     }
@@ -855,14 +855,14 @@ private struct EmojiPublishSheet: View {
 
                     if !statusText.isEmpty {
                         Text(statusText)
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if !errorText.isEmpty {
                         Text(errorText)
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.warm)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -871,7 +871,7 @@ private struct EmojiPublishSheet: View {
                         HStack(spacing: 6) {
                             if sending { ProgressView().controlSize(.mini).tint(.white) }
                             Text(sending ? "正在上传…" : "提交审核")
-                                .font(.system(size: 14.5, weight: .semibold))
+                                .font(.ae(size: 14.5, weight: .semibold))
                         }
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -907,10 +907,10 @@ private struct EmojiPublishSheet: View {
     private func field(_ title: String, text: Binding<String>, placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
             TextField(placeholder, text: text)
-                .font(.system(size: 13.5))
+                .font(.ae(size: 13.5))
                 .foregroundStyle(AE.textPrimary)
                 .padding(.horizontal, 12)
                 .frame(height: 42)

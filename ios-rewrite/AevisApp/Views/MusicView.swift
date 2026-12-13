@@ -1022,7 +1022,7 @@ struct MusicCloudBrowser: View {
         HStack(spacing: 10) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.ae(size: 17, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(AE.textPrimary.opacity(0.06)))
@@ -1033,7 +1033,7 @@ struct MusicCloudBrowser: View {
             .accessibilityLabel("返回")
 
             Text("网易云")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.ae(size: 17, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
 
             Spacer(minLength: 0)
@@ -1054,11 +1054,11 @@ struct MusicCloudBrowser: View {
                     Text(ncSession.loggedIn
                          ? (ncSession.nickname.isEmpty ? "已登录" : ncSession.nickname)
                          : "未登录 · 点这里登录")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.ae(size: 10.5, weight: .medium))
                         .foregroundStyle(ncSession.loggedIn ? AE.accent : AE.textSecondary)
                         .lineLimit(1)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.ae(size: 8, weight: .semibold))
                         .foregroundStyle(AE.textSecondary.opacity(0.7))
                 }
                 .padding(.leading, ncSession.loggedIn ? 4 : 9)
@@ -1106,7 +1106,7 @@ struct MusicCloudBrowser: View {
 
     private var ncAvatarFallback: some View {
         Text(String(ncSession.nickname.first ?? "网"))
-            .font(.system(size: 10, weight: .semibold))
+            .font(.ae(size: 10, weight: .semibold))
             .foregroundStyle(AE.accent)
             .frame(width: 22, height: 22)
             .background(Circle().fill(AE.accent.opacity(0.16)))
@@ -1130,11 +1130,11 @@ struct MusicCloudBrowser: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
+                .font(.ae(size: 14, weight: .medium))
                 .foregroundStyle(AE.textSecondary)
 
             TextField("搜歌 / 歌手 / 专辑", text: $query)
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .foregroundStyle(AE.textPrimary)
                 .submitLabel(.search)
                 .autocorrectionDisabled(true)
@@ -1145,7 +1145,7 @@ struct MusicCloudBrowser: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .buttonStyle(.plain)
@@ -1205,7 +1205,7 @@ struct MusicCloudBrowser: View {
             } else if !newsongsError.isEmpty || newsongs.isEmpty {
                 // 失败和空都只给一行灰字：用户要的是「能听」，不是一堆错误弹窗
                 Text("推荐新歌这次没拿到，点上面搜索试试")
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
@@ -1236,7 +1236,7 @@ struct MusicCloudBrowser: View {
                        cacheKey: MusicArtworkCache.songKey(song.id))
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: current && player.isPlaying ? "waveform" : "play.fill")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.ae(size: 9, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 22, height: 22)
                         .background(Color.black.opacity(0.42), in: Circle())
@@ -1244,13 +1244,13 @@ struct MusicCloudBrowser: View {
                 }
 
             Text(song.name)
-                .font(.system(size: 12.5, weight: current ? .semibold : .medium))
+                .font(.ae(size: 12.5, weight: current ? .semibold : .medium))
                 .foregroundStyle(current ? AE.accent : AE.textPrimary)
                 .lineLimit(1)
                 .frame(width: 108, alignment: .leading)
 
             Text(song.artist)
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
                 .frame(width: 108, alignment: .leading)
@@ -1268,15 +1268,15 @@ struct MusicCloudBrowser: View {
             // 二级页里点某个榜单才打开曲目 —— 所以这里所有点击都统一进二级页，不在这里直接开单。
             HStack(spacing: 8) {
                 Text("排行榜")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 0)
                 Button { showToplist = true } label: {
                     HStack(spacing: 3) {
                         Text("全部")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.ae(size: 11.5, weight: .medium))
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.ae(size: 9, weight: .semibold))
                     }
                     .foregroundStyle(AE.accent)
                     .contentShape(Rectangle())
@@ -1290,7 +1290,7 @@ struct MusicCloudBrowser: View {
                 loadingRow
             } else if !topsError.isEmpty || tops.isEmpty {
                 Text("排行榜没拿到")
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
@@ -1353,7 +1353,7 @@ struct MusicCloudBrowser: View {
                     // 「我喜欢的音乐」用一颗小红心区分（其余歌单不画，版面才干净）
                     if heart {
                         Image(systemName: "heart.fill")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .font(.ae(size: 8.5, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 19, height: 19)
                             .background(Color.red.opacity(0.86), in: Circle())
@@ -1362,9 +1362,9 @@ struct MusicCloudBrowser: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: 3) {
-                        Image(systemName: "play.fill").font(.system(size: 8, weight: .bold))
+                        Image(systemName: "play.fill").font(.ae(size: 8, weight: .bold))
                         Text("\(list.trackCount)")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.ae(size: 10, weight: .semibold))
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
@@ -1374,14 +1374,14 @@ struct MusicCloudBrowser: View {
                 }
 
             Text(list.name)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.ae(size: 12.5, weight: .medium))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .frame(width: 132, alignment: .leading)
 
             Text("\(list.playCountText) 次播放")
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
         }
         .frame(width: 132)
@@ -1398,9 +1398,9 @@ struct MusicCloudBrowser: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.ae(size: 11, weight: .semibold))
                     Text("推荐歌单")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.ae(size: 12, weight: .medium))
                 }
                 .foregroundStyle(AE.accent)
                 .frame(minHeight: 28, alignment: .leading)
@@ -1413,11 +1413,11 @@ struct MusicCloudBrowser: View {
                            cacheKey: MusicArtworkCache.playlistKey(list.id))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(list.name)
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.ae(size: 15.5, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(2)
                     Text("\(list.trackCount) 首 · \(list.playCountText) 次播放")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Spacer(minLength: 0)
@@ -1441,14 +1441,14 @@ struct MusicCloudBrowser: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Text("搜索「\(trimmed)」")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if searching { ProgressView().controlSize(.mini) }
                 else if !results.isEmpty {
                     Text("\(results.count) 首")
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
@@ -1488,12 +1488,12 @@ struct MusicCloudBrowser: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(song.name)
-                        .font(.system(size: 13.5, weight: current ? .semibold : .regular))
+                        .font(.ae(size: 13.5, weight: current ? .semibold : .regular))
                         .foregroundStyle(current ? AE.accent : AE.textPrimary)
                         .lineLimit(1)
                     if song.isPaid {
                         Text("VIP")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .font(.ae(size: 8.5, weight: .bold))
                             .foregroundStyle(AE.warm)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
@@ -1502,15 +1502,15 @@ struct MusicCloudBrowser: View {
                 }
                 HStack(spacing: 5) {
                     Text(song.artist)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                     if !song.album.isEmpty {
                         Text("·")
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                         Text(song.album)
-                            .font(.system(size: 11))
+                            .font(.ae(size: 11))
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
                     }
@@ -1520,14 +1520,14 @@ struct MusicCloudBrowser: View {
             Spacer(minLength: 4)
 
             Text(song.durationText)
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.textSecondary)
                 .monospacedDigit()
 
             // 正在播这首 → 换成一个「正在播」的图标
             // ⚠️ 别加 `.symbolEffect`：那是 iOS 17+ API，部署目标是 16.0，裸调用编译就挂。
             Image(systemName: current && player.isPlaying ? "waveform" : "play.circle")
-                .font(.system(size: 17, weight: .regular))
+                .font(.ae(size: 17, weight: .regular))
                 .foregroundStyle(current ? AE.accent : AE.textSecondary.opacity(0.75))
         }
         .padding(.horizontal, 11)
@@ -1543,9 +1543,9 @@ struct MusicCloudBrowser: View {
             if !player.errorText.isEmpty {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                     Text(player.errorText)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(AE.warm)
@@ -1557,11 +1557,11 @@ struct MusicCloudBrowser: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(player.song?.name ?? "")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.ae(size: 13, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
                     Text(playSubtitle)
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                 }
@@ -1573,7 +1573,7 @@ struct MusicCloudBrowser: View {
                 } else {
                     Button { player.toggle() } label: {
                         Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 31))
+                            .font(.ae(size: 31))
                             .foregroundStyle(AE.accent)
                             .symbolRenderingMode(.hierarchical)
                     }
@@ -1623,10 +1623,10 @@ struct MusicCloudBrowser: View {
     private func sectionTitle(_ title: String, note: String) -> some View {
         HStack(spacing: 6) {
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text(note)
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
             Spacer(minLength: 0)
         }
@@ -1636,7 +1636,7 @@ struct MusicCloudBrowser: View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
             Text("正在加载…")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
             Spacer(minLength: 0)
         }
@@ -1646,7 +1646,7 @@ struct MusicCloudBrowser: View {
 
     private func emptyLine(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12.5))
+            .font(.ae(size: 12.5))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, 26)
@@ -1656,17 +1656,17 @@ struct MusicCloudBrowser: View {
     private func errorLine(_ text: String, retry: @escaping () -> Void) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.warm)
                 .padding(.top, 1)
             Text(text)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button(action: retry) {
                 Text("重试")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.ae(size: 11.5, weight: .semibold))
                     .foregroundStyle(AE.accent)
                     .frame(minHeight: 24)
             }
@@ -1877,7 +1877,7 @@ struct CoverImage: View {
         ZStack {
             AE.accentSoft
             Image(systemName: "music.note")
-                .font(.system(size: size * 0.32, weight: .medium))
+                .font(.ae(size: size * 0.32, weight: .medium))
                 .foregroundStyle(AE.textSecondary.opacity(0.7))
         }
     }
@@ -2011,7 +2011,7 @@ struct DuoAvatar: View {
                 endPoint: .bottomTrailing
             )
             Text(letter)
-                .font(.system(size: size * 0.38, weight: .medium))
+                .font(.ae(size: size * 0.38, weight: .medium))
                 .foregroundStyle(AE.textSecondary)
         }
     }

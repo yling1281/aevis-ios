@@ -37,7 +37,7 @@ struct PromotionView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("粘贴作品分享链接，人工审核通过后发放墨点。")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -45,7 +45,7 @@ struct PromotionView: View {
                         Text(activityTitle.isEmpty
                              ? "每条最高 \(maxReward) 墨点"
                              : "「\(activityTitle)」每条最高 \(maxReward) 墨点")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.ae(size: 11.5, weight: .medium))
                             .foregroundStyle(AE.accent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -80,9 +80,9 @@ struct PromotionView: View {
             Button { dismiss() } label: {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                     Text("宣传活动")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(AE.textPrimary)
                 .frame(minWidth: 64, minHeight: 44, alignment: .leading)
@@ -95,7 +95,7 @@ struct PromotionView: View {
 
             Button { Task { await load() } } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                     .frame(width: 44, height: 44, alignment: .trailing)
                     .contentShape(Rectangle())
@@ -114,10 +114,10 @@ struct PromotionView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "link")
-                    .font(.system(size: 13))
+                    .font(.ae(size: 13))
                     .foregroundStyle(AE.textSecondary)
                 TextField("粘贴作品分享链接", text: $text, axis: .vertical)
-                    .font(.system(size: 13))
+                    .font(.ae(size: 13))
                     .foregroundStyle(AE.textPrimary)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -132,7 +132,7 @@ struct PromotionView: View {
                 HStack(spacing: 6) {
                     if sending { ProgressView().controlSize(.mini).tint(.white) }
                     Text(sending ? "正在提交…" : "提交审核")
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.ae(size: 14.5, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -144,7 +144,7 @@ struct PromotionView: View {
             .disabled(!canSubmit)
 
             Text("支持 B 站 / 抖音 / 小红书 / 微博 等作品分享链接；审核通过后墨点自动到账。")
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -159,10 +159,10 @@ struct PromotionView: View {
     private var errorCard: some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.warm)
             Text(errorText)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -193,11 +193,11 @@ struct PromotionView: View {
     private func statRow(_ title: String, _ value: String) -> some View {
         HStack(spacing: 10) {
             Text(title)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
             Spacer(minLength: 0)
             Text(loaded ? value : "—")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
         }
         .frame(height: 46)
@@ -209,14 +209,14 @@ struct PromotionView: View {
     private var listSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("我的提交")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.ae(size: 13, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
 
             if loading && items.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.mini)
                     Text("正在读取…")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -224,10 +224,10 @@ struct PromotionView: View {
             } else if items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "paperplane")
-                        .font(.system(size: 24))
+                        .font(.ae(size: 24))
                         .foregroundStyle(AE.textSecondary.opacity(0.7))
                     Text(session.token?.isEmpty == false ? "还没有提交过作品" : "登录后才能提交作品")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -245,26 +245,26 @@ struct PromotionView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(item.statusText)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.ae(size: 10.5, weight: .semibold))
                     .foregroundStyle(item.statusColor)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(item.statusColor.opacity(0.14), in: Capsule())
                 if item.rewardPoints > 0 {
                     Text("+\(item.rewardPoints) 墨点")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.ae(size: 10.5, weight: .semibold))
                         .foregroundStyle(AE.accent)
                 }
                 Spacer(minLength: 0)
                 if !item.createdAt.isEmpty {
                     Text(String(item.createdAt.prefix(16)).replacingOccurrences(of: "T", with: " "))
-                        .font(.system(size: 10))
+                        .font(.ae(size: 10))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
 
             Text(item.url)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(2)
                 .truncationMode(.middle)
@@ -272,14 +272,14 @@ struct PromotionView: View {
 
             if !item.activityTitle.isEmpty {
                 Text("活动：\(item.activityTitle)")
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
 
             if !item.rejectReason.isEmpty {
                 Text("原因：\(item.rejectReason)")
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.warm)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -293,7 +293,7 @@ struct PromotionView: View {
         Group {
             if !toast.isEmpty {
                 Text(toast)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)

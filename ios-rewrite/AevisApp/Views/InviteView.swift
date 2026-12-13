@@ -34,7 +34,7 @@ struct InviteView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("把推广码发给朋友：对方注册时填上，你就得墨点，对方也有见面礼。")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -68,9 +68,9 @@ struct InviteView: View {
             Button { dismiss() } label: {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                     Text("邀请好友")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(AE.textPrimary)
                 .frame(minWidth: 64, minHeight: 44, alignment: .leading)
@@ -83,7 +83,7 @@ struct InviteView: View {
 
             Button { Task { await load() } } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                     .frame(width: 44, height: 44, alignment: .trailing)
                     .contentShape(Rectangle())
@@ -99,10 +99,10 @@ struct InviteView: View {
     private var errorCard: some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.warm)
             Text(errorText)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -117,22 +117,22 @@ struct InviteView: View {
     private var codeCard: some View {
         VStack(spacing: 12) {
             Text("我的推广码")
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
 
             if loading && code.isEmpty {
                 ProgressView().controlSize(.small).frame(height: 52)
             } else if code.isEmpty {
                 Text("—")
-                    .font(.system(size: 32, weight: .bold, design: .monospaced))
+                    .font(.ae(size: 32, weight: .bold, design: .monospaced))
                     .foregroundStyle(AE.textSecondary)
                     .frame(height: 52)
                 Text(session.token?.isEmpty == false ? "推广码暂时取不到，点右上角刷新" : "登录后才能看到推广码")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
             } else {
                 Text(code)
-                    .font(.system(size: 34, weight: .bold, design: .monospaced))
+                    .font(.ae(size: 34, weight: .bold, design: .monospaced))
                     .foregroundStyle(AE.textPrimary)
                     .tracking(6)
                     .textSelection(.enabled)
@@ -146,9 +146,9 @@ struct InviteView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "doc.on.doc")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.ae(size: 13, weight: .medium))
                         Text("复制")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.ae(size: 14, weight: .semibold))
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -165,9 +165,9 @@ struct InviteView: View {
                     ShareLink(item: shareText) {
                         HStack(spacing: 5) {
                             Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.ae(size: 13, weight: .medium))
                             Text("分享")
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.ae(size: 14, weight: .semibold))
                         }
                         .foregroundStyle(AE.accent)
                         .frame(maxWidth: .infinity)
@@ -185,9 +185,9 @@ struct InviteView: View {
     private var disabledShareLabel: some View {
         HStack(spacing: 5) {
             Image(systemName: "square.and.arrow.up")
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
             Text("分享")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
         }
         .foregroundStyle(AE.textSecondary)
         .frame(maxWidth: .infinity)
@@ -217,15 +217,15 @@ struct InviteView: View {
     private func statRow(_ title: String, _ value: String, _ icon: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
                 .frame(width: 20, alignment: .center)
             Text(title)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
             Spacer(minLength: 0)
             Text(loaded ? value : "—")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
         }
         .frame(height: 46)
@@ -235,11 +235,11 @@ struct InviteView: View {
     private var noteCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(ruleText)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text("新用户注册时填推广码，或注册后在「邀请」里补填，都算一次邀请；一个账号只能被邀请一次。")
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -280,7 +280,7 @@ struct InviteView: View {
         Group {
             if !toast.isEmpty {
                 Text(toast)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)

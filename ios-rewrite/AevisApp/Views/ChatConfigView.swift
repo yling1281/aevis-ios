@@ -70,7 +70,7 @@ struct ChatConfigView: View {
 
                 if !tip.isEmpty {
                     Text(tip)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
@@ -153,11 +153,11 @@ struct ChatConfigView: View {
             } label: {
                 HStack(spacing: 0) {
                     Text("更多上下文设置")
-                        .font(.system(size: 14.5))
+                        .font(.ae(size: 14.5))
                         .foregroundStyle(AE.textPrimary)
                     Spacer(minLength: 8)
                     Text("记忆与摘要")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                     chevron
                 }
@@ -185,7 +185,7 @@ struct ChatConfigView: View {
             Button { colorTarget = .peer } label: {
                 HStack(spacing: 8) {
                     Text("对方气泡颜色")
-                        .font(.system(size: 14.5))
+                        .font(.ae(size: 14.5))
                         .foregroundStyle(AE.textPrimary)
                     Spacer(minLength: 8)
                     Circle()
@@ -204,7 +204,7 @@ struct ChatConfigView: View {
             Button { colorTarget = .mine } label: {
                 HStack(spacing: 8) {
                     Text("我的气泡颜色")
-                        .font(.system(size: 14.5))
+                        .font(.ae(size: 14.5))
                         .foregroundStyle(AE.textPrimary)
                     Spacer(minLength: 8)
                     Circle()
@@ -250,7 +250,7 @@ struct ChatConfigView: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             )
             Text(previewInitial)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.ae(size: 11, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
         }
         .frame(width: 26, height: 26)
@@ -270,7 +270,7 @@ struct ChatConfigView: View {
                         alignedTrailing: Bool) -> some View {
         if bubbleStyle == 0 {
             Text(text)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(textColor)
                 .multilineTextAlignment(.leading)
                 .padding(.horizontal, 11)
@@ -279,7 +279,7 @@ struct ChatConfigView: View {
                 .frame(maxWidth: 240, alignment: alignedTrailing ? .trailing : .leading)
         } else {
             Text(text)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textPrimary)
                 .padding(.vertical, 2)
                 .frame(maxWidth: 240, alignment: alignedTrailing ? .trailing : .leading)
@@ -298,7 +298,7 @@ struct ChatConfigView: View {
         card {
             HStack(spacing: 8) {
                 Text("括号内容变浅")
-                    .font(.system(size: 14.5))
+                    .font(.ae(size: 14.5))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Toggle("", isOn: $parenDim)
@@ -312,7 +312,7 @@ struct ChatConfigView: View {
             divider
 
             Text("头像显示")
-                .font(.system(size: 14.5))
+                .font(.ae(size: 14.5))
                 .foregroundStyle(AE.textPrimary)
 
             SegmentedTabs(tabs: avatarTabs, selected: $avatarMode,
@@ -326,7 +326,7 @@ struct ChatConfigView: View {
         card {
             HStack(spacing: 8) {
                 Text("后台接收主动消息")
-                    .font(.system(size: 14.5))
+                    .font(.ae(size: 14.5))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Toggle("", isOn: $keepAlive)
@@ -345,7 +345,7 @@ struct ChatConfigView: View {
         let current = target == .peer ? peerColorHex : myColorHex
         return VStack(alignment: .leading, spacing: 16) {
             Text(target == .peer ? "对方气泡颜色" : "我的气泡颜色")
-                .font(.system(size: AE.sectionTitle, weight: .semibold))
+                .font(.ae(size: AE.sectionTitle, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
@@ -365,7 +365,7 @@ struct ChatConfigView: View {
                                                     lineWidth: current.lowercased() == hex.lowercased() ? 2 : 1)
                                 )
                             Text(name)
-                                .font(.system(size: 11))
+                                .font(.ae(size: 11))
                                 .foregroundStyle(AE.textSecondary)
                         }
                         .frame(maxWidth: .infinity)
@@ -384,7 +384,7 @@ struct ChatConfigView: View {
 
     private func groupTitle(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.ae(size: 11.5, weight: .medium))
             .foregroundStyle(AE.textSecondary.opacity(0.75))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 4)
@@ -407,11 +407,11 @@ struct ChatConfigView: View {
     private func valueRow(title: String, value: String) -> some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 14.5))
+                .font(.ae(size: 14.5))
                 .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(size: 13.5))
+                .font(.ae(size: 13.5))
                 .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
         }
@@ -420,14 +420,14 @@ struct ChatConfigView: View {
 
     private var chevron: some View {
         Image(systemName: "chevron.right")
-            .font(.system(size: 11.5, weight: .semibold))
+            .font(.ae(size: 11.5, weight: .semibold))
             .foregroundStyle(AE.textSecondary.opacity(0.45))
             .padding(.leading, 8)
     }
 
     private func hint(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5))
+            .font(.ae(size: 11.5))
             .foregroundStyle(AE.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

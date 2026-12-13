@@ -57,7 +57,7 @@ struct PlazaPersonaDetailView: View {
                     bodyCard
                     if !tip.isEmpty {
                         Text(tip)
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -85,9 +85,9 @@ struct PlazaPersonaDetailView: View {
             Button { dismiss() } label: {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                     Text("人设详情")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(AE.textPrimary)
                 .frame(minWidth: 84, minHeight: 44, alignment: .leading)
@@ -100,7 +100,7 @@ struct PlazaPersonaDetailView: View {
 
             Button { showReport = true } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.ae(size: 18, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .frame(width: 44, height: 44, alignment: .trailing)
                     .contentShape(Rectangle())
@@ -135,7 +135,7 @@ struct PlazaPersonaDetailView: View {
             .overlay(alignment: .bottom) { authorCard }
 
             Text("形象图 \(min(index + 1, max(images.count, 1)))/\(max(images.count, 1))")
-                .font(.system(size: 11, weight: .medium))
+                .font(.ae(size: 11, weight: .medium))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
@@ -164,18 +164,18 @@ struct PlazaPersonaDetailView: View {
             PersonaAvatar(persona: localPersona, size: 40, scope: "plaza:p:\(persona.id)")
             VStack(alignment: .leading, spacing: 2) {
                 Text(persona.name)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ae(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 Text("\(authorLine) 发布")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             if persona.isOfficial {
                 Text("官方")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.ae(size: 9.5, weight: .bold))
                     // 2026-12-12：白字 on brandPurple = 2.88:1（< 4.5），
                     // 与 CheckInView / GrowthView 统一用深墨 #1C2231 → 5.51:1，底色不动。
                     .foregroundStyle(Color.hex(0x1C2231))
@@ -193,18 +193,18 @@ struct PlazaPersonaDetailView: View {
     private var statsRow: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
-                Image(systemName: "pawprint.fill").font(.system(size: 10))
+                Image(systemName: "pawprint.fill").font(.ae(size: 10))
                 Text("\(PlazaView.compactCount(persona.adoptCount)) 次下载")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
             }
             .foregroundStyle(AE.textSecondary)
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(AE.accentSoft.opacity(0.8), in: Capsule())
 
             HStack(spacing: 4) {
-                Image(systemName: "photo.on.rectangle.angled").font(.system(size: 10))
+                Image(systemName: "photo.on.rectangle.angled").font(.ae(size: 10))
                 Text("形象图 \(max(images.count, 1))")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
             }
             .foregroundStyle(AE.textSecondary)
             .padding(.horizontal, 10).padding(.vertical, 5)
@@ -221,15 +221,15 @@ struct PlazaPersonaDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("人设")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.ae(size: 15, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer()
                 Text("\(bodyText.count) 字")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
             }
             Text(bodyText.isEmpty ? "这个角色还没有填写人设正文。" : bodyText)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textPrimary.opacity(0.88))
                 .lineSpacing(4)
                 .lineLimit(expanded ? nil : 6)
@@ -240,9 +240,9 @@ struct PlazaPersonaDetailView: View {
                 Button { withAnimation(.easeInOut(duration: 0.2)) { expanded = true } } label: {
                     HStack(spacing: 2) {
                         Text("查看全部")
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.ae(size: 9, weight: .semibold))
                     }
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(AE.accent)
                 }
                 .buttonStyle(.plain)
@@ -260,9 +260,9 @@ struct PlazaPersonaDetailView: View {
             Button { Task { await adopt() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: added ? "checkmark" : "plus")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.ae(size: 14, weight: .semibold))
                     Text(added ? "已添加到我的角色" : "添加为好友")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -304,7 +304,7 @@ struct PlazaPersonaDetailView: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay(
                     Text(String(persona.name.prefix(1)))
-                        .font(.system(size: 40, weight: .bold))
+                        .font(.ae(size: 40, weight: .bold))
                         .foregroundStyle(.white.opacity(0.68))
                 )
         }
@@ -338,12 +338,12 @@ struct PlazaPackDetailView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("\(authorLine) · \(pack.count) 张 · \(max(pack.downloads, pack.useCount)) 次下载")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
 
                     if pack.intro.isEmpty == false {
                         Text(pack.intro)
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textSecondary)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
@@ -369,7 +369,7 @@ struct PlazaPackDetailView: View {
 
                     if pack.items.isEmpty {
                         Text("这包表情暂时没有图片")
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 30)
@@ -377,7 +377,7 @@ struct PlazaPackDetailView: View {
 
                     if !tip.isEmpty {
                         Text(tip)
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -395,7 +395,7 @@ struct PlazaPackDetailView: View {
     private var topBar: some View {
         ZStack {
             Text(pack.name)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.ae(size: 16, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 90)
@@ -403,7 +403,7 @@ struct PlazaPackDetailView: View {
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .frame(width: 44, height: 44, alignment: .leading)
                         .contentShape(Rectangle())
@@ -415,7 +415,7 @@ struct PlazaPackDetailView: View {
 
                 Button { dismiss() } label: {
                     Text("完成")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.ae(size: 15, weight: .medium))
                         .foregroundStyle(AE.accent)
                         .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
@@ -432,9 +432,9 @@ struct PlazaPackDetailView: View {
             Button { Task { await download() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: done ? "checkmark" : "arrow.down.circle")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.ae(size: 14, weight: .semibold))
                     Text(done ? "已下载到我的表情包" : "下载整组（\(pack.count) 张）到我的表情包")
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.ae(size: 14.5, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }

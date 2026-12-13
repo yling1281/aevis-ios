@@ -170,9 +170,9 @@ struct HomeView: View {
         .sheet(isPresented: $showShop) {
             // 仅预览态（无 MainTabView 注入回调）时用；真机走 fullScreenCover
             VStack(spacing: 14) {
-                Image(systemName: "bag").font(.system(size: 34)).foregroundStyle(AE.accent)
-                Text("商城即将上线").font(.system(size: 18, weight: .semibold))
-                Text("第 2 轮接入五大分区").font(.system(size: 13)).foregroundStyle(AE.textSecondary)
+                Image(systemName: "bag").font(.ae(size: 34)).foregroundStyle(AE.accent)
+                Text("商城即将上线").font(.ae(size: 18, weight: .semibold))
+                Text("第 2 轮接入五大分区").font(.ae(size: 13)).foregroundStyle(AE.textSecondary)
                 Button("知道了") { showShop = false }.foregroundStyle(AE.accent)
             }
             .padding(30)
@@ -180,8 +180,8 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showMember) {
             VStack(spacing: 14) {
-                Image(systemName: "crown").font(.system(size: 34)).foregroundStyle(AE.accent)
-                Text("会员页请在主页入口打开").font(.system(size: 18, weight: .semibold))
+                Image(systemName: "crown").font(.ae(size: 34)).foregroundStyle(AE.accent)
+                Text("会员页请在主页入口打开").font(.ae(size: 18, weight: .semibold))
                 Button("知道了") { showMember = false }.foregroundStyle(AE.accent)
             }
             .padding(30)
@@ -215,12 +215,12 @@ struct HomeView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(greetingTitle)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .font(.ae(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Text("今天想聊点什么？")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
             }
 
@@ -234,7 +234,7 @@ struct HomeView: View {
             // 签到入口（2.8）：主页可见，点开是独立页，不占服务宫格的位置。
             Button { showCheckIn = true } label: {
                 Image(systemName: "calendar.badge.checkmark")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.ae(size: 15, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 30, height: 30)
                     // 2026-12-13（液态玻璃补全）：原来是 `AE.accentSoft` 实心小圆 ——
@@ -291,7 +291,7 @@ struct HomeView: View {
                 )
             )
             Text(String(placeholderName.prefix(1)))
-                .font(.system(size: 18, weight: .semibold))
+                .font(.ae(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
         }
     }
@@ -320,21 +320,21 @@ struct HomeView: View {
         return VStack(alignment: .trailing, spacing: 1) {
             if !w.place.isEmpty {
                 Text(w.place)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.ae(size: 9.5, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
             HStack(spacing: 4) {
                 Image(systemName: info.symbol)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.ae(size: 11, weight: .medium))
                 Text("\(info.text) \(w.tempC)°")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.ae(size: 11.5, weight: .medium))
             }
             .foregroundStyle(AE.accent)
 
             if let age = weatherAgeText {
                 Text(age)
-                    .font(.system(size: 8.5))
+                    .font(.ae(size: 8.5))
                     .foregroundStyle(AE.textSecondary.opacity(0.85))
                     .lineLimit(1)
             }
@@ -408,10 +408,10 @@ struct HomeView: View {
                 Button { withAnimation(.easeInOut(duration: 0.18)) { usageExpanded.toggle() } } label: {
                     HStack(spacing: 5) {
                         Text("用量额度")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.ae(size: 17, weight: .semibold))
                             .foregroundStyle(usageInk)
                         Image(systemName: usageExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.ae(size: 12, weight: .semibold))
                             .foregroundStyle(usageGray)
                     }
                 }
@@ -445,20 +445,20 @@ struct HomeView: View {
                             color: usageInk
                         )
                         Text("%")
-                            .font(.system(size: 18, weight: .semibold, design: .rounded))
+                            .font(.ae(size: 18, weight: .semibold, design: .rounded))
                             .foregroundStyle(usageInk)
                         Spacer(minLength: 8)
                         Text("已用 \(q.percent)%")
-                            .font(.system(size: 13))
+                            .font(.ae(size: 13))
                             .foregroundStyle(usageGray)
                             .monospacedDigit()
                     } else {
                         Text("—")
-                            .font(.system(size: 52, weight: .heavy, design: .rounded))
+                            .font(.ae(size: 52, weight: .heavy, design: .rounded))
                             .foregroundStyle(usageInk)
                         Spacer(minLength: 8)
                         Text("已用 —")
-                            .font(.system(size: 13))
+                            .font(.ae(size: 13))
                             .foregroundStyle(usageGray)
                     }
                 }
@@ -494,12 +494,12 @@ struct HomeView: View {
                 // 行 4：底部 13pt 灰字，左右两端
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(remainingMessagesLine)
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(usageGray)
                     Spacer(minLength: 6)
                     if let reset = resetTimeLine {
                         Text(reset)
-                            .font(.system(size: 13))
+                            .font(.ae(size: 13))
                             .foregroundStyle(usageGray)
                             .lineLimit(1)
                     }
@@ -548,13 +548,13 @@ struct HomeView: View {
     private func quotaCapsule(_ text: String, symbol: String?, showNew: Bool) -> some View {
         HStack(spacing: 4) {
             if let symbol {
-                Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                Image(systemName: symbol).font(.ae(size: 12, weight: .semibold))
             }
             Text(text)
-                .font(.system(size: 12, weight: .medium))
+                .font(.ae(size: 12, weight: .medium))
             if showNew {
                 Text("NEW")
-                    .font(.system(size: 7, weight: .heavy))
+                    .font(.ae(size: 7, weight: .heavy))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 3).padding(.vertical, 1)
                     .background(Color.hex(0xE5484D), in: Capsule())
@@ -648,13 +648,13 @@ struct HomeView: View {
                 )
                 Text("· 约还能聊 \(points.estMessages) 条（独立单位）")
             }
-            .font(.system(size: 11.5))
+            .font(.ae(size: 11.5))
             .foregroundStyle(usageGray)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
         } else {
             Text(balanceLine)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(usageGray)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -793,7 +793,7 @@ struct HomeView: View {
 
     private func capsule(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11, weight: .medium))
+            .font(.ae(size: 11, weight: .medium))
             .foregroundStyle(AE.accent)
             .padding(.horizontal, 10).padding(.vertical, 5)
             // 2026-12-13（液态玻璃补全）：同 `quotaCapsule` —— 实色 `AE.accentSoft` 胶囊 → 玻璃胶囊。
@@ -810,10 +810,10 @@ struct HomeView: View {
         } label: {
             HStack(spacing: 6) {
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.ae(size: 15, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.ae(size: 11, weight: .semibold))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 0)
             }
@@ -1030,11 +1030,11 @@ struct HomeView: View {
     private func serviceNoticeBanner(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "megaphone.fill")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.ae(size: 12, weight: .semibold))
                 .foregroundStyle(AE.accent)
                 .padding(.top, 1)
             Text(text)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -1042,7 +1042,7 @@ struct HomeView: View {
                 withAnimation(.easeInOut(duration: 0.18)) { dismissedNotice = text }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.ae(size: 10, weight: .semibold))
                     .foregroundStyle(AE.textSecondary)
                     .padding(4)
             }
@@ -1127,7 +1127,7 @@ struct HomeView: View {
                     DogIconView(icon: item.dog, size: 28)
                 }
                 Text(item.label)
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -1141,7 +1141,7 @@ struct HomeView: View {
 
     private var tipBanner: some View {
         Text(tip)
-            .font(.system(size: 12))
+            .font(.ae(size: 12))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, 6)

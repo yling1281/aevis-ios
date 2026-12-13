@@ -82,7 +82,7 @@ struct NeteaseMineView: View {
                     }
 
                     Text("登录态（cookie）只存在这台手机上，退出后会彻底清掉；搜索和免费曲照常能听。")
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary.opacity(0.9))
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
@@ -119,7 +119,7 @@ struct NeteaseMineView: View {
             HStack(spacing: 10) {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .frame(width: 44, height: 44)
                         .background(Circle().fill(AE.textPrimary.opacity(0.06)))
@@ -135,7 +135,7 @@ struct NeteaseMineView: View {
             .padding(.top, 4)
 
             Text("我的设置")
-                .font(.system(size: 27, weight: .bold))
+                .font(.ae(size: 27, weight: .bold))
                 .foregroundStyle(AE.textPrimary)
                 .padding(.horizontal, 16)
         }
@@ -153,14 +153,14 @@ struct NeteaseMineView: View {
 
                 VStack(alignment: .leading, spacing: 7) {
                     Text(displayName)
-                        .font(.system(size: 19, weight: .semibold))
+                        .font(.ae(size: 19, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
 
                     HStack(spacing: 6) {
                         if let d = detail, d.level > 0 {
                             Text("Lv.\(d.level)")
-                                .font(.system(size: 9.5, weight: .bold))
+                                .font(.ae(size: 9.5, weight: .bold))
                                 .foregroundStyle(AE.accent)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -168,14 +168,14 @@ struct NeteaseMineView: View {
                         }
                         if let d = detail, d.isVip {
                             Text("VIP")
-                                .font(.system(size: 9.5, weight: .bold))
+                                .font(.ae(size: 9.5, weight: .bold))
                                 .foregroundStyle(Color.hex(0xB8860B))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Color.hex(0xF2E2A8).opacity(0.55)))
                         }
                         Text("网易云音乐")
-                            .font(.system(size: 10.5))
+                            .font(.ae(size: 10.5))
                             .foregroundStyle(AE.textSecondary)
                     }
 
@@ -193,7 +193,7 @@ struct NeteaseMineView: View {
 
                 // 「再点一层看账号详情」的暗示（本页只负责看，退出登录在下一层）
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.ae(size: 11, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.55))
             }
             .padding(16)
@@ -209,11 +209,11 @@ struct NeteaseMineView: View {
     private func statCell(_ title: String, _ value: Int) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(Self.countText(value))
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(1)
             Text(title)
-                .font(.system(size: 9.5))
+                .font(.ae(size: 9.5))
                 .foregroundStyle(AE.textSecondary)
         }
     }
@@ -244,7 +244,7 @@ struct NeteaseMineView: View {
                     .scaledToFill()
             } else {
                 Text(String(displayName.first ?? "网"))
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.ae(size: 26, weight: .semibold))
                     .foregroundStyle(AE.accent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AE.accent.opacity(0.14))
@@ -275,11 +275,11 @@ struct NeteaseMineView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 0)
                 Text(note)
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
             }
             .padding(.horizontal, 2)
@@ -319,7 +319,7 @@ struct NeteaseMineView: View {
                     .overlay(alignment: .topLeading) {
                         if heart {
                             Image(systemName: "heart.fill")
-                                .font(.system(size: 7.5, weight: .bold))
+                                .font(.ae(size: 7.5, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 17, height: 17)
                                 .background(Color.red.opacity(0.86), in: Circle())
@@ -329,18 +329,18 @@ struct NeteaseMineView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(list.name)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
                     Text("\(list.trackCount) 首")
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                 }
 
                 Spacer(minLength: 0)
 
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.ae(size: 11, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.55))
             }
             .padding(.vertical, 8)
@@ -356,7 +356,7 @@ struct NeteaseMineView: View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.mini)
             Text("正在同步我的歌单…")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .center)
@@ -366,15 +366,15 @@ struct NeteaseMineView: View {
     private var emptyCard: some View {
         VStack(spacing: 8) {
             Image(systemName: "music.note.list")
-                .font(.system(size: 22, weight: .light))
+                .font(.ae(size: 22, weight: .light))
                 .foregroundStyle(AE.textSecondary.opacity(0.7))
             Text(loadError.isEmpty ? "这个账号还没有歌单" : loadError)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
             if !loadError.isEmpty {
                 Button("重试") { Task { await load() } }
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.ae(size: 12, weight: .semibold))
                     .foregroundStyle(AE.accent)
                     .buttonStyle(.plain)
             }

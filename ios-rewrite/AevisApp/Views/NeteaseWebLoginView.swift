@@ -239,7 +239,7 @@ struct NeteaseWebLoginPage: View {
         HStack(spacing: 10) {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(AE.textPrimary.opacity(0.06)))
@@ -250,10 +250,10 @@ struct NeteaseWebLoginPage: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(mode.title)
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.ae(size: 14.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Text(probe.done ? "登录成功" : "登录在手机上完成，不经过服务器")
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
             }
 
@@ -261,7 +261,7 @@ struct NeteaseWebLoginPage: View {
 
             if probe.progress > 0, probe.progress < 1, !probe.done {
                 Text("\(Int(probe.progress * 100))%")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.ae(size: 10.5, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
             }
         }

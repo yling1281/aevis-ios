@@ -58,14 +58,14 @@ struct AccountInfoView: View {
 
                 if loadFailed {
                     Text("账号信息没取到（下拉可重试）。下面照旧显示本机登录邮箱，不编其它字段。")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 4)
                 }
 
                 Text("这一页只管账号信息。头像、名称、我的人设、用户状态都在「个人资料」页。")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary.opacity(0.85))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
@@ -143,19 +143,19 @@ struct AccountInfoView: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "link")
-                        .font(.system(size: 17, weight: .regular))
+                        .font(.ae(size: 17, weight: .regular))
                         .foregroundStyle(AE.accent)
                         .frame(width: 24, alignment: .leading)
                     Text("第三方账号")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .foregroundStyle(AE.textPrimary)
                     Spacer(minLength: 8)
                     Text(boundText)
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ae(size: 12, weight: .semibold))
                         .foregroundStyle(AE.textSecondary.opacity(0.42))
                         .padding(.leading, 2)
                 }
@@ -166,7 +166,7 @@ struct AccountInfoView: View {
             if !identitiesNote.isEmpty {
                 hairline
                 Text(identitiesNote)
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 8)
@@ -186,11 +186,11 @@ struct AccountInfoView: View {
             Button { showSignOut = true } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "power")
-                        .font(.system(size: 17, weight: .regular))
+                        .font(.ae(size: 17, weight: .regular))
                         .foregroundStyle(dangerRed)
                         .frame(width: 24, alignment: .leading)
                     Text("退出登录")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .foregroundStyle(dangerRed)
                     Spacer(minLength: 8)
                 }
@@ -204,20 +204,20 @@ struct AccountInfoView: View {
             // 注销：没有接口 → 禁用 + 标注，绝不做假成功
             HStack(spacing: 12) {
                 Image(systemName: "person.crop.circle.badge.xmark")
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.ae(size: 17, weight: .regular))
                     .foregroundStyle(dangerRed.opacity(0.45))
                     .frame(width: 24, alignment: .leading)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("注销账号")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .foregroundStyle(dangerRed.opacity(0.45))
                     Text("注销后数据不可恢复")
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary.opacity(0.8))
                 }
                 Spacer(minLength: 8)
                 Text("暂未开放")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -228,7 +228,7 @@ struct AccountInfoView: View {
             hairline
 
             Text("当前版本还没有开放注销入口（服务端没有注销接口）。真要注销请通过 App 内的客服 / QQ 群联系，由我们人工处理，避免「点了没反应」的假成功。")
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 8)
@@ -240,15 +240,15 @@ struct AccountInfoView: View {
     private func infoRow(icon: String, title: String, value: String, mono: Bool) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 17, weight: .regular))
+                .font(.ae(size: 17, weight: .regular))
                 .foregroundStyle(AE.accent)
                 .frame(width: 24, alignment: .leading)
             Text(title)
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(size: 13, weight: mono ? .regular : .regular,
+                .font(.ae(size: 13, weight: mono ? .regular : .regular,
                               design: mono ? .monospaced : .default))
                 .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
@@ -260,7 +260,7 @@ struct AccountInfoView: View {
 
     private func groupTitle(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.ae(size: 11.5, weight: .medium))
             .foregroundStyle(AE.textSecondary.opacity(0.75))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 4)
@@ -391,7 +391,7 @@ struct ThirdPartyAccountsPage: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("绑定的第三方账号可以用来登录同一个 Aevis 账号；解绑后该方式不能再登录。")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
@@ -401,7 +401,7 @@ struct ThirdPartyAccountsPage: View {
                         HStack(spacing: 10) {
                             ProgressView().controlSize(.small)
                             Text("正在获取绑定状态…")
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textSecondary)
                             Spacer(minLength: 0)
                         }
@@ -410,12 +410,12 @@ struct ThirdPartyAccountsPage: View {
                     } else if platforms.isEmpty {
                         HStack(spacing: 10) {
                             Text(errorText.isEmpty ? "暂时没取到可管理的第三方账号" : errorText)
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 8)
                             Button("重试") { Task { await load() } }
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.ae(size: 13, weight: .medium))
                                 .foregroundStyle(AE.accent)
                                 .buttonStyle(.plain)
                         }
@@ -429,7 +429,7 @@ struct ThirdPartyAccountsPage: View {
                         if !errorText.isEmpty {
                             divider
                             Text(errorText)
-                                .font(.system(size: 11.5))
+                                .font(.ae(size: 11.5))
                                 .foregroundStyle(dangerRed)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 16)
@@ -471,16 +471,16 @@ struct ThirdPartyAccountsPage: View {
     private func row(_ p: APIClient.IdentityPlatform) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon(p.key))
-                .font(.system(size: 16.5, weight: .medium))
+                .font(.ae(size: 16.5, weight: .medium))
                 .foregroundStyle(AE.accent)
                 .frame(width: 24, alignment: .center)
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.name)
-                    .font(.system(size: 15.5))
+                    .font(.ae(size: 15.5))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 Text(subtitle(p))
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
@@ -507,7 +507,7 @@ struct ThirdPartyAccountsPage: View {
                 pendingUnbind = p
             } label: {
                 Text(workingKey == p.key ? "解绑中…" : "解绑")
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.ae(size: 13.5, weight: .medium))
                     .foregroundStyle(p.canUnbind ? dangerRed : AE.textSecondary)
                     .opacity(p.canUnbind ? 1 : 0.45)
                     .padding(.vertical, 8)
@@ -521,7 +521,7 @@ struct ThirdPartyAccountsPage: View {
                 Task { await startBind(p) }
             } label: {
                 Text(workingKey == p.key ? "打开中…" : "去绑定")
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.ae(size: 13.5, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .padding(.vertical, 8)
                     .padding(.horizontal, 2)
@@ -531,7 +531,7 @@ struct ThirdPartyAccountsPage: View {
             .disabled(!workingKey.isEmpty)
         } else {
             Text("不可绑定")
-                .font(.system(size: 12.5))
+                .font(.ae(size: 12.5))
                 .foregroundStyle(AE.textSecondary)
         }
     }
@@ -791,14 +791,14 @@ struct LocalStorageUsageCard: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 8) {
                 Image(systemName: "internaldrive")
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.ae(size: 15, weight: .regular))
                     .foregroundStyle(AE.accent)
                 Text("本机占用")
-                    .font(.system(size: AE.sectionTitle, weight: .semibold))
+                    .font(.ae(size: AE.sectionTitle, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 6)
                 Text("只读统计")
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
@@ -815,14 +815,14 @@ struct LocalStorageUsageCard: View {
                 row(.memory, value: "—")
                 divider
                 Text("记忆文件：\(LocalUsageStats.memoryNote)。")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 8)
             }
 
             Text("统计的是这台手机上的真实文件（人设 / 聊天记录 / 图片缓存），不是云端数据；换机或重装后这些内容不跟着走。")
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -839,19 +839,19 @@ struct LocalStorageUsageCard: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: kind.icon)
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.ae(size: 17, weight: .regular))
                     .foregroundStyle(AE.accent)
                     .frame(width: 24, alignment: .leading)
                 Text(kind.title)
-                    .font(.system(size: 14.5))
+                    .font(.ae(size: 14.5))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Text(value)
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.ae(size: 11.5, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.45))
             }
             .frame(height: 48)
@@ -903,10 +903,10 @@ struct StorageDetailView: View {
     private var summary: some View {
         HStack(spacing: 8) {
             Image(systemName: kind.icon)
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .foregroundStyle(AE.accent)
             Text(summaryText)
-                .font(.system(size: 12.5))
+                .font(.ae(size: 12.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -940,19 +940,19 @@ struct StorageDetailView: View {
                         PersonaAvatar(persona: p, size: 36)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.name.isEmpty ? "未命名角色" : p.name)
-                                .font(.system(size: 14.5))
+                                .font(.ae(size: 14.5))
                                 .foregroundStyle(AE.textPrimary)
                                 .lineLimit(1)
                             if !p.tagline.isEmpty {
                                 Text(p.tagline)
-                                    .font(.system(size: 11))
+                                    .font(.ae(size: 11))
                                     .foregroundStyle(AE.textSecondary)
                                     .lineLimit(1)
                             }
                         }
                         Spacer(minLength: 8)
                         Text(p.id)
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.ae(size: 10.5, design: .monospaced))
                             .foregroundStyle(AE.textSecondary.opacity(0.7))
                             .lineLimit(1)
                     }
@@ -970,22 +970,22 @@ struct StorageDetailView: View {
                 ForEach(files.prefix(300)) { f in
                     HStack(spacing: 12) {
                         Image(systemName: "photo")
-                            .font(.system(size: 15))
+                            .font(.ae(size: 15))
                             .foregroundStyle(AE.accent)
                             .frame(width: 20)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(f.name)
-                                .font(.system(size: 12.5, design: .monospaced))
+                                .font(.ae(size: 12.5, design: .monospaced))
                                 .foregroundStyle(AE.textPrimary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Text(f.dir)
-                                .font(.system(size: 10.5))
+                                .font(.ae(size: 10.5))
                                 .foregroundStyle(AE.textSecondary)
                         }
                         Spacer(minLength: 8)
                         Text(LocalUsageStats.bytesText(f.bytes))
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                     }
                     .padding(.horizontal, 14)
@@ -995,7 +995,7 @@ struct StorageDetailView: View {
                 }
                 if files.count > 300 {
                     Text("只列出最大的 300 个文件，其余 \(files.count - 300) 个未展开。")
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                         .padding(.horizontal, 4)
                 }
@@ -1008,16 +1008,16 @@ struct StorageDetailView: View {
                 ForEach(convs) { c in
                     HStack(spacing: 12) {
                         Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 15))
+                            .font(.ae(size: 15))
                             .foregroundStyle(AE.accent)
                             .frame(width: 20)
                         Text(c.title)
-                            .font(.system(size: 14.5))
+                            .font(.ae(size: 14.5))
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
                         Spacer(minLength: 8)
                         Text("\(c.msgs) 条")
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                     }
                     .padding(.horizontal, 14)
@@ -1030,10 +1030,10 @@ struct StorageDetailView: View {
         case .memory:
             VStack(alignment: .leading, spacing: 8) {
                 Text("记忆文件：本机没有")
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.ae(size: 14.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Text(LocalUsageStats.memoryNote + "。所以这一项显示「—」而不是 0。想看记忆内容请进「角色设置 → 记忆中心」。")
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1045,7 +1045,7 @@ struct StorageDetailView: View {
 
     private func emptyText(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12.5))
+            .font(.ae(size: 12.5))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)

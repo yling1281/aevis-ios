@@ -34,7 +34,7 @@ struct ToolsView: View {
 
                 if !tip.isEmpty {
                     Text(tip)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 2)
@@ -62,7 +62,7 @@ struct ToolsView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("已开启 \(enabledCount) / \(GlobalTool.allCases.count)")
-                    .font(.system(size: 15.5, weight: .semibold))
+                    .font(.ae(size: 15.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 if busy {
@@ -70,7 +70,7 @@ struct ToolsView: View {
                 }
             }
             Text("这些开关对所有角色、以及 QQ 里的回复统一生效。关掉后 TA 就真的不会再用这项能力。")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -86,14 +86,14 @@ struct ToolsView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
                 Image(systemName: g.icon)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.ae(size: 12, weight: .semibold))
                     .foregroundStyle(AE.accent)
                 Text(g.title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.ae(size: 12.5, weight: .semibold))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 8)
                 Text("\(onCount(g)) / \(g.tools.count)")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
             }
             .padding(.horizontal, 16)
@@ -114,15 +114,15 @@ struct ToolsView: View {
     private func row(_ t: GlobalTool) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: t.icon)
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.accent)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(t.title)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                 Text(t.note)
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

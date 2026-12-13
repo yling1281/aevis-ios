@@ -68,7 +68,7 @@ struct ChatListView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showCreatePersona = true } label: {
                         Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.ae(size: 16, weight: .medium))
                             .foregroundStyle(AE.accent)
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())
@@ -84,7 +84,7 @@ struct ChatListView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.ae(size: 16, weight: .medium))
                             .foregroundStyle(AE.accent)
                     }
                 }
@@ -118,18 +118,18 @@ struct ChatListView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("聊天")
-                .font(.system(size: AE.heroTitle, weight: .bold, design: .rounded))
+                .font(.ae(size: AE.heroTitle, weight: .bold, design: .rounded))
                 .foregroundStyle(AE.textPrimary)
             Text("和你在意的人，说说话。")
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .foregroundStyle(AE.textSecondary)
             HStack(spacing: 6) {
-                Image(systemName: "person.2.fill").font(.system(size: 10))
+                Image(systemName: "person.2.fill").font(.ae(size: 10))
                 Text("\(personas.count) 个角色")
                 Text("·")
                 Text(loading ? "正在同步…" : (offlineHint.isEmpty ? "下拉可刷新" : offlineHint))
             }
-            .font(.system(size: 11.5))
+            .font(.ae(size: 11.5))
             .foregroundStyle(AE.textSecondary.opacity(0.85))
             .padding(.top, 2)
         }
@@ -175,7 +175,7 @@ struct ChatListView: View {
                         menuPersona = p
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.ae(size: 15, weight: .semibold))
                             .foregroundStyle(AE.textSecondary.opacity(0.55))
                             .frame(width: 40, height: 34)
                             .contentShape(Rectangle())
@@ -282,7 +282,7 @@ struct ChatListView: View {
         .overlay(alignment: .bottom) {
             if !actionToast.isEmpty {
                 Text(actionToast)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Capsule().fill(AE.accentDeep.opacity(0.92)))
@@ -323,19 +323,19 @@ struct ChatListView: View {
                 HStack(spacing: 6) {
                     // 备注名优先：用户自己起的名字盖过角色原名（本地生效，不写服务端）
                     Text(LocalStore.displayName(p.id, fallback: p.name))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
                     if LocalStore.isPinned(p.id) {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.ae(size: 9, weight: .bold))
                             .foregroundStyle(AE.accent.opacity(0.75))
                     }
                     if LocalStore.unread(p.id) > 0 { unreadBadge }
                     Spacer(minLength: 0)
                 }
                 Text(lastText(p))
-                    .font(.system(size: 13))
+                    .font(.ae(size: 13))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -345,7 +345,7 @@ struct ChatListView: View {
 
             VStack(alignment: .trailing, spacing: 10) {
                 Text(timeText(p.id))
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary.opacity(0.8))
                 // 右下角留给三点按钮（overlay 定位到同一位置）
                 Color.clear.frame(width: 20, height: 18)
@@ -370,7 +370,7 @@ struct ChatListView: View {
         HStack(spacing: 4) {
             Circle().fill(AE.warm).frame(width: 5, height: 5)
             Text("TA 找你了")
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.ae(size: 9.5, weight: .semibold))
         }
         .foregroundStyle(AE.accent)
         .padding(.horizontal, 8).padding(.vertical, 4)
@@ -389,18 +389,18 @@ struct ChatListView: View {
                 Circle().fill(AE.warm.opacity(0.14))
                     .frame(width: 44, height: 44).offset(x: -30, y: 24)
                 Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.system(size: 34, weight: .light))
+                    .font(.ae(size: 34, weight: .light))
                     .foregroundStyle(AE.accent)
             }
             .frame(height: 140)
 
             Text(error.isEmpty ? "这里还空着" : error)
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .font(.ae(size: 20, weight: .semibold, design: .rounded))
                 .foregroundStyle(AE.textPrimary)
                 .multilineTextAlignment(.center)
 
             Text("点右上角「+」新建一个属于你的人吧，\nTa 就会在这里等你。")
-                .font(.system(size: 13.5))
+                .font(.ae(size: 13.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(5)
@@ -410,7 +410,7 @@ struct ChatListView: View {
                     Image(systemName: "plus.circle.fill")
                     Text("新建人设")
                 }
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 18).frame(height: 40)
                 .background(AE.accentDeep, in: Capsule())
@@ -535,7 +535,7 @@ struct ConvMenuSheet: View {
                     dismiss()
                 } label: {
                     Text("取消")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.ae(size: 15, weight: .medium))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
@@ -558,11 +558,11 @@ struct ConvMenuSheet: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(displayName)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ae(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 Text(pinned ? "已置顶 · 记录存本机" : "记录存本机 · 不上传")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
             }
             Spacer(minLength: 0)
@@ -586,11 +586,11 @@ struct ConvMenuSheet: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.ae(size: 15, weight: .medium))
                     .frame(width: 22)
                     .foregroundStyle(danger ? Color.red : AE.accent)
                 Text(title)
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(danger ? Color.red : AE.textPrimary)
                 Spacer(minLength: 0)
             }

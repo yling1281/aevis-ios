@@ -99,7 +99,7 @@ struct PayQRView: View {
     private var panel: some View {
         VStack(spacing: 14) {
             Text(title)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .font(.ae(size: 20, weight: .bold, design: .rounded))
                 .foregroundStyle(AE.accent)
                 .multilineTextAlignment(.center)
 
@@ -114,7 +114,7 @@ struct PayQRView: View {
             }
 
             Text(openHint)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -123,9 +123,9 @@ struct PayQRView: View {
             Button { openPayLink() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                     Text("打开\(brandName)付款")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -136,7 +136,7 @@ struct PayQRView: View {
 
             Button { copyLink() } label: {
                 Text("复制支付链接")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
@@ -146,7 +146,7 @@ struct PayQRView: View {
             .buttonStyle(.plain)
 
             Text(statusText)
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
                 .foregroundStyle(statusColor)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -155,7 +155,7 @@ struct PayQRView: View {
             HStack(spacing: 10) {
                 Button { dismiss() } label: {
                     Text("取消")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.ae(size: 15, weight: .medium))
                         .foregroundStyle(AE.accent)
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
@@ -166,7 +166,7 @@ struct PayQRView: View {
 
                 Button { Task { await confirmPayment() } } label: {
                     Text(confirming ? "正在检查…" : "未支付检查")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
@@ -180,7 +180,7 @@ struct PayQRView: View {
 
             // 「我去查一下」这层意思用小字说明，不占按钮位置
             Text("已付款但没到账？点「未支付检查」我去查一下")
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)

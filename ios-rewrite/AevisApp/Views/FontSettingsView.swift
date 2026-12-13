@@ -17,7 +17,8 @@ import UniformTypeIdentifiers
 ///   3. 注册 + 验证在 `FontStore.resolve(_:)`：注册失败带 CoreText 错误码、名字取不到也报，
 ///      **不吞异常**，本页把 `error.localizedDescription` 原样贴在行内；
 ///   4. 生效：`FontCenter.shared.version` 递增 + `.aevisFontChanged`，预览区立刻换字，
-///      其它页面用 `FontStore.font(size:)` 取同一份结果。
+///      其它页面统一走 `Font.ae(size:weight:design:)`（内部调 `FontStore.font(size:weight:)`），
+///      全 App 一次导入处处生效，不再只有本页预览会变。
 ///
 /// 2026-12-13 追加**第二条入口：从直链导入**（用户原话「实在不行我们直链导入也可以」）。
 /// 为什么必须有：很多字体站在手机上下载会跳到登录页 / 只给 zip，用户在「文件」App 里根本
@@ -64,7 +65,7 @@ struct FontSettingsView: View {
 
                 if !tip.isEmpty {
                     Text(tip)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(tipIsError ? AE.warm : AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 2)
@@ -124,14 +125,14 @@ struct FontSettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "textformat")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.ae(size: 12, weight: .semibold))
                     .foregroundStyle(AE.accent)
                 Text("预览")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.ae(size: 12.5, weight: .semibold))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 8)
                 Text(currentName)
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
@@ -149,8 +150,9 @@ struct FontSettingsView: View {
     }
 
     /// 预览用字：跟随当前选中项，取不到就系统字体（绝不因为字体坏了显示空白）
+    /// 2026-12-13：改走全 App 统一入口 `.ae(...)`，回落逻辑和其余页面同一套，不再单开一份。
     private var previewFont: Font {
-        FontStore.font(size: 17) ?? .system(size: 17)
+        .ae(size: 17)
     }
 
     private var currentName: String {
@@ -165,14 +167,14 @@ struct FontSettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
                 Image(systemName: "character.cursor.ibeam")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.ae(size: 12, weight: .semibold))
                     .foregroundStyle(AE.accent)
                 Text("已导入的字体")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.ae(size: 12.5, weight: .semibold))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 8)
                 Text("\(fonts.count) 个")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
             }
             .padding(.horizontal, 16)
@@ -189,7 +191,7 @@ struct FontSettingsView: View {
 
             if fonts.isEmpty {
                 Text("还没导入过字体。下面的「导入字体文件」可以从「文件」App 里挑 ttf / otf / ttc。")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16)
@@ -211,21 +213,21 @@ struct FontSettingsView: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "textformat.alt")
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.accent)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("系统默认")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                     Text("跟随后台与系统设置，最稳的一档")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Spacer(minLength: 8)
                 if currentFontID.isEmpty {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.ae(size: 13, weight: .semibold))
                         .foregroundStyle(AE.accent)
                 }
             }
@@ -247,16 +249,16 @@ struct FontSettingsView: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "textformat")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .foregroundStyle(AE.accent)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(f.displayName)
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.ae(size: 14, weight: .medium))
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
                         Text(f.postScriptName)
-                            .font(.system(size: 11))
+                            .font(.ae(size: 11))
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -264,7 +266,7 @@ struct FontSettingsView: View {
                     Spacer(minLength: 8)
                     if currentFontID == f.id {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.ae(size: 13, weight: .semibold))
                             .foregroundStyle(AE.accent)
                     }
                 }
@@ -276,7 +278,7 @@ struct FontSettingsView: View {
                 pendingDelete = f
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.ae(size: 13, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
@@ -305,9 +307,9 @@ struct FontSettingsView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.ae(size: 13, weight: .semibold))
                     Text("导入字体文件")
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.ae(size: 14.5, weight: .semibold))
                 }
                 .foregroundStyle(AE.accent)
                 .frame(maxWidth: .infinity)
@@ -327,9 +329,9 @@ struct FontSettingsView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "link")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.ae(size: 13, weight: .semibold))
                     Text("从链接导入")
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.ae(size: 14.5, weight: .semibold))
                 }
                 .foregroundStyle(AE.accent)
                 .frame(maxWidth: .infinity)
@@ -339,7 +341,7 @@ struct FontSettingsView: View {
             .buttonStyle(.plain)
 
             Text("从「文件」App 里选 ttf / otf / ttc。导入后只在本机生效，不会上传；单个文件上限 32 MB。")
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -402,10 +404,10 @@ struct FontSettingsView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 7) {
                 Image(systemName: "link")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(AE.accent)
                 Text("从链接导入字体")
-                    .font(.system(size: AE.sectionTitle, weight: .semibold))
+                    .font(.ae(size: AE.sectionTitle, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
             }
 
@@ -416,7 +418,7 @@ struct FontSettingsView: View {
                 .autocorrectionDisabled()              // 同理：自动纠错会把链接改坏
                 .submitLabel(.go)
                 .focused($linkFocused)
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .foregroundStyle(AE.textPrimary)
                 .padding(.horizontal, 14)
                 .frame(height: 46)
@@ -435,7 +437,7 @@ struct FontSettingsView: View {
                             .scaleEffect(0.85)
                     }
                     Text(linkBusy ? "正在下载…" : "下载并安装")
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.ae(size: 14.5, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -448,14 +450,14 @@ struct FontSettingsView: View {
             .disabled(!canStartLinkDownload)
 
             Text("只支持 https 直链（http 会被拒绝），单文件不超过 30 MB。")
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if !linkError.isEmpty {
                 // 失败原因用红字单独一行：必须和上面的灰色说明区分开，否则用户以为那只是提示
                 Text(linkError)
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
             }

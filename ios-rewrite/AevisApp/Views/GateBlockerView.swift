@@ -28,12 +28,12 @@ struct GateBlockerView: View {
 
                 VStack(spacing: 8) {
                     Text(title)
-                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                        .font(.ae(size: 19, weight: .bold, design: .rounded))
                         .foregroundStyle(AE.textPrimary)
                         .multilineTextAlignment(.center)
 
                     Text(detail)
-                        .font(.system(size: 13.5))
+                        .font(.ae(size: 13.5))
                         .foregroundStyle(AE.textSecondary)
                         .multilineTextAlignment(.center)
                         .lineSpacing(2)
@@ -55,7 +55,7 @@ struct GateBlockerView: View {
                                 ackTick += 1
                             } label: {
                                 Text(ackTick % 2 == 0 ? "我知道了" : "还在维修中，请稍后重试")
-                                    .font(.system(size: 13.5))
+                                    .font(.ae(size: 13.5))
                                     .foregroundStyle(AE.textSecondary)
                                     .padding(.horizontal, 22)
                                     .padding(.vertical, 8)
@@ -67,7 +67,7 @@ struct GateBlockerView: View {
 
                 if !gate.online {
                     Label("设备当前没有网络连接", systemImage: "wifi.slash")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .padding(.top, 2)
                 }
@@ -75,7 +75,7 @@ struct GateBlockerView: View {
                 Spacer(minLength: 0)
 
                 Text("版本 \(AppGate.appVersion) · \(AppGate.appBuild)")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary.opacity(0.7))
                     .padding(.bottom, 22)
             }
@@ -95,7 +95,7 @@ struct GateBlockerView: View {
                 .frame(width: 96, height: 96)
             // 未放行 ≠ 崩溃：用 wifi / 沙漏，而不是 warning 三角
             Image(systemName: isNetworkReason ? "wifi.exclamationmark" : "hourglass")
-                .font(.system(size: 36, weight: .light))
+                .font(.ae(size: 36, weight: .light))
                 .foregroundStyle(AE.accent)
         }
     }
@@ -105,7 +105,7 @@ struct GateBlockerView: View {
             Task { await gate.retry() }
         } label: {
             Text("重试")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 40)
                 .padding(.vertical, 12)

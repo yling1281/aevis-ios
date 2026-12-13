@@ -55,7 +55,7 @@ struct PersonaAvatar: View {
                 LinearGradient(colors: tint, startPoint: .topLeading, endPoint: .bottomTrailing)
             )
             Text(Self.initial(persona.name))
-                .font(.system(size: max(11, size * 0.36), weight: .medium))
+                .font(.ae(size: max(11, size * 0.36), weight: .medium))
                 .foregroundStyle(.white)
         }
         .frame(width: size, height: size)

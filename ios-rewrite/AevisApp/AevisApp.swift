@@ -19,6 +19,8 @@ struct AevisApp: App {
     /// 全量配置快照（2026-12-11）：功能开关 / 维护 / 更新 / 热配置全部来自 `/v1/app/bootstrap`。
     /// 前台 2 秒一次（维护期 1 秒），由 `scenePhase` 启停，进后台必须停。
     @ObservedObject private var boot = AppBootstrap.shared
+    /// 自定义字体广播器（2026-12-13）：只在 `root` 里读 `version`，让换字体后整棵树重算。
+    @ObservedObject private var fontCenter = FontCenter.shared
 
     /// 冷启动上飘动效：进程启动时 false → onAppear 弹到 true，只飘一次。
     /// 切后台回来 root 不重建，所以不会再飘。
@@ -63,6 +65,11 @@ struct AevisApp: App {
     /// 顺序不能反：门禁没过时连登录页都不能出（登录接口本身也是被 gate 管的资源）。
     /// 也不允许「本地有缓存就直接放行」—— 那条路一旦存在，等于门禁形同虚设。
     @ViewBuilder private var root: some View {
+        // 字体全局生效的「刷新开关」（2026-12-13）：`FontStore` 是纯静态 enum，换字体不会让任何
+        // View 失效；这里读一次 `FontCenter.version`，字体一变 → App 根视图重算 → MainTabView /
+        // LoginView 及其下每一层 body 重新求值，`.ae(...)` 才会取到新字体。
+        // 不读这一行 = 用户选完字体得杀进程重开才看得到（正是用户说的「弄不好」）。
+        let _ = fontCenter.version
         if !gate.allowed {
             GateBlockerView()
                 .transition(.opacity)
@@ -95,7 +102,7 @@ struct AevisApp: App {
     @ViewBuilder private var toastBar: some View {
         if let text = gate.toast {
             Text(text)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.ae(size: 12.5, weight: .medium))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 16)
@@ -980,14 +987,14 @@ struct MaintenanceOverlay: View {
                     .iconPlate(side: 72, radius: 16, inset: 8)
 
                 Text(info.title)
-                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .font(.ae(size: 19, weight: .bold, design: .rounded))
                     .foregroundStyle(AE.textPrimary)
                     .multilineTextAlignment(.center)
 
                 if !info.body.isEmpty {
                     ScrollView(showsIndicators: false) {
                         Text(info.body)
-                            .font(.system(size: 13.5))
+                            .font(.ae(size: 13.5))
                             .lineSpacing(6)
                             .foregroundStyle(AE.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -996,18 +1003,18 @@ struct MaintenanceOverlay: View {
                 }
                 if !info.eta.isEmpty {
                     Text("预计恢复：\(info.eta)")
-                        .font(.system(size: 12.5))
+                        .font(.ae(size: 12.5))
                         .foregroundStyle(AE.textPrimary)
                 }
                 if !info.contact.isEmpty {
                     Text(info.contact)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
 
                 Button { onDismiss() } label: {
                     Text("我知道了")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.ae(size: 15, weight: .medium))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)

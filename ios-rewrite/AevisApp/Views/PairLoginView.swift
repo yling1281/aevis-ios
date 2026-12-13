@@ -79,11 +79,11 @@ struct PairLoginView: View {
             VStack(alignment: .leading, spacing: 0) {
                 backBar
                 Text(title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.ae(size: 22, weight: .semibold))
                     .foregroundStyle(AE.brandInk)
                     .padding(.top, 6)
                 Text(subtitle)
-                    .font(.system(size: 13))
+                    .font(.ae(size: 13))
                     .foregroundStyle(AE.textSecondary)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -119,7 +119,7 @@ struct PairLoginView: View {
             dismiss()
         } label: {
             Image(systemName: "chevron.left")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.ae(size: 17, weight: .semibold))
                 .foregroundStyle(AE.brandInk)
                 .frame(width: 44, height: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -202,15 +202,15 @@ struct PairLoginView: View {
                     .padding(.top, 4)
             } else {
                 Text("小程序里的 6 位码")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                 HStack(spacing: 8) {
                     Image(systemName: "number")
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textSecondary)
                         .frame(width: 18)
                     TextField("6 位数字", text: $inputCode)
-                        .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                        .font(.ae(size: 20, weight: .semibold, design: .monospaced))
                         .foregroundStyle(AE.brandInk)
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
@@ -253,7 +253,7 @@ struct PairLoginView: View {
         VStack(spacing: 0) {
             codeCard(hint: "小程序那边生成的确认码", code: peerCode, device: peerDevice)
             Text("两边码一致才点「确认」；不一致说明这次配对被人插了进来，点「不是我」。")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -275,7 +275,7 @@ struct PairLoginView: View {
             ProgressView()
                 .scaleEffect(0.9)
             Text("正在登录…")
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.brandInk)
         }
         .frame(maxWidth: .infinity, minHeight: 120)
@@ -286,7 +286,7 @@ struct PairLoginView: View {
             Text(state == .expired
                  ? "配对码有效期到了，重新生成一次即可。"
                  : "这次配对没有完成，可以重新开始。")
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.brandInk)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -304,11 +304,11 @@ struct PairLoginView: View {
     private func codeCard(hint: String, code: String, device: String) -> some View {
         VStack(spacing: 0) {
             Text(hint)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
                 .frame(maxWidth: .infinity)
             Text(code.isEmpty ? "······" : code)
-                .font(.system(size: 44, weight: .semibold, design: .monospaced))
+                .font(.ae(size: 44, weight: .semibold, design: .monospaced))
                 .kerning(6)
                 .foregroundStyle(AE.brandInk)
                 .padding(.top, 14)
@@ -316,14 +316,14 @@ struct PairLoginView: View {
                 .accessibilityLabel("配对码 \(code.map { String($0) }.joined(separator: " "))")
             if !device.isEmpty {
                 Text("对方设备：\(device)")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.top, 10)
                     .frame(maxWidth: .infinity)
             }
             if let left = countdownText {
                 Text(left)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.top, 8)
                     .frame(maxWidth: .infinity)
@@ -332,7 +332,7 @@ struct PairLoginView: View {
                 HStack(spacing: 8) {
                     ProgressView().scaleEffect(0.75)
                     Text(waitingHint)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .padding(.top, 16)
@@ -368,9 +368,9 @@ struct PairLoginView: View {
     private var tipRow: some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.circle")
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
             Text(tip)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -386,9 +386,9 @@ struct PairLoginView: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 if let icon = icon {
-                    Image(systemName: icon).font(.system(size: 15, weight: .medium))
+                    Image(systemName: icon).font(.ae(size: 15, weight: .medium))
                 }
-                Text(text).font(.system(size: 16, weight: .semibold))
+                Text(text).font(.ae(size: 16, weight: .semibold))
             }
             .foregroundStyle(enabled ? Color.white : AE.textSecondary)
             .frame(maxWidth: .infinity)
@@ -407,7 +407,7 @@ struct PairLoginView: View {
     ) -> some View {
         Button(action: action) {
             Text(text)
-                .font(.system(size: 15, weight: .medium))
+                .font(.ae(size: 15, weight: .medium))
                 .foregroundStyle(AE.brandInk)
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)

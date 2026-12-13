@@ -55,16 +55,16 @@ struct MusicCardBubble: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 Text(artist)
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
                 // 截图里最后那行小字
                 Text("♪ 网易云 · 一起听")
-                    .font(.system(size: 9.5))
+                    .font(.ae(size: 9.5))
                     .foregroundStyle(AE.textSecondary.opacity(0.85))
                     .lineLimit(1)
             }
@@ -73,7 +73,7 @@ struct MusicCardBubble: View {
             ZStack {
                 Circle().fill(Color.hex(0xE5453C))
                 Image(systemName: "play.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.ae(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
             }
             .frame(width: 30, height: 30)
@@ -139,7 +139,7 @@ private struct MusicCardCover: View {
                 ZStack {
                     AE.accentSoft
                     Image(systemName: "music.note")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.ae(size: 17, weight: .medium))
                         .foregroundStyle(AE.textSecondary.opacity(0.7))
                 }
             }

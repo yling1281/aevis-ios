@@ -109,10 +109,10 @@ struct UpdateSheet: View {
                     .shadow(color: AE.shadowColor, radius: 6, y: 2)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Aevis \(info.latest) 更新")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(.ae(size: 18, weight: .bold, design: .rounded))
                         .foregroundStyle(AE.accent)
                     Text("当前 \(info.current) · 最新 \(info.latest)")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .monospacedDigit()
                 }
@@ -120,7 +120,7 @@ struct UpdateSheet: View {
             }
 
             Text(info.notes.isEmpty ? "本次更新包含稳定性改进与问题修复。" : info.notes)
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .lineSpacing(6)
                 .foregroundStyle(AE.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -129,7 +129,7 @@ struct UpdateSheet: View {
 
             Button { center.openInstall() } label: {
                 Text("立即更新")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ae(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
@@ -140,7 +140,7 @@ struct UpdateSheet: View {
             if !info.force {
                 Button { center.dismiss() } label: {
                     Text("以后再说")
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 34)

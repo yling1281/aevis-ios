@@ -241,18 +241,18 @@ struct MusicSubtitleFloatLayer: View {
         VStack(spacing: 4) {
             if let i = index, lines.indices.contains(i - 1) {
                 Text(lines[i - 1].text)
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(settings.startColor.opacity(0.55))
                     // 用户要的「歌词那种模糊动效」：当前行清晰，上下两句跟着离得远就越糊。
                     // 三行只差一行，所以固定一个 2pt 的柔化就够；切换行时靠下面那条 animation 淡进淡出。
                     .blur(radius: 2)
             }
             Text(currentText)
-                .font(.system(size: 15, weight: .bold))
+                .font(.ae(size: 15, weight: .bold))
                 .foregroundStyle(settings.activeGradient)
             if let i = index, lines.indices.contains(i + 1) {
                 Text(lines[i + 1].text)
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(settings.startColor.opacity(0.55))
                     .blur(radius: 2)
             }
@@ -271,7 +271,7 @@ struct MusicSubtitleFloatLayer: View {
         .overlay(alignment: .topTrailing) {
             // 右上角一个小握把：告诉用户「这个能拖」
             Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                .font(.system(size: 8, weight: .semibold))
+                .font(.ae(size: 8, weight: .semibold))
                 .foregroundStyle(settings.startColor.opacity(0.5))
                 .padding(5)
                 .allowsHitTesting(false)
@@ -312,11 +312,11 @@ struct MusicMiniPlayerBar: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.song?.name ?? "")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
@@ -328,7 +328,7 @@ struct MusicMiniPlayerBar: View {
             } else {
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                         .foregroundStyle(AE.accent)
                         .frame(width: 40, height: 40)
                         .contentShape(Rectangle())
@@ -382,13 +382,13 @@ struct MusicSheetHeader: View {
             Spacer(minLength: 0).frame(width: 52)
             Spacer(minLength: 0)
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(1)
             Spacer(minLength: 0)
             Button(action: action) {
                 Text(trailing)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.accent)
                     .frame(width: 52, alignment: .trailing)
             }
@@ -408,11 +408,11 @@ struct MusicSheetSection: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.ae(size: 12, weight: .semibold))
                 .foregroundStyle(AE.textSecondary)
             if !note.isEmpty {
                 Text(note)
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary.opacity(0.8))
             }
             Spacer(minLength: 0)
@@ -472,10 +472,10 @@ struct MusicQueueSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if upcoming.isEmpty {
                             Text("还没有插队的歌")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.ae(size: 13, weight: .medium))
                                 .foregroundStyle(AE.textPrimary)
                             Text("「下一首播放」和角色点给你的歌会排在这里，总是先播。")
-                                .font(.system(size: 11.5))
+                                .font(.ae(size: 11.5))
                                 .foregroundStyle(AE.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else {
@@ -492,7 +492,7 @@ struct MusicQueueSheet: View {
                         MusicSheetSection(title: "播放列表", note: "· \(modeText)")
                         Button { player.cycleRepeat() } label: {
                             Text("切换")
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.ae(size: 11.5, weight: .semibold))
                                 .foregroundStyle(AE.accent)
                                 .frame(minWidth: 44, minHeight: 28)
                         }
@@ -502,7 +502,7 @@ struct MusicQueueSheet: View {
                     VStack(spacing: 0) {
                         if player.queue.isEmpty {
                             Text("队列是空的，先去网易云挑一首。")
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.textSecondary)
                                 .padding(.vertical, 18)
                         } else {
@@ -519,7 +519,7 @@ struct MusicQueueSheet: View {
                     .glassCard(cornerRadius: 16)
 
                     Text("长按一首歌可以「下一首播放」")
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
@@ -535,11 +535,11 @@ struct MusicQueueSheet: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.name)
-                    .font(.system(size: 15, weight: active ? .semibold : .regular))
+                    .font(.ae(size: 15, weight: active ? .semibold : .regular))
                     .foregroundStyle(active ? Color.hex(0xE15C6B) : AE.textPrimary)
                     .lineLimit(1)
                 Text(song.artist)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
@@ -639,7 +639,7 @@ struct MusicCommentsSheet: View {
         VStack(spacing: 10) {
             ProgressView().tint(AE.textSecondary)
             Text("正在取评论…")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -648,13 +648,13 @@ struct MusicCommentsSheet: View {
     private var failureState: some View {
         VStack(spacing: 12) {
             Image(systemName: "bubble.left.and.exclamationmark.bubble.right")
-                .font(.system(size: 26, weight: .semibold))
+                .font(.ae(size: 26, weight: .semibold))
                 .foregroundStyle(AE.textSecondary)
             Text("评论加载失败 · 重试")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text(failure)
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -663,7 +663,7 @@ struct MusicCommentsSheet: View {
                 Task { await load() }
             } label: {
                 Text("重试")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 9)
@@ -678,10 +678,10 @@ struct MusicCommentsSheet: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "bubble.left")
-                .font(.system(size: 24, weight: .semibold))
+                .font(.ae(size: 24, weight: .semibold))
                 .foregroundStyle(AE.textSecondary)
             Text("还没有评论")
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -698,15 +698,15 @@ struct MusicCommentsSheet: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(c.nickname)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.ae(size: 13, weight: .medium))
                     .foregroundStyle(nameBlue)
                     .lineLimit(1)
                 Text(c.content)
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(c.dateText)
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
             }
 
@@ -714,9 +714,9 @@ struct MusicCommentsSheet: View {
 
             HStack(spacing: 4) {
                 Image(systemName: "hand.thumbsup")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                 Text("\(c.likedCount)")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .monospacedDigit()
             }
             .foregroundStyle(AE.textSecondary)
@@ -779,7 +779,7 @@ struct MusicShareSheet: View {
             HStack(spacing: 0) {
                 Button { dismiss() } label: {
                     Text("取消")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.ae(size: 14, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .frame(width: 56, height: 40, alignment: .leading)
                         .contentShape(Rectangle())
@@ -787,7 +787,7 @@ struct MusicShareSheet: View {
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)
                 Text("分享这首歌")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.ae(size: 15, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 0)
                 Spacer(minLength: 0).frame(width: 56)
@@ -800,12 +800,12 @@ struct MusicShareSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(songLine)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.ae(size: 15, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(2)
                         Divider().opacity(0.3)
                         TextField("想对 TA 说的话（可选）", text: $note)
-                            .font(.system(size: 14))
+                            .font(.ae(size: 14))
                             .foregroundStyle(AE.textPrimary)
                             .submitLabel(.done)
                     }
@@ -816,7 +816,7 @@ struct MusicShareSheet: View {
                     VStack(spacing: 0) {
                         if personas.isEmpty {
                             Text("还没有角色，先去「角色设置」里建一个")
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 14)
@@ -826,12 +826,12 @@ struct MusicShareSheet: View {
                                     HStack(spacing: 10) {
                                         PersonaAvatar(persona: pair.element, size: 30)
                                         Text(pair.element.name)
-                                            .font(.system(size: 15, weight: .medium))
+                                            .font(.ae(size: 15, weight: .medium))
                                             .foregroundStyle(nameBlue)
                                             .lineLimit(1)
                                         Spacer(minLength: 0)
                                         Image(systemName: "chevron.right")
-                                            .font(.system(size: 12, weight: .semibold))
+                                            .font(.ae(size: 12, weight: .semibold))
                                             .foregroundStyle(AE.textSecondary.opacity(0.7))
                                     }
                                     .frame(minHeight: 48)
@@ -848,13 +848,13 @@ struct MusicShareSheet: View {
                     .glassCard(cornerRadius: 16)
 
                     Text("点角色会把这张卡片直接发进我和 TA 的聊天，TA 会当场看到并回我。")
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if !toast.isEmpty {
                         Text(toast)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.ae(size: 12, weight: .medium))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
@@ -934,11 +934,11 @@ struct MusicAnnotationSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 8) {
                         TextField("写下对这首歌的感受", text: $feeling)
-                            .font(.system(size: 14))
+                            .font(.ae(size: 14))
                             .foregroundStyle(AE.textPrimary)
                         Divider().opacity(0.4)
                         TextField("写进批注本", text: $note, axis: .vertical)
-                            .font(.system(size: 14))
+                            .font(.ae(size: 14))
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(2...5)
                     }
@@ -949,11 +949,11 @@ struct MusicAnnotationSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if store.note(for: id ?? 0).isEmpty && note.isEmpty {
                             Text("还没有批注")
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.textSecondary)
                         } else {
                             Text(note.isEmpty ? store.note(for: id ?? 0) : note)
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -966,13 +966,13 @@ struct MusicAnnotationSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if likedRows.isEmpty {
                             Text("长按歌词可以收进这里")
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.textSecondary)
                         } else {
                             ForEach(likedRows.indices, id: \.self) { index in
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(likedRows[index])
-                                        .font(.system(size: 13))
+                                        .font(.ae(size: 13))
                                         .foregroundStyle(AE.textPrimary)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 4)
@@ -980,7 +980,7 @@ struct MusicAnnotationSheet: View {
                                         if let id = id { store.removeLikedLine(at: index, for: id) }
                                     } label: {
                                         Image(systemName: "trash")
-                                            .font(.system(size: 12))
+                                            .font(.ae(size: 12))
                                             .foregroundStyle(AE.textSecondary)
                                             .frame(width: 28, height: 24)
                                     }
@@ -994,7 +994,7 @@ struct MusicAnnotationSheet: View {
                     .glassCard(cornerRadius: 16)
 
                     Text("在这里听过 \(playCount) 次")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
@@ -1037,12 +1037,12 @@ struct MusicLyricBindSheet: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 Text("把 LRC 歌词贴进来（形如 `[00:12.00]这一句`），只存本机。")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 TextField("[00:12.00]歌词……", text: $text, axis: .vertical)
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(6...14)
                     .padding(10)
@@ -1050,7 +1050,7 @@ struct MusicLyricBindSheet: View {
 
                 if song == nil {
                     Text("先播一首歌再来绑定。")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Spacer(minLength: 0)
@@ -1088,7 +1088,7 @@ struct MusicSubtitleSheet: View {
                     VStack(spacing: 10) {
                         Toggle(isOn: $settings.enabled) {
                             Text("显示字幕")
-                                .font(.system(size: 14))
+                                .font(.ae(size: 14))
                                 .foregroundStyle(AE.textPrimary)
                         }
                         .tint(AE.accentDeep)
@@ -1097,7 +1097,7 @@ struct MusicSubtitleSheet: View {
                     .glassCard(cornerRadius: 16)
 
                     Text("放歌时，上一句、当前句、下一句三行歌词浮在 App 的各个页面上（音乐页除外）；退出 App 后转到灵动岛和锁屏显示。")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -1108,7 +1108,7 @@ struct MusicSubtitleSheet: View {
                         }
                         HStack(spacing: 8) {
                             Text("自定义起始色")
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textPrimary)
                             Spacer(minLength: 0)
                             ColorPicker("", selection: colorBinding(\.startHex), supportsOpacity: false)
@@ -1117,7 +1117,7 @@ struct MusicSubtitleSheet: View {
 
                         HStack(spacing: 8) {
                             Text("渐变")
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textPrimary)
                             Spacer(minLength: 0)
                             Toggle("", isOn: $settings.gradient).labelsHidden().tint(AE.accentDeep)
@@ -1129,7 +1129,7 @@ struct MusicSubtitleSheet: View {
                             }
                             HStack(spacing: 8) {
                                 Text("自定义结束色")
-                                    .font(.system(size: 13))
+                                    .font(.ae(size: 13))
                                     .foregroundStyle(AE.textPrimary)
                                 Spacer(minLength: 0)
                                 ColorPicker("", selection: colorBinding(\.endHex), supportsOpacity: false)
@@ -1145,7 +1145,7 @@ struct MusicSubtitleSheet: View {
                         Slider(value: $settings.opacity, in: 0.2...1)
                             .tint(AE.accentDeep)
                         Text("\(Int((settings.opacity * 100).rounded()))%")
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                             .monospacedDigit()
                             .frame(width: 40, alignment: .trailing)
@@ -1164,7 +1164,7 @@ struct MusicSubtitleSheet: View {
 
                         HStack(spacing: 8) {
                             Text("位置固定（禁止拖动）")
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textPrimary)
                             Spacer(minLength: 0)
                             Toggle("", isOn: $settings.pinned).labelsHidden().tint(AE.accentDeep)
@@ -1173,12 +1173,12 @@ struct MusicSubtitleSheet: View {
                         // 拖动位移存在本机（aevisSubtitleOffsetX/Y）；拖乱了可以一键回到预设位置
                         HStack(spacing: 8) {
                             Text("重置字幕位置")
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textPrimary)
                             Spacer(minLength: 0)
                             Button { settings.resetOffset() } label: {
                                 Text("回到预设")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.ae(size: 12, weight: .semibold))
                                     .foregroundStyle(AE.accent)
                                     .frame(minHeight: 24)
                             }
@@ -1189,7 +1189,7 @@ struct MusicSubtitleSheet: View {
                     .glassCard(cornerRadius: 16)
 
                     Text("也可以直接在 App 里拖动字幕（播放页里也能拖，两个位置是同一份记忆）：松手后位置会记住，下次打开还在那儿；拖出屏幕边缘会自动夹回安全区。选了上面三个预设位置会清掉拖拽记忆。")
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1205,13 +1205,13 @@ struct MusicSubtitleSheet: View {
     private var preview: some View {
         VStack(spacing: 5) {
             Text(neighbor(-1))
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(Color.white.opacity(0.55))
             Text(neighbor(0))
-                .font(.system(size: 15, weight: .bold))
+                .font(.ae(size: 15, weight: .bold))
                 .foregroundStyle(settings.activeGradient)
             Text(neighbor(1))
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(Color.white.opacity(0.55))
         }
         .multilineTextAlignment(.center)
@@ -1239,7 +1239,7 @@ struct MusicSubtitleSheet: View {
     private func colorRow(title: String, hex: UInt32, onSelect: @escaping (UInt32) -> Void) -> some View {
         HStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 6)
             HStack(spacing: 6) {
@@ -1330,10 +1330,10 @@ struct MusicPersonaPickerSheet: View {
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 5) {
                 Text("选择角色")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.ae(size: 17, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Text("选一位陪你听歌，TA 会知道你们在听什么")
-                    .font(.system(size: 13))
+                    .font(.ae(size: 13))
                     .foregroundStyle(AE.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1343,7 +1343,7 @@ struct MusicPersonaPickerSheet: View {
 
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.ae(size: 12, weight: .semibold))
                     .foregroundStyle(AE.textSecondary)
                     .frame(width: 32, height: 32)
                     .background(Circle().fill(AE.textSecondary.opacity(0.12)))
@@ -1359,10 +1359,10 @@ struct MusicPersonaPickerSheet: View {
     private var emptyState: some View {
         VStack(spacing: 6) {
             Text("还没有角色")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text("先去设置里建一个角色，回来就能一起听。")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1380,14 +1380,14 @@ struct MusicPersonaPickerSheet: View {
             PersonaAvatar(persona: p, size: 72)
 
             Text(p.name)
-                .font(.system(size: 15, weight: .bold))
+                .font(.ae(size: 15, weight: .bold))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.9)
 
             if !brief(p).isEmpty {
                 Text(brief(p))
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
@@ -1408,7 +1408,7 @@ struct MusicPersonaPickerSheet: View {
         .overlay(alignment: .topTrailing) {
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.ae(size: 11, weight: .bold))
                     .foregroundStyle(AE.card)
                     .frame(width: 22, height: 22)
                     .background(Circle().fill(AE.textPrimary))

@@ -66,7 +66,7 @@ struct ThemeSettingsView: View {
                 sectionCard(title: "背景图", icon: "photo.on.rectangle") {
                     // 2026-12-12：用户反馈「设置里找不到改背景的地方」，这里明确说清是全站同一张
                     Text("主页、聊天页、设置页共用这一张图；下面还能调显示位置和模糊。")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -96,7 +96,7 @@ struct ThemeSettingsView: View {
 
                 sectionCard(title: "字体", icon: "textformat") {
                     Text("导入 .ttf / .otf / .ttc 之后全 App 一起换字，只在本机生效、不上传。")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,21 +248,21 @@ struct ThemeSettingsView: View {
         PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
             HStack(spacing: 12) {
                 Image(systemName: "photo")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.ae(size: 15, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 22)
                 Text("更换背景图")
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 if saving {
                     ProgressView().controlSize(.small)
                 } else {
                     Text(imageName.isEmpty ? "未设置" : "已设置")
-                        .font(.system(size: 12.5))
+                        .font(.ae(size: 12.5))
                         .foregroundStyle(AE.textSecondary)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ae(size: 12, weight: .semibold))
                         .foregroundStyle(AE.textSecondary.opacity(0.45))
                 }
             }
@@ -277,15 +277,15 @@ struct ThemeSettingsView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 22)
                 Text("显示位置")
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Text(posItems[min(max(imagePos, 0), 2)])
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
             }
             segment(items: posItems, index: $imagePos)
@@ -297,15 +297,15 @@ struct ThemeSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Image(systemName: "drop")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 22)
                 Text("模糊")
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Text("\(Int(bgBlur))")
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .monospacedDigit()
                     .foregroundStyle(AE.textSecondary)
             }
@@ -322,15 +322,15 @@ struct ThemeSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Image(systemName: "circle.lefthalf.filled")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 22)
                 Text("压暗")
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Text(bgDim < 0 ? "自动" : "\(Int(bgDim * 100))%")
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .monospacedDigit()
                     .foregroundStyle(AE.textSecondary)
             }
@@ -344,7 +344,7 @@ struct ThemeSettingsView: View {
             .tint(AE.accent)
             .padding(.leading, 34)
             Text("背景图太花时调高，文字会更清楚。")
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.textSecondary)
                 .padding(.leading, 34)
         }
@@ -357,11 +357,11 @@ struct ThemeSettingsView: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(Color.hex(0xE0484D))
                     .frame(width: 22)
                 Text("恢复默认背景")
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(Color.hex(0xE0484D))
                 Spacer(minLength: 0)
             }
@@ -379,19 +379,19 @@ struct ThemeSettingsView: View {
         Button { showFont = true } label: {
             HStack(spacing: 12) {
                 Image(systemName: "textformat")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.ae(size: 15, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 22)
                 Text("导入与更换字体")
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Text(currentFontName)
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.ae(size: 12, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.45))
             }
             .frame(height: 44)
@@ -431,7 +431,7 @@ struct ThemeSettingsView: View {
                             .frame(width: 24, height: 24)
                             .overlay(
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(.ae(size: 11, weight: .bold))
                                     .foregroundStyle(.white)
                             )
                             .shadow(color: Color.black.opacity(0.16), radius: 3, y: 1)
@@ -440,7 +440,7 @@ struct ThemeSettingsView: View {
                 .frame(height: 50)
 
                 Text(p.name)
-                    .font(.system(size: 11, weight: on ? .semibold : .regular))
+                    .font(.ae(size: 11, weight: on ? .semibold : .regular))
                     .foregroundStyle(on ? AE.textPrimary : AE.textSecondary)
             }
         }
@@ -457,10 +457,10 @@ struct ThemeSettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.accent)
                 Text(title)
-                    .font(.system(size: AE.sectionTitle, weight: .semibold))
+                    .font(.ae(size: AE.sectionTitle, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
             }
             content()
@@ -483,7 +483,7 @@ struct ThemeSettingsView: View {
                     }
                 } label: {
                     Text(items[i])
-                        .font(.system(size: 13, weight: on ? .semibold : .regular))
+                        .font(.ae(size: 13, weight: on ? .semibold : .regular))
                         .foregroundStyle(on ? AE.textPrimary : AE.textSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 32)
@@ -509,7 +509,7 @@ struct ThemeSettingsView: View {
 
     private func hint(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5))
+            .font(.ae(size: 11.5))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

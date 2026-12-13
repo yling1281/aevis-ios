@@ -177,15 +177,15 @@ struct ContextLastSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("最近一次发送 · \(last.time.isEmpty ? "—" : last.time)")
-                        .font(.system(size: 12.5))
+                        .font(.ae(size: 12.5))
                         .foregroundStyle(AE.textSecondary)
 
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text("≈ \(last.usedText.isEmpty ? "0" : last.usedText) / \(last.budgetText.isEmpty ? "0" : last.budgetText)")
-                            .font(.system(size: 19, weight: .semibold))
+                            .font(.ae(size: 19, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)
                         Text("· \(last.modeLabel)")
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textSecondary)
                     }
 
@@ -199,7 +199,7 @@ struct ContextLastSheet: View {
 
                     if !last.omittedHint.isEmpty {
                         Text(last.omittedHint)
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 2)
@@ -207,7 +207,7 @@ struct ContextLastSheet: View {
 
                     if !tip.isEmpty {
                         Text(tip)
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                     }
 
@@ -216,7 +216,7 @@ struct ContextLastSheet: View {
                             showIndex = true
                         } label: {
                             Text("记忆索引")
-                                .font(.system(size: 14, weight: .medium))
+                                .font(.ae(size: 14, weight: .medium))
                                 .foregroundStyle(AE.accent)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 42)
@@ -231,7 +231,7 @@ struct ContextLastSheet: View {
                             }
                         } label: {
                             Text("上下文设置")
-                                .font(.system(size: 14, weight: .medium))
+                                .font(.ae(size: 14, weight: .medium))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 42)
@@ -293,13 +293,13 @@ struct ContextLastSheet: View {
             Circle().fill(color).frame(width: 8, height: 8).padding(.top, 5)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.label)
-                    .font(.system(size: 13.5))
+                    .font(.ae(size: 13.5))
                     .foregroundStyle(AE.textPrimary)
                 HStack(spacing: 4) {
                     Text("≈\(item.text)")
                     Text("·\(Int(item.pct.rounded()))%")
                 }
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
             }
             Spacer(minLength: 6)
@@ -343,10 +343,10 @@ struct ContextIndexSheet: View {
                     if items.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "books.vertical")
-                                .font(.system(size: 30))
+                                .font(.ae(size: 30))
                                 .foregroundStyle(AE.textSecondary)
                             Text(tip.isEmpty ? "还没有记忆索引，先做一次压缩吧" : tip)
-                                .font(.system(size: 12.5))
+                                .font(.ae(size: 12.5))
                                 .foregroundStyle(AE.textSecondary)
                         }
                         .frame(maxWidth: .infinity)
@@ -356,28 +356,28 @@ struct ContextIndexSheet: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text(p.versionLabel)
-                                        .font(.system(size: 14, weight: .semibold))
+                                        .font(.ae(size: 14, weight: .semibold))
                                         .foregroundStyle(AE.textPrimary)
                                     if p.isCurrent {
                                         Text("使用中")
-                                            .font(.system(size: 10.5, weight: .medium))
+                                            .font(.ae(size: 10.5, weight: .medium))
                                             .foregroundStyle(AE.accent)
                                             .padding(.horizontal, 7).padding(.vertical, 3)
                                             .background(AE.accentSoft, in: Capsule())
                                     }
                                     if p.undone {
                                         Text("已撤销")
-                                            .font(.system(size: 10.5))
+                                            .font(.ae(size: 10.5))
                                             .foregroundStyle(AE.textSecondary)
                                     }
                                     Spacer()
                                 }
                                 Text("\(p.dateRange) · \(p.msgCount)条 · \(p.segments)段 · 约≈\(p.chars)字")
-                                    .font(.system(size: 12))
+                                    .font(.ae(size: 12))
                                     .foregroundStyle(AE.textSecondary)
                                 if !p.summary.isEmpty {
                                     Text(p.summary)
-                                        .font(.system(size: 12))
+                                        .font(.ae(size: 12))
                                         .foregroundStyle(AE.textSecondary)
                                         .lineLimit(3)
                                 }
@@ -440,29 +440,29 @@ struct ContextRecallSheet: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("「\(shortMsg)」当时的上下文")
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
 
                     section(title: "当时的几句原话") {
                         if messages.isEmpty {
                             Text("没有找到这条消息的聊天记录")
-                                .font(.system(size: 12.5))
+                                .font(.ae(size: 12.5))
                                 .foregroundStyle(AE.textSecondary)
                         } else {
                             ForEach(Array(messages.enumerated()), id: \.offset) { pair in
                                 let row = pair.element
                                 HStack(alignment: .top, spacing: 8) {
                                     Text((row["role"] as? String) == "user" ? "我" : "TA")
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.ae(size: 11, weight: .semibold))
                                         .foregroundStyle(AE.accent)
                                         .frame(width: 22)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(row["content"] as? String ?? "")
-                                            .font(.system(size: 13))
+                                            .font(.ae(size: 13))
                                             .foregroundStyle(AE.textPrimary)
                                             .lineLimit(4)
                                         Text(row["time"] as? String ?? "")
-                                            .font(.system(size: 11))
+                                            .font(.ae(size: 11))
                                             .foregroundStyle(AE.textSecondary)
                                     }
                                     Spacer(minLength: 0)
@@ -475,11 +475,11 @@ struct ContextRecallSheet: View {
                     section(title: "当时带的前提摘要") {
                         Text(premise.versionLabel + " · " + premise.dateRange +
                              " · \(premise.msgCount)条 · 约≈\(premise.chars)字")
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textPrimary)
                         if !premise.summary.isEmpty {
                             Text(premise.summary)
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.textSecondary)
                                 .lineLimit(5)
                         }
@@ -487,7 +487,7 @@ struct ContextRecallSheet: View {
 
                     section(title: "当时的记忆设置") {
                         Text("\(config.memoryMode == "auto" ? "自动压缩" : "只带最近几轮") · \(config.tierDesc.isEmpty ? config.tier : config.tierDesc) · 最多带 \(config.maxContextChars) 字")
-                            .font(.system(size: 12.5))
+                            .font(.ae(size: 12.5))
                             .foregroundStyle(AE.textPrimary)
                     }
 
@@ -495,7 +495,7 @@ struct ContextRecallSheet: View {
                         section(title: "标记为重要的记忆") {
                             ForEach(Array(marks.enumerated()), id: \.offset) { pair in
                                 Text(pair.element["content"] as? String ?? "")
-                                    .font(.system(size: 12))
+                                    .font(.ae(size: 12))
                                     .foregroundStyle(AE.textSecondary)
                                     .lineLimit(2)
                             }
@@ -503,7 +503,7 @@ struct ContextRecallSheet: View {
                     }
 
                     if !tip.isEmpty {
-                        Text(tip).font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                        Text(tip).font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                     }
                 }
                 .padding(18)
@@ -526,7 +526,7 @@ struct ContextRecallSheet: View {
     private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             content()
         }

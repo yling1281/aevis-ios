@@ -118,14 +118,14 @@ struct ShopView: View {
                 // 并用 `.contentShape` 让整块透明区域都接手势。
                 Button { close() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                         .foregroundStyle(AE.accent)
                         .frame(width: 44, height: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Text("商城").font(.system(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
+                Text("商城").font(.ae(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
                 Spacer()
                 // 右侧占位同宽 44：否则左边加宽后标题会被推向右边、不再居中。
                 Color.clear.frame(width: 44, height: 44)
@@ -137,12 +137,12 @@ struct ShopView: View {
             HStack(spacing: 6) {
                 InkIcon(size: 14)
                 Text("\(unit)余额")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                 if let b = balance {
                     AnimatedNumber(value: b, font: .system(size: 16, weight: .bold, design: .rounded), color: AE.accent)
                 } else {
-                    Text("—").font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(AE.accent)
+                    Text("—").font(.ae(size: 16, weight: .bold, design: .rounded)).foregroundStyle(AE.accent)
                 }
                 Spacer()
             }
@@ -174,7 +174,7 @@ struct ShopView: View {
 
             if !tip.isEmpty {
                 Text(tip)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.bottom, 6)
                     .transition(.opacity)
@@ -379,18 +379,18 @@ struct ShopView: View {
                     HStack(spacing: 5) {
                         InkIcon(size: 15)
                         Text("当前\(unit)")
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                     }
                     if let b = balance {
                         AnimatedNumber(value: b, font: .system(size: 26, weight: .bold, design: .rounded))
                     } else {
-                        Text("—").font(.system(size: 26, weight: .bold, design: .rounded))
+                        Text("—").font(.ae(size: 26, weight: .bold, design: .rounded))
                     }
                     // 换算口径统一（2026-12-12）：`hotcfg.texts.pointsRateText` 优先，
                     // 没有才按 rate + 货币名现拼，不再各页各写一个比例。
                     Text(HotConfig.pointsRateText())
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                     // R2.5：到账数字随档位切换滚动（不是硬切 Text）
                     if let sel = selectedPackage {
@@ -403,7 +403,7 @@ struct ShopView: View {
                             )
                             Text(" \(unit)")
                         }
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.brandPurple)
                     }
                 }
@@ -411,7 +411,7 @@ struct ShopView: View {
                 .padding(16)
                 .glassCard(cornerRadius: AE.cardRadius)
 
-                Text("选择档位").font(.system(size: 13, weight: .medium)).foregroundStyle(AE.textSecondary)
+                Text("选择档位").font(.ae(size: 13, weight: .medium)).foregroundStyle(AE.textSecondary)
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2), spacing: 10) {
                     ForEach(Array(packages.enumerated()), id: \.element.id) { pair in
@@ -421,7 +421,7 @@ struct ShopView: View {
 
                 if packages.isEmpty {
                     Text("档位加载中或暂不可用")
-                        .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                        .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity).padding(.top, 20)
                 }
             }
@@ -435,13 +435,13 @@ struct ShopView: View {
             VStack(spacing: 5) {
                 if !pkg.pointsText.isEmpty {
                     Text(pkg.pointsText)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .font(.ae(size: 17, weight: .bold, design: .rounded))
                         .foregroundStyle(AE.textPrimary)
                 }
                 Text(pkg.name)
-                    .font(.system(size: 12)).foregroundStyle(AE.textSecondary).lineLimit(1)
+                    .font(.ae(size: 12)).foregroundStyle(AE.textSecondary).lineLimit(1)
                 Text("面价 \(pkg.listPriceYuan.isEmpty ? String(format: "¥%.2f", Double(pkg.listPriceCents) / 100) : pkg.listPriceYuan) · \(pkg.discountPercent)%")
-                    .font(.system(size: 10)).foregroundStyle(AE.textSecondary)
+                    .font(.ae(size: 10)).foregroundStyle(AE.textSecondary)
                 AnimatedNumber(
                     value: Double(pkg.amountCents) / 100, specifier: "¥%.2f",
                     font: .system(size: 14, weight: .semibold), color: AE.accent
@@ -469,20 +469,20 @@ struct ShopView: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(AE.brandPurple.opacity(0.16)).frame(width: 44, height: 44)
                         Image(systemName: "arrow.counterclockwise.circle.fill")
-                            .font(.system(size: 22)).foregroundStyle(AE.brandPurple)
+                            .font(.ae(size: 22)).foregroundStyle(AE.brandPurple)
                     }
                     Text("重置卡 · 单次重置")
-                        .font(.system(size: 17, weight: .bold)).foregroundStyle(AE.textPrimary)
+                        .font(.ae(size: 17, weight: .bold)).foregroundStyle(AE.textPrimary)
                     Text("立即恢复本周全部用量。免费版每张限用一次。")
-                        .font(.system(size: 13)).foregroundStyle(AE.textSecondary)
+                        .font(.ae(size: 13)).foregroundStyle(AE.textSecondary)
                     Divider().opacity(0.4)
                     HStack {
-                        Text("本周剩余").font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                        Text("本周剩余").font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                         Spacer()
                         // R2.9：这里是额度百分比，来自 /v1/quota/state.leftPct；
                         // 绝不是墨点余额 balance。取不到显示「—」，不回落写死数字。
                         Text(quota.map { "\($0.leftPct)%" } ?? "—")
-                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(AE.accent)
+                            .font(.ae(size: 14, weight: .semibold)).foregroundStyle(AE.accent)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -492,11 +492,11 @@ struct ShopView: View {
                 // 暂未开放：纯文字说明，不做成按钮（用户要求：没实现的不要能点的样子）
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "info.circle")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .padding(.top, 1)
                     Text("重置卡暂未开放购买，开放后会直接出现在这里。")
-                        .font(.system(size: 12.5))
+                        .font(.ae(size: 12.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -512,12 +512,12 @@ struct ShopView: View {
     private var perUseTab: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("DeepSeek 按次").font(.system(size: 16, weight: .semibold)).foregroundStyle(AE.textPrimary)
+                Text("DeepSeek 按次").font(.ae(size: 16, weight: .semibold)).foregroundStyle(AE.textPrimary)
                 if let left = usesLeft {
-                    Text("剩余 \(left) 次").font(.system(size: 12)).foregroundStyle(AE.brandPurple)
+                    Text("剩余 \(left) 次").font(.ae(size: 12)).foregroundStyle(AE.brandPurple)
                 }
                 Text("1 元 = 50 次 · 默认 100 次起卖 · 所有价格明面展示")
-                    .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                    .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
 
                 ForEach(Array(useProducts.enumerated()), id: \.element.id) { pair in
                     let pack = pair.element
@@ -526,17 +526,17 @@ struct ShopView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
                                 Text("¥\(String(format: "%.2f", Double(pack.priceCents) / 100))")
-                                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                                    .font(.ae(size: 19, weight: .bold, design: .rounded))
                                     .foregroundStyle(AE.accent)
                                 Text("\(pack.uses) 次")
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.ae(size: 14, weight: .semibold))
                                     .foregroundStyle(AE.textPrimary)
                                 Spacer()
                                 Text("面价 ¥\(String(format: "%.2f", Double(pack.listPriceCents > 0 ? pack.listPriceCents : pack.priceCents) / 100)) · \(pack.discountPercent)%")
-                                    .font(.system(size: 10.5)).foregroundStyle(AE.textSecondary)
+                                    .font(.ae(size: 10.5)).foregroundStyle(AE.textSecondary)
                             }
                             ForEach(pack.benefits, id: \.self) { line in
-                                Text(line).font(.system(size: 11)).foregroundStyle(AE.textSecondary)
+                                Text(line).font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -551,19 +551,19 @@ struct ShopView: View {
                     .staggerIn(min(pair.offset, 3))
                 }
                 if useProducts.isEmpty {
-                    Text("按次商品加载中或暂不可用").font(.system(size: 12))
+                    Text("按次商品加载中或暂不可用").font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary).frame(maxWidth: .infinity).padding(.top, 20)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("token 限量说明").font(.system(size: 12.5, weight: .medium)).foregroundStyle(AE.textPrimary)
+                    Text("token 限量说明").font(.ae(size: 12.5, weight: .medium)).foregroundStyle(AE.textPrimary)
                     let caps = selectedUse?.tokenCaps ?? [:]
                     let flash = (caps["deepseek-flash"]?["max_tokens"] as? NSNumber)?.intValue ?? 0
                     let chat = (caps["deepseek-chat"]?["max_tokens"] as? NSNumber)?.intValue ?? 0
                     Text(flash > 0 && chat > 0
                          ? "Flash 每轮最多 \(flash) token、Chat \(chat) token，超出不计费；全局硬顶 4096 token。"
                          : "按次仅 DeepSeek Flash / Chat 可用；具体 token 上限以服务端为准。")
-                        .font(.system(size: 11.5)).foregroundStyle(AE.textSecondary)
+                        .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(14)
@@ -578,14 +578,14 @@ struct ShopView: View {
     private var quotaTab: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("聊天额度").font(.system(size: 16, weight: .semibold)).foregroundStyle(AE.textPrimary)
+                Text("聊天额度").font(.ae(size: 16, weight: .semibold)).foregroundStyle(AE.textPrimary)
                 // 2026-12-02 用户：「默认的用量额度是免费的，会员是会员，额度是额度」。
                 // 额度包卖的是**聊天量**，不是墨点、不是会员身份，文案必须先把这层讲清楚。
                 Text("每周的基础用量额度是免费的，用完了才需要在这里加量。")
-                    .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                    .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("一次性到账 · 不随周一清零 · 不改变会员身份（会员是身份，额度是量）")
-                    .font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                    .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 ForEach(Array(quotaProducts.enumerated()), id: \.element.id) { pair in
@@ -597,7 +597,7 @@ struct ShopView: View {
                         VStack(alignment: .leading, spacing: 7) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(pack.label.isEmpty ? pack.title : pack.label)
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                                    .font(.ae(size: 12, weight: .bold, design: .rounded))
                                     .foregroundStyle(AE.memberAccent)
                                     .padding(.horizontal, 8).padding(.vertical, 3)
                                     .background(AE.memberAccent.opacity(0.12), in: Capsule())
@@ -620,15 +620,15 @@ struct ShopView: View {
                                     font: .system(size: 26, weight: .bold, design: .rounded),
                                     color: AE.textPrimary
                                 )
-                                Text("万 token 额度").font(.system(size: 13, weight: .medium))
+                                Text("万 token 额度").font(.ae(size: 13, weight: .medium))
                                     .foregroundStyle(AE.textSecondary)
                                 Spacer()
                                 Text("按模型折算")
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.ae(size: 11, weight: .medium))
                                     .foregroundStyle(AE.memberAccent)
                             }
                             ForEach(pack.benefits, id: \.self) { line in
-                                Text(line).font(.system(size: 11)).foregroundStyle(AE.textSecondary)
+                                Text(line).font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -643,12 +643,12 @@ struct ShopView: View {
                     .staggerIn(min(pair.offset, 3))
                 }
                 if quotaProducts.isEmpty {
-                    Text("额度包加载中或暂不可用").font(.system(size: 12))
+                    Text("额度包加载中或暂不可用").font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary).frame(maxWidth: .infinity).padding(.top, 20)
                 }
 
                 Text("会员给的是身份与每日赠送，额度买的是聊天量。两者可叠加，互不替代；额度本身不用买也能用——每周免费那份就是白给的。")
-                    .font(.system(size: 11.5)).foregroundStyle(AE.textSecondary)
+                    .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -668,7 +668,7 @@ struct ShopView: View {
     ) -> some View {
         Button(action: action) {
             label()
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity).frame(height: 50)
                 .background(enabled ? AE.accentDeep : AE.accentDeep.opacity(0.4), in: Capsule())
@@ -730,16 +730,16 @@ struct ShopView: View {
                 Button { openCategory(c) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: c.symbol)
-                            .font(.system(size: 16))
+                            .font(.ae(size: 16))
                             .foregroundStyle(AE.accent)
                             .frame(width: 34, height: 34)
                             .background(AE.accent.opacity(0.12), in: Circle())
                         VStack(alignment: .leading, spacing: 1) {
                             Text(c.title)
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.ae(size: 14, weight: .semibold))
                                 .foregroundStyle(AE.textPrimary)
                             Text(c.subtitle)
-                                .font(.system(size: 10.5))
+                                .font(.ae(size: 10.5))
                                 .foregroundStyle(AE.textSecondary)
                                 .lineLimit(1)
                         }
@@ -907,16 +907,16 @@ struct ShopView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("选择支付方式")
-                            .font(.system(size: 19, weight: .bold, design: .rounded))
+                            .font(.ae(size: 19, weight: .bold, design: .rounded))
                             .foregroundStyle(AE.accent)
                         Text(activePay?.title ?? "到账后立即生效")
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                     }
                     Spacer(minLength: 8)
                     Button { showChannelPicker = false } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.ae(size: 12, weight: .bold))
                             .foregroundStyle(AE.textSecondary)
                             .frame(width: 28, height: 28)
                             // 2026-12-13：`AE.accentSoft` 实心小圆 → 玻璃圆钮（品牌色只做 tint）。
@@ -933,7 +933,7 @@ struct ShopView: View {
                 PayChannelRow(brand: .wechat) { Task { await startPay(.wxpay) } }
 
                 Text("付款完成后回到本页确认到账")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, 6)

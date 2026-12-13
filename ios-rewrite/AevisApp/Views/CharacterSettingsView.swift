@@ -195,7 +195,7 @@ struct CharacterSettingsView: View {
         .overlay(alignment: .bottom) {
             if !toast.isEmpty {
                 Text(toast)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Capsule().fill(AE.accentDeep.opacity(0.92)))
@@ -255,10 +255,10 @@ struct CharacterSettingsView: View {
         NavigationLink { ChatLogsView().environmentObject(session) } label: {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textSecondary)
                 Text("搜索聊天记录")
-                    .font(.system(size: 13.5))
+                    .font(.ae(size: 13.5))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 0)
             }
@@ -281,12 +281,12 @@ struct CharacterSettingsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(displayedPersona.name)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .font(.ae(size: 17, weight: .bold, design: .rounded))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
                     Button { showModelSheet = true } label: {
                         Text(modelChipText)
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.ae(size: 10.5, weight: .medium))
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
                             .padding(.horizontal, 6).padding(.vertical, 2)
@@ -296,7 +296,7 @@ struct CharacterSettingsView: View {
                     .buttonStyle(.plain)
                 }
                 Text(displayedPersona.tagline.isEmpty ? " " : displayedPersona.tagline)
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -306,8 +306,8 @@ struct CharacterSettingsView: View {
 
             Button { withAnimation(.easeInOut(duration: 0.18)) { showProfileEdit.toggle() } } label: {
                 HStack(spacing: 3) {
-                    Image(systemName: "square.and.pencil").font(.system(size: 11))
-                    Text("编辑").font(.system(size: 12, weight: .medium))
+                    Image(systemName: "square.and.pencil").font(.ae(size: 11))
+                    Text("编辑").font(.ae(size: 12, weight: .medium))
                 }
                 .foregroundStyle(AE.accent)
                 .padding(.horizontal, 10).padding(.vertical, 5)
@@ -335,10 +335,10 @@ struct CharacterSettingsView: View {
     private func statItem(value: String, label: String) -> some View {
         VStack(spacing: 3) {
             Text(value)
-                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .font(.ae(size: 18, weight: .bold, design: .rounded))
                 .foregroundStyle(AE.textPrimary)
             Text(label)
-                .font(.system(size: 11))
+                .font(.ae(size: 11))
                 .foregroundStyle(AE.textSecondary)
         }
         .frame(maxWidth: .infinity)
@@ -351,7 +351,7 @@ struct CharacterSettingsView: View {
                 sectionTitle("编辑人设")
                 Spacer()
                 Button { showProfileEdit = false } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                    Image(systemName: "xmark").font(.ae(size: 11, weight: .bold))
                         .foregroundStyle(AE.textSecondary)
                         .frame(width: 24, height: 24)
                         // 2026-12-13：实心 accentSoft 小圆 → 玻璃圆钮。
@@ -363,7 +363,7 @@ struct CharacterSettingsView: View {
 
             TextField("名字", text: $editName)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .foregroundStyle(AE.textPrimary)
                 .padding(.horizontal, 12).frame(height: 40)
                 // 2026-12-13（液态玻璃补全）：人设编辑输入框原来是实心 `AE.accentSoft`。
@@ -373,10 +373,10 @@ struct CharacterSettingsView: View {
 
             VStack(alignment: .leading, spacing: 5) {
                 Text("人设设定（聊天时作为她的性格与说话方式）")
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                 TextEditor(text: $editPersona)
-                    .font(.system(size: 13.5))
+                    .font(.ae(size: 13.5))
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 90)
                     .padding(6)
@@ -388,7 +388,7 @@ struct CharacterSettingsView: View {
             HStack(spacing: 10) {
                 PhotosPicker(selection: $pickedAvatar, matching: .images) {
                     Text("从相册选头像")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.ae(size: 12.5, weight: .medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14).frame(height: 36)
                         .background(AE.accentDeep, in: Capsule())
@@ -402,16 +402,16 @@ struct CharacterSettingsView: View {
                 }
             }
             Text("头像只保存在这台设备上，不会上传服务器，也不会从服务器加载。")
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
 
             if !profileTip.isEmpty {
-                Text(profileTip).font(.system(size: 11)).foregroundStyle(AE.brandPurple)
+                Text(profileTip).font(.ae(size: 11)).foregroundStyle(AE.brandPurple)
             }
 
             Button { saveProfile() } label: {
                 Text("保存人设资料")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity).frame(height: 38)
                     .background(AE.accentDeep, in: Capsule())
@@ -485,20 +485,20 @@ struct CharacterSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.ae(size: 13, weight: .medium))
                     .foregroundStyle(tint)
                     .frame(width: 28, height: 28)
                     .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.ae(size: 10, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.5))
             }
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text(sub)
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
         }
@@ -513,7 +513,7 @@ struct CharacterSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Image(systemName: "bell.badge")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.ae(size: 13, weight: .medium))
                         .foregroundStyle(Color.hex(0xC9743F))
                         .frame(width: 28, height: 28)
                         .background(Color.hex(0xC9743F).opacity(0.12),
@@ -526,10 +526,10 @@ struct CharacterSettingsView: View {
                         .scaleEffect(0.8)
                 }
                 Text("主动唤醒")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Text("TA 会主动找你")
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
@@ -597,19 +597,19 @@ struct CharacterSettingsView: View {
     private func settingsRow(icon: String, title: String, value: String, chevron: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .foregroundStyle(AE.textPrimary.opacity(0.8))
                 .frame(width: 24)
             Text(title)
-                .font(.system(size: 14, weight: .medium))
+                .font(.ae(size: 14, weight: .medium))
                 .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 0)
             if !value.isEmpty {
-                Text(value).font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                Text(value).font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
             }
             if chevron {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.ae(size: 10, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.5))
             }
         }
@@ -621,8 +621,8 @@ struct CharacterSettingsView: View {
         VStack(spacing: 0) {
             Button { showDeleteConfirm = true } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "person.badge.minus").font(.system(size: 14))
-                    Text("删除好友").font(.system(size: 14, weight: .medium))
+                    Image(systemName: "person.badge.minus").font(.ae(size: 14))
+                    Text("删除好友").font(.ae(size: 14, weight: .medium))
                     Spacer()
                 }
                 .foregroundStyle(Color.hex(0xE5484D))
@@ -643,11 +643,11 @@ struct CharacterSettingsView: View {
             VStack(spacing: 14) {
                 HStack {
                     Text("聊天模式")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(.ae(size: 18, weight: .bold, design: .rounded))
                         .foregroundStyle(AE.textPrimary)
                     Spacer()
                     Button("完成") { showChatMode = false }
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.accent)
                 }
                 .padding(.horizontal, 20).padding(.top, 16)
@@ -655,7 +655,7 @@ struct CharacterSettingsView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("聊天模式")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.ae(size: 11.5, weight: .semibold))
                             .foregroundStyle(AE.textSecondary)
                         modeOption(title: "普通", hint: "像发消息一样，一条条回",
                                    value: "chat",
@@ -665,19 +665,19 @@ struct CharacterSettingsView: View {
                                    icon: "brain")
 
                         Text("聊天方式")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.ae(size: 11.5, weight: .semibold))
                             .foregroundStyle(AE.textSecondary)
                             .padding(.top, 4)
                         HStack(spacing: 10) {
                             Image(systemName: "clock.badge.checkmark")
-                                .font(.system(size: 14))
+                                .font(.ae(size: 14))
                                 .foregroundStyle(AE.accent)
                                 .frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("时间感知").font(.system(size: 14, weight: .medium))
+                                Text("时间感知").font(.ae(size: 14, weight: .medium))
                                     .foregroundStyle(AE.textPrimary)
                                 Text("关闭后发送不带当前时间 / 城市 / 天气")
-                                    .font(.system(size: 10.5))
+                                    .font(.ae(size: 10.5))
                                     .foregroundStyle(AE.textSecondary)
                             }
                             Spacer()
@@ -692,7 +692,7 @@ struct CharacterSettingsView: View {
                         .glassCard(cornerRadius: 14, material: .thin)
 
                         Text("模型与温度")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.ae(size: 11.5, weight: .semibold))
                             .foregroundStyle(AE.textSecondary)
                             .padding(.top, 4)
 
@@ -706,13 +706,13 @@ struct CharacterSettingsView: View {
                                 ModelBrandIcon(modelID: effectiveModelID)
                                     .frame(width: 26, height: 26)
                                 Text(effectiveModelName)
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.ae(size: 14, weight: .medium))
                                     .foregroundStyle(AE.textPrimary)
                                     .lineLimit(1)
                                 Spacer()
-                                Text("更改").font(.system(size: 12)).foregroundStyle(AE.accent)
+                                Text("更改").font(.ae(size: 12)).foregroundStyle(AE.accent)
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.ae(size: 10, weight: .semibold))
                                     .foregroundStyle(AE.textSecondary.opacity(0.5))
                             }
                             .padding(12)
@@ -722,11 +722,11 @@ struct CharacterSettingsView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("温度").font(.system(size: 13, weight: .medium))
+                                Text("温度").font(.ae(size: 13, weight: .medium))
                                     .foregroundStyle(AE.textPrimary)
                                 Spacer()
                                 Text(String(format: "%.1f", temperature))
-                                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                    .font(.ae(size: 13, weight: .semibold, design: .rounded))
                                     .foregroundStyle(AE.accent)
                             }
                             Slider(value: $temperature, in: 0...2, step: 0.1) { editing in
@@ -754,20 +754,20 @@ struct CharacterSettingsView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon)
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(on ? AE.accent : AE.textSecondary)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 14.5, weight: on ? .semibold : .regular))
+                        .font(.ae(size: 14.5, weight: on ? .semibold : .regular))
                         .foregroundStyle(AE.textPrimary)
                     Text(hint)
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Spacer()
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 18))
+                    .font(.ae(size: 18))
                     .foregroundStyle(on ? AE.accent : AE.textSecondary.opacity(0.35))
             }
             .padding(12)
@@ -784,7 +784,7 @@ struct CharacterSettingsView: View {
 
     private func sectionTitle(_ s: String) -> some View {
         Text(s)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.ae(size: 12, weight: .semibold))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -802,21 +802,21 @@ struct CharacterSettingsView: View {
                     Spacer()
                     ProgressView()
                     Text("正在获取模型…")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                     Spacer()
                 } else if modelOptions.isEmpty {
                     Spacer()
                     VStack(spacing: 12) {
                         Image(systemName: "wifi.exclamationmark")
-                            .font(.system(size: 30)).foregroundStyle(AE.textSecondary)
+                            .font(.ae(size: 30)).foregroundStyle(AE.textSecondary)
                         Text(modelError.isEmpty ? "服务端暂未下发可用模型" : modelError)
-                            .font(.system(size: 13)).foregroundStyle(AE.textSecondary)
+                            .font(.ae(size: 13)).foregroundStyle(AE.textSecondary)
                             .multilineTextAlignment(.center).padding(.horizontal, 30)
                         Button {
                             Task { await loadModels(force: true) }
                         } label: {
-                            Text("重试").font(.system(size: 14, weight: .semibold))
+                            Text("重试").font(.ae(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 26).padding(.vertical, 9)
                                 .background(AE.accentDeep, in: Capsule())
@@ -829,14 +829,14 @@ struct CharacterSettingsView: View {
                     Spacer()
                     VStack(spacing: 12) {
                         Image(systemName: "hourglass")
-                            .font(.system(size: 28)).foregroundStyle(AE.textSecondary)
+                            .font(.ae(size: 28)).foregroundStyle(AE.textSecondary)
                         Text("V3 系列已下线，当前没有可选的 V4 Fly 模型")
-                            .font(.system(size: 13)).foregroundStyle(AE.textSecondary)
+                            .font(.ae(size: 13)).foregroundStyle(AE.textSecondary)
                             .multilineTextAlignment(.center).padding(.horizontal, 30)
                         Button {
                             Task { await loadModels(force: true) }
                         } label: {
-                            Text("刷新").font(.system(size: 14, weight: .semibold))
+                            Text("刷新").font(.ae(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 26).padding(.vertical, 9)
                                 .background(AE.accentDeep, in: Capsule())
@@ -884,11 +884,11 @@ struct CharacterSettingsView: View {
     private var sheetHeader: some View {
         ZStack {
             Text("选择模型")
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .font(.ae(size: 17, weight: .semibold, design: .rounded))
                 .foregroundStyle(AE.textPrimary)
             HStack {
                 Button("取消") { showModelSheet = false }
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textSecondary)
                 Spacer()
             }
@@ -900,7 +900,7 @@ struct CharacterSettingsView: View {
     private func groupHeader(_ s: String) -> some View {
         HStack {
             Text(s)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.ae(size: 11.5, weight: .semibold))
                 .foregroundStyle(AE.textSecondary)
             Spacer()
         }
@@ -924,21 +924,21 @@ struct CharacterSettingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(m.displayLabel)
-                            .font(.system(size: 14.5, weight: .semibold))
+                            .font(.ae(size: 14.5, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                         // 「官方直连」标记（2026-12-13）：用户要求只用官方直连，行上必须看得出来
                         if m.isOfficialDirect {
                             Text("官方直连")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.ae(size: 9.5, weight: .semibold))
                                 .foregroundStyle(AE.accent)
                                 .padding(.horizontal, 5).padding(.vertical, 1.5)
                                 .background(AE.accentSoft, in: Capsule())
                         }
                         if !tag.text.isEmpty {
                             Text(tag.text)
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.ae(size: 10.5, weight: .medium))
                                 .foregroundStyle(tag.ok ? Self.okColor : Self.badColor)
                                 .padding(.horizontal, 6).padding(.vertical, 1.5)
                                 .background((tag.ok ? Self.okColor : Self.badColor).opacity(0.13),
@@ -947,7 +947,7 @@ struct CharacterSettingsView: View {
                     }
                     if !m.subline.isEmpty {
                         Text(m.subline)
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
                     }
@@ -957,13 +957,13 @@ struct CharacterSettingsView: View {
 
                 if let uses {
                     Text(uses.text)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.ae(size: 11.5, weight: .medium))
                         .foregroundStyle(uses.zero ? Self.badColor : AE.textSecondary)
                         .lineLimit(1)
                 }
                 if isOn {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.ae(size: 13, weight: .bold))
                         .foregroundStyle(AE.accent)
                 }
             }
@@ -1327,7 +1327,7 @@ struct MemoryCenterView: View {
                 actions
                 if !errorText.isEmpty {
                     Text(errorText)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(Color.hex(0xE5484D))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
@@ -1353,12 +1353,12 @@ struct MemoryCenterView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("前情提要")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.ae(size: 16, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 6)
             if !metaLine.isEmpty {
                 Text(metaLine)
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -1386,7 +1386,7 @@ struct MemoryCenterView: View {
             HStack(spacing: 8) {
                 ProgressView().scaleEffect(0.8)
                 Text("正在读取前情提要…")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1394,10 +1394,10 @@ struct MemoryCenterView: View {
         } else if blocks.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text("还没有前情提要")
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.ae(size: 14.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Text("点下面的「立即整理」，把最近的聊天整理成一版摘要。")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1418,7 +1418,7 @@ struct MemoryCenterView: View {
         HStack(alignment: .top, spacing: 10) {
             if !b.label.isEmpty {
                 Text(b.label)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.ae(size: 11.5, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -1427,13 +1427,13 @@ struct MemoryCenterView: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(b.text)
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textPrimary)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
                 if !b.auxLine.isEmpty {
                     Text(b.auxLine)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
@@ -1483,12 +1483,12 @@ struct MemoryCenterView: View {
                     .frame(width: 20, height: 20)
             } else {
                 Image(systemName: icon)
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.accent)
                     .frame(width: 20, height: 20)
             }
             Text(title)
-                .font(.system(size: 14.5, weight: .medium))
+                .font(.ae(size: 14.5, weight: .medium))
                 .foregroundStyle(busy ? AE.textSecondary : AE.textPrimary)
             Spacer(minLength: 0)
         }
@@ -1505,14 +1505,14 @@ struct MemoryCenterView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                 Text("记忆方式与档位")
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.ae(size: 10, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.5))
             }
             .padding(.horizontal, 4)
@@ -1905,7 +1905,7 @@ struct ModelBrandIcon: View {
         }
         return (
             AnyShapeStyle(Color.hex(0x8A8F99)),
-            AnyView(Image(systemName: "sparkles").font(.system(size: 14, weight: .semibold)))
+            AnyView(Image(systemName: "sparkles").font(.ae(size: 14, weight: .semibold)))
         )
     }
 }

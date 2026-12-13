@@ -265,10 +265,10 @@ struct MainTabView: View {
     private func dockLabel(_ item: DockItem, on: Bool) -> some View {
         VStack(spacing: 3) {
             Image(systemName: item.icon)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.ae(size: 20, weight: .semibold))
                 .frame(height: 22)
             Text(item.title)
-                .font(.system(size: 10, weight: on ? .semibold : .medium))
+                .font(.ae(size: 10, weight: on ? .semibold : .medium))
                 .lineLimit(1)
         }
         // 2026-12-12 暗色修复口径不变：未选中在亮照片上要够看得见（深色 0.72 / 浅色 0.52）。

@@ -23,7 +23,7 @@ struct GrowthView: View {
                 }
                 if !tip.isEmpty {
                     Text(tip)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .transition(.opacity)
                 }
@@ -48,7 +48,7 @@ struct GrowthView: View {
     private var entryCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("快捷入口")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
 
             entryRow(
@@ -71,20 +71,20 @@ struct GrowthView: View {
                 Button { showQr = true } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "qrcode")
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.ae(size: 16, weight: .medium))
                             .foregroundStyle(AE.accent)
                             .frame(width: 26, alignment: .center)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("扫码联系客服")
-                                .font(.system(size: 14, weight: .medium))
+                                .font(.ae(size: 14, weight: .medium))
                                 .foregroundStyle(AE.textPrimary)
                             Text("企业微信二维码")
-                                .font(.system(size: 11))
+                                .font(.ae(size: 11))
                                 .foregroundStyle(AE.textSecondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.ae(size: 12, weight: .semibold))
                             .foregroundStyle(AE.textSecondary)
                     }
                     .contentShape(Rectangle())
@@ -111,21 +111,21 @@ struct GrowthView: View {
         Button { open(url) } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.ae(size: 16, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 26, alignment: .center)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                     Text(subtitle)
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Spacer(minLength: 4)
                 if url != nil {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ae(size: 12, weight: .semibold))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
@@ -161,7 +161,7 @@ struct GrowthView: View {
     private var qrSheet: some View {
         VStack(spacing: 16) {
             Text("企业微信二维码")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.ae(size: 16, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             if let url = qrImageURL {
                 AsyncImage(url: url) { phase in
@@ -191,7 +191,7 @@ struct GrowthView: View {
     private var activityCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("进行中的活动")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             if activities.isEmpty {
                 emptyLine("暂无数据")
@@ -212,12 +212,12 @@ struct GrowthView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(a.title.isEmpty ? "活动" : a.title)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.ae(size: 13.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 4)
                 if a.rewardPoints > 0 {
                     Text("+\(a.rewardPoints) 墨点")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.ae(size: 10.5, weight: .semibold))
                         .foregroundStyle(AE.brandPurple)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(AE.brandLilac, in: Capsule())
@@ -225,13 +225,13 @@ struct GrowthView: View {
             }
             if !a.summary.isEmpty {
                 Text(a.summary)
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(2)
             }
             if !a.url.isEmpty {
                 Button { open(a.url) } label: {
-                    Text("查看详情").font(.system(size: 11.5, weight: .medium)).foregroundStyle(AE.accent)
+                    Text("查看详情").font(.ae(size: 11.5, weight: .medium)).foregroundStyle(AE.accent)
                 }
                 .buttonStyle(.plain)
             }
@@ -246,16 +246,16 @@ struct GrowthView: View {
     private var inviteCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("邀请码")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text("绑定后奖励会发到你的账号。接口未开放时不显示任何奖励数字。")
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
 
             HStack(spacing: 8) {
                 TextField("请输入邀请码", text: $inviteCode)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.ae(size: 13))
                     .foregroundStyle(AE.textPrimary)
                     .padding(.horizontal, 12)
                     .frame(height: 38)
@@ -264,7 +264,7 @@ struct GrowthView: View {
                     Task { await bind() }
                 } label: {
                     Text(binding ? "绑定中" : "绑定")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.ae(size: 12.5, weight: .semibold))
                         // 2026-12-12：白字 on brandPurple #9B8AF0 只有 2.88:1（< 4.5），
                         // 与 CheckInView 主按钮同一口径：字改深墨 #1C2231 → 5.51:1，底色不动。
                         .foregroundStyle(Color.hex(0x1C2231))
@@ -279,11 +279,11 @@ struct GrowthView: View {
             if let r = inviteResult {
                 if r.ok {
                     Text("绑定成功：获得 \(r.points) 墨点")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.ae(size: 12, weight: .medium))
                         .foregroundStyle(AE.accent)
                 } else {
                     Text(r.message.isEmpty ? "暂无数据" : r.message)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
             } else {
@@ -298,7 +298,7 @@ struct GrowthView: View {
 
     private func emptyLine(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12))
+            .font(.ae(size: 12))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 8)

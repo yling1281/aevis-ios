@@ -50,13 +50,13 @@ struct MusicLibraryView: View {
                     // 启动时自愈剔掉过幽灵条目 → 明说一句，别让用户以为列表「自己少了东西」
                     if store.prunedCount > 0 {
                         Text("已自动隐藏 \(store.prunedCount) 条失效记录（文件不在这台设备上）")
-                            .font(.system(size: 10.5))
+                            .font(.ae(size: 10.5))
                             .foregroundStyle(AE.textSecondary.opacity(0.85))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if !importError.isEmpty {
                         Text(importError)
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.warm)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -67,7 +67,7 @@ struct MusicLibraryView: View {
                         searchField
                         if tracks.isEmpty {
                             Text("没搜到，换个关键词试试")
-                                .font(.system(size: 12.5))
+                                .font(.ae(size: 12.5))
                                 .foregroundStyle(AE.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding(.vertical, 30)
@@ -128,7 +128,7 @@ struct MusicLibraryView: View {
             // 真正的返回箭头（不是「×」）：圆形浅底 + chevron.left + 44×44 命中区
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.ae(size: 17, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(AE.textPrimary.opacity(0.06)))
@@ -139,14 +139,14 @@ struct MusicLibraryView: View {
             .accessibilityLabel("返回")
 
             Text("我的音乐库")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.ae(size: 17, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
 
             Spacer(minLength: 0)
 
             Button { importing = true } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ae(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(AE.textPrimary.opacity(0.06)))
@@ -164,10 +164,10 @@ struct MusicLibraryView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("本机导入")
-                .font(.system(size: 22, weight: .bold))
+                .font(.ae(size: 22, weight: .bold))
                 .foregroundStyle(AE.textPrimary)
             Text("\(alive.count) 首 · \(lyricCount) 首绑了歌词 · 只存在这台设备上")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -176,20 +176,20 @@ struct MusicLibraryView: View {
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "music.note.list")
-                .font(.system(size: 30, weight: .light))
+                .font(.ae(size: 30, weight: .light))
                 .foregroundStyle(AE.textSecondary.opacity(0.55))
             Text("还没有导入本地音乐")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text("从「文件」里挑一个音频（m4a / mp3 / aac / wav / flac），拷进 App 后就能离线听。网易云的歌请去「网易云」那个入口。")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)
             Button { importing = true } label: {
                 Text("从文件导入")
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.ae(size: 13.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
@@ -206,17 +206,17 @@ struct MusicLibraryView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
                 .foregroundStyle(AE.textSecondary)
             TextField("搜索歌名、歌手", text: $query)
-                .font(.system(size: 13.5))
+                .font(.ae(size: 13.5))
                 .foregroundStyle(AE.textPrimary)
                 .autocorrectionDisabled(true)
                 .textInputAutocapitalization(.never)
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .buttonStyle(.plain)
@@ -236,7 +236,7 @@ struct MusicLibraryView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.name)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.ae(size: 15, weight: .semibold))
                     .foregroundStyle(current ? Color.hex(0xE15C6B) : AE.textPrimary)
                     .lineLimit(1)
 
@@ -245,7 +245,7 @@ struct MusicLibraryView: View {
                         WaveformIcon()
                     }
                     Text(subtitle(track))
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                 }
@@ -255,7 +255,7 @@ struct MusicLibraryView: View {
 
             if store.hasLyrics(track.id) {
                 Text("歌词")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.ae(size: 10.5, weight: .medium))
                     .foregroundStyle(Color.hex(0x2E7D52))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
@@ -263,7 +263,7 @@ struct MusicLibraryView: View {
             } else {
                 Button { bindTrack = track; showBind = true } label: {
                     Text("绑定歌词")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.ae(size: 10.5, weight: .medium))
                         .foregroundStyle(Color.hex(0x2F5E9E))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -295,7 +295,7 @@ struct MusicLibraryView: View {
             .frame(width: 44, height: 44)
             .overlay {
                 Image(systemName: "music.note")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.ae(size: 15, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.9))
             }
     }

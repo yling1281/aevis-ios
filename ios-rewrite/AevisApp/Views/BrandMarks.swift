@@ -85,11 +85,11 @@ struct PayBrandMark: View {
                 switch brand {
                 case .wechat:
                     Image(systemName: "bubble.left.and.bubble.right.fill")
-                        .font(.system(size: size * 0.52, weight: .regular))
+                        .font(.ae(size: size * 0.52, weight: .regular))
                         .foregroundStyle(.white)
                 case .alipay:
                     Text("支")
-                        .font(.system(size: size * 0.56, weight: .heavy, design: .rounded))
+                        .font(.ae(size: size * 0.56, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
                         .offset(y: -size * 0.02)
                 }
@@ -114,15 +114,15 @@ struct PayChannelRow: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(brand.title)
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.ae(size: 15.5, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                     Text(brand.note)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Spacer(minLength: 6)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.45))
             }
             .padding(.horizontal, 14)

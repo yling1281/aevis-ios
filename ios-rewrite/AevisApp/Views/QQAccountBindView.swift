@@ -63,17 +63,17 @@ struct QQAccountBindView: View {
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("没有找到绑定账号")
-                                    .font(.system(size: 19, weight: .semibold))
+                                    .font(.ae(size: 19, weight: .semibold))
                                     .foregroundStyle(AE.brandInk)
                                 Text(info.nickname?.isEmpty == false ? info.nickname! : "QQ 用户")
-                                    .font(.system(size: 13))
+                                    .font(.ae(size: 13))
                                     .foregroundStyle(AE.textSecondary)
                             }
                         }
                         .padding(.top, 8)
 
                         Text("这个 QQ 还没有绑定 Aevis 账号。输入你已有的邮箱和密码，绑定后以后可直接用 QQ 登录。")
-                            .font(.system(size: 13))
+                            .font(.ae(size: 13))
                             .foregroundStyle(AE.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
 
@@ -84,7 +84,7 @@ struct QQAccountBindView: View {
 
                         if !tip.isEmpty {
                             Text(tip)
-                                .font(.system(size: 12.5))
+                                .font(.ae(size: 12.5))
                                 .foregroundStyle(LK.bad)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -95,7 +95,7 @@ struct QQAccountBindView: View {
                             HStack(spacing: 8) {
                                 if busy { ProgressView().tint(.white) }
                                 Text(busy ? "绑定中…" : "绑定并登录")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.ae(size: 16, weight: .semibold))
                             }
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity).frame(height: 46)
@@ -109,7 +109,7 @@ struct QQAccountBindView: View {
                             showRegister = true
                         } label: {
                             Text("没有账号？去注册")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.ae(size: 13, weight: .medium))
                                 .foregroundStyle(AE.accentDeep)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 40)
@@ -127,7 +127,7 @@ struct QQAccountBindView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("取消") { dismiss() }
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
@@ -142,11 +142,11 @@ struct QQAccountBindView: View {
                        text: Binding<String>, field: Field, secure: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textSecondary)
                     .frame(width: 18)
                 Group {
@@ -159,7 +159,7 @@ struct QQAccountBindView: View {
                             .textContentType(.emailAddress)
                     }
                 }
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.brandInk)
                 .focused($focus, equals: field)
             }

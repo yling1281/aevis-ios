@@ -94,7 +94,7 @@ struct NeteaseAccountView: View {
                     infoCard
                     actions
                     Text("退出后回到游客态：搜索和免费曲照常能听，会员曲会变灰。")
-                        .font(.system(size: 10.5))
+                        .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary.opacity(0.9))
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
@@ -123,7 +123,7 @@ struct NeteaseAccountView: View {
         HStack(spacing: 10) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.ae(size: 17, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(AE.textPrimary.opacity(0.06)))
@@ -134,7 +134,7 @@ struct NeteaseAccountView: View {
             .accessibilityLabel("返回")
 
             Text("账号")
-                .font(.system(size: 20, weight: .bold))
+                .font(.ae(size: 20, weight: .bold))
                 .foregroundStyle(AE.textPrimary)
 
             Spacer(minLength: 0)
@@ -151,7 +151,7 @@ struct NeteaseAccountView: View {
             avatarView
 
             Text(displayName)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.ae(size: 20, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
@@ -160,7 +160,7 @@ struct NeteaseAccountView: View {
                 HStack(spacing: 6) {
                     if level > 0 {
                         Text("Lv.\(level)")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.ae(size: 10, weight: .bold))
                             .foregroundStyle(AE.accent)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2.5)
@@ -168,7 +168,7 @@ struct NeteaseAccountView: View {
                     }
                     if isVip {
                         Text("VIP")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.ae(size: 10, weight: .bold))
                             .foregroundStyle(Color.hex(0xB8860B))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2.5)
@@ -201,7 +201,7 @@ struct NeteaseAccountView: View {
                     .scaledToFill()
             } else {
                 Text(String(displayName.first ?? "网"))
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.ae(size: 30, weight: .semibold))
                     .foregroundStyle(AE.accent)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AE.accent.opacity(0.14))
@@ -233,7 +233,7 @@ struct NeteaseAccountView: View {
                 HStack(spacing: 8) {
                     if loading { ProgressView().controlSize(.mini) }
                     Text(loading ? "正在同步账号信息…" : "这次没拿到更多账号信息")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -262,20 +262,20 @@ struct NeteaseAccountView: View {
         } label: {
             HStack(spacing: 10) {
                 Text(row.title)
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textSecondary)
 
                 Spacer(minLength: 8)
 
                 Text(row.value)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
                 if row.copyable {
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.ae(size: 11, weight: .semibold))
                         .foregroundStyle(AE.textSecondary.opacity(0.7))
                 }
             }
@@ -300,7 +300,7 @@ struct NeteaseAccountView: View {
         Group {
             if !toast.isEmpty {
                 Text(toast)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.ae(size: 12.5, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
@@ -328,9 +328,9 @@ struct NeteaseAccountView: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "rectangle.portrait.and.arrow.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                 Text("退出登录")
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.ae(size: 14.5, weight: .semibold))
             }
             .foregroundStyle(dangerTint)
             .frame(maxWidth: .infinity)
@@ -365,9 +365,9 @@ struct NeteaseAccountView: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                 Text("切换账号")
-                    .font(.system(size: 14.5, weight: .semibold))
+                    .font(.ae(size: 14.5, weight: .semibold))
             }
             .foregroundStyle(AE.textPrimary)
             .frame(maxWidth: .infinity)

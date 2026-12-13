@@ -53,7 +53,7 @@ struct NeteaseToplistView: View {
         HStack(spacing: 10) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.ae(size: 17, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(AE.textPrimary.opacity(0.06)))
@@ -64,7 +64,7 @@ struct NeteaseToplistView: View {
             .accessibilityLabel("返回")
 
             Text("排行榜")
-                .font(.system(size: 20, weight: .bold))
+                .font(.ae(size: 20, weight: .bold))
                 .foregroundStyle(AE.textPrimary)
 
             Spacer(minLength: 0)
@@ -84,7 +84,7 @@ struct NeteaseToplistView: View {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.mini)
                         Text("正在拉排行榜…")
-                            .font(.system(size: 12))
+                            .font(.ae(size: 12))
                             .foregroundStyle(AE.textSecondary)
                     }
                 }
@@ -120,12 +120,12 @@ struct NeteaseToplistView: View {
     private var failedBox: some View {
         VStack(spacing: 10) {
             Text(loadError.isEmpty ? "这次没拿到排行榜" : loadError)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
 
             Button("重试") { Task { await load(force: true) } }
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.ae(size: 12.5, weight: .semibold))
                 .foregroundStyle(AE.accent)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
@@ -148,7 +148,7 @@ struct NeteaseToplistView: View {
 
                 // 只放名字：截图里没有「N 首 / N 次播放」，多一行版面就脏了
                 Text(list.name)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.ae(size: 12.5, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -236,7 +236,7 @@ private struct ToplistCover: View {
             AE.accentSoft
                 .overlay {
                     Image(systemName: "music.note.list")
-                        .font(.system(size: 22, weight: .medium))
+                        .font(.ae(size: 22, weight: .medium))
                         .foregroundStyle(AE.textSecondary.opacity(0.6))
                 }
         }

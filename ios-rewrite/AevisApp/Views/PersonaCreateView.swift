@@ -107,13 +107,13 @@ struct PersonaCreateView: View {
     private var topBar: some View {
         ZStack {
             Text("添加人设")
-                .font(.system(size: 16.5, weight: .semibold))
+                .font(.ae(size: 16.5, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
 
             HStack {
                 Button { dismiss() } label: {
                     Text("取消")
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         .foregroundStyle(AE.textSecondary)
                         .frame(height: 34)
                         .contentShape(Rectangle())
@@ -124,7 +124,7 @@ struct PersonaCreateView: View {
 
                 Button { Task { await submit() } } label: {
                     Text("添加")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                         .foregroundStyle(canAdd ? AE.accent : AE.textSecondary.opacity(0.45))
                         .frame(height: 34)
                         .contentShape(Rectangle())
@@ -165,7 +165,7 @@ struct PersonaCreateView: View {
                     ZStack {
                         Circle().fill(AE.accentDeep)
                         Image(systemName: "camera.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.ae(size: 11.5, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                     .frame(width: 28, height: 28)
@@ -188,7 +188,7 @@ struct PersonaCreateView: View {
                 .frame(width: 22)
             TextField("给他起个名字", text: $name)
                 .textFieldStyle(.plain)
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.textPrimary)
                 .submitLabel(.done)
         }
@@ -203,13 +203,13 @@ struct PersonaCreateView: View {
     private var personaField: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("人设")
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.ae(size: 12.5, weight: .medium))
                 .foregroundStyle(AE.textSecondary)
                 .padding(.horizontal, 4)
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $personality)
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textPrimary)
                     .scrollContentBackground(.hidden)
                     .padding(.horizontal, 10)
@@ -221,7 +221,7 @@ struct PersonaCreateView: View {
                 if personality.isEmpty {
                     // 中性引导：写的是「你」自己，不是别人的私密设定
                     Text("介绍一下你自己：称呼、性别、作息、喜欢什么、不喜欢什么……")
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textSecondary.opacity(0.5))
                         .lineSpacing(3)
                         .padding(.horizontal, 15)
@@ -240,19 +240,19 @@ struct PersonaCreateView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "cpu")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.accent)
                     .frame(width: 22, alignment: .center)
                 Text("模型")
-                    .font(.system(size: 15))
+                    .font(.ae(size: 15))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Text(modelLabel.isEmpty ? "服务端默认模型" : modelLabel)
-                    .font(.system(size: 13.5))
+                    .font(.ae(size: 13.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.ae(size: 11.5, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.45))
             }
             .padding(.horizontal, 14)
@@ -271,11 +271,11 @@ struct PersonaCreateView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text("形象图")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.ae(size: 12.5, weight: .medium))
                     .foregroundStyle(AE.textSecondary)
                 Spacer(minLength: 8)
                 Text("最多 3 张，只存本机")
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary.opacity(0.8))
             }
             .padding(.horizontal, 4)
@@ -305,7 +305,7 @@ struct PersonaCreateView: View {
                 shots.remove(at: index)
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 16))
+                    .font(.ae(size: 16))
                     .foregroundStyle(.white, Color.black.opacity(0.45))
             }
             .buttonStyle(.plain)
@@ -327,9 +327,9 @@ struct PersonaCreateView: View {
                     )
                 VStack(spacing: 5) {
                     Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.ae(size: 17, weight: .medium))
                     Text("添加")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                 }
                 .foregroundStyle(AE.textSecondary)
             }
@@ -348,13 +348,13 @@ struct PersonaCreateView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "text.bubble")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.accent)
                     Text("从一段话生成")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.ae(size: 12.5, weight: .medium))
                         .foregroundStyle(AE.textSecondary)
                     Image(systemName: showCompose ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.ae(size: 10, weight: .semibold))
                         .foregroundStyle(AE.textSecondary)
                     Spacer(minLength: 0)
                 }
@@ -374,7 +374,7 @@ struct PersonaCreateView: View {
     private var footerBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("只保存到这台设备，不会上传服务器，也不会出现在任何广场。")
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -386,12 +386,12 @@ struct PersonaCreateView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "person.crop.square.fill.and.at.rectangle")
-                            .font(.system(size: 13))
+                            .font(.ae(size: 13))
                         Text("创作者客服（企业微信）")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.ae(size: 12, weight: .medium))
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10))
+                            .font(.ae(size: 10))
                     }
                     .foregroundStyle(AE.accent)
                     .padding(.horizontal, 12)
@@ -404,7 +404,7 @@ struct PersonaCreateView: View {
 
             if !tip.isEmpty {
                 Text(tip)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.brandPurple)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -542,10 +542,10 @@ extension PersonaCreateView {
     var composeBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("用你自己的话，把她写成一个人")
-                .font(.system(size: 14.5, weight: .semibold))
+                .font(.ae(size: 14.5, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text("她叫什么、多大、做什么、性格怎么样、怎么说话…想到什么写什么")
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -559,14 +559,14 @@ extension PersonaCreateView {
             ZStack(alignment: .topLeading) {
                 if rawText.isEmpty {
                     Text("她叫什么、多大、做什么、性格怎么样、怎么说话…想到什么写什么")
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textSecondary.opacity(0.6))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 10)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $rawText)
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 168)          // ≈ 8 行
                     .padding(4)
@@ -580,7 +580,7 @@ extension PersonaCreateView {
                 HStack(spacing: 8) {
                     if parsing { LoadingDots() }
                     Text(parsing ? "正在读你写的话…" : "生成人设")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.ae(size: 15, weight: .medium))
                         .foregroundStyle(.white)
                 }
                 .frame(maxWidth: .infinity)
@@ -606,19 +606,19 @@ extension PersonaCreateView {
                     .frame(width: 44, height: 44)
                     .overlay(
                         Text(String(p.name.prefix(1)))
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.ae(size: 17, weight: .semibold))
                             .foregroundStyle(AE.accent)
                     )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.name.isEmpty ? "（没读到名字）" : p.name)
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.ae(size: 15.5, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                 }
                 Spacer(minLength: 0)
             }
             if !p.persona.isEmpty {
                 Text(p.persona)
-                    .font(.system(size: 12.5))
+                    .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(2)          // 只看前两行，细节在主表单里改
                     .fixedSize(horizontal: false, vertical: true)
@@ -630,7 +630,7 @@ extension PersonaCreateView {
                     withAnimation(.easeInOut(duration: 0.18)) { parsed = nil }
                 } label: {
                     Text("再改改")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textSecondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
@@ -647,7 +647,7 @@ extension PersonaCreateView {
                     withAnimation(.easeInOut(duration: 0.18)) { showCompose = false }
                 } label: {
                     Text("就按这个填")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.ae(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
@@ -668,7 +668,7 @@ extension PersonaCreateView {
         let on = mode == value
         Button { mode = value } label: {
             Text(label)
-                .font(.system(size: 12, weight: on ? .semibold : .regular))
+                .font(.ae(size: 12, weight: on ? .semibold : .regular))
                 .foregroundStyle(on ? .white : AE.textSecondary)
                 .padding(.horizontal, 12)
                 .frame(height: 30)

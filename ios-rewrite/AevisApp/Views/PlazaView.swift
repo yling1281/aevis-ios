@@ -77,9 +77,9 @@ struct PlazaView: View {
 
             if offline {
                 HStack(spacing: 6) {
-                    Image(systemName: "wifi.exclamationmark").font(.system(size: 11))
+                    Image(systemName: "wifi.exclamationmark").font(.ae(size: 11))
                     Text("连不上服务器，当前显示本地缓存\(cacheHint)")
-                        .font(.system(size: 11))
+                        .font(.ae(size: 11))
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -116,16 +116,16 @@ struct PlazaView: View {
                 if loading {
                     VStack(spacing: 10) {
                         ProgressView().controlSize(.small)
-                        Text("正在加载广场…").font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+                        Text("正在加载广场…").font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if failed {
                     VStack(spacing: 12) {
                         Image(systemName: "wifi.exclamationmark")
-                            .font(.system(size: 30)).foregroundStyle(AE.textSecondary)
-                        Text("广场数据获取失败").font(.system(size: 15, weight: .medium)).foregroundStyle(AE.textPrimary)
+                            .font(.ae(size: 30)).foregroundStyle(AE.textSecondary)
+                        Text("广场数据获取失败").font(.ae(size: 15, weight: .medium)).foregroundStyle(AE.textPrimary)
                         Button { Task { await load() } } label: {
-                            Text("重试").font(.system(size: 13, weight: .medium)).foregroundStyle(AE.accent)
+                            Text("重试").font(.ae(size: 13, weight: .medium)).foregroundStyle(AE.accent)
                                 .padding(.horizontal, 16).frame(height: 32)
                                 // 2026-12-13：`AE.accentSoft` 实心胶囊 → 玻璃胶囊（品牌色只做 tint）。
                                 .glassSurface(in: Capsule(), tint: AE.accent, fillOpacity: 0.16,
@@ -150,7 +150,7 @@ struct PlazaView: View {
             .clipped()
 
             if !tip.isEmpty {
-                Text(tip).font(.system(size: 12)).foregroundStyle(AE.textSecondary).padding(.bottom, 6)
+                Text(tip).font(.ae(size: 12)).foregroundStyle(AE.textSecondary).padding(.bottom, 6)
             }
         }
         .background(AppBackground())
@@ -205,8 +205,8 @@ struct PlazaView: View {
             Button { close() } label: {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
-                    Text("广场").font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
+                    Text("广场").font(.ae(size: 16, weight: .semibold))
                 }
                 .foregroundStyle(AE.textPrimary)
                 .frame(minWidth: 64, minHeight: 44, alignment: .leading)
@@ -220,7 +220,7 @@ struct PlazaView: View {
             if tab == 0 {
                 Button { showCreate = true } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
@@ -230,7 +230,7 @@ struct PlazaView: View {
             } else {
                 Button { showTip("上传表情包请到创作者端（网页 /creator）") } label: {
                     Image(systemName: "arrow.up.circle")
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.ae(size: 18, weight: .regular))
                         .foregroundStyle(AE.textPrimary)
                         .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
@@ -251,10 +251,10 @@ struct PlazaView: View {
         let placeholder = tab == 0 ? ui.personaSearchPlaceholder : ui.emojiSearchPlaceholder
         return HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14))
+                .font(.ae(size: 14))
                 .foregroundStyle(AE.textSecondary)
             TextField(placeholder, text: $query)
-                .font(.system(size: 13.5))
+                .font(.ae(size: 13.5))
                 .foregroundStyle(AE.textPrimary)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -262,7 +262,7 @@ struct PlazaView: View {
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .buttonStyle(.plain)
@@ -351,11 +351,11 @@ struct PlazaView: View {
                                    startPoint: .center, endPoint: .bottom)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(p.name)
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.ae(size: 15, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(Self.authorLine(official: p.isOfficial, author: p.author))
-                            .font(.system(size: 11))
+                            .font(.ae(size: 11))
                             .foregroundStyle(.white.opacity(0.85))
                             .lineLimit(1)
                     }
@@ -366,7 +366,7 @@ struct PlazaView: View {
                 .clipped()
 
                 Text(p.tagline.isEmpty ? " " : p.tagline)
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
@@ -389,8 +389,8 @@ struct PlazaView: View {
 
     private func downloadBadge(_ n: Int) -> some View {
         HStack(spacing: 3) {
-            Image(systemName: "pawprint.fill").font(.system(size: 9, weight: .semibold))
-            Text(Self.compactCount(n)).font(.system(size: 10.5, weight: .semibold))
+            Image(systemName: "pawprint.fill").font(.ae(size: 9, weight: .semibold))
+            Text(Self.compactCount(n)).font(.ae(size: 10.5, weight: .semibold))
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 7)
@@ -448,7 +448,7 @@ struct PlazaView: View {
                     .overlay(alignment: .topTrailing) {
                         if pack.animated {
                             Text("动图")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.ae(size: 9, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5).padding(.vertical, 2)
                                 .background(Color.red.opacity(0.9), in: Capsule())
@@ -458,12 +458,12 @@ struct PlazaView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 Text(pack.name)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.ae(size: 12, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
 
                 Text("\(pack.count) 张 · \(Self.authorLine(official: false, author: pack.author))")
-                    .font(.system(size: 10.5))
+                    .font(.ae(size: 10.5))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
             }
@@ -668,10 +668,10 @@ struct PlazaView: View {
     private func emptyBlock(_ text: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "tray")
-                .font(.system(size: 26))
+                .font(.ae(size: 26))
                 .foregroundStyle(AE.textSecondary.opacity(0.7))
             Text(text)
-                .font(.system(size: 12.5))
+                .font(.ae(size: 12.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 30)
@@ -687,7 +687,7 @@ struct PlazaView: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay(
                     Text(String(seed.prefix(1)))
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.ae(size: 30, weight: .bold))
                         .foregroundStyle(.white.opacity(0.68))
                 )
         }

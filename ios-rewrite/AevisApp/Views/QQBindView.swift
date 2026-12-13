@@ -139,14 +139,14 @@ struct QQBindView: View {
 
                 if !err.isEmpty {
                     Text(err)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(LK.bad)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 2)
                 }
                 if !notice.isEmpty {
                     Text(notice)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 2)
@@ -207,7 +207,7 @@ struct QQBindView: View {
 
             if !expiredTip.isEmpty {
                 Text(expiredTip)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(LK.warn)
                     .padding(.horizontal, 2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -221,13 +221,13 @@ struct QQBindView: View {
     private var introCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             Text("用自己的 QQ 机器人接入")
-                .font(.system(size: 15.5, weight: .semibold))
+                .font(.ae(size: 15.5, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             stepLine("1", "扫下面的二维码，在 QQ 里勾选你自己的机器人")
             stepLine("2", "回到 QQ，给这个机器人随便发一句话")
             stepLine("3", "它问「请输入验证码」时，把 App 里显示的 6 位发过去")
             Text("不用填 AppID / AppSecret，也不用先加好友。")
-                .font(.system(size: 11.5))
+                .font(.ae(size: 11.5))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -246,7 +246,7 @@ struct QQBindView: View {
                 HStack(spacing: 6) {
                     if startingBind { ProgressView().controlSize(.small) }
                     Text(startingBind ? "正在生成…" : "生成绑定码")
-                        .font(.system(size: 14.5, weight: .medium))
+                        .font(.ae(size: 14.5, weight: .medium))
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -267,12 +267,12 @@ struct QQBindView: View {
     private func stepLine(_ n: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 9) {
             Text(n)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.ae(size: 11, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 17, height: 17)
                 .background(AE.accentDeep, in: Circle())
             Text(text)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -286,7 +286,7 @@ struct QQBindView: View {
                     VStack(spacing: 8) {
                         ProgressView()
                         Text("二维码加载中…")
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -306,7 +306,7 @@ struct QQBindView: View {
             }
 
             Text("用 QQ 扫码，勾选你的机器人")
-                .font(.system(size: 14, weight: .medium))
+                .font(.ae(size: 14, weight: .medium))
                 .foregroundStyle(AE.textPrimary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -317,14 +317,14 @@ struct QQBindView: View {
                     .fill(LK.warn)
                     .frame(width: 5, height: 5)
                 Text("等待你在 QQ 里确认…\(countdownText)")
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .monospacedDigit()
             }
 
             if slowNet {
                 Text("网络有点慢，仍在等待…")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary.opacity(0.8))
             }
 
@@ -333,8 +333,8 @@ struct QQBindView: View {
                     UIApplication.shared.open(u)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.right.square").font(.system(size: 12))
-                        Text("在 QQ 里打开").font(.system(size: 13, weight: .medium))
+                        Image(systemName: "arrow.up.right.square").font(.ae(size: 12))
+                        Text("在 QQ 里打开").font(.ae(size: 13, weight: .medium))
                     }
                     .foregroundStyle(AE.accent)
                 }
@@ -346,7 +346,7 @@ struct QQBindView: View {
                     qrRefresh += 1
                 } label: {
                     Text("二维码没出来？点这里重试")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.accent)
                 }
                 .buttonStyle(.plain)
@@ -363,14 +363,14 @@ struct QQBindView: View {
     private var verifyCodeCard: some View {
         VStack(spacing: 12) {
             Text("已连接，回到 QQ 里给这个机器人发一句话")
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.ae(size: 13.5, weight: .medium))
                 .foregroundStyle(AE.textPrimary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
             // 大字 + 等宽 + 拉开字距；点一下或长按都能复制
             Text(displayCode)
-                .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                .font(.ae(size: 30, weight: .semibold, design: .monospaced))
                 .kerning(4)
                 .foregroundStyle(AE.textPrimary)
                 .frame(maxWidth: .infinity)
@@ -387,7 +387,7 @@ struct QQBindView: View {
                 }
 
             Text("它会问你「请输入验证码」，把上面这 6 位发过去")
-                .font(.system(size: 12.5))
+                .font(.ae(size: 12.5))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -397,14 +397,14 @@ struct QQBindView: View {
                     .fill(LK.warn)
                     .frame(width: 5, height: 5)
                 Text("发完自动绑定，不用回 App 点确认 · \(countdownText)")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .monospacedDigit()
             }
 
             if slowNet {
                 Text("网络有点慢，仍在等待…")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary.opacity(0.8))
             }
         }
@@ -439,7 +439,7 @@ struct QQBindView: View {
             HStack(spacing: 6) {
                 if startingBind { ProgressView().controlSize(.small) }
                 Text(startingBind ? "正在生成…" : "重新生成")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
             }
             .foregroundStyle(AE.accent)
             .frame(maxWidth: .infinity)
@@ -482,7 +482,7 @@ struct QQBindView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Text("解绑 QQ")
-                            .font(.system(size: 14.5))
+                            .font(.ae(size: 14.5))
                             .foregroundStyle(Color.hex(0xE5484D))
                         Spacer(minLength: 8)
                     }
@@ -496,7 +496,7 @@ struct QQBindView: View {
 
             if !stateHint.isEmpty {
                 Text(stateHint)
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.horizontal, 2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -515,13 +515,13 @@ struct QQBindView: View {
                 .frame(width: 50, height: 50)
                 .overlay(
                     Text(String(botDisplayName.prefix(1)))
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.ae(size: 20, weight: .semibold))
                         .foregroundStyle(.white)
                 )
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(botDisplayName)
-                    .font(.system(size: 16.5, weight: .semibold))
+                    .font(.ae(size: 16.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 HStack(spacing: 5) {
@@ -529,7 +529,7 @@ struct QQBindView: View {
                         .fill(stateDotColor)
                         .frame(width: 6, height: 6)
                     Text(stateText)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                 }
@@ -578,15 +578,15 @@ struct QQBindView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(.system(size: 14.5))
+                    .font(.ae(size: 14.5))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 8)
                 Text(value)
-                    .font(.system(size: 13))
+                    .font(.ae(size: 13))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.ae(size: 11.5, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.45))
             }
             .padding(.horizontal, 16)
@@ -612,7 +612,7 @@ struct QQBindView: View {
 
     private func groupTitle(_ s: String) -> some View {
         Text(s)
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.ae(size: 12.5, weight: .semibold))
             .foregroundStyle(AE.textSecondary)
             .padding(.leading, 4)
             .padding(.top, 2)
@@ -620,8 +620,8 @@ struct QQBindView: View {
 
     private func emptyCard(_ title: String, _ sub: String) -> some View {
         VStack(spacing: 5) {
-            Text(title).font(.system(size: 14)).foregroundStyle(AE.textPrimary)
-            Text(sub).font(.system(size: 12)).foregroundStyle(AE.textSecondary)
+            Text(title).font(.ae(size: 14)).foregroundStyle(AE.textPrimary)
+            Text(sub).font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 150)
@@ -630,7 +630,7 @@ struct QQBindView: View {
 
     private func hint(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11.5))
+            .font(.ae(size: 11.5))
             .foregroundStyle(AE.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -713,17 +713,17 @@ struct QQBindView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(label)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                     Text(note)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 if speakMode == id {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ae(size: 12, weight: .semibold))
                         .foregroundStyle(AE.accent)
                 }
             }
@@ -756,11 +756,11 @@ struct QQBindView: View {
                     } else {
                         HStack(spacing: 8) {
                             Text("挑哪几套发")
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.textSecondary)
                             Spacer(minLength: 8)
                             Button("全不选") { choosePacks([]) }
-                                .font(.system(size: 12))
+                                .font(.ae(size: 12))
                                 .foregroundStyle(AE.accent)
                                 .buttonStyle(.plain)
                         }
@@ -794,15 +794,15 @@ struct QQBindView: View {
     private var masterRow: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "face.smiling")
-                .font(.system(size: 15))
+                .font(.ae(size: 15))
                 .foregroundStyle(AE.accent)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text("发送表情包")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.ae(size: 14, weight: .medium))
                     .foregroundStyle(AE.textPrimary)
                 Text("关掉就是一套都不发")
-                    .font(.system(size: 11.5))
+                    .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -844,7 +844,7 @@ struct QQBindView: View {
                         .fill(AE.accentSoft)
                         .overlay(
                             Image(systemName: "face.smiling")
-                                .font(.system(size: 15))
+                                .font(.ae(size: 15))
                                 .foregroundStyle(AE.accent.opacity(0.7))
                         )
                 }
@@ -853,16 +853,16 @@ struct QQBindView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(opt.name)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
                     Text("\(opt.count) 张")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 18))
+                    .font(.ae(size: 18))
                     .foregroundStyle(selected ? AE.accent : AE.textSecondary.opacity(0.35))
             }
             .padding(.horizontal, 14)
@@ -914,11 +914,11 @@ struct QQBindView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(label)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                     if !note.isEmpty {
                         Text(note)
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
                     }
@@ -926,7 +926,7 @@ struct QQBindView: View {
                 Spacer(minLength: 8)
                 if qqModel == id {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ae(size: 12, weight: .semibold))
                         .foregroundStyle(AE.accent)
                 }
             }
@@ -982,11 +982,11 @@ struct QQBindView: View {
                 PersonaAvatar(persona: p, size: 38, scope: "persona:\(p.id)")
                 VStack(alignment: .leading, spacing: 3) {
                     Text(p.name)
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                     if !p.tagline.isEmpty {
                         Text(p.tagline)
-                            .font(.system(size: 11.5))
+                            .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
                     }
@@ -994,7 +994,7 @@ struct QQBindView: View {
                 Spacer(minLength: 8)
                 if p.id == effectivePersonaID {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.ae(size: 12, weight: .semibold))
                         .foregroundStyle(AE.accent)
                 }
             }

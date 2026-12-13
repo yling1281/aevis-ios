@@ -17,12 +17,12 @@ struct CheckInView: View {
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.ae(size: 17, weight: .semibold))
                         .foregroundStyle(AE.accent)
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Text("每日签到").font(.system(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
+                Text("每日签到").font(.ae(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
                 Spacer()
                 Color.clear.frame(width: 24, height: 24)
             }
@@ -42,7 +42,7 @@ struct CheckInView: View {
 
             if !tip.isEmpty {
                 Text(tip)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .padding(.bottom, 8)
                     .transition(.opacity)
@@ -65,7 +65,7 @@ struct CheckInView: View {
                     .fill(AE.brandPurple.opacity(0.16))
                     .frame(width: 86, height: 86)
                 Image(systemName: celebrating ? "sparkles" : "calendar.badge.plus")
-                    .font(.system(size: 34, weight: .medium))
+                    .font(.ae(size: 34, weight: .medium))
                     .foregroundStyle(AE.brandPurple)
                     .scaleEffect(celebrating ? 1.12 : 1.0)
                     .animation(AEMotion.riseAnimation, value: celebrating)
@@ -75,11 +75,11 @@ struct CheckInView: View {
             if let s = status {
                 HStack(spacing: 6) {
                     Text(s.done ? "今天已签到" : "今天可签到")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.ae(size: 15, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                     if s.memberBoost {
                         Text("会员 ×\(s.multiplier)")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.ae(size: 10, weight: .bold))
                             // 2026-12-12 暗色修复：白字 on memberBadge #E8A353 只有 2.14:1
                             // （10pt 小字直接糊掉）。底是品牌橙、不动它，字改成深棕：
                             // #3A2408 on #E8A353 = 6.82:1 ✅（原白字浅/深两模式都是 2.14）。
@@ -91,7 +91,7 @@ struct CheckInView: View {
 
                 HStack(spacing: 4) {
                     Text("下次可得")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                     AnimatedNumber(
                         value: s.nextReward,
@@ -99,7 +99,7 @@ struct CheckInView: View {
                         color: AE.brandPurple
                     )
                     Text("墨点")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
 
@@ -107,7 +107,7 @@ struct CheckInView: View {
                     Task { await checkin() }
                 } label: {
                     Text(buttonTitle)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.ae(size: 14, weight: .semibold))
                         // 2026-12-12 暗色修复：白字 on brandPurple #9B8AF0 只有 **2.88:1**
                         // （要求 4.5，浅色深色都不合格）。品牌紫是固定色不改，
                         // 所以把字改成深墨 #1C2231：on #9B8AF0 = **5.82:1** ✅。
@@ -125,9 +125,9 @@ struct CheckInView: View {
                 .disabled(status?.done == true || busy)
                 .padding(.top, 4)
             } else {
-                Text("暂无数据").font(.system(size: 13)).foregroundStyle(AE.textSecondary)
+                Text("暂无数据").font(.ae(size: 13)).foregroundStyle(AE.textSecondary)
                 Button { Task { await load() } } label: {
-                    Text("重新加载").font(.system(size: 12, weight: .medium)).foregroundStyle(AE.accent)
+                    Text("重新加载").font(.ae(size: 12, weight: .medium)).foregroundStyle(AE.accent)
                 }
                 .buttonStyle(.plain)
             }
@@ -156,10 +156,10 @@ struct CheckInView: View {
     private func statCard(title: String, value: Int, icon: String, index: Int) -> some View {
         VStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.system(size: 15, weight: .medium))
+                .font(.ae(size: 15, weight: .medium))
                 .foregroundStyle(AE.accent)
             if status == nil {
-                Text("—").font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(AE.textSecondary)
+                Text("—").font(.ae(size: 18, weight: .bold, design: .rounded)).foregroundStyle(AE.textSecondary)
             } else {
                 AnimatedNumber(
                     value: value,
@@ -168,7 +168,7 @@ struct CheckInView: View {
                 )
             }
             Text(title)
-                .font(.system(size: 10.5))
+                .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
         }
@@ -182,10 +182,10 @@ struct CheckInView: View {
     private var rules: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("签到规则")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.ae(size: 14, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Text("每天固定 20 墨点，会员翻倍到 40。连续天数只用于统计，断签后从 1 天重新计算。")
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

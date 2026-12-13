@@ -300,9 +300,9 @@ struct ChatView: View {
             if !speech.hint.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: speech.recording ? "waveform" : "exclamationmark.circle")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                     Text(cancelZone ? "松开手指取消" : speech.hint)
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                     Spacer()
                 }
                 .foregroundStyle(speech.recording ? AE.accent : Color.red)
@@ -346,7 +346,7 @@ struct ChatView: View {
                             showPlusPanel = true
                         } label: {
                             Image(systemName: "plus.circle.fill")
-                                .font(.system(size: 24))
+                                .font(.ae(size: 24))
                                 .foregroundStyle(AE.accent)
                         }
                         .buttonStyle(.plain)
@@ -355,7 +355,7 @@ struct ChatView: View {
                         // 有内容：右侧换成发送键（微信式，不多占一个位置）
                         Button { Task { await send() } } label: {
                             Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 26))
+                                .font(.ae(size: 26))
                         }
                         // 按下 0.92、松手回 1（2026-12-03 用户要的「Q 弹」）
                         .buttonStyle(PressScaleButtonStyle())
@@ -421,7 +421,7 @@ struct ChatView: View {
             ToolbarItem(placement: .navigationBarLeading) {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                         .foregroundStyle(AE.accent)
                         .frame(width: 24, height: 28)
                         .contentShape(Rectangle())
@@ -433,7 +433,7 @@ struct ChatView: View {
                 // 「角色设置」页本身就是二级入口（聊天模式/记忆/历史/主动唤醒…都在里面）。
                 Button { showSettings = true } label: {
                     Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.ae(size: 17, weight: .medium))
                         .foregroundStyle(AE.accent)
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
@@ -483,13 +483,13 @@ struct ChatView: View {
                     }
                     .foregroundStyle(AE.accent)
                     Text("已选 \(selectedIDs.count) 条")
-                        .font(.system(size: 12.5))
+                        .font(.ae(size: 12.5))
                         .foregroundStyle(AE.textSecondary)
                     Spacer(minLength: 6)
                     Button("删除所选") { deleteSelected() }
                         .foregroundStyle(.red)
                 }
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 // 2026-12-13：多选浮条原来是「白 0.94 实心胶囊」——浮层却是一块纯色。
                 // 换成玻璃胶囊；膜量沿用 0.94（上面压着红色「删除所选」，必须够实）。
@@ -505,7 +505,7 @@ struct ChatView: View {
         .overlay(alignment: .bottom) {
             if !chatToast.isEmpty {
                 Text(chatToast)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(Capsule().fill(AE.accentDeep.opacity(0.92)))
@@ -705,7 +705,7 @@ struct ChatView: View {
             if plusTab == 1 {
                 Button { plusTab = 0 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.ae(size: 16, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
@@ -714,12 +714,12 @@ struct ChatView: View {
                 .accessibilityLabel("返回功能面板")
             }
             Text(plusTab == 0 ? "更多" : "表情包")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.ae(size: 17, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
             Spacer(minLength: 0)
             Button { showPlusPanel = false } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.ae(size: 14, weight: .bold))
                     .foregroundStyle(AE.accent)
                     .frame(width: 34, height: 34)
                     // 2026-12-13：`Circle().fill(accent 0.12)` 实心小圆 → 玻璃圆钮。
@@ -778,13 +778,13 @@ struct ChatView: View {
             if photoBusy {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("正在上传图片…").font(.system(size: 12))
+                    Text("正在上传图片…").font(.ae(size: 12))
                 }
                 .foregroundStyle(AE.textSecondary)
             }
             if !plusTip.isEmpty {
                 Text(plusTip)
-                    .font(.system(size: 12))
+                    .font(.ae(size: 12))
                     .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
@@ -802,14 +802,14 @@ struct ChatView: View {
     private func plusTile(icon: String, label: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: icon)
-                .font(.system(size: 22, weight: .regular))
+                .font(.ae(size: 22, weight: .regular))
                 .foregroundStyle(AE.accent)
                 .frame(width: 60, height: 60)
                 .glassSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous),
                               tint: AE.accent, fillOpacity: 0.12,
                               glassTint: AE.accent, interactive: true)
             Text(label)
-                .font(.system(size: 12))
+                .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .lineLimit(1)
         }
@@ -825,7 +825,7 @@ struct ChatView: View {
                 VStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     Text("正在读取表情包…")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 }
                 .frame(maxWidth: .infinity)
@@ -833,17 +833,17 @@ struct ChatView: View {
             } else if stickerPacks.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "face.smiling")
-                        .font(.system(size: 34))
+                        .font(.ae(size: 34))
                         .foregroundStyle(AE.textSecondary)
                     Text("还没有下载的表情包")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.ae(size: 14, weight: .medium))
                         .foregroundStyle(AE.textPrimary)
                     Text("表情包来自表情包广场，下载后就能在这里发。")
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                     Button { openStickerPlaza() } label: {
                         Text("去表情包广场下载")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.ae(size: 12.5, weight: .semibold))
                             // 白字是刻意的：底是实色 `AE.accentDeep` 深墨靛蓝，浅色模式下也必须白
                             .foregroundStyle(Color.white)
                             .padding(.horizontal, 16).frame(height: 36)
@@ -867,7 +867,7 @@ struct ChatView: View {
                                 .frame(width: 24, height: 24)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 Text(pack.name)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.ae(size: 13, weight: .semibold))
                                     .foregroundStyle(AE.textPrimary)
                                 Spacer(minLength: 0)
                             }
@@ -899,7 +899,7 @@ struct ChatView: View {
 
             if !stickerTip.isEmpty {
                 Text(stickerTip)
-                    .font(.system(size: 11))
+                    .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
@@ -1090,10 +1090,10 @@ struct ChatView: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 17))
+                    .font(.ae(size: 17))
                     .foregroundStyle(AE.accent)
                 Text(title)
-                    .font(.system(size: 10))
+                    .font(.ae(size: 10))
                     .foregroundStyle(AE.textPrimary)
             }
             .frame(width: 54, height: 50)
@@ -1200,7 +1200,7 @@ struct ChatView: View {
             .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
         } else {
             Text(annotated(text))
-                .font(.system(size: fontSize))
+                .font(.ae(size: fontSize))
                 .lineSpacing(fontSize * 0.45)
                 // 长按「气泡」切换紧凑/标准：只改内边距，不动字体和颜色。
                 .padding(.horizontal, bubbleCompact ? 9 : 12)
@@ -1278,11 +1278,11 @@ struct ChatView: View {
         } label: {
             HStack(spacing: 6) {
                 Text(text)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.ae(size: 13, weight: .regular))
                     .foregroundStyle(AE.textPrimary)
                     .lineLimit(1)
                 Text("查看")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .foregroundStyle(AE.accent)
             }
             .padding(.horizontal, 14)
@@ -1311,7 +1311,7 @@ struct ChatView: View {
             if !voiceMode, speech.recording { speech.cancel() }
         } label: {
             Image(systemName: voiceMode ? "keyboard" : "mic")
-                .font(.system(size: 20))
+                .font(.ae(size: 20))
                 .foregroundStyle(AE.accent)
                 .frame(width: 34, height: 34)
                 .contentShape(Rectangle())
@@ -1323,7 +1323,7 @@ struct ChatView: View {
     /// 「按住 说话」大按钮（微信式第二步）：按住录音、松手结束、上滑取消。
     private var holdToTalkButton: some View {
         Text(speech.recording ? "松开 发送" : "按住 说话")
-            .font(.system(size: 14, weight: .medium))
+            .font(.ae(size: 14, weight: .medium))
             .foregroundStyle(speech.recording ? Color.white : AE.textPrimary)
             .frame(maxWidth: .infinity)
             .frame(height: 36)
@@ -1445,7 +1445,7 @@ struct ChatView: View {
                 )
             )
             Text(Self.avatarInitial(name))
-                .font(.system(size: 15, weight: .semibold))
+                .font(.ae(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
         }
         .frame(width: Self.avatarSize, height: Self.avatarSize)

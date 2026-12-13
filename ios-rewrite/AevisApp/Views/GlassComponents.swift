@@ -411,7 +411,7 @@ struct AEGlassCircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: size * 0.42, weight: .semibold))
+                .font(.ae(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(active
                                  ? Color.white
                                  : Color.adaptive(dark: AE.textPrimary.opacity(0.92),

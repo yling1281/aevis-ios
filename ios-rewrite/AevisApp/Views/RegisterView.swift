@@ -57,7 +57,7 @@ struct RegisterView: View {
                     // 返回按钮
                     Button { dismiss() } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.ae(size: 17, weight: .semibold))
                             .foregroundStyle(AE.brandInk)
                             .frame(width: 44, height: 44, alignment: .leading)
                             .contentShape(Rectangle())
@@ -67,12 +67,12 @@ struct RegisterView: View {
                     
                     // 标题
                     Text("创建账号")
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.ae(size: 22, weight: .semibold))
                         .foregroundStyle(AE.brandInk)
                         .padding(.top, 6)
                     
                     Text("设置密码后，用邮箱验证码完成注册。")
-                        .font(.system(size: 13))
+                        .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .lineSpacing(2)
                         .padding(.top, 6)
@@ -147,11 +147,11 @@ struct RegisterView: View {
         fieldBox(.email) {
             HStack(spacing: 8) {
                 Image(systemName: "envelope")
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textSecondary)
                     .frame(width: 18)
                 TextField("邮箱地址", text: $email)
-                    .font(.system(size: 16))
+                    .font(.ae(size: 16))
                     .foregroundStyle(AE.brandInk)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.emailAddress)
@@ -166,11 +166,11 @@ struct RegisterView: View {
         fieldBox(.password) {
             HStack(spacing: 8) {
                 Image(systemName: "lock")
-                    .font(.system(size: 14))
+                    .font(.ae(size: 14))
                     .foregroundStyle(AE.textSecondary)
                     .frame(width: 18)
                 SecureField("密码（至少 8 位，含字母和数字）", text: $password)
-                    .font(.system(size: 16))
+                    .font(.ae(size: 16))
                     .foregroundStyle(AE.brandInk)
                     .focused($focused, equals: .password)
             }
@@ -182,11 +182,11 @@ struct RegisterView: View {
             fieldBox(.code) {
                 HStack(spacing: 8) {
                     Image(systemName: "number")
-                        .font(.system(size: 14))
+                        .font(.ae(size: 14))
                         .foregroundStyle(AE.textSecondary)
                         .frame(width: 18)
                     TextField("6 位验证码", text: $code)
-                        .font(.system(size: 16))
+                        .font(.ae(size: 16))
                         .monospacedDigit()
                         .foregroundStyle(AE.brandInk)
                         .keyboardType(.numberPad)
@@ -201,7 +201,7 @@ struct RegisterView: View {
                 Task { await sendCode() }
             } label: {
                 Text(sendCodeTitle)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.ae(size: 13, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .foregroundStyle(locked ? AE.textSecondary : AE.brandInk)
@@ -233,7 +233,7 @@ struct RegisterView: View {
                         .tint(canSubmit ? Color.white : AE.textSecondary)
                 }
                 Text("注册并登录")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.ae(size: 16, weight: .semibold))
             }
             .foregroundStyle(canSubmit ? Color.white : AE.textSecondary)
             .frame(maxWidth: .infinity)
@@ -251,9 +251,9 @@ struct RegisterView: View {
         let isGood = tip.contains("已发送") || tip.contains("成功")
         return HStack(alignment: .top, spacing: 6) {
             Image(systemName: isGood ? "checkmark.circle" : "exclamationmark.circle")
-                .font(.system(size: 13, weight: .medium))
+                .font(.ae(size: 13, weight: .medium))
             Text(tip)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -276,7 +276,7 @@ struct RegisterView: View {
                         .frame(width: 18, height: 18)
                     if agree {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.ae(size: 11, weight: .bold))
                             .foregroundStyle(.white)
                     }
                 }
@@ -299,7 +299,7 @@ struct RegisterView: View {
                 }
                 .foregroundStyle(AE.brandInk)
             }
-            .font(.system(size: 13))
+            .font(.ae(size: 13))
             .fixedSize(horizontal: false, vertical: true)
             
             Spacer(minLength: 0)
@@ -401,7 +401,7 @@ struct AgreementWebView: View {
                         .padding(.top, 80)
                 } else {
                     Text(text)
-                        .font(.system(size: 15))
+                        .font(.ae(size: 15))
                         // 行高 1.65：系统默认行高约 1.19em，补 0.45em ≈ 1.65
                         .lineSpacing(15 * 0.45)
                         .foregroundStyle(AE.textPrimary)

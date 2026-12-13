@@ -47,7 +47,7 @@ struct PaySuccessView: View {
                         .fill(AE.payAccent)
                         .frame(width: 6, height: 6)
                     Text("已到账")
-                        .font(.system(size: 12.5))
+                        .font(.ae(size: 12.5))
                         .foregroundStyle(AE.payAccent)
                 }
 
@@ -67,13 +67,13 @@ struct PaySuccessView: View {
                 .padding(.top, 18)
 
                 Text(title)
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.ae(size: 24, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                     .padding(.top, 16)
 
                 if !orderNo.isEmpty {
                     Text("订单 \(orderNo)")
-                        .font(.system(size: 12.5, design: .monospaced))
+                        .font(.ae(size: 12.5, design: .monospaced))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -84,12 +84,12 @@ struct PaySuccessView: View {
                 Group {
                     if priceYuan.isEmpty {
                         (Text("+\(amount)")
-                            .font(.system(size: 34, weight: .semibold))
+                            .font(.ae(size: 34, weight: .semibold))
                          + Text(" \(unit)")
-                            .font(.system(size: 15, weight: .regular)))
+                            .font(.ae(size: 15, weight: .regular)))
                     } else {
                         Text("¥\(priceYuan)")
-                            .font(.system(size: 36, weight: .semibold))
+                            .font(.ae(size: 36, weight: .semibold))
                             .monospacedDigit()
                     }
                 }
@@ -117,7 +117,7 @@ struct PaySuccessView: View {
                     dismiss()
                 } label: {
                     Text("完成")
-                        .font(.system(size: 15.5, weight: .semibold))
+                        .font(.ae(size: 15.5, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
@@ -144,11 +144,11 @@ struct PaySuccessView: View {
     private func row(_ k: String, _ v: String) -> some View {
         HStack(spacing: 16) {
             Text(k)
-                .font(.system(size: 13.5))
+                .font(.ae(size: 13.5))
                 .foregroundStyle(AE.textSecondary)
             Spacer(minLength: 8)
             Text(v)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.ae(size: 13.5, weight: .semibold))
                 .foregroundStyle(AE.textPrimary)
                 .multilineTextAlignment(.trailing)
         }
@@ -208,11 +208,11 @@ struct PayConfirmSheet: View {
                             .shadow(color: AE.shadowColor, radius: 6, y: 2)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(timedOut ? "还没确认到账" : "正在确认到账")
-                                .font(.system(size: 19, weight: .bold, design: .rounded))
+                                .font(.ae(size: 19, weight: .bold, design: .rounded))
                                 .foregroundStyle(ink)
                             Text(timedOut ? "可以再检测一次，也可以先关掉"
                                           : "付款完成后会自动关闭")
-                                .font(.system(size: 11.5))
+                                .font(.ae(size: 11.5))
                                 .foregroundStyle(AE.textSecondary)
                         }
                         Spacer(minLength: 0)
@@ -222,12 +222,12 @@ struct PayConfirmSheet: View {
                     // 正文：一张磨砂说明卡，版式与 UpdateSheet 的【更新内容】卡一致
                     VStack(alignment: .leading, spacing: 10) {
                         Text(timedOut ? "【结果】" : "【确认中】")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.ae(size: 13, weight: .semibold))
                             .foregroundStyle(ink)
                         HStack(alignment: .top, spacing: 10) {
                             if timedOut {
                                 Image(systemName: "questionmark.circle")
-                                    .font(.system(size: 16, weight: .light))
+                                    .font(.ae(size: 16, weight: .light))
                                     .foregroundStyle(AE.textSecondary)
                                     .padding(.top, 1)
                             } else {
@@ -237,7 +237,7 @@ struct PayConfirmSheet: View {
                             }
                             Text(pay.failed
                                  ?? "正在向服务器确认这笔订单，通常几秒内完成。关闭这个弹窗后仍会在下次回到 App 时继续对账。")
-                                .font(.system(size: 14))
+                                .font(.ae(size: 14))
                                 .lineSpacing(6)
                                 .foregroundStyle(AE.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -250,7 +250,7 @@ struct PayConfirmSheet: View {
                     // 主按钮：深藏青实心大按钮（与 UpdateSheet 的「确定」同规格）
                     Button { pay.retryCheck() } label: {
                         Text(timedOut ? "重新检测" : "我已完成付款")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.ae(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 52)
@@ -264,7 +264,7 @@ struct PayConfirmSheet: View {
                     // 取消：硬要求，任何状态都在。点了立刻关、停止轮询，订单留着下次再查。
                     Button { pay.cancelWaiting() } label: {
                         Text("取消")
-                            .font(.system(size: 13))
+                            .font(.ae(size: 13))
                             .foregroundStyle(AE.textSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 34)

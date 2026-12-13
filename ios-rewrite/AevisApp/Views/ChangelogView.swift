@@ -24,7 +24,7 @@ struct ChangelogView: View {
                         .controlSize(.regular)
                         .padding(.top, 60)
                     Text("正在获取更新日志…")
-                        .font(.system(size: 12))
+                        .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                 } else if items.isEmpty {
                     emptyState
@@ -37,7 +37,7 @@ struct ChangelogView: View {
                     }
                     if !errorText.isEmpty {
                         Text("（当前显示的是上次缓存，刷新失败：\(errorText)）")
-                            .font(.system(size: 11))
+                            .font(.ae(size: 11))
                             .foregroundStyle(AE.textSecondary)
                             .padding(.top, 2)
                     }
@@ -75,11 +75,11 @@ struct ChangelogView: View {
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "doc.text")
-                .font(.system(size: 30, weight: .light))
+                .font(.ae(size: 30, weight: .light))
                 .foregroundStyle(AE.textSecondary)
                 .padding(.top, 60)
             Text(errorText.isEmpty ? "服务器还没有下发更新日志" : errorText)
-                .font(.system(size: 13))
+                .font(.ae(size: 13))
                 .foregroundStyle(AE.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 30)
@@ -87,7 +87,7 @@ struct ChangelogView: View {
                 Task { await load() }
             } label: {
                 Text("重试")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 26)
                     .padding(.vertical, 9)
@@ -103,19 +103,19 @@ struct ChangelogView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if !item.version.isEmpty {
                     Text(item.version)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .font(.ae(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(AE.textPrimary)
                 }
                 if !item.title.isEmpty {
                     Text(item.title)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.ae(size: 13.5, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(2)
                 }
                 Spacer(minLength: 6)
                 if !item.date.isEmpty {
                     Text(item.date)
-                        .font(.system(size: 11.5))
+                        .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
@@ -129,7 +129,7 @@ struct ChangelogView: View {
                                 .frame(width: 4, height: 4)
                                 .padding(.top, 6)
                             Text(note)
-                                .font(.system(size: 13))
+                                .font(.ae(size: 13))
                                 .foregroundStyle(AE.textSecondary)
                                 .lineSpacing(2)
                                 .fixedSize(horizontal: false, vertical: true)
