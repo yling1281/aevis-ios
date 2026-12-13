@@ -1253,6 +1253,9 @@ struct SettingsAboutView: View {
     @State private var memberDays: Int? = nil
     @State private var doc: AgreementContentStore.Name? = nil
     @State private var showSDK = false
+    /// SDK 清单也走云端（`aevis_app_doc` 的 kind=sdk）。以前这里只读 `hotcfg.aboutUi.sdk`，
+    /// 后台在「协议与文案」页改的那份永远看不到 —— 同一个 App 两个入口两套文案。
+    @StateObject private var agreementStore = AgreementContentStore.shared
 
     // 品牌 logo 动效：tapCount 奇数 → 摇晃，偶数 → 3D 旋转
     @State private var tapCount: Int = 0
@@ -1649,7 +1652,30 @@ struct SettingsAboutView: View {
 
     private var sdkSheet: some View {
         NavigationView {
-            ScrollView {
+            Group {
+                if !agreementStore.html(.sdk).isEmpty {
+                    // 后台「协议与文案 → 第三方 SDK 清单」改的就是这一份，
+                    // 与账号中心里点开的是同一个数据源（`aevis_app_doc` kind=sdk）。
+                    RichAgreementView(html: agreementStore.html(.sdk))
+                } else {
+                    hotOrFallbackSDKList
+                }
+            }
+            .background(Color.clear)
+            .appBackground()
+            .navigationTitle("第三方 SDK 清单")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showSDK = false }
+                }
+            }
+        }
+    }
+
+    /// 云端 sdk 文档还没拉到时的旧链路：先看 `hotcfg.aboutUi.sdk`，再退写死的说明。
+    private var hotOrFallbackSDKList: some View {
+        ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let sdk = AboutHotConfig.load()?.sdk, !sdk.isEmpty {
                         Text("清单来自云端配置，可以随时更新。")
@@ -1689,16 +1715,6 @@ struct SettingsAboutView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
-            }
-            .background(Color.clear)
-            .appBackground()
-            .navigationTitle("第三方 SDK 清单")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showSDK = false }
-                }
-            }
         }
     }
 
