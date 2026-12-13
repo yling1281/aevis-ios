@@ -591,7 +591,7 @@ struct FontSettingsView: View {
     ///
     /// 分层：直链自己的错误（文案在 `FontLinkError` 里，逐条写清「下一步怎么做」）→
     /// 落盘 / 注册的错误（`FontStoreError` / `FilePorterError` 的 `errorDescription` 本身就是
-    /// 人话，原样用）→ 传输层错误交给 `APIClient.userFacingMessage`（全工程唯一口径，
+    /// 人话，原样用）→ 传输层错误交给 `APIError.userFacingMessage`（全工程唯一口径，
     /// 服务端/系统给了人话就用它，只在彻底没信息时才兜底）。
     private func linkErrorText(_ error: Error) -> String {
         if let e = error as? FontLinkError { return e.errorDescription ?? "下载失败" }
@@ -600,7 +600,7 @@ struct FontSettingsView: View {
         }
         let ns = error as NSError
         let code = ns.domain == NSURLErrorDomain ? ns.code : 0
-        let text = APIClient.userFacingMessage(code: code, serverMessage: ns.localizedDescription)
+        let text = APIError.userFacingMessage(code: code, serverMessage: ns.localizedDescription)
         return text.isEmpty ? "下载失败：\(ns.localizedDescription)" : text
     }
 
