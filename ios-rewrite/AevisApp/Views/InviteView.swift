@@ -131,17 +131,23 @@ struct InviteView: View {
                     .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
             } else {
-                Text(code)
-                    .font(.ae(size: 34, weight: .bold, design: .monospaced))
+                // 2026-12-13：对外统一带 `AEVIS-` 前缀（用户：「我们是带 a-e-v-i-s」）。
+                // 服务端仍然只存 6 位原始码，前缀是纯展示；12 个字符放不下 34pt，
+                // 所以降到 27pt + 收窄字距 + 自动缩放，窄屏也不会折行。
+                Text(GrowthAPI.displayPromoCode(code))
+                    .font(.ae(size: 27, weight: .bold, design: .monospaced))
                     .foregroundStyle(AE.textPrimary)
-                    .tracking(6)
+                    .tracking(2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .textSelection(.enabled)
                     .frame(height: 52)
             }
 
             HStack(spacing: 10) {
                 Button {
-                    UIPasteboard.general.string = code
+                    // 2026-12-13：复制出去的是带前缀的完整码（对方看到/粘贴的都是 `AEVIS-XXXXXX`）。
+                    UIPasteboard.general.string = GrowthAPI.displayPromoCode(code)
                     showToast("推广码已复制")
                 } label: {
                     HStack(spacing: 5) {
@@ -260,20 +266,24 @@ struct InviteView: View {
     }
 
     private var shareText: String {
-        "我在用 Aevis，注册时填我的推广码 \(code) 就能拿墨点见面礼：\(inviteLink)"
+        "我在用 Aevis，注册时填我的推广码 \(GrowthAPI.displayPromoCode(code)) 就能拿墨点见面礼：\(inviteLink) #Aevis"
     }
 
     private var inviteLink: String {
+        // 2026-12-13：链接里给后端的是**归一后的原始码**（不带 `AEVIS-` 前缀），
+        // 落地页/后端都不用为前缀再改一次解析。
+        let core = GrowthAPI.normalizedPromoCode(code)
+        guard !core.isEmpty else { return "" }
         let base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty { return "https://aevis.cn/i/" + code }
+        if base.isEmpty { return "https://aevis.cn/i/" + core }
         if base.contains("<code>") {
-            return base.replacingOccurrences(of: "<code>", with: code)
+            return base.replacingOccurrences(of: "<code>", with: core)
         }
-        if base.hasSuffix("/") { return base + code }
+        if base.hasSuffix("/") { return base + core }
         if base.contains("{code}") {
-            return base.replacingOccurrences(of: "{code}", with: code)
+            return base.replacingOccurrences(of: "{code}", with: core)
         }
-        return base + "/" + code
+        return base + "/" + core
     }
 
     private var toastBar: some View {

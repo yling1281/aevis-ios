@@ -12,10 +12,16 @@ import SwiftUI
 /// - `·` / `•` / `-` 开头 → 列表项（左侧圆点 + 12.5pt）；
 /// - `1.` / `1、` 开头 → 列表项（保留序号）；
 /// - 其余按段落（13pt，行距 4）。
+///
+/// 2026-12-13 追加：顶部固定一块「奖励说明」，永远显示，不依赖后台文案 ——
+/// ① 每邀请一位新用户双方各得多少墨点（取 `rewardPerInvite` / `newcomerGift`）；
+/// ② 宣传投稿经人工审核通过后发放，**每条最高奖励 `maxRewardPoints`（取不到按 1000）**。
 struct ActivityRulesView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var session: Session
 
     @State private var config: GrowthAPI.GrowthConfig? = nil
+    @State private var promo: GrowthAPI.PromoInfo? = nil
     @State private var loading: Bool = false
     @State private var loaded: Bool = false
 
@@ -25,6 +31,7 @@ struct ActivityRulesView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
+                    rewardCard
                     if loading && !loaded {
                         ProgressView()
                             .controlSize(.small)
@@ -83,6 +90,57 @@ struct ActivityRulesView: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)
+    }
+
+    // MARK: - 奖励说明（客户端固定两块，不依赖后台文案）
+
+    /// 2026-12-13 用户：「奖励的话，最高是奖励 1000 墨点」。
+    /// 这两行必须**一直**在：后台 `activityRules` 写的自由文案可能漏掉奖励口径，
+    /// 而「多少墨点」和「上限多少」是用户最关心的两件事。
+    /// 数字优先取服务端（`rewardPerInvite` / `newcomerGift` / `maxRewardPoints`），一个都不写死。
+    private var rewardCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("奖励说明")
+                .font(.ae(size: 14, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            rewardLine(inviteRuleText)
+            rewardLine(capText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .glassSurface(cornerRadius: 18)
+    }
+
+    private func rewardLine(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Text("•")
+                .font(.ae(size: 12.5))
+                .foregroundStyle(AE.accent)
+                .frame(minWidth: 10, alignment: .leading)
+            Text(text)
+                .font(.ae(size: 12.5))
+                .foregroundStyle(AE.textPrimary)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var inviteRuleText: String {
+        let reward = promo?.rewardPerInvite ?? 0
+        let gift = promo?.newcomerGift ?? 0
+        if reward > 0 && gift > 0 {
+            return "每邀请一位新用户，你得 \(reward) 墨点，对方得 \(gift) 墨点。"
+        }
+        if reward > 0 {
+            return "每邀请一位新用户，你得 \(reward) 墨点。"
+        }
+        return "每邀请一位新用户，你和对方都会得到墨点奖励（具体数值以服务端配置为准）。"
+    }
+
+    private var capText: String {
+        let cap = GrowthAPI.rewardCap(promo?.maxRewardPoints ?? config?.maxRewardPoints ?? 0)
+        return "宣传投稿经人工审核通过后发放，每条最高奖励 \(cap) 墨点。"
     }
 
     // MARK: - 正文
@@ -203,7 +261,11 @@ struct ActivityRulesView: View {
     private func load() async {
         loading = true
         // 每次进页面强制拉一次：后台改完规则，用户下拉/重进就能看到新文案。
-        config = await GrowthAPI.config(force: true)
+        let cfg = await GrowthAPI.config(force: true)
+        // 邀请奖励的实际数值在 /v1/growth/promo（未登录返回 nil，用兜底文案）。
+        let info = await GrowthAPI.promo(token: session.token)
+        config = cfg
+        promo = info
         loading = false
         loaded = true
     }

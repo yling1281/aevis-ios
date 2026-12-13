@@ -19,6 +19,8 @@ enum GrowthAPI {
         var activityBannerUrl: String = ""
         /// 活动规则正文（纯文本，按行渲染；空串 = 显示「暂未公布」，不是错误）。
         var activityRules: String = ""
+        /// 单笔奖励上限（后端新字段，取不到 = 0 → 调用方按 1000 兜底）。
+        var maxRewardPoints: Int = 0
 
         var hasAnyEntry: Bool {
             !groupJoinUrl.isEmpty || !wechatWorkUrl.isEmpty
@@ -184,7 +186,78 @@ enum GrowthAPI {
             activityUrl: (d["activityUrl"] as? String) ?? "",
             inviteBaseUrl: (d["inviteBaseUrl"] as? String) ?? "",
             activityBannerUrl: (d["activityBannerUrl"] as? String) ?? "",
-            activityRules: (d["activityRules"] as? String) ?? ""
+            activityRules: (d["activityRules"] as? String) ?? "",
+            maxRewardPoints: int(d["maxRewardPoints"] ?? d["maxReward"])
+        )
+    }
+
+    // MARK: - 推广码格式（2026-12-13）
+
+    /// 展示用：服务端只存**原始码**（一人一码、惰性生成后不变），客户端统一显示成
+    /// `AEVIS-XXXXXX`（例：`AEVIS-K7X9M2`）。前缀纯粹是给用户看的品牌标识，
+    /// **不改变码本身、也不发给后端**。
+    static func displayPromoCode(_ raw: String) -> String {
+        let core = normalizedPromoCode(raw)
+        return core.isEmpty ? "" : "AEVIS-" + core
+    }
+
+    /// 归一邀请码：转大写 → 去掉空格 / `-` / 各类横线 / 零宽字符 → 去掉 `AEVIS` 前缀 → 只留半角字母数字。
+    ///
+    /// 为什么要有它：用户看到的是 `AEVIS-K7X9M2`，粘贴回来时可能带前缀、带空格、带全角横线、
+    /// 甚至从微信复制时带零宽字符。**客户端先把这些剥干净再发给后端**（后端虽然也兼容，但少一层耦合）。
+    static func normalizedPromoCode(_ raw: String) -> String {
+        let junk: Set<Character> = [
+            " ", "-", "_", "\t", "\n", "\r",
+            "\u{200B}", "\u{200C}", "\u{200D}", "\u{FEFF}",          // 零宽 / BOM
+            "\u{2013}", "\u{2014}", "\u{2212}", "\u{FF0D}"           // – — − －
+        ]
+        var s = String(raw.uppercased().filter { !junk.contains($0) })
+        if s.count > 6 && s.hasPrefix("AEVIS") {
+            s.removeFirst("AEVIS".count)
+        }
+        // 只认半角字母数字：中文 / emoji / 标点一律丢掉（否则会把脏字符发给后端）。
+        s = String(s.filter { $0.isASCII && ($0.isLetter || $0.isNumber) })
+        return s == "AEVIS" ? "" : s
+    }
+
+    /// 单笔奖励上限的兜底值（后端 `maxRewardPoints` 没下发时用它）。
+    static let defaultMaxRewardPoints = 1000
+
+    /// 上限文案：**优先用服务端下发的数值**，取不到才退回 1000（绝不写死在句子中间）。
+    static func rewardCap(_ value: Int) -> Int {
+        value > 0 ? value : defaultMaxRewardPoints
+    }
+
+    // MARK: - GET /v1/growth/promo
+
+    /// 我的推广码 / 邀请战绩 / 奖励规则（一个账号一条记录）。
+    struct PromoInfo {
+        var code: String = ""
+        var inviteCount: Int = 0
+        var earnedPoints: Int = 0
+        var rewardPerInvite: Int = 0
+        var newcomerGift: Int = 0
+        /// 单笔奖励上限；0 = 后端还没下发（调用方用 `GrowthAPI.rewardCap(_:)` 兜底）。
+        var maxRewardPoints: Int = 0
+    }
+
+    static func promo(token: String?) async -> PromoInfo? {
+        guard let token, !token.isEmpty else { return nil }
+        guard let json = try? await APIClient.request("/v1/growth/promo", token: token) else {
+            return nil
+        }
+        return parsePromo(json)
+    }
+
+    static func parsePromo(_ json: [String: Any]) -> PromoInfo {
+        let d = data(json)
+        return PromoInfo(
+            code: (d["code"] as? String) ?? (d["promoCode"] as? String) ?? "",
+            inviteCount: int(d["inviteCount"] ?? d["invited"]),
+            earnedPoints: int(d["earnedPoints"] ?? d["earned"]),
+            rewardPerInvite: int(d["rewardPerInvite"] ?? d["rewardPoints"]),
+            newcomerGift: int(d["newcomerGift"] ?? d["newcomerPoints"]),
+            maxRewardPoints: int(d["maxRewardPoints"] ?? d["maxReward"])
         )
     }
 
@@ -220,7 +293,8 @@ enum GrowthAPI {
     // MARK: - POST /v1/growth/invite/bind
 
     static func bindInvite(code: String) async -> InviteResult {
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 用户可能粘贴 `AEVIS-K7X9M2`（带前缀 / 空格 / 零宽字符）：先归一成后端的原始码再提交。
+        let trimmed = normalizedPromoCode(code)
         guard !trimmed.isEmpty else {
             return InviteResult(message: "请先填写邀请码")
         }

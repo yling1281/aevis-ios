@@ -21,6 +21,9 @@ struct InviteCodeView: View {
     @State private var code = ""
     @State private var invited = 0
     @State private var earned = 0
+    @State private var rewardPerInvite = 0
+    @State private var newcomerGift = 0
+    @State private var maxReward = 0
     @State private var baseURL = ""
     @State private var loading: Bool = false
     @State private var loaded: Bool = false
@@ -150,10 +153,14 @@ struct InviteCodeView: View {
                     .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
             } else {
-                Text(code)
-                    .font(.ae(size: 34, weight: .bold, design: .monospaced))
+                // 2026-12-13：对外统一带 `AEVIS-` 前缀（服务端仍只存 6 位原始码）。
+                // 12 个字符放不进 34pt，降到 30pt + 收窄字距 + 自动缩放，窄屏也不折行。
+                Text(GrowthAPI.displayPromoCode(code))
+                    .font(.ae(size: 30, weight: .bold, design: .monospaced))
                     .foregroundStyle(AE.textPrimary)
-                    .tracking(6)
+                    .tracking(2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
                     .textSelection(.enabled)
                     .frame(height: 52)
                 Text("一个账号一个码，不会改变")
@@ -282,13 +289,30 @@ struct InviteCodeView: View {
     }
 
     private var noteCard: some View {
-        Text("新用户注册时填这个码，你得墨点，对方也有见面礼；一个账号只能被邀请一次。")
-            .font(.ae(size: 11.5))
-            .foregroundStyle(AE.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(inviteRuleText)
+            Text("宣传投稿经人工审核通过后发放，每条最高奖励 \(GrowthAPI.rewardCap(maxReward)) 墨点。")
+            // 对方是谁不重要，关键是两种写法后端都认 —— 所以粘贴时不要求用户删前缀。
+            Text("对方填 AEVIS-XXXXXX 或直接填 XXXXXX 都可以。")
+            Text("新用户注册时填这个码，你得墨点，对方也有见面礼；一个账号只能被邀请一次。")
+        }
+        .font(.ae(size: 11.5))
+        .foregroundStyle(AE.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// 奖励数字**全部取自接口**（`rewardPerInvite` / `newcomerGift`），一个都不写死。
+    private var inviteRuleText: String {
+        if rewardPerInvite > 0 && newcomerGift > 0 {
+            return "每邀请一位新用户，你得 \(rewardPerInvite) 墨点，对方得 \(newcomerGift) 墨点。"
+        }
+        if rewardPerInvite > 0 {
+            return "每邀请一位新用户，你得 \(rewardPerInvite) 墨点。"
+        }
+        return "邀请奖励以服务端配置为准。"
     }
 
     // MARK: - toast
@@ -319,22 +343,24 @@ struct InviteCodeView: View {
 
     private var shareText: String {
         guard !code.isEmpty else { return "" }
-        return "我在用 Aevis，注册时填我的邀请码 \(code) 就能拿墨点见面礼：\(inviteLink)"
+        return "我在用 Aevis，注册时填我的邀请码 \(GrowthAPI.displayPromoCode(code)) 就能拿墨点见面礼：\(inviteLink) #Aevis"
     }
 
     private var inviteLink: String {
-        // code 为空 → 空串（按钮已禁用）。绝不拼出只有域名没有码的假链接。
-        guard !code.isEmpty else { return "" }
+        // 2026-12-13：链接里用**归一后的原始码**（不带前缀），码为空则空串（按钮已禁用）。
+        // 绝不拼出只有域名没有码的假链接。
+        let core = GrowthAPI.normalizedPromoCode(code)
+        guard !core.isEmpty else { return "" }
         let base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty { return "https://aevis.cn/i/" + code }
+        if base.isEmpty { return "https://aevis.cn/i/" + core }
         if base.contains("<code>") {
-            return base.replacingOccurrences(of: "<code>", with: code)
+            return base.replacingOccurrences(of: "<code>", with: core)
         }
-        if base.hasSuffix("/") { return base + code }
+        if base.hasSuffix("/") { return base + core }
         if base.contains("{code}") {
-            return base.replacingOccurrences(of: "{code}", with: code)
+            return base.replacingOccurrences(of: "{code}", with: core)
         }
-        return base + "/" + code
+        return base + "/" + core
     }
 
     // MARK: - 二维码
@@ -369,11 +395,15 @@ struct InviteCodeView: View {
         errorText = ""
         do {
             let json = try await APIClient.request("/v1/growth/promo", token: token)
-            let d = (json["data"] as? [String: Any]) ?? json
-            code = (d["code"] as? String) ?? (d["promoCode"] as? String) ?? ""
-            // 字段名与后端一致，同时兼容旧叫法（invited / earned）
-            invited = IntValue(d["inviteCount"] ?? d["invited"])
-            earned = IntValue(d["earnedPoints"] ?? d["earned"])
+            // 字段解析统一走 GrowthAPI.parsePromo（与 InviteView / 活动规则页同一口径），
+            // 这里只额外负责把错误文案讲清楚。
+            let info = GrowthAPI.parsePromo(json)
+            code = info.code
+            invited = info.inviteCount
+            earned = info.earnedPoints
+            rewardPerInvite = info.rewardPerInvite
+            newcomerGift = info.newcomerGift
+            maxReward = info.maxRewardPoints
             if code.isEmpty { errorText = "服务端没有返回邀请码，稍后再试" }
         } catch {
             let text = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -390,10 +420,3 @@ struct InviteCodeView: View {
     }
 }
 
-/// 后端数字有时是 Int、有时是 String，统一转一次。
-/// （`InviteView.swift` 里那份是 `private`，这里按需再写一份，不改成 internal。）
-private func IntValue(_ raw: Any?) -> Int {
-    if let n = raw as? NSNumber { return n.intValue }
-    if let s = raw as? String { return Int(s.trimmingCharacters(in: .whitespaces)) ?? 0 }
-    return 0
-}
