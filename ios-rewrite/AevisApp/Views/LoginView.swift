@@ -31,7 +31,7 @@ enum LK {
 ///
 /// 版式（自上而下，全部居中）：
 ///   顶部居中品牌线稿 logo → 大字「欢迎回来」→ 一张浅色磨砂卡片
-///   （① 账号：用户名 / 手机号 / 邮箱 ② 密码 + 右侧眼睛 + 右对齐「忘记密码?」 ③ 宽按钮「登录」）
+///   （① 邮箱 ② 密码 + 右侧眼睛 + 右对齐「忘记密码?」 ③ 宽按钮「登录」）
 ///   → 卡片外「还没有账号? 注册」→ 次要入口（验证码登录 / 小程序登录）→ 第三方（只有 QQ）。
 ///   右上角圆形服务器图标 → 「切换服务器」半屏 sheet（`ServerSwitchSheet`）。
 ///
@@ -39,11 +39,12 @@ enum LK {
 /// 卡片一律用工程里的 `glassCard`（`.ultraThinMaterial` + 极薄膜），不再是实色白块。
 ///
 /// 规矩（功能一点没动、也不假造）：
-///   · 账号栏 placeholder 保持截图原样，但**目前只认邮箱**（后端账号体系是邮箱 + 密码 / 邮箱验证码）；
+///   · 账号栏 **只认邮箱**（后端账号体系是邮箱 + 密码 / 邮箱验证码，没有短信通道）；
 ///     输入里没有 `@` 时行内给「目前请用邮箱登录」，不发请求、不假装成功；
 ///   · QQ 走 `ASWebAuthenticationSession` 跳系统浏览器，服务端 302 回 `aevis://login?…`；
 ///   · 所有登录方式统一走 `session.applyLogin(token:email:)`：先 `/v1/me` 验 token，通过才落登录态；
-///   · 「注册」「忘记密码」「用户隐私保护协议」都是 **push 进来的二级页**（从右往左滑入），不是弹窗。
+///   · 「注册」「忘记密码」都是 **push 进来的二级页**（从右往左滑入），不是弹窗；
+///   · 本页**没有**协议勾选行（用户要求砍掉），也没有任何从 HTML 扒来的多余跳转按钮。
 struct LoginView: View {
     @EnvironmentObject private var session: Session
 
@@ -51,7 +52,7 @@ struct LoginView: View {
     /// 截图里默认就是密码登录（账号 + 密码 + 登录）
     @State private var mode: Mode = .password
 
-    /// 账号（placeholder 是「用户名 / 手机号 / 邮箱」，实际只按邮箱校验，见文件头说明）
+    /// 账号（就是邮箱：placeholder「邮箱」，只按邮箱校验，见文件头说明）
     @State private var email = ""
     @State private var password = ""
     /// 明文/密文切换（截图里输入框右侧的眼睛）
@@ -135,8 +136,26 @@ struct LoginView: View {
                     if let code = session.signOutCode {
                         signOutBanner(code: code).padding(.top, 12)
                     }
-                    AevisMascotMark(pose: .front, size: 66, tint: AE.brandInk)
-                        .padding(.top, 14)
+                    // 2026-12-13：`AevisMascotMark` 是**纯线稿**（只描边、内部不填充），
+                    // 直接铺在背景图上看着就是「透过去的一个狗头」。线稿画法不动（品牌资产），
+                    // 在它下面垫一块**奶油色圆盘**：一眼看到「奶油圆底 + 深色狗头线稿」。
+                    // 圆盘走统一玻璃封装（外圈极淡描边）；不投影、不渐变。
+                    ZStack {
+                        Circle()
+                            .fill(AE.brandCream)
+                            .frame(width: 66 * 1.62, height: 66 * 1.62)
+                            .glassSurface(
+                                in: Circle(),
+                                material: .ultraThinMaterial,
+                                tint: AE.brandCream,
+                                fillOpacity: 0.85,
+                                darkFillOpacity: 0.85,
+                                strokeOpacity: 0.18
+                            )
+                        AevisMascotMark(pose: .front, size: 66, tint: AE.brandInk)
+                    }
+                    .padding(.top, 10)
+                    .accessibilityHidden(true)
                     Text("欢迎回来")
                         .font(.ae(size: 28, weight: .semibold))
                         .foregroundStyle(AE.brandInk)
@@ -360,13 +379,13 @@ struct LoginView: View {
 
     private var accountField: some View {
         inputBar(symbol: "person") {
-            TextField("用户名 / 手机号 / 邮箱", text: $email)
+            TextField("邮箱", text: $email)
                 .font(.ae(size: 16))
                 .foregroundStyle(AE.brandInk)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.emailAddress)
                 .autocorrectionDisabled()
-                .textContentType(.username)
+                .textContentType(.emailAddress)
                 .focused($focused, equals: .account)
                 .submitLabel(.next)
                 .onSubmit { focused = (mode == .code) ? Field.code : Field.password }
@@ -971,19 +990,23 @@ struct ForgotPasswordPage: View {
     }
 }
 
-// MARK: - 注册（右滑二级页：五行 + 协议勾选 + 获取验证码）
+// MARK: - 注册（右滑二级页：用户名 + 邮箱 + 密码 + 邀请码 + 获取验证码）
 
 /// 注册页：从登录页 **push** 进来的二级页（不是 sheet / fullScreenCover）。
 ///
-/// 版式（照截图）：`‹ 登录` + 居中「创建账号」+ 副标题「我们会向你的手机发送验证码」
-/// + 卡片五行（用户名 2–32 / 手机号（中国大陆）/ 密码 ≥8（带眼睛）/ 邀请码（选填）
-/// / 圆形复选框 +《用户隐私保护协议》）+ 卡片底部宽按钮「获取验证码」+ 卡片外「已有账号? 登录」。
+/// 版式：`‹ 登录` + 居中「创建账号」+ 副标题「我们会向你的邮箱发送验证码」
+/// + 卡片（用户名 2–32 / 邮箱 / 密码 ≥8（带眼睛）/ 邀请码（选填））
+/// + 卡片底部宽按钮「获取验证码」+ 卡片外「已有账号? 登录」。
+///
+/// 2026-12-13（用户要求）：
+/// - **只认邮箱**：原来的短信号码一栏整条换掉，placeholder / 键盘 / 校验全按邮箱；
+///   后端也只有邮箱验证码通道（`POST /v1/auth/email/code`），没有短信通道；
+/// - **协议勾选整段砍掉**：不再有「已阅读并同意《用户隐私保护协议》」的复选框与拦截，
+///   注释里的协议正文页 `PrivacyPolicyPage` 保留（别处可能复用），只是**不再有入口**。
 ///
 /// 真实链路（**不编接口**）：
-/// - 验证码只走 `POST /v1/auth/email/code`（后端只有邮箱通道，没有短信通道），
-///   所以「手机号」这一栏**也接受邮箱**：填邮箱 = 真发码、真注册；只填手机号时
-///   如实提示「短信验证码暂未开通」，不发请求、不假装成功；
-/// - 注册走 `POST /v1/auth/register`（服务端只认 email / phone / password）；
+/// - 验证码只走 `POST /v1/auth/email/code`（`purpose: "register"`）；
+/// - 注册走 `POST /v1/auth/register`（服务端字段是 email / password / code）；
 /// - 邀请码后端**没有** register 字段，改用现有的 `POST /v1/growth/invite/bind {code}`
 ///   在注册成功后立刻绑定（字段名就是后端已有的 `code`）。
 struct RegisterPage: View {
@@ -991,12 +1014,11 @@ struct RegisterPage: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var username = ""
-    /// 「手机号（中国大陆）」一栏：也接受邮箱（见类型注释）
+    /// 邮箱（注册与登录共用同一个账号）
     @State private var account = ""
     @State private var password = ""
     @State private var invite = ""
     @State private var code = ""
-    @State private var agree = false
     @State private var showPassword = false
     /// 验证码已发出 → 卡片里出现验证码行、按钮变成「完成注册」
     @State private var sent = false
@@ -1004,7 +1026,6 @@ struct RegisterPage: View {
     @State private var resendLeft = 0
     @State private var resendUntil: Date? = nil
     @State private var tip = ""
-    @State private var showPrivacy = false
     @FocusState private var focused: Field?
 
     enum Field: Hashable { case username, account, password, invite, code }
@@ -1012,18 +1033,15 @@ struct RegisterPage: View {
     private var accountText: String { account.trimmingCharacters(in: .whitespaces) }
     private var usernameOK: Bool { (2...32).contains(username.trimmingCharacters(in: .whitespaces).count) }
     private var passwordOK: Bool { password.count >= 8 }
+    /// 只认邮箱：有「@」才算填对（后端注册接口也只收 email）
     private var accountIsEmail: Bool { accountText.contains("@") }
-    private var accountIsPhone: Bool {
-        accountText.range(of: "^1[3-9][0-9]{9}$", options: .regularExpression) != nil
-    }
-    private var accountOK: Bool { accountIsEmail || accountIsPhone }
 
-    /// 复选框没勾 → 「获取验证码」禁用（用户明确要求）
+    /// 表单没成形 / 冷却中 → 「获取验证码」禁用
     private var canSend: Bool {
-        agree && usernameOK && passwordOK && accountOK && !busy && resendLeft == 0
+        usernameOK && passwordOK && accountIsEmail && !busy && resendLeft == 0
     }
 
-    private var canRegister: Bool { agree && sent && code.count == 6 && !busy }
+    private var canRegister: Bool { sent && code.count == 6 && !busy }
 
     private var sendTitle: String {
         if busy { return "发送中" }
@@ -1062,7 +1080,7 @@ struct RegisterPage: View {
                         .font(.ae(size: 26, weight: .semibold))
                         .foregroundStyle(AE.brandInk)
                         .padding(.top, 2)
-                    Text("我们会向你的手机发送验证码")
+                    Text("我们会向你的邮箱发送验证码")
                         .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .padding(.top, 8)
@@ -1091,7 +1109,6 @@ struct RegisterPage: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
-        .navigationDestination(isPresented: $showPrivacy) { PrivacyPolicyPage() }
     }
 
     private var backBar: some View {
@@ -1124,14 +1141,15 @@ struct RegisterPage: View {
                     .autocorrectionDisabled()
                     .focused($focused, equals: .username)
             }
-            // 2) 手机号（中国大陆）—— 也接受邮箱，见类型注释
-            inputBar(symbol: "iphone") {
-                TextField("手机号（中国大陆）", text: $account)
+            // 2) 邮箱 —— 唯一账号（后端只有邮箱验证码通道）
+            inputBar(symbol: "envelope") {
+                TextField("邮箱", text: $account)
                     .font(.ae(size: 16))
                     .foregroundStyle(AE.brandInk)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.emailAddress)
                     .autocorrectionDisabled()
+                    .textContentType(.emailAddress)
                     .focused($focused, equals: .account)
             }
             // 3) 密码（至少 8 位，带眼睛）
@@ -1193,12 +1211,12 @@ struct RegisterPage: View {
                                     .fill(resendLeft > 0 ? Color.clear : LK.well.opacity(0.88))
                             )
                     }
-                    .disabled(!agree || resendLeft > 0 || busy)
+                    .disabled(resendLeft > 0 || busy)
                     .buttonStyle(AevisPressStyle(scale: 0.97))
                 }
             }
-            // 5) 圆形复选框 + 隐私协议
-            agreementRow
+            // 2026-12-13：协议勾选整段删除（用户要求「用户协议那些直接砍了」），
+            // 这里不再有复选框 / 协议入口，也不会因为没勾选而拦「获取验证码」。
             if !tip.isEmpty { tipRow }
             // 卡片底部宽按钮
             primaryButton
@@ -1240,48 +1258,6 @@ struct RegisterPage: View {
         }
     }
 
-    /// 圆形复选框 + 《用户隐私保护协议》
-    private var agreementRow: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Button {
-                withAnimation(.easeOut(duration: 0.12)) { agree.toggle() }
-            } label: {
-                ZStack {
-                    Circle()
-                        .stroke(agree ? Color.clear : AE.brandInk.opacity(0.30), lineWidth: 1.4)
-                        .frame(width: 20, height: 20)
-                    Circle()
-                        .fill(agree ? LK.accent : Color.clear)
-                        .frame(width: 20, height: 20)
-                    if agree {
-                        Image(systemName: "checkmark")
-                            .font(.ae(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                }
-                .frame(width: 34, height: 34)          // 触控区不小于 34pt（行高 44 里可点）
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("同意用户隐私保护协议")
-            .accessibilityAddTraits(agree ? [.isSelected] : [])
-
-            HStack(spacing: 0) {
-                Text("您已阅读并同意 ").foregroundStyle(AE.textSecondary)
-                Button { showPrivacy = true } label: {
-                    Text("《用户隐私保护协议》").underline()
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(AE.brandInk)
-            }
-            .font(.ae(size: 13))
-            .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private var tipRow: some View {
         HStack(alignment: .top, spacing: 6) {
             Image(systemName: isGoodTip ? "checkmark.circle" : "exclamationmark.circle")
@@ -1320,7 +1296,7 @@ struct RegisterPage: View {
                     .fill(enabled ? LK.accent : AE.accentSoft)
             )
         }
-        // 复选框未勾选 / 表单未成形 → 禁用（用户明确要求「获取验证码」要禁用）
+        // 表单未成形 → 禁用（邮箱 / 用户名 / 密码没填对时按钮变浅灰）
         .disabled(!enabled)
         .buttonStyle(AevisPressStyle(scale: 0.99))
     }
@@ -1329,25 +1305,16 @@ struct RegisterPage: View {
 
     private func requestCode() async {
         tip = ""
-        guard agree else {
-            tip = "请先阅读并同意《用户隐私保护协议》"
-            return
-        }
         guard usernameOK else {
             tip = "用户名需要 2–32 个字符"
             return
         }
-        guard accountOK else {
-            tip = accountText.isEmpty ? "请填写手机号" : "手机号格式不对（需 11 位大陆号码）"
+        guard accountIsEmail else {
+            tip = accountText.isEmpty ? "请填写邮箱" : "邮箱格式不对（需要包含 @）"
             return
         }
         guard passwordOK else {
             tip = "密码太短，至少 8 位"
-            return
-        }
-        // 后端只有邮箱验证码通道（没有短信），所以只填手机号时如实说明，不假装已发码。
-        guard accountIsEmail else {
-            tip = "短信验证码暂未开通：这一栏请填写邮箱，验证码会发到邮箱（登录同样用邮箱）。"
             return
         }
         busy = true
@@ -1368,10 +1335,6 @@ struct RegisterPage: View {
 
     private func submit() async {
         tip = ""
-        guard agree else {
-            tip = "请先阅读并同意《用户隐私保护协议》"
-            return
-        }
         guard accountIsEmail else {
             tip = "注册需要邮箱：这一栏请填写邮箱"
             return

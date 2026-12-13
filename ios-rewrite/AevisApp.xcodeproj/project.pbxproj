@@ -58,6 +58,7 @@
 		A10000000000000000000030 /* HardCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000030 /* HardCache.swift */; };
 		A10000000000000000000060 /* HotConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000060 /* HotConfig.swift */; };
 		A100000000000000000000F1 /* ChatArchiveZip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F1 /* ChatArchiveZip.swift */; };
+		A1000000000000000000010D /* ImportInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010D /* ImportInbox.swift */; };
 		A100000000000000000000F2 /* ChatConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F2 /* ChatConfigView.swift */; };
 		A100000000000000000000F4 /* FilePorter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F4 /* FilePorter.swift */; };
 		A100000000000000000000F5 /* FontStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F5 /* FontStore.swift */; };
@@ -201,6 +202,7 @@
 		B10000000000000000000030 /* HardCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardCache.swift; sourceTree = "<group>"; };
 		B10000000000000000000060 /* HotConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotConfig.swift; sourceTree = "<group>"; };
 		B100000000000000000000F1 /* ChatArchiveZip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatArchiveZip.swift; sourceTree = "<group>"; };
+		B1000000000000000000010D /* ImportInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportInbox.swift; sourceTree = "<group>"; };
 		B100000000000000000000F2 /* ChatConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatConfigView.swift; sourceTree = "<group>"; };
 		B100000000000000000000F4 /* FilePorter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePorter.swift; sourceTree = "<group>"; };
 		B100000000000000000000F5 /* FontStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FontStore.swift; sourceTree = "<group>"; };
@@ -324,6 +326,7 @@
 				B10000000000000000000030 /* HardCache.swift */,
 				B10000000000000000000060 /* HotConfig.swift */,
 				B100000000000000000000F1 /* ChatArchiveZip.swift */,
+				B1000000000000000000010D /* ImportInbox.swift */,
 				B10000000000000000000071 /* SilentPrefetch.swift */,
 				B10000000000000000000070 /* AppBootstrap.swift */,
 				B10000000000000000000031 /* GrowthAPI.swift */,
@@ -643,6 +646,7 @@
 				A10000000000000000000030 /* HardCache.swift in Sources */,
 				A10000000000000000000060 /* HotConfig.swift in Sources */,
 				A100000000000000000000F1 /* ChatArchiveZip.swift in Sources */,
+				A1000000000000000000010D /* ImportInbox.swift in Sources */,
 				A100000000000000000000F2 /* ChatConfigView.swift in Sources */,
 				A100000000000000000000F4 /* FilePorter.swift in Sources */,
 				A100000000000000000000F5 /* FontStore.swift in Sources */,

@@ -112,6 +112,30 @@
 		</dict>
 	</dict>
 	<!-- 2026-12-12 用户拍板：暗色模式整个掐掉，App 只跑浅色（系统层兜底，比只改 Swift 更彻底） -->
+	<!-- 2026-12-13：导入 ZIP / JSON（DeepSeek 导出包、聊天备份）。没有这几个键，
+	     微信 / QQ / 浏览器里「用其他应用打开」根本看不到 Aevis，
+	     「文件」App 里也没法把包直接拷进 App —— 用户只能绕一圈先存到「文件」。
+	     LSHandlerRank=Alternate：只做备选接收方，不抢别的 App 的默认关联。 -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>导入压缩包</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>com.pkware.zip-archive</string>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UIUserInterfaceStyle</key>
 	<string>Light</string>
 </dict>

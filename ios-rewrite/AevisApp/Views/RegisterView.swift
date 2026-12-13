@@ -1,15 +1,16 @@
 import SwiftUI
 
-/// 注册页（独立全屏页，从登录页「去注册」跳入）。
+/// 注册页（独立全屏页，`QQAccountBindView` 里以 fullScreenCover 弹出）。
 ///
 /// ## 设计要点
 /// - 全屏页面（不是半窗），顶部有返回按钮
 /// - 表单：邮箱 + 密码 + 验证码（三个字段必填）
-/// - 协议勾选：与登录页一致
+/// - 2026-12-13：协议勾选整段删除（用户要求「用户协议那些直接砍了」），
+///   不再有复选框、协议入口，也不会因为没勾选而拦注册
 /// - 注册成功后自动登录并返回
 ///
 /// ## 字段
-/// - 邮箱：验证码和密码登录共用
+/// - 邮箱：验证码和密码登录共用（后端只有邮箱通道）
 /// - 密码：至少 8 位，含字母和数字
 /// - 验证码：6 位数字，点按钮发送到邮箱
 struct RegisterView: View {
@@ -19,19 +20,16 @@ struct RegisterView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var code = ""
-    @State private var agree = false
     @State private var busy = false
     @State private var tip = ""
     @State private var resendLeft = 0
     @State private var resendUntil: Date? = nil
-    @State private var showTerms = false
-    @State private var showPrivacy = false
     @FocusState private var focused: Field?
     
     enum Field: Hashable { case email, password, code }
     
     private var canSubmit: Bool {
-        agree && !busy && email.contains("@") && password.count >= 8 && code.count == 6
+        !busy && email.contains("@") && password.count >= 8 && code.count == 6
     }
     
     private var sendCodeTitle: String {
@@ -86,9 +84,6 @@ struct RegisterView: View {
                     submitButton
                         .padding(.top, compact ? 12 : 16)
                     
-                    agreementRow
-                        .padding(.top, compact ? 6 : 8)
-                    
                     Spacer(minLength: 8)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -100,12 +95,6 @@ struct RegisterView: View {
         // 2026-12-12：原来是 `Color.paper` 整块不透明底，全屏 cover 里会把全局背景盖死；
         // 改成全局背景（没设自定义图时是奶油渐变，观感与 paper 接近）。
         .appBackground()
-        .sheet(isPresented: $showTerms) {
-            AgreementWebView(name: .terms)
-        }
-        .sheet(isPresented: $showPrivacy) {
-            AgreementWebView(name: .privacy)
-        }
     }
     
     // MARK: - 表单卡
@@ -260,53 +249,6 @@ struct RegisterView: View {
         .foregroundStyle(isGood ? LK.ok : LK.bad)
     }
     
-    // MARK: - 协议
-    
-    private var agreementRow: some View {
-        HStack(alignment: .center, spacing: -6) {
-            Button {
-                withAnimation(.easeOut(duration: 0.12)) { agree.toggle() }
-            } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(agree ? LK.accent : Color.clear)
-                        .frame(width: 18, height: 18)
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .stroke(agree ? Color.clear : AE.brandInk.opacity(0.30), lineWidth: 1.5)
-                        .frame(width: 18, height: 18)
-                    if agree {
-                        Image(systemName: "checkmark")
-                            .font(.ae(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("同意用户协议和隐私政策")
-            .accessibilityAddTraits(agree ? [.isSelected] : [])
-            
-            HStack(spacing: 0) {
-                Text("已阅读并同意 ").foregroundStyle(AE.textSecondary)
-                Button { showTerms = true } label: {
-                    Text("用户协议").underline()
-                }
-                .foregroundStyle(AE.brandInk)
-                Text(" 和 ").foregroundStyle(AE.textSecondary)
-                Button { showPrivacy = true } label: {
-                    Text("隐私政策").underline()
-                }
-                .foregroundStyle(AE.brandInk)
-            }
-            .font(.ae(size: 13))
-            .fixedSize(horizontal: false, vertical: true)
-            
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    
     // MARK: - 行为
     
     @MainActor
@@ -345,10 +287,6 @@ struct RegisterView: View {
     }
     
     private func submit() async {
-        guard agree else {
-            tip = "请先阅读并同意用户协议和隐私政策。"
-            return
-        }
         tip = ""
         busy = true
         do {

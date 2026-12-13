@@ -65,8 +65,14 @@ extension LocalStore {
     /// 本地已有该 pid → 本地消息全程保留、绝不删除；云端只在"本地完全没出现过"
     /// 时才补进来，且补进来的也加入指纹集合，保证重复恢复是幂等的。
     /// 本地没有该 pid → 整段写入。
+    ///
+    /// 2026-12-13 补两处（DeepSeek 导入暴露的）：
+    /// · 写入的组一律补 `t`（缺的按「现在往前 N 分钟、逐条 +60 秒」保序填）；
+    /// · 每组写 `convAt_<pid>`，和 `LocalStore.save`（Models.swift:297）同一个口径 ——
+    ///   少了它，`ChatListView` 按 `lastAt` 排序时导入的会话全沉底、连时间都不显示。
     static func merge(cloud: [String: [[String: Any]]]) -> Int {
         guard !cloud.isEmpty else { return 0 }
+        let now = Date().timeIntervalSince1970
 
         var dict = (try? Data(contentsOf: convsURL))
             .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
@@ -88,7 +94,9 @@ extension LocalStore {
             let localRows = dict[pid] as? [[String: Any]] ?? []
             if localRows.isEmpty {
                 // 本地没有该 pid：整段写入
-                dict[pid] = cloudRows
+                let stamped = stampMissingTimes(cloudRows, now: now)
+                dict[pid] = stamped
+                touchConvAt(pid: pid, rows: stamped, fallback: now)
                 totalAdded += cloudRows.count
                 continue
             }
@@ -104,7 +112,9 @@ extension LocalStore {
                 seen.insert(fp)
                 added += 1
             }
-            dict[pid] = merged
+            let stamped = stampMissingTimes(merged, now: now)
+            dict[pid] = stamped
+            if added > 0 { touchConvAt(pid: pid, rows: stamped, fallback: now) }
             totalAdded += added
         }
 
@@ -121,6 +131,47 @@ extension LocalStore {
         // （用户看到的就是「导入完了但什么也没多」）。DeepSeek 导入也走这里，一起受益。
         if totalAdded > 0 { notifyConvsChanged() }
         return totalAdded
+    }
+
+    /// 给缺 `t` 的行补一个**保序**的时间戳，返回同一组行。
+    ///
+    /// 为什么要补：`LocalStore.load` 把没有 `t` 的行读成 `ts = 0`（Models.swift:269），
+    /// 于是「加好友天数」/最早消息时间全部失真；导入的行以前就是这样。
+    /// 步长 60 秒、只补缺的：已有 `t` 的行原样保留，重复合并不会把时间戳刷成「现在」。
+    private static func stampMissingTimes(_ rows: [[String: Any]], now: Double) -> [[String: Any]] {
+        guard !rows.isEmpty else { return rows }
+        var out = rows
+        var last: Double = 0
+        var missing = 0
+        for row in out where timeValue(row["t"]) == nil { missing += 1 }
+        guard missing > 0 else { return out }
+        // 全部缺：从「现在 - 条数分钟」起步，最后一条 ≈ 现在
+        var cursor = now - Double(rows.count) * 60
+        for i in out.indices {
+            if let t = timeValue(out[i]["t"]) {
+                last = max(last, t)
+                continue
+            }
+            if last > 0 { cursor = max(cursor, last + 60) } else { last = cursor }
+            out[i]["t"] = cursor
+            last = cursor
+            cursor += 60
+        }
+        return out
+    }
+
+    /// `t` 可能是 NSNumber（JSON 解出来）或 Double（内存里构造的），都认。
+    private static func timeValue(_ value: Any?) -> Double? {
+        if let n = value as? NSNumber { return n.doubleValue > 0 ? n.doubleValue : nil }
+        if let d = value as? Double { return d > 0 ? d : nil }
+        if let i = value as? Int { return i > 0 ? Double(i) : nil }
+        return nil
+    }
+
+    /// 写会话列表用的「最后活跃时间」。键名与 `LocalStore.save`（Models.swift:297）一致。
+    private static func touchConvAt(pid: String, rows: [[String: Any]], fallback: Double) {
+        let maxTs = rows.compactMap { timeValue($0["t"]) }.max() ?? fallback
+        UserDefaults.standard.set(maxTs, forKey: "convAt_\(pid)")
     }
 }
 

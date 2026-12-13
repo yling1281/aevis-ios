@@ -62,6 +62,8 @@ struct ImportDeepSeekView: View {
     @State private var expandedPack: UUID?
     /// 上一次解析是「本地文件」还是「链接」，决定错误行的「重试」按钮干什么
     @State private var lastInputWasLocal = false
+    /// 上一次从 ImportInbox 取过的文件名（避免同一个坏文件在本次停留里被反复重试）
+    @State private var lastInboxName = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -108,6 +110,12 @@ struct ImportDeepSeekView: View {
             parsing = false
             importing = false
             progress = ""
+            // 从微信/浏览器「用其他应用打开」进来的包：进来就自动接上，用户不用再点一次。
+            consumeInboxIfAny()
+        }
+        // 停在本页时又被投递了一个文件（App 前台，onOpenURL 已经落进 ImportInbox）
+        .onReceive(NotificationCenter.default.publisher(for: .aevisImportArrived)) { _ in
+            consumeInboxIfAny()
         }
         // 这里**不能**清 stagedZip：本页 push 在 NavigationStack 里，弹出会话勾选 sheet 时
         // 宿主会收到 onDisappear，一清就等于把用户刚选的包扔掉（导入时全解不出正文）。
@@ -301,6 +309,23 @@ struct ImportDeepSeekView: View {
             return
         }
         showPicker = true
+    }
+
+    /// 取走 `Documents/ImportInbox/` 里别人「用其他应用打开 / 拷贝到 Aevis」递进来的文件。
+    ///
+    /// 走的是**同一条** `parseLocalFile`，不另写一套解析。
+    /// 解析成功（没落 `errorText`）才从队列里删掉；失败就留着，用户下次进页面还能再试。
+    /// `lastInboxName` 防止「解析失败的文件」在同一次停留里被 `onAppear` 反复重试。
+    private func consumeInboxIfAny() {
+        guard !parsing, !importing else { return }
+        guard let url = ImportInbox.pending().first else { return }
+        guard url.lastPathComponent != lastInboxName else { return }
+        lastInboxName = url.lastPathComponent
+        lastInputWasLocal = true
+        Task { @MainActor in
+            await parseLocalFile(url)
+            if errorText.isEmpty { ImportInbox.remove(url) }
+        }
     }
 
     private func handlePick(_ result: Result<[URL], Error>) {
@@ -746,15 +771,23 @@ struct ImportDeepSeekView: View {
         let files = DSImport.payloadFiles(names)
         guard !files.isEmpty else { throw DSFail.emptyArchive }
 
-        if let indexName = DSImport.indexName(in: files),
-           let raw = try? ZipReader.entryData(data, name: indexName) {
-            let parsed = DSImport.refs(fromIndexData: raw, files: files)
-            if !parsed.refs.isEmpty {
-                refs = parsed.refs
-                emptyCount = parsed.empty
-                progress = ""
-                showSessions = true
-                return
+        // 索引读不动不算致命（下面还有逐 entry 扫一遍的兜底），但要留住这句真话 ——
+        // 兜底也失败时，它才是用户能看到的唯一线索。以前这里是 `try?`，直接吞掉。
+        var indexError: Error?
+        if let indexName = DSImport.indexName(in: files) {
+            do {
+                if let raw = try ZipReader.entryData(data, name: indexName) {
+                    let parsed = DSImport.refs(fromIndexData: raw, files: files)
+                    if !parsed.refs.isEmpty {
+                        refs = parsed.refs
+                        emptyCount = parsed.empty
+                        progress = ""
+                        showSessions = true
+                        return
+                    }
+                }
+            } catch {
+                indexError = error
             }
         }
 
@@ -767,30 +800,51 @@ struct ImportDeepSeekView: View {
             candidates = DSImport.relaxedCandidates(files)
         }
         guard !candidates.isEmpty else {
+            if let indexError {
+                throw DSMsg("压缩包的会话索引读不出来：\(indexError.localizedDescription)"
+                            + "。包里也没有别的会话 json，请重新从 DeepSeek 导出一份再试。")
+            }
             throw DSFail.noSessionFiles(DSImport.archiveHint(files))
         }
         var out: [DSSessionRef] = []
         var empty = 0
+        /// 第一条真实错误（解压失败 / CRC / 方法不支持…）。
+        /// 2026-12-13：原来这里 `try?` 直接吞掉，几十个会话全解不开也只会报
+        /// 「压缩包里没找到对话文件」，用户根本不知道是包坏了还是 App 不支持。
+        var firstError: Error?
+        var failCount = 0
         for (i, name) in candidates.enumerated() {
             progress = "正在解析 \(i + 1)/\(candidates.count)…"
             await Task.yield()
             if out.count >= DSLimit.scanCeiling { break }
-            // `try?` 已拍平：抛错和「名字不命中」都落成 nil，一起跳过
-            guard let entry = try? ZipReader.entryData(data, name: name) else { continue }
-            if let conv = DSImport.conv(fromData: entry) {
-                // 只留元信息，正文丢掉 —— 导入时重新按 entry 解，避免几百 MB 常驻
-                out.append(DSSessionRef(id: "entry:" + name,
-                                        title: conv.title,
-                                        messageCount: conv.messages.count,
-                                        updatedAt: conv.updatedAt,
-                                        entryName: name,
-                                        conv: nil))
-            } else {
-                empty += 1
+            do {
+                guard let entry = try ZipReader.entryData(data, name: name) else { continue }
+                if let conv = DSImport.conv(fromData: entry) {
+                    // 只留元信息，正文丢掉 —— 导入时重新按 entry 解，避免几百 MB 常驻
+                    out.append(DSSessionRef(id: "entry:" + name,
+                                            title: conv.title,
+                                            messageCount: conv.messages.count,
+                                            updatedAt: conv.updatedAt,
+                                            entryName: name,
+                                            conv: nil))
+                } else {
+                    empty += 1
+                }
+            } catch {
+                failCount += 1
+                if firstError == nil { firstError = error }
             }
         }
         guard !out.isEmpty else {
+            if let firstError {
+                throw DSMsg("压缩包能打开，但一个会话都解不出来：\(firstError.localizedDescription)"
+                            + "（共试了 \(candidates.count) 个文件，失败 \(failCount) 个）。"
+                            + "如果这个包是分卷/加密压缩的，请用 DeepSeek 原始导出的 zip。")
+            }
             throw DSFail.noSessionFiles(DSImport.archiveHint(files))
+        }
+        if failCount > 0 {
+            NSLog("[ImportDeepSeek] scan: \(failCount)/\(candidates.count) entries failed, first=\(firstError?.localizedDescription ?? "-")")
         }
         out.sort { a, b in a.updatedAt == b.updatedAt ? a.id < b.id : a.updatedAt > b.updatedAt }
         refs = out
@@ -857,9 +911,11 @@ struct ImportDeepSeekView: View {
                     + "勾选的会话会重新解一遍。"
                 return
             }
-            zip = try? Data(contentsOf: url, options: .mappedIfSafe)
-            if zip == nil {
-                errorText = "临时包读不出来了，请重新选一次这个 zip。"
+            do {
+                zip = try Data(contentsOf: url, options: .mappedIfSafe)
+            } catch {
+                errorText = "临时包读不出来了（\(error.localizedDescription)），"
+                    + "请重新点「导入本地 zip / json」选一次这个 zip。"
                 return
             }
         }
@@ -869,21 +925,42 @@ struct ImportDeepSeekView: View {
         var imported = 0
         var singleTitle = ""
         var newest = ""
+        /// 解压/读取失败：单独计数 + 记住**第一条**真实原因（别只留最后一条，
+        /// 最后一条往往是「临时文件读不到」这种次生错误，掩盖真正的原因）。
+        var failed = 0
+        var firstError: Error?
 
         for (i, ref) in ordered.enumerated() {
             progress = "正在导入 \(i + 1)/\(ordered.count)…"
             await Task.yield()
             var conv = ref.conv
-            if conv == nil, let zip, let entry = ref.entryName,
-               let raw = try? ZipReader.entryData(zip, name: entry) {
-                conv = DSImport.conv(fromData: raw)
+            if conv == nil, let zip, let entry = ref.entryName {
+                do {
+                    guard let raw = try ZipReader.entryData(zip, name: entry) else {
+                        failed += 1
+                        if firstError == nil {
+                            firstError = DSMsg("压缩包里找不到 \(entry)")
+                        }
+                        continue
+                    }
+                    conv = DSImport.conv(fromData: raw)
+                } catch {
+                    failed += 1
+                    if firstError == nil { firstError = error }
+                    continue
+                }
             }
             guard let conv, !conv.messages.isEmpty else {
                 skipped += 1
                 continue
             }
             let mapped: [[String: Any]] = conv.messages.map { m in
-                ["role": m.role, "content": m.content, "w": "", "i": "", "q": ""]
+                var row: [String: Any] = ["role": m.role, "content": m.content,
+                                          "w": "", "i": "", "q": ""]
+                // 消息自带时间就带上（`t` 是本地消息的时间戳口径，见 Models.swift:269/290）；
+                // 缺的由 `LocalStore.merge` 按保序的近似补齐，不会全填同一个值。
+                if let t = Self.epoch(m.createdAt) { row["t"] = t }
+                return row
             }
             rows.append(contentsOf: mapped)
             imported += 1
@@ -892,7 +969,15 @@ struct ImportDeepSeekView: View {
         }
 
         guard !rows.isEmpty else {
-            errorText = "选中的会话里没有可导入的正文（可能只有附件或思考过程）"
+            // 分清两种失败：**解不开**（包坏了 / 不支持）和**解开但没有正文**（只有附件/思考）。
+            // 以前不管哪种都报「没有可导入的正文」，等于把真正的原因藏起来。
+            if let firstError {
+                errorText = "解压失败：\(firstError.localizedDescription)"
+                    + "（成功 \(imported) 个，失败 \(failed) 个）。"
+                    + "如果这个包是从微信/网盘转存过的，先在电脑上确认能正常解压，或重新从 DeepSeek 导出一次。"
+            } else {
+                errorText = "选中的会话里没有可导入的正文（可能只有附件或思考过程）"
+            }
             return
         }
 
@@ -917,7 +1002,15 @@ struct ImportDeepSeekView: View {
         ]
         if added != rows.count { parts.append("新增 \(added) 条") }
         if skipped > 0 { parts.append("跳过 \(skipped) 个空会话") }
+        if failed > 0 {
+            parts.append("\(failed) 个会话解不开已跳过"
+                         + (firstError.map { "（\($0.localizedDescription)）" } ?? ""))
+        }
         summaryText = parts.joined(separator: " · ")
+
+        // 2026-12-13：正文已经在上面全部落库，这份 45MB 的临时 zip 没用了。
+        // 以前只在「换文件」时清，一直躺到下次进页 6 小时才被扫掉。
+        clearStagedZip()
 
         if added > 0 {
             showToast("导入 \(added) 条")
@@ -1119,6 +1212,37 @@ private extension ImportDeepSeekView {
     static func dateText(_ raw: String) -> String {
         let t = raw.dsTrimmed
         return t.isEmpty ? "无时间戳" : String(t.prefix(10))
+    }
+
+    /// ISO8601 文本 → 秒级时间戳（本地消息行 `t` 的口径，见 `Models.swift:290`）。
+    ///
+    /// DeepSeek 的时间带毫秒（`…T09:56:57.104Z`），`ISO8601DateFormatter` 默认不认，
+    /// 所以两个 formatter 都试一遍；纯秒/毫秒数字也认（老格式导出）。
+    /// 拿不到就返回 nil —— 交给 `LocalStore.merge` 补「保序的近似」，不要在这里瞎填 0。
+    ///
+    /// formatter 必须是**静态复用**：一次导入几万条消息，每条 new 两个 formatter 会明显卡主线程。
+    private static let isoFraction: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    static func epoch(_ raw: String) -> Double? {
+        let t = raw.dsTrimmed
+        guard !t.isEmpty else { return nil }
+        if let sec = Double(t) {
+            guard sec > 0 else { return nil }
+            // 毫秒级（>1e12）先换算成秒，和 `DSImport.isoSeconds` 同口径
+            return sec > 1e12 ? sec / 1000 : sec
+        }
+        if let d = isoFraction.date(from: t) { return d.timeIntervalSince1970 }
+        if let d = isoPlain.date(from: t) { return d.timeIntervalSince1970 }
+        return nil
     }
 }
 

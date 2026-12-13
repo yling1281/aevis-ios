@@ -63,6 +63,14 @@ enum ChatArchiveZipError: LocalizedError {
     case unsupportedMethod(entry: String, method: UInt16)
     case inflateFailed(entry: String)
     case badEntryName(String)
+    /// ZIP64（条目数 >65535 或单文件/整包 >4GB）：32 位字段读不了，**必须明说**，
+    /// 不能报「目录越界」让用户以为文件坏了。
+    case zip64Unsupported
+    /// 单个条目解压后超过 `ZipReader.maxEntryBytes`。中央目录写坏时
+    /// （比如 uncompressedSize = 0xFFFFFFFF）会在这里拦住，而不是申请几个 GB 被系统杀掉。
+    case entryTooLarge(entry: String, size: Int)
+    /// 解出来的字节和中央目录里的 CRC 不一致 —— 文件在传输中坏了。
+    case crcMismatch(entry: String)
 
     var errorDescription: String? {
         switch self {
@@ -78,6 +86,15 @@ enum ChatArchiveZipError: LocalizedError {
             return "压缩包里的 \(entry) 解压失败"
         case .badEntryName(let name):
             return "压缩包里有一个不合法的文件名（\(name)）"
+        case .zip64Unsupported:
+            return "这是 ZIP64 格式的大包（超过 65535 个文件或单个文件超过 4GB），当前版本还不支持，"
+                + "先在 DeepSeek 网页版分批导出小一点的包"
+        case .entryTooLarge(let entry, let size):
+            let mb = String(format: "%.1fMB", Double(size) / 1_048_576.0)
+            return "压缩包里的 \(entry) 解压后有 \(mb)，超过单文件上限 "
+                + "\(ZipReader.maxEntryBytes / 1_048_576)MB"
+        case .crcMismatch(let entry):
+            return "压缩包里的 \(entry) 数据校验失败（文件可能没下载完整或在传输中坏了）"
         }
     }
 }
@@ -202,59 +219,31 @@ struct ZipEntryMeta {
     let compressedSize: Int
     let uncompressedSize: Int
     let localOffset: Int
+    /// 中央目录里的 CRC-32。0 = 写入方没写（空文件也是 0），此时跳过校验。
+    let crc: UInt32
 }
 
 enum ZipReader {
+    /// 单个条目解压后的上限（64MB）。
+    ///
+    /// 为什么必须有：`inflate` 会按中央目录里的 `uncompressedSize` 一次性 `Data(count:)`。
+    /// 目录被写坏（0xFFFFFFFF）时等于申请 4GB，iOS 会直接把这个进程杀掉 ——
+    /// 用户看到的是「选完包 App 闪退」。卡在这里给一句能看懂的话。
+    static let maxEntryBytes = 64 * 1024 * 1024
+
     /// 解出全部文件（顺序 = 中央目录顺序）。
     ///
     /// 只信中央目录：local header 的 size / crc 在 data descriptor 模式下是 0，
     /// 安卓 `ZipOutputStream` 出的包就是这样。
+    ///
+    /// 2026-12-13：改成「中央目录 + 单条 payload」两步，和按需接口共用同一套规则
+    /// （CRC 校验 / 单条上限 / ZIP64 提示），避免两条路径的行为悄悄分叉。
     static func entries(_ data: Data) throws -> [(name: String, data: Data)] {
-        guard data.count >= 22 else { throw ChatArchiveZipError.notZip }
-        guard let eocd = findEOCD(data) else { throw ChatArchiveZipError.noCentralDirectory }
-
-        let total = Int(u16(data, eocd + 10))
-        let cdOffset = Int(u32(data, eocd + 16))
-        guard cdOffset <= data.count else {
-            throw ChatArchiveZipError.truncated("目录越界")
-        }
-
+        let metas = try centralDirectory(data)
         var out: [(name: String, data: Data)] = []
-        out.reserveCapacity(total)
-        var p = cdOffset
-        for _ in 0..<total {
-            guard p + 46 <= data.count else { throw ChatArchiveZipError.truncated("中央目录") }
-            guard u32(data, p) == 0x0201_4B50 else { throw ChatArchiveZipError.noCentralDirectory }
-            let method = u16(data, p + 10)
-            let compSize = Int(u32(data, p + 20))
-            let uncompSize = Int(u32(data, p + 24))
-            let nameLen = Int(u16(data, p + 28))
-            let extraLen = Int(u16(data, p + 30))
-            let commentLen = Int(u16(data, p + 32))
-            let localOffset = Int(u32(data, p + 42))
-            guard p + 46 + nameLen <= data.count else { throw ChatArchiveZipError.truncated("条目名") }
-            let nameStart = p + 46
-            let name = String(decoding: data[(data.startIndex + nameStart)..<(data.startIndex + nameStart + nameLen)], as: UTF8.self)
-            p += 46 + nameLen + extraLen + commentLen
-
-            guard localOffset + 30 <= data.count else { throw ChatArchiveZipError.truncated("local header") }
-            guard u32(data, localOffset) == 0x0403_4B50 else { throw ChatArchiveZipError.truncated("local 签名") }
-            let lNameLen = Int(u16(data, localOffset + 26))
-            let lExtraLen = Int(u16(data, localOffset + 28))
-            let dataStart = localOffset + 30 + lNameLen + lExtraLen
-            guard dataStart + compSize <= data.count else { throw ChatArchiveZipError.truncated("条目数据") }
-            let raw = Data(data[(data.startIndex + dataStart)..<(data.startIndex + dataStart + compSize)])
-
-            let payload: Data
-            switch method {
-            case 0:
-                payload = raw
-            case 8:
-                payload = try inflate(raw, expected: uncompSize, name: name)
-            default:
-                throw ChatArchiveZipError.unsupportedMethod(entry: name, method: method)
-            }
-            out.append((name: name, data: payload))
+        out.reserveCapacity(metas.count)
+        for meta in metas {
+            out.append((name: meta.name, data: try payload(data, meta: meta)))
         }
         return out
     }
@@ -286,8 +275,16 @@ enum ZipReader {
         guard data.count >= 22 else { throw ChatArchiveZipError.notZip }
         guard let eocd = findEOCD(data) else { throw ChatArchiveZipError.noCentralDirectory }
 
-        let total = Int(u16(data, eocd + 10))
-        let cdOffset = Int(u32(data, eocd + 16))
+        let totalRaw = u16(data, eocd + 10)
+        let cdOffsetRaw = u32(data, eocd + 16)
+        // ZIP64：条目数 >65535 或目录偏移 >4GB 时，这两个 32 位字段都被写成哨兵值，
+        // 真值在 ZIP64 EOCD 里。当前实现只读 32 位 —— 与其按哨兵值瞎算（以前会报
+        // 「目录越界」，用户以为是文件坏了），不如明确告诉他这是 ZIP64。
+        guard totalRaw != 0xFFFF, cdOffsetRaw != 0xFFFF_FFFF else {
+            throw ChatArchiveZipError.zip64Unsupported
+        }
+        let total = Int(totalRaw)
+        let cdOffset = Int(cdOffsetRaw)
         guard cdOffset <= data.count else {
             throw ChatArchiveZipError.truncated("目录越界")
         }
@@ -299,6 +296,7 @@ enum ZipReader {
             guard p + 46 <= data.count else { throw ChatArchiveZipError.truncated("中央目录") }
             guard u32(data, p) == 0x0201_4B50 else { throw ChatArchiveZipError.noCentralDirectory }
             let method = u16(data, p + 10)
+            let crc = u32(data, p + 16)
             let compSize = Int(u32(data, p + 20))
             let uncompSize = Int(u32(data, p + 24))
             let nameLen = Int(u16(data, p + 28))
@@ -315,12 +313,18 @@ enum ZipReader {
                                     method: method,
                                     compressedSize: compSize,
                                     uncompressedSize: uncompSize,
-                                    localOffset: localOffset))
+                                    localOffset: localOffset,
+                                    crc: crc))
         }
         return out
     }
 
     /// 按中央目录里记的偏移解一个 entry。
+    ///
+    /// 2026-12-13 加固（三处都是「真能让人以为整个导入坏了」的坑）：
+    /// · 解压前卡单条上限 → 目录写坏时不申请 4GB、不闪退；
+    /// · 解完比 CRC → 传输中坏掉的包不会再被当成「导入成功但内容乱的」；
+    /// · 不支持的方法照旧抛错，不静默返回空数据。
     private static func payload(_ data: Data, meta: ZipEntryMeta) throws -> Data {
         let lo = meta.localOffset
         guard lo + 30 <= data.count else { throw ChatArchiveZipError.truncated("local header") }
@@ -332,14 +336,25 @@ enum ZipReader {
             throw ChatArchiveZipError.truncated("条目数据")
         }
         let raw = Data(data[(data.startIndex + dataStart)..<(data.startIndex + dataStart + meta.compressedSize)])
+
+        let out: Data
         switch meta.method {
         case 0:
-            return raw
+            out = raw
         case 8:
-            return try inflate(raw, expected: meta.uncompressedSize, name: meta.name)
+            guard meta.uncompressedSize <= maxEntryBytes else {
+                throw ChatArchiveZipError.entryTooLarge(entry: meta.name, size: meta.uncompressedSize)
+            }
+            out = try inflate(raw, expected: meta.uncompressedSize, name: meta.name)
         default:
             throw ChatArchiveZipError.unsupportedMethod(entry: meta.name, method: meta.method)
         }
+        // store 模式的包没有「解压大小 == 记录大小」这道天然校验，CRC 是唯一的兜底。
+        // crc == 0 视为写入方没填（空文件的 crc 也是 0），不拦。
+        if meta.crc != 0, ZipCRC32.checksum(out) != meta.crc {
+            throw ChatArchiveZipError.crcMismatch(entry: meta.name)
+        }
+        return out
     }
 
     /// deflate（raw，无 zlib 头）解压。`Compression` 的 `.zlib` 算法就是 raw deflate。
