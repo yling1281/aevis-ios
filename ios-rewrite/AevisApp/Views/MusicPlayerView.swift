@@ -61,6 +61,20 @@ struct MusicPlayerView: View {
 
     /// 沉浸播放（点卡片进入）：藏起顶栏与 ∞ 头像，歌词独占整屏
     @State private var immersive = false
+    // MARK: 歌词区上下拖动（2026-12-13：用户「下面那个可以拖动」）
+    //
+    // 语义（口径由 team-lead 定死，不另发明）：
+    // - 歌词区**向上拖** → 进沉浸（顶栏 + ∞ 区收起，歌词独占整屏）；
+    // - 歌词区**向下拖** → 退出沉浸；
+    // - 拖动过程中跟手（不是松手才动），松手按阈值吸附到两端、弹簧收尾。
+    //
+    // 三个状态变量各管一件事：
+    /// 跟手位移（**只做纵向**，屏幕坐标）；0 = 没在拖，正是常态
+    @State private var lyricPull: CGFloat = 0
+    /// 这次拖动是否已被「接管」：false 时位移全部让给内部 ScrollView 滚动，一个像素都不动歌词位置
+    @State private var lyricPullArmed = false
+    /// 接管那一刻的手指位移（用来把接管前后的位移对齐，避免接管瞬间歌词「跳一下」）
+    @State private var lyricPullBaseline: CGFloat = 0
     /// 「个人听 → 一起听」这一手是否由第 4 个按钮发起：
     /// 是的话角色选择面板选完人就自动进双头像态（按钮点击的语义是「进一起听」），
     /// 不是的话（左上角胶囊进的面板）只换人、不改模式。
@@ -268,6 +282,14 @@ struct MusicPlayerView: View {
             lyricStage(width: lyricWidth)
                 .frame(width: lyricWidth, height: lyricH)
                 .padding(.top, immersive ? 2 : 6)
+                // 2026-12-13：歌词区上下拖 = 进 / 退沉浸。
+                // `offset` 只做纵向（本文件禁止横向位移），位移由手势里的双阈值判定给出，
+                // 判定与「为什么不跟 ScrollView 抢」写在 `lyricPullGesture` 上方注释里。
+                // `contentShape` 让空白处（歌词只有两三句、上下大片空白）也能起手，
+                // 否则手势只有命中文字字形时才收得到。
+                .contentShape(Rectangle())
+                .offset(y: lyricPull)
+                .simultaneousGesture(lyricPullGesture)
 
             bottomProgressArea
                 .frame(height: progH)
@@ -900,6 +922,11 @@ struct MusicPlayerView: View {
                                         .padding(.horizontal, 12)
                                         // 宽度跟着格子走，绝不按文字理想宽度外扩
                                         .frame(maxWidth: .infinity)
+                                        // 2026-12-13：离当前行越远越糊（用户「歌词你也搞点模糊」）。
+                                        // 半径 / 距离的取值理由见 `lyricBlur(index:)`；
+                                        // 半径 0 的行**不加 blur 修饰符**（`LyricBlur` 里分支跳过），
+                                        // 免得在上百行上各套一层离屏合成。
+                                        .modifier(LyricBlur(radius: lyricBlur(index: index)))
                                         .contentShape(Rectangle())
                                         .onTapGesture { player.seek(to: lines[index].time) }
                                         .onLongPressGesture { collect(lines[index].text) }
@@ -941,6 +968,109 @@ struct MusicPlayerView: View {
             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                 .frame(height: 40)
         }
+    }
+
+    // MARK: - 歌词「离当前行越远越糊」
+
+    /// 到当前行的距离 → 模糊半径（**只有 lyricStage 用**，单播放态的 `lyricRow` 不动）。
+    ///
+    /// 用户原话：「音乐的那个它的那个歌词的话，你也搞点模糊啊」—— 要的是纵深：
+    /// 当前行最清晰，越往上 / 往下越虚，但**不能糊成一团**，因为用户还要能看清「上一句」。
+    ///
+    /// 取值理由（模糊 / 变暗 / 缩字号三者是叠加的，任何一项过头都会显脏）：
+    /// - 当前行 `0`：一个像素都不糊，唯一的主角；
+    /// - 相邻行 `0.9pt`：刚好把笔画边缘化开一点点。它们同时已经降到 0.36 白、字号 ×0.86，
+    ///   如果再糊 2pt 以上，配合 0.36 的透明度就变成一团灰雾 —— 之前「看不清上一句」就是这么来的；
+    /// - 每远一行 `+0.9pt`，在 `3.5pt` 封顶：18~24pt 的字在 3.5pt 半径下已是「认得出轮廓、
+    ///   读不清字」的极限；再往上（5pt+）笔画会互相粘连成块，整块歌词区看起来像糊了油。
+    ///   按 0.9 递增，第 4 行就吃到上限，正好覆盖「一眼扫过去」的纵深范围；
+    /// - **只算 `|Δ| ≤ 8` 的行**：`blur` 是离屏合成，`lines` 可能上百行，逐行套一层必掉帧。
+    ///   而可见范围是有上界的 —— 歌词区高 `lyricH` 最多约 500pt，单侧最远 6~7 行
+    ///   （单行 ≈ 40pt，折两行的长句 ≈ 76pt），`|Δ| > 8` 的行必然已经滚出裁剪区，
+    ///   根本不在屏幕上。所以它们直接返回 0：**看不见的行不做任何渲染工作**。
+    /// - 半径由 `currentIndex` 算出，而 `currentIndex` 来自 `player.elapsed`（`@ObservedObject`
+    ///   发布属性），播放推进 / seek 都会让它变化并触发重绘 —— 滚动与播放时模糊是跟着走的，
+    ///   不是只在切换那一下算一次。
+    private func lyricBlur(index: Int) -> CGFloat {
+        guard let cur = currentIndex else { return 0 }
+        let d = abs(index - cur)
+        guard d > 0, d <= 8 else { return 0 }
+        return min(3.5, CGFloat(d) * 0.9)
+    }
+
+    // MARK: - 歌词区上下拖 = 进 / 退沉浸
+
+    /// 歌词区的垂直拖动手势：向上拖 → 进沉浸；向下拖 → 退出沉浸。
+    ///
+    /// **为什么用 `simultaneousGesture` + 双阈值，而不是 `highPriorityGesture` / 直接挂 DragGesture：**
+    /// 这块里装着一个竖直 `ScrollView`，高优先级手势会把它的滚动整个吃掉 —— 正常滚歌词就废了，
+    /// 那是比「不能拖」严重得多的回归。所以这里让两边**同时**收事件，靠阈值决定「这一次算谁的」：
+    ///
+    /// 接管条件（必须同时满足，缺一不接管）：
+    /// 1. 方向纵向为主：`|dy| > |dx| × 1.8`（横向为主一个像素都不碰，本页不允许横向手势）；
+    /// 2. 方向是「朝目标」：常态（非沉浸）只认上拉 `dy < 0`，沉浸态只认下拉 `dy > 0`
+    ///    —— 反方向永远不接管，歌词照常滚动；
+    /// 3. 位移与速度双阈值：位移 `≥ 44pt` 且（位移 `≥ 96pt` 或 预测终点位移 `≥ 120pt`）。
+    ///    前 44pt 一律归 ScrollView，所以**短距离、慢速的正常滚动永远不会被误判**；
+    ///    只有「明显往外甩」或「一直拖着不松手」才升级成切沉浸。
+    ///
+    /// 接管之后：
+    /// - 跟手（不是松手才动）：`lyricPull = 手指位移 − 接管点位移`，接管点对齐所以不跳；
+    /// - 松手吸附：整条手势朝目标方向 `≥ 96pt` 或预测终点 `≥ 120pt` 就翻状态，
+    ///   否则弹回原位（状态不变），两种都是弹簧收尾；
+    /// - 反方向做 0.28 阻尼橡皮筋（封顶 36pt）、正方向封顶 160pt（见 `lyricPullOffset`）。
+    private var lyricPullGesture: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                let dy = value.translation.height
+                let dx = value.translation.width
+                // 1. 横向为主：完全不接管（也不改 lyricPull，一律保持 0）
+                guard abs(dy) > abs(dx) * 1.8 else { return }
+
+                if !lyricPullArmed {
+                    // 2 + 3. 方向朝目标 + 位移/速度双阈值
+                    let toward: CGFloat = immersive ? dy : -dy   // > 0 表示朝目标方向
+                    let predictedToward = immersive
+                        ? value.predictedEndTranslation.height
+                        : -value.predictedEndTranslation.height
+                    guard toward >= 44, (toward >= 96 || predictedToward >= 120) else { return }
+                    lyricPullArmed = true
+                    lyricPullBaseline = dy
+                }
+
+                lyricPull = lyricPullOffset(dy - lyricPullBaseline)
+            }
+            .onEnded { value in
+                // 松手判定和接管判定用**同一把尺**（整条手势的总位移 / 预测终点），
+                // 不再从接管点重新计 —— 否则「接管在 96、松手还要再多 60」会变成 156pt 才切，
+                // 手感上等于切不动。方向仍要求朝目标，反手拖到头也不切。
+                let toward = immersive ? value.translation.height : -value.translation.height
+                let predictedToward = immersive
+                    ? value.predictedEndTranslation.height
+                    : -value.predictedEndTranslation.height
+                let commit = lyricPullArmed && toward > 0
+                    && (abs(toward) >= 96 || predictedToward >= 120)
+                withAnimation(lyricPullSpring) {
+                    if commit { immersive.toggle() }
+                    lyricPull = 0
+                }
+                lyricPullArmed = false
+                lyricPullBaseline = 0
+            }
+    }
+
+    /// 跟手位移 → 视觉 offset（**只做纵向**，屏幕坐标，正数向下）。
+    /// 朝目标方向 1:1 跟手、封顶 160pt（再拉也不再移动，免得把整块歌词甩出屏幕外露出空白）；
+    /// 反方向 0.28 阻尼、封顶 36pt（橡皮筋手感，且永远不给「反方向也能切」的正反馈）。
+    private func lyricPullOffset(_ raw: CGFloat) -> CGFloat {
+        let toward = immersive ? raw : -raw
+        let shown = toward >= 0 ? min(toward, 160) : max(toward * 0.28, -36)
+        return immersive ? shown : -shown
+    }
+
+    /// 拖动收尾的弹簧：减弱动态效果时退化成线性淡出（不做大块位移的弹回）。
+    private var lyricPullSpring: Animation {
+        reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.36, dampingFraction: 0.80)
     }
 
     /// 歌词面板（两态共用，只换字号/字重）：
@@ -1392,6 +1522,25 @@ struct AEMarquee: View {
         let duration = Double(distance / speed)
         withAnimation(.linear(duration: duration).repeatForever(autoreverses: false)) {
             offset = -distance
+        }
+    }
+}
+
+// MARK: - 歌词逐行模糊（半径 0 时**不加修饰符**）
+
+/// 为什么单独做一个 `ViewModifier`：`blur` 是离屏合成，一层就要一次离屏 pass。
+/// `lyricStage` 的 `ForEach` 挨着上百行，如果无脑 `.blur(radius: ...)`，那些半径为 0 的
+/// 行（几乎全部）也会被套上一层图层 —— 等于为了 8 行模糊给 100+ 行各开一次合成。
+/// 这里 `radius > 0` 才真的挂 `blur`，其余原样返回，代价是 0。
+private struct LyricBlur: ViewModifier {
+    let radius: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if radius > 0 {
+            content.blur(radius: radius)
+        } else {
+            content
         }
     }
 }
