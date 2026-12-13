@@ -864,7 +864,9 @@ struct MusicCloudBrowser: View {
     @ObservedObject private var ncSession = NeteaseSession.shared
 
     @State private var showLogin = false
-    @State private var confirmSignOut = false
+    /// 已登录时点右上角头像 → 整屏「我的」页（`NeteaseMineView`）。
+    /// 退出登录的按钮就落在那一页里，顶栏不再直接弹「退出登录？」。
+    @State private var showMine = false
 
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
@@ -969,16 +971,18 @@ struct MusicCloudBrowser: View {
         }
         .onDisappear { searchTask?.cancel() }
         .sheet(isPresented: $showLogin) { NeteaseLoginSheet() }
-        .confirmationDialog("退出网易云登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("退出登录", role: .destructive) {
-                ncSession.signOut()
-                // 顺手把「我的音乐」清掉：否则换个号登录会先闪一下上一个号的歌单
-                mine = []
-                ncAvatarImage = nil
+        // 整屏「我的」：点右上角头像进来。用 `fullScreenCover` 而不是在本页叠一层 ZStack —
+        // 本页根 `ZStack` 里那个 `AppBackground().ignoresSafeArea()` 会把尺寸算歪（见 2.97 事故），
+        // 叠在里面的子视图会跟着一起偏；`fullScreenCover` 拿到的是真正的屏幕尺寸。
+        .fullScreenCover(isPresented: $showMine) {
+            NeteaseMineView { list in
+                // 点歌单 → 关掉「我的」→ 回到本页直接打开曲目（不新增第二套曲目列表）
+                showMine = false
+                opened = list
+                tracks = []
+                tracksError = ""
+                Task { await loadTracks(list) }
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("退出后回到游客态：搜索和免费曲照常能听，会员曲会变灰。")
         }
         .task {
             // 四路并发（原来只拉歌单，所以整页除了歌单卡片什么都没有）。
@@ -1013,13 +1017,16 @@ struct MusicCloudBrowser: View {
 
             Spacer(minLength: 0)
 
-            // 登录态：未登录可点（打开登录面板），已登录显示「头像 + 昵称」，点进去是「退出登录？」。
-            // 网易云的搜索 / 播放仍然**匿名可用**，登录只是让会员曲、「我喜欢的」这些能用上。
+            // 登录态：未登录可点（打开登录面板）；已登录点进去是**整屏「我的」页**
+            // （头像 / 昵称 / 关注粉丝 / 我的歌单 / 底部「退出网易云登录」）。
             //
-            // 用户原话：「网易云登录后应该拿到，就是拿到我的名字，拿到这些」——
-            // 所以登录后这里必须是「真头像 + 真昵称」，不是一行灰字。
+            // 用户原话：「这个应该是登录完点右上角头像的……应该是有一个这个全屏……
+            // 那个要做一个那个退出网易云登录按钮，反正就是我的是这里，不要做你那个在主页那里那样子。」
+            // 所以这里**不再**直接弹「退出登录？」确认框 —— 那一页才是「我的」，退出按钮在那里。
+            //
+            // 另外：网易云的搜索 / 播放仍然**匿名可用**，登录只是让会员曲、「我喜欢的」这些能用上。
             Button {
-                if ncSession.loggedIn { confirmSignOut = true } else { showLogin = true }
+                if ncSession.loggedIn { showMine = true } else { showLogin = true }
             } label: {
                 HStack(spacing: 5) {
                     if ncSession.loggedIn { ncAvatar }
@@ -1040,7 +1047,7 @@ struct MusicCloudBrowser: View {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(ncSession.loggedIn ? "网易云已登录，点此退出" : "登录网易云")
+            .accessibilityLabel(ncSession.loggedIn ? "网易云已登录，点此进入我的" : "登录网易云")
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)

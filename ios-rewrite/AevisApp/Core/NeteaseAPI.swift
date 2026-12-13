@@ -149,6 +149,12 @@ struct NeteasePlaylist: Identifiable, Equatable {
     let cover: URL?
     let trackCount: Int
     let playCount: Int
+    /// 是不是「我收藏的」（`/api/user/playlist` 里网易云自己给的 `subscribed` 字段）。
+    /// 「我的」整屏页靠它把歌单分成「我创建的」和「我收藏的」两组 —— 组错了比不分组更难看，
+    /// 所以只用接口原值，不靠 `creatorId` 猜。
+    var subscribed: Bool = false
+    /// 歌单创建者 userId（字符串，接口里是 Int）。只做展示兜底，判定分组仍以 `subscribed` 为准。
+    var creatorId: String = ""
 
     /// `4.9 万`（网易云自己的写法，超过 1 亿才用「亿」）
     var playCountText: String {
@@ -156,6 +162,18 @@ struct NeteasePlaylist: Identifiable, Equatable {
         if playCount >= 10_000 { return String(format: "%.1f 万", Double(playCount) / 10_000) }
         return "\(playCount)"
     }
+}
+
+/// 网易云账号资料（「我的」整屏页顶部）。**只承载展示，不参与登录态判定**。
+struct NeteaseUserDetail: Equatable {
+    var nickname: String = ""
+    var avatar: String = ""
+    var uid: String = ""
+    var follows: Int = 0
+    var fans: Int = 0
+    var level: Int = 0
+    var listenSongs: Int = 0
+    var isVip: Bool = false
 }
 
 // MARK: - 歌词文档（逐行 + 词曲信息）
@@ -771,6 +789,31 @@ enum NeteaseAPI {
         ])
         guard let rows = json["playlist"] as? [[String: Any]] else { throw NeteaseError.changed }
         return rows.compactMap(parsePlaylist)
+    }
+
+    // MARK: 用户资料（「我的」整屏页顶部的关注 / 粉丝 / 等级 / 累计听歌）
+
+    /// 「我的」页顶部那几行数字。
+    ///
+    /// **拿不到就整行不显示**（界面按 `detail == nil` 处理），绝不用 0 冒充真实数字 ——
+    /// 「0 关注 0 粉丝」比不显示更像 bug。
+    static func userDetail(uid: String) async throws -> NeteaseUserDetail {
+        let trimmed = uid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw NeteaseError.changed }
+        let json = try await eapi("/api/v1/user/detail/\(trimmed)", ["all": true])
+        guard let dict = json["profile"] as? [String: Any] else { throw NeteaseError.changed }
+        // 粉丝数在历史版本里叫过 `followeds`（带 s 的那个才是对的），新版回 `followed`，两个都认
+        let fans = int64(dict["followed"]) ?? int64(dict["followeds"]) ?? 0
+        return NeteaseUserDetail(
+            nickname: (dict["nickname"] as? String) ?? "",
+            avatar: (dict["avatarUrl"] as? String) ?? "",
+            uid: trimmed,
+            follows: Int(int64(dict["follows"]) ?? 0),
+            fans: Int(fans),
+            level: Int(int64(dict["level"]) ?? 0),
+            listenSongs: Int(int64(dict["listenSongs"]) ?? 0),
+            isVip: (int64(dict["vipType"]) ?? 0) > 0
+        )
     }
 
     // MARK: 歌单曲目
@@ -1567,12 +1610,18 @@ enum NeteaseAPI {
     private static func parsePlaylist(_ d: [String: Any]) -> NeteasePlaylist? {
         guard let id = int64(d["id"]), id > 0 else { return nil }
         guard let name = d["name"] as? String, !name.isEmpty else { return nil }
+        var creator = ""
+        if let c = d["creator"] as? [String: Any] {
+            if let n = int64(c["userId"]) { creator = String(n) }
+        }
         return NeteasePlaylist(
             id: id,
             name: name,
             cover: httpsURL((d["picUrl"] as? String) ?? (d["coverImgUrl"] as? String) ?? ""),
             trackCount: Int(int64(d["trackCount"]) ?? 0),
-            playCount: Int(int64(d["playCount"]) ?? 0)
+            playCount: Int(int64(d["playCount"]) ?? 0),
+            subscribed: (d["subscribed"] as? Bool) ?? false,
+            creatorId: creator
         )
     }
 
