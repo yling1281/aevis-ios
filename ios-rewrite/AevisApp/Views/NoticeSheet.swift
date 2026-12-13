@@ -124,10 +124,35 @@ final class NoticeCenter: ObservableObject {
 
     // MARK: - 判定
 
-    private func present(_ item: NoticeItem) {
+    /// 深链 / 推送「打开公告」（2026-12-13）：**忽略已读**把最新公告再展示一次。
+    ///
+    /// 用户从 `aevis://notice` 或一条「公告更新」通知点进来，期望的是「现在就让我看到」，
+    /// 不能再被 `seenVersion` 挡掉（那正是「点了没反应」）。拉不到 / 没有新公告时：
+    /// 手上已经有公告就把它再弹一次，什么都没有就什么都不做（**绝不留空白遮罩**）。
+    func reopen() async {
+        guard !visible else { return }
+        switch await fetch() {
+        case .item(let item):
+            present(item, ignoringSeen: true)
+        case .notModified, .failed:
+            if let current {
+                guard current.hasBody else { return }
+                visible = true
+            } else if let fallback = fallbackItem() {
+                present(fallback, ignoringSeen: true)
+            }
+        }
+    }
+
+    /// `ignoringSeen` 只给上面那个 `reopen` 用：深链/推送是用户主动点的，
+    /// 不该因为「这版看过了」就静默不弹。普通路径（进前台自动检查）仍然严格按已读去重。
+    private func present(_ item: NoticeItem, ignoringSeen: Bool = false) {
         guard item.hasBody else { return }              // 正文空 → 绝不弹
-        guard item.seenKey != seenVersion else { return } // 这版已经看过
-        guard !visible, current?.seenKey != item.seenKey else { return }
+        guard !visible else { return }                  // 展示期间绝不重入（会重置倒计时）
+        if !ignoringSeen {
+            guard item.seenKey != seenVersion else { return } // 这版已经看过
+            guard current?.seenKey != item.seenKey else { return }
+        }
         current = item
         visible = true
     }

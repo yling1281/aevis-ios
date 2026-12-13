@@ -21,6 +21,10 @@ enum GrowthAPI {
         var activityRules: String = ""
         /// 单笔奖励上限（后端新字段，取不到 = 0 → 调用方按 1000 兜底）。
         var maxRewardPoints: Int = 0
+        /// 活动页子入口开关（2026-12-13）：配置里所有**顶层布尔字段**都收进来，
+        /// 键名统一小写，供 `ActivityFlags.enabled` 按 `showInvite` / `activityInvite` 这类别名查。
+        /// 没有这个键 = 云端没表态（不是 false），调用方会继续往后找 routes / features。
+        var switches: [String: Bool] = [:]
 
         var hasAnyEntry: Bool {
             !groupJoinUrl.isEmpty || !wechatWorkUrl.isEmpty
@@ -187,8 +191,50 @@ enum GrowthAPI {
             inviteBaseUrl: (d["inviteBaseUrl"] as? String) ?? "",
             activityBannerUrl: (d["activityBannerUrl"] as? String) ?? "",
             activityRules: (d["activityRules"] as? String) ?? "",
-            maxRewardPoints: int(d["maxRewardPoints"] ?? d["maxReward"])
+            maxRewardPoints: int(d["maxRewardPoints"] ?? d["maxReward"]),
+            switches: boolSwitches(d)
         )
+    }
+
+    /// 收「配置里的布尔开关」：只认真正的布尔（`true` / `1` / `"true"`），
+    /// 字符串链接、数字金额都不算。嵌套的 `activity: {…}` 展开成 `activity.invite` 这种键。
+    ///
+    /// 为什么宁可宽一点：活动页的四个（现在五个）子入口要能「运营改配置就关掉」，
+    /// 后端字段名可能写成 `showInvite` / `activityInvite` / `activity:{invite:true}` 三种，
+    /// 端上统一归一，改后台不用发版，也不用为字段名再吵一次。
+    static func boolSwitches(_ d: [String: Any]) -> [String: Bool] {
+        var out: [String: Bool] = [:]
+
+        func bool(_ value: Any?) -> Bool? {
+            if let b = value as? Bool { return b }
+            if let n = value as? NSNumber {
+                if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue }
+                return nil
+            }
+            if let s = value as? String {
+                switch s.trimmingCharacters(in: .whitespaces).lowercased() {
+                case "true", "1", "on", "yes", "open", "开":  return true
+                case "false", "0", "off", "no", "close", "关": return false
+                default: return nil
+                }
+            }
+            return nil
+        }
+
+        for (k, v) in d {
+            let key = k.trimmingCharacters(in: .whitespaces).lowercased()
+            if let b = bool(v) { out[key] = b }
+            // 一层嵌套就够（`activity: {invite:true, rules:false}`），再深就是结构设计问题了
+            if let nested = v as? [String: Any] {
+                for (nk, nv) in nested {
+                    guard let b = bool(nv) else { continue }
+                    let child = nk.trimmingCharacters(in: .whitespaces).lowercased()
+                    if out[child] == nil { out[child] = b }
+                    out[key + "." + child] = b
+                }
+            }
+        }
+        return out
     }
 
     // MARK: - 推广码格式（2026-12-13）

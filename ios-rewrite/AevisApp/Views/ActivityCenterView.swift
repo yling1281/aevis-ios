@@ -1,43 +1,52 @@
 import SwiftUI
 import UIKit
 
-/// 活动中心（独立页，2026-12-13）。
+/// 活动中心（独立页，2026-12-13；2026-12-13 晚按用户截图重排成「大卡片」）。
 ///
 /// 用户原话：「人家是专门做了一个东西叫活动……每个页面里面都可以单独开关，然后邀请好友是这个，
-/// 然后活动规则，然后是这个」。
+/// 然后活动规则，然后是这个」；参考截图的结构是「两张大卡片竖排」：
+/// 上半渐变色块 + 线稿插画，下半毛玻璃区放标题 / 胶囊标签 / 副标 / chevron。
+/// 我们照结构、**不照抄**配色与插画：插画换成工程自绘的狗头线稿（`Views/DogIcons.swift`），
+/// 渐变只用 `enum AE` 里已有的墨靛与暖橙，卡片一律 `.glassSurface`。
 ///
 /// 三条硬要求（别在别处另开一套）：
 /// 1. **独立页** —— 不是塞进设置里的小卡片，主页宫格有且只有一个「活动」入口；
-/// 2. **每个子页独立开关** —— `activityInvite` / `activityCode` / `activityRules` / `activityMore`
-///    各管一行，开一个出现一个，关掉整块消失（不留灰按钮、不留空卡片）；
+/// 2. **每个子页独立开关** —— 开关判定统一在 `ActivityFlags.enabled`（Core/DeepLinkRouter.swift），
+///    这里只管「开就渲染、关就整块不渲染」（不留灰按钮、不留空位、不留分隔线）；
 /// 3. **邀请码来自服务器**（一人一码、永不改变）—— 客户端绝不本地生成。
 ///
-/// 开关一律用 `AevisHosts.featureEnabledOrTrue`：这几个键是这次新加的，
-/// 后端还没部署时 `featureEnabled` 会全部返回 false → 整页空白（发版事故）。
-///
-/// 数据全部来自 `GET /v1/growth/config` 与 `GET /v1/growth/activities`：
-/// `activityBannerUrl` / `activityRules` 是这次新加的两个字段，**空串是完全正常的**，
-/// 这里一律按「没有就换成本地兜底」处理，不报错、不白屏。
+/// 数据全部来自 `GET /v1/growth/config` / `GET /v1/growth/promo` / `GET /v1/growth/activities`：
+/// `activityBannerUrl` / `activityRules` 空串是完全正常的，一律「没有就换成本地兜底」，
+/// 不报错、不白屏。
 struct ActivityCenterView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var session: Session
+
+    /// 由外层（`MainTabView` 的深链整页覆盖）注入关闭动作；主页 push 进来时为 nil → 走系统 dismiss。
+    /// 与 `ShopView` / `MemberView` / `PlazaView` 同一个口径，两种入口共用一个页面。
+    var onClose: (() -> Void)? = nil
 
     @State private var config: GrowthAPI.GrowthConfig? = nil
     @State private var activities: [GrowthAPI.GrowthActivity] = []
     @State private var loading: Bool = false
+    /// 邀请奖励（「XX 墨点/人」胶囊）：来自 `/v1/growth/promo`，取不到就不写数字。
+    @State private var rewardPerInvite: Int = 0
 
     /// 横幅/子页标题压在暗渐变上，两套模式底都是暗的，所以字固定用浅色（不是页面正文色）。
     private let bannerInk = Color.adaptive(dark: Color.hex(0xF5F2EC), light: Color.hex(0xFFFFFF))
 
     // MARK: - 开关
 
-    /// 唯一读法：**没配置过这个键 = 开**（后端契约同源，见 AevisHosts 注释）。
-    private func on(_ key: String) -> Bool {
-        AevisHosts.featureEnabledOrTrue(key)
+    /// 唯一读法：`ActivityFlags`（云端 growth/config → routes → features → 默认开）。
+    private func on(_ item: ActivityFlags.Item) -> Bool {
+        ActivityFlags.enabled(item, config: config)
     }
 
-    private var anyOn: Bool {
-        on("activityInvite") || on("activityCode") || on("activityRules") || on("activityMore")
-    }
+    /// 大卡片：邀请好友 / 宣传活动。
+    private var anyHero: Bool { on(.invite) || on(.promo) }
+
+    /// 小列表：我的邀请码 / 活动规则 / 更多活动。
+    private var anyRow: Bool { on(.code) || on(.rules) || on(.more) }
 
     // MARK: - body
 
@@ -48,7 +57,12 @@ struct ActivityCenterView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     banner
-                    if anyOn { entriesCard }
+                    if anyHero {
+                        ForEach(heroes) { card in
+                            heroCard(card)
+                        }
+                    }
+                    if anyRow { entriesCard }
                     activitiesCard
                     footer
                 }
@@ -72,7 +86,7 @@ struct ActivityCenterView: View {
 
     private var topBar: some View {
         HStack(spacing: 2) {
-            Button { dismiss() } label: {
+            Button { close() } label: {
                 HStack(spacing: 2) {
                     Image(systemName: "chevron.left")
                         .font(.ae(size: 17, weight: .semibold))
@@ -101,6 +115,136 @@ struct ActivityCenterView: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)
+    }
+
+    /// 返回：外层（深链整页覆盖）注入了关闭动作就用它，否则走系统 dismiss（主页 push 的情况）。
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
+    }
+
+    // MARK: - 大卡片（邀请好友 / 宣传活动）
+
+    private struct HeroCard: Identifiable {
+        let key: String
+        let title: String
+        let tag: String
+        let subtitle: String
+        let icon: DogIcon
+        let colors: [Color]
+        var id: String { key }
+    }
+
+    /// 顺序固定：邀请好友 → 宣传活动。关掉的那张**整块不渲染**（连间距都不占）。
+    private var heroes: [HeroCard] {
+        var rows: [HeroCard] = []
+        if on(.invite) {
+            rows.append(HeroCard(
+                key: "activityInvite",
+                title: "邀请好友",
+                tag: inviteTag,
+                subtitle: "好友注册时填你的推广码，双方都得墨点",
+                icon: .invite,
+                colors: [AE.accentLift, AE.accentDeep]))
+        }
+        if on(.promo) {
+            rows.append(HeroCard(
+                key: "activityPromo",
+                title: "宣传活动",
+                tag: promoTag,
+                subtitle: "发布带 #话题 的使用图文或视频，粘贴链接提交，审核通过即得墨点",
+                icon: .promo,
+                colors: [AE.warm, Color.hex(0xE5803F)]))
+        }
+        return rows
+    }
+
+    /// 「XX 墨点/人」：数字只来自 `/v1/growth/promo`，取不到就写不带数字的口径。
+    private var inviteTag: String {
+        rewardPerInvite > 0 ? "\(rewardPerInvite) 墨点/人" : "邀请得墨点"
+    }
+
+    /// 「20-100 墨点」：优先用 `growth/config` 的奖励字段，拿不到就用区间兜底。
+    private var promoTag: String {
+        if let max = config?.maxRewardPoints, max > 0 { return "最高 \(max) 墨点" }
+        return "20-100 墨点"
+    }
+
+    /// 一张大卡片：上半渐变 + 狗头线稿插画，下半毛玻璃信息区（标题 / 胶囊 / 副标 / chevron）。
+    ///
+    /// 为什么渐变块要单独 `.frame(height:)` 包一层：卡片底部信息区必须是**透出玻璃**的，
+    /// 渐变只能盖住上半；整块再统一 `clipShape` 24 圆角 + `glassSurface`，视觉上才是「一块玻璃」。
+    private func heroCard(_ card: HeroCard) -> some View {
+        NavigationLink { destination(for: card.key) } label: {
+            VStack(spacing: 0) {
+                heroArt(card)
+                    .frame(height: 124)
+                heroInfo(card)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .glassSurface(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(card.title)
+    }
+
+    private func heroArt(_ card: HeroCard) -> some View {
+        ZStack {
+            LinearGradient(colors: card.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            HStack(alignment: .bottom) {
+                // 狗头线稿 + 加号：插画用的是工程自绘矢量（`DogIconView`），不引外部图片。
+                ZStack(alignment: .bottomTrailing) {
+                    DogIconView(icon: card.icon, size: 62)
+                        .padding(13)
+                        .background(Color.white.opacity(0.94),
+                                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    Image(systemName: "plus")
+                        .font(.ae(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(AE.accentDeep, in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 2))
+                        .offset(x: 7, y: 7)
+                }
+                Spacer(minLength: 0)
+                // 右侧一只淡狗头，纯装饰（不吃点击、不抢标题）
+                DogIconView(icon: .plaza, size: 58)
+                    .opacity(0.22)
+                    .padding(.trailing, 2)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 14)
+        }
+    }
+
+    private func heroInfo(_ card: HeroCard) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Text(card.title)
+                        .font(.ae(size: 16, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                    Text(card.tag)
+                        .font(.ae(size: 10.5, weight: .medium))
+                        .foregroundStyle(AE.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(AE.accentSoft, in: Capsule())
+                }
+                Text(card.subtitle)
+                    .font(.ae(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right")
+                .font(.ae(size: 12, weight: .semibold))
+                .foregroundStyle(AE.textSecondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - 顶部横幅
@@ -189,25 +333,21 @@ struct ActivityCenterView: View {
         var id: String { key }
     }
 
-    /// 顺序固定：邀请好友 → 我的邀请码 → 活动规则 → 更多活动。关掉的那一项**整个不出现**。
+    /// 顺序固定：我的邀请码 → 活动规则 → 更多活动（邀请好友/宣传活动已升为大卡片）。
+    /// 关掉的那一项**整个不出现**：不渲染、不留分隔线。
     private var entries: [ActivityEntry] {
         var rows: [ActivityEntry] = []
-        if on("activityInvite") {
-            rows.append(ActivityEntry(key: "activityInvite", title: "邀请好友",
-                                      subtitle: "把你的推广码发给朋友，各得墨点",
-                                      icon: "person.2.fill"))
-        }
-        if on("activityCode") {
+        if on(.code) {
             rows.append(ActivityEntry(key: "activityCode", title: "我的邀请码",
                                       subtitle: "一个账号一个码，永不改变",
                                       icon: "qrcode"))
         }
-        if on("activityRules") {
+        if on(.rules) {
             rows.append(ActivityEntry(key: "activityRules", title: "活动规则",
                                       subtitle: "奖励怎么算、什么时候到账",
                                       icon: "list.bullet.rectangle"))
         }
-        if on("activityMore") {
+        if on(.more) {
             rows.append(ActivityEntry(key: "activityMore", title: "更多活动",
                                       subtitle: "查看全部进行中的活动",
                                       icon: "sparkles"))
@@ -265,6 +405,9 @@ struct ActivityCenterView: View {
         switch key {
         case "activityInvite":
             InviteView()
+        case "activityPromo":
+            // 宣传投稿页（后端 `POST /v1/growth/submission` + `GET /v1/growth/submission/mine` 已上线）
+            PromotionView()
         case "activityCode":
             InviteCodeView()
         case "activityRules":
@@ -283,8 +426,8 @@ struct ActivityCenterView: View {
                     .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
                 Spacer(minLength: 0)
-                // 「全部」只在 `activityMore` 开着时出现（关掉就真的没有入口）。
-                if on("activityMore") {
+                // 「全部」只在 `more` 开着时出现（关掉就真的没有入口）。
+                if on(.more) {
                     NavigationLink {
                         ActivityMoreView()
                     } label: {
@@ -378,6 +521,13 @@ struct ActivityCenterView: View {
         config = cfg
         activities = presentable(list)
         loading = false
+        // 「XX 墨点/人」胶囊的数字来自 `/v1/growth/promo`（未登录时不请求，标签就写「邀请得墨点」）。
+        if let token = session.token, !token.isEmpty,
+           let promo = await GrowthAPI.promo(token: token) {
+            rewardPerInvite = promo.rewardPerInvite
+        }
+        // 路由表可能是这次冷启动后才下发的（活动页开关要用它），顺手补一次。
+        await DeepLinkRouter.shared.refresh()
     }
 
     /// 后端只返回有效期内的活动；万一 endAt 明显过期了也别硬塞进「进行中」。

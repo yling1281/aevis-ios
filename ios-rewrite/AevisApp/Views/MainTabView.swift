@@ -27,6 +27,9 @@ struct MainTabView: View {
     @ObservedObject private var gate = AppGate.shared
     /// 点通知后要打开的角色（PushCenter 持有；ChatListView 消费）。
     @ObservedObject private var push = PushCenter.shared
+    /// 统一深链（2026-12-13）：`aevis://shop|chat|activity|member|me|notice` 都从这里出票，
+    /// 本视图只负责「把票落到下面这些既有的 @State 上」，不另造导航栈。
+    @ObservedObject private var deepLink = DeepLinkRouter.shared
 
     @State private var selected: Int = 0
     @State private var showShop = false
@@ -39,6 +42,8 @@ struct MainTabView: View {
     /// 用同层 ZStack 覆盖，连底部 Dock 一起盖住；转场统一走 AEMotion.pagePopTransition。
     @State private var showPlaza = false
     @State private var plazaTab = 0
+    /// 活动中心（2026-12-13）：深链 `aevis://activity` 进来时整页覆盖（不依赖主页那个 tab 在不在）。
+    @State private var showActivity = false
     /// 二级页是否要求收起 Dock（由被 push 的页面通过 preference 上报）。
     @State private var dockHidden = false
     /// Dock 选中高亮的滑动命名空间：整块高亮在三个位置之间「滑」过去，
@@ -138,10 +143,27 @@ struct MainTabView: View {
             .transition(AEMotion.pagePopTransition)
             .zIndex(1)
         }
+
+        // 活动中心（2026-12-13）：深链 / 推送进来时整页覆盖。
+        //
+        // 为什么不复用主页那条 `navigationDestination`：主页 push 依赖 HomeView 在栈里且当前是
+        // 第 0 个 tab，用户停在聊天页时深链根本推不出来（「点了没反应」）。这里与商城 / 会员 /
+        // 广场同层覆盖，任何 tab 上都能直接盖出来，且 `onClose` 自己管返回。
+        if showActivity {
+            NavigationStack {
+                ActivityCenterView(onClose: {
+                    withAnimation(AEMotion.pageAnimation) { showActivity = false }
+                })
+            }
+            .environmentObject(session)
+            .transition(AEMotion.pagePopTransition)
+            .zIndex(2)
+        }
         }
         .animation(AEMotion.pageAnimation, value: showPlaza)
         .animation(AEMotion.pageAnimation, value: showShop)
         .animation(AEMotion.pageAnimation, value: showMember)
+        .animation(AEMotion.pageAnimation, value: showActivity)
         // 2026-12-06：上一版出现「两个 Dock」——TabView 上的 toolbar(.hidden) 不生效。
         // 用 UIKit 外观直接把系统 tab bar 藏掉，双 Dock 立刻消失。
         .onAppear {
@@ -150,7 +172,13 @@ struct MainTabView: View {
             if push.pendingPersonaID != nil && AevisHosts.featureEnabled("chat") {
                 selected = 1
             }
+            // 主界面真的上屏了 → 告诉深链路由「可以执行了」，挂起的目标（冷启动/后台收到、
+            // 未登录时收到）在这里被放行一次；随后自己再取一次票，覆盖「上屏前就已出票」的情况。
+            deepLink.uiReadyNow()
+            consumeDeepLink()
         }
+        // 深链出票 → 立刻落到既有状态上（`consume` 取完即清，视图重建不会重复执行）。
+        .onChange(of: deepLink.ticket?.id) { _ in consumeDeepLink() }
         // 点通知（App 已在主界面）→ 切到聊天 tab；ChatListView 负责打开角色。
         .onReceive(NotificationCenter.default.publisher(for: .aevisOpenPersonaChat)) { _ in
             guard AevisHosts.featureEnabled("chat") else { return }
@@ -166,6 +194,11 @@ struct MainTabView: View {
             let plazaOn = AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")
             if showPlaza && !plazaOn {
                 withAnimation(AEMotion.pageAnimation) { showPlaza = false }
+            }
+            // 活动页：服务端把 `activity` 关掉后，深链已经打开的整页也要立刻收起
+            // （只藏入口不拦页面 = 用户还能继续用已经打开的页面）。
+            if showActivity && !AevisHosts.featureEnabledOrTrue("activity") {
+                withAnimation(AEMotion.pageAnimation) { showActivity = false }
             }
         }
         // 聊天加号面板里「去表情包 tab 下载」：直接右滑打开广场表情包页。
@@ -293,6 +326,81 @@ struct MainTabView: View {
         .contentShape(Rectangle())
         .accessibilityLabel(item.title)
         .accessibilityAddTraits(on ? [.isSelected] : [])
+    }
+
+    // MARK: - 深链执行（2026-12-13）
+
+    /// 取一张票并执行。票是一次性的，`consume()` 里已经清空，所以重绘 / 重新上屏都不会重复。
+    private func consumeDeepLink() {
+        guard let target = deepLink.consume() else { return }
+        applyDeepLink(target)
+    }
+
+    /// 把深链目标落到**既有**状态上（不另造导航栈、不新开一套页面）。
+    ///
+    /// 每个分支都先过功能开关：服务端关掉的页面，深链也不能把它硬拉起来。
+    /// `pay` / `login` 不在这里处理 —— 它们要查单 / 换 token，仍由 `AevisApp.onOpenURL`
+    /// 里现成的 `PayReturnCenter` / `LoginReturnCenter` 负责。
+    private func applyDeepLink(_ target: DeepLinkTarget) {
+        switch target.page {
+        case .shop:
+            guard AevisHosts.featureEnabled("shop") else { return }
+            closeOverlays(keep: .shop)
+            shopInitialTab = target.shopTabIndex
+            showShop = true
+            NSLog("[DeepLink] 打开商城 tab=\(shopInitialTab)")
+
+        case .chat:
+            guard AevisHosts.featureEnabled("chat") else { return }
+            let pid = target.personaID
+            if pid.isEmpty {
+                // 没有指定角色：回聊天列表（用户口径：「点击通知能调用进对应角色的聊天框内」，
+                // 但没带角色时至少要到列表，不能什么都不发生）。
+                selected = 1
+            } else {
+                // 复用 PushCenter → ChatListView 现成的「打开某个角色」链路（含冷启动兜底）。
+                PushCenter.shared.handleTap(personaID: pid, personaName: target.personaName)
+            }
+
+        case .activity:
+            closeOverlays(keep: .activity)
+            withAnimation(AEMotion.pageAnimation) { showActivity = true }
+
+        case .member:
+            guard AevisHosts.featureEnabled("member") else { return }
+            closeOverlays(keep: .member)
+            showMember = true
+
+        case .me:
+            closeOverlays(keep: .me)
+            selected = 2
+
+        case .notice:
+            // 公告弹层挂在根视图（`NoticeSheetHost`），这里只要让它「再弹一次」。
+            Task { await NoticeCenter.shared.reopen() }
+
+        case .web:
+            if let url = target.webURL {
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+
+        case .pay, .login:
+            break
+        }
+    }
+
+    /// 打开一个新整页前，把其它整页收掉：否则深链在「商城已打开」时再打开活动，
+    /// 两层都会在 ZStack 里挂着，返回时用户会看到底下还压着一个旧页面。
+    private func closeOverlays(keep: DeepLinkPage) {
+        if keep != .shop, showShop {
+            withAnimation(AEMotion.pageAnimation) { showShop = false }
+        }
+        if keep != .member, showMember {
+            withAnimation(AEMotion.pageAnimation) { showMember = false }
+        }
+        if keep != .activity, showActivity {
+            withAnimation(AEMotion.pageAnimation) { showActivity = false }
+        }
     }
 }
 

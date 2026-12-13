@@ -64,6 +64,10 @@ enum HardCache {
         /// **必须加在枚举末尾**：`stem()` 用 `key.rawValue` 参与散列，
         /// 插在中间会让后面所有 key 的 rawValue 位移，老用户的缓存整批读错。
         case bootstrap
+        /// 深链路由表（2026-12-13）：`GET /v1/app/routes` 整份 `{ver, routes}`。
+        /// 邮件 / 短链 / 推送的 `aevis://…` 可能在冷启动第一帧就到，来不及等网络，
+        /// 所以必须落盘。**同样只能加在末尾**（理由同 `bootstrap`）。
+        case appRoutes
     }
 
     // MARK: - 任意 JSON 的 Codable 容器

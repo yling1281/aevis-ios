@@ -38,6 +38,7 @@
 		A10000000000000000000020 /* AccountCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000020 /* AccountCenterView.swift */; };
 		A10000000000000000000035 /* QQBindView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000035 /* QQBindView.swift */; };
 		A1000000000000000000003A /* QQAccountBindView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003A /* QQAccountBindView.swift */; };
+		A1D100000000000000000001 /* DeepLinkRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1D100000000000000000001 /* DeepLinkRouter.swift */; };
 		A1000000000000000000003B /* PushCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003B /* PushCenter.swift */; };
 		A1000000000000000000003C /* ProactiveCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003C /* ProactiveCenter.swift */; };
 		A1000000000000000000003D /* BackgroundKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003D /* BackgroundKeepAlive.swift */; };
@@ -188,6 +189,7 @@
 		B10000000000000000000020 /* AccountCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountCenterView.swift; sourceTree = "<group>"; };
 		B10000000000000000000035 /* QQBindView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQBindView.swift; sourceTree = "<group>"; };
 		B1000000000000000000003A /* QQAccountBindView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQAccountBindView.swift; sourceTree = "<group>"; };
+		B1D100000000000000000001 /* DeepLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkRouter.swift; sourceTree = "<group>"; };
 		B1000000000000000000003B /* PushCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushCenter.swift; sourceTree = "<group>"; };
 		B1000000000000000000003C /* ProactiveCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProactiveCenter.swift; sourceTree = "<group>"; };
 		B1000000000000000000003D /* BackgroundKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundKeepAlive.swift; sourceTree = "<group>"; };
@@ -346,6 +348,7 @@
 				B10000000000000000000031 /* GrowthAPI.swift */,
 				B10000000000000000000036 /* AppGate.swift */,
 				B10000000000000000000039 /* NetPathMonitor.swift */,
+				B1D100000000000000000001 /* DeepLinkRouter.swift */,
 				B1000000000000000000003B /* PushCenter.swift */,
 				B1000000000000000000003C /* ProactiveCenter.swift */,
 				B1000000000000000000003D /* BackgroundKeepAlive.swift */,
@@ -644,6 +647,7 @@
 				A10000000000000000000035 /* QQBindView.swift in Sources */,
 				A1000000000000000000003A /* QQAccountBindView.swift in Sources */,
 				A1000000000000000000004A /* BindEmailView.swift in Sources */,
+				A1D100000000000000000001 /* DeepLinkRouter.swift in Sources */,
 				A1000000000000000000003B /* PushCenter.swift in Sources */,
 				A1000000000000000000003C /* ProactiveCenter.swift in Sources */,
 				A1000000000000000000003D /* BackgroundKeepAlive.swift in Sources */,

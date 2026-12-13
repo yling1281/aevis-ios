@@ -253,6 +253,17 @@ struct AevisApp: App {
                 LoginReturnCenter.shared.handle(url) { msg in
                     AppGate.shared.toast = msg
                 }
+                // 统一深链（2026-12-13）：`aevis://shop?tab=recharge` / `aevis://chat?persona=…` /
+                // `aevis://activity` / `aevis://member` / `aevis://me` / `aevis://notice` /
+                // `aevis://route?key=mail.exhausted` 全部交给 `DeepLinkRouter`。
+                //
+                // 顺序放在最后是刻意的：`aevis://pay` 与 `aevis://login` 仍归上面两个中心
+                // （它们要查单 / 换 token），`DeepLinkRouter.handle` 对这两个页面直接返回 false。
+                //
+                // 这里**不要求主界面已就绪**：未登录 / 冷启动 / 还在后台时收到的链接会被挂起，
+                // 等 `MainTabView` 上屏或登录成功后自动执行一次（用户原话：「它在后台就要弹出来，
+                // 而不是点进再点进前台再弹出来」）。
+                _ = DeepLinkRouter.shared.handle(url)
             }
             // 成功卡：**只有 owner == "root" 时根视图才弹**。
             // 商城 / 会员是 fullScreenCover，根视图在 present cover 期间再弹 sheet 会被
@@ -312,6 +323,9 @@ struct AevisApp: App {
                 await NoticeCenter.shared.check(force: true)
                 // 主动消息：前台每 60 秒拉一次 pending；进后台由 scenePhase 停掉。
                 ProactiveCenter.shared.start()
+                // 深链路由表（2026-12-13）：`GET /v1/app/routes`，免登录、失败不阻塞任何启动流程。
+                // 单独起 Task 是为了不把后面的更新检查 / 协议热更串在这条请求后面。
+                Task { await DeepLinkRouter.shared.refresh() }
                 // 过了门禁才有必要做下面这些：bootstrap 里已经拉过 `/v1/app/config`
                 // （线路 + features），这里只补更新检查与协议热更。
                 await update.checkIfNeeded(force: true)
@@ -330,6 +344,10 @@ struct AevisApp: App {
             .onChange(of: session.token) { token in
                 guard !isDemo, let token, !token.isEmpty else { return }
                 SilentPrefetch.afterLogin()
+                // 登录成功 = 深链的「已就绪」条件补上最后一条：登录前收到的 `aevis://chat?persona=…`
+                // / `aevis://shop` 在这里一次性放行（路由内部自己判 ready，不 ready 就继续挂着）。
+                DeepLinkRouter.shared.flushPending()
+                Task { await DeepLinkRouter.shared.refresh() }
             }
             // 回到前台（含从后台切回）也查一次。
             // 门禁：受 60s 节流 + 5 分钟定时器双重覆盖（服务器随时可以收回权限）；
@@ -351,6 +369,10 @@ struct AevisApp: App {
                     // 重要公告：回前台复查一次（`NoticeCenter` 内部 6 秒最小间隔 + 已读去重）。
                     NoticeCenter.shared.start()
                     Task { await NoticeCenter.shared.check() }
+                    // 深链：回前台补两件事 —— ① 路由表可能是服务端刚改的（内部 300 秒节流）；
+                    // ② 后台/锁屏时收到的深链如果还没执行过，这里放行一次。
+                    Task { await DeepLinkRouter.shared.refresh() }
+                    DeepLinkRouter.shared.flushPending()
                     Task { await gate.refreshIfNeeded() }
                     Task { await update.checkIfNeeded() }
                     Task { await APIClient.reevaluateLinesIfStale(reason: "回前台") }

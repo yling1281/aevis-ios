@@ -58,15 +58,24 @@ final class PushCenter: NSObject, ObservableObject, UNUserNotificationCenterDele
     }
 
     /// 发一条本地通知。`personaID` 写进 userInfo，点击后能回到对应聊天。
-    func notify(title: String, body: String, personaID: String?, personaName: String?, badge: Int? = nil) {
+    ///
+    /// 2026-12-13 起多一个 `route`：云端可以不下发角色、只给一个路由 key
+    /// （`push.chat` / `mail.recharge` / `activity.home` …），点击后由 `DeepLinkRouter`
+    /// 按 `/v1/app/routes` 那张表解析 —— 以后加一类通知跳转不用发版。
+    func notify(title: String, body: String, personaID: String?, personaName: String?,
+                badge: Int? = nil, route: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         if let badge { content.badge = NSNumber(value: max(0, badge)) }
+        var info: [String: Any] = [:]
         if let personaID {
-            content.userInfo = ["persona_id": personaID, "persona_name": personaName ?? ""]
+            info["persona_id"] = personaID
+            info["persona_name"] = personaName ?? ""
         }
+        if let route, !route.isEmpty { info["route"] = route }
+        if !info.isEmpty { content.userInfo = info }
         let req = UNNotificationRequest(
             identifier: "aevis-proactive-\(UUID().uuidString)",
             content: content,
@@ -115,8 +124,21 @@ final class PushCenter: NSObject, ObservableObject, UNUserNotificationCenterDele
         let info = response.notification.request.content.userInfo
         let pid = (info["persona_id"] as? String) ?? ""
         let name = (info["persona_name"] as? String) ?? ""
+        // 2026-12-13：点击回调统一交给 `DeepLinkRouter`（通知 = 一种深链）。
+        //
+        // 为什么不再直接 `handleTap`：
+        // 1. 冷启动点通知时主界面还没建好，就地改状态会「点了没反应」—— 路由器会先挂起，
+        //    等 `MainTabView.onAppear` 再执行；
+        // 2. 云端以后可能只给 `route`（`push.chat` / `activity.home`），不再写死角色 id，
+        //    解析逻辑只有一处才不会两套口径。
+        // 路由内部对 `persona_id` 的旧格式完全兼容：没 route / 没 page 时默认回 `chat`，
+        // 有角色就进那个角色的聊天框，没有就回聊天列表。
         await MainActor.run {
-            PushCenter.shared.handleTap(personaID: pid, personaName: name)
+            if info.isEmpty {
+                PushCenter.shared.handleTap(personaID: pid, personaName: name)
+            } else {
+                DeepLinkRouter.shared.handleNotification(info)
+            }
         }
     }
 }
