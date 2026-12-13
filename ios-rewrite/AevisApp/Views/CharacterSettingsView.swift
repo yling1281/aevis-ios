@@ -1862,51 +1862,289 @@ private func memDouble(_ v: Any?) -> Double {
     return 0
 }
 
-/// 大厂模型 logo（SwiftUI 矢量自绘，28×28 圆角 8）。
-/// 用户要求「搬运那些大厂的头像」但没有网络图片资源，这里用近似标志：
-/// deepseek → 深蓝底白鲸鱼；gemini → 蓝紫渐变白四角星；claude → 橙棕底白星芒；
-/// 其它（codex 等）→ 中性灰底 sparkles。按 id 前缀匹配。
+/// 模型 logo（28×28 圆角 8，调用点签名不变）。
+///
+/// 优先用后台热更新 `hotcfg.assets.models` 下发的**真 logo**（SVG 由 `ModelLogoStore`
+/// 栅格化 + 按 ver 缓存）；没配 / 下载失败 / JS 渲染失败时回落本地厂商自绘，绝不白屏。
+/// 每个型号右下角还有稳定的角标（颜色 + 形状），解决同一厂商多个型号长得一模一样的问题。
 struct ModelBrandIcon: View {
     let modelID: String
+    @State private var remote: UIImage?
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(brand.background)
-            brand.glyph
-                .foregroundStyle(.white)
+            if let image = remote ?? ModelLogoStore.shared.cachedImage(for: modelID) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(vendor.fill)
+                glyph(for: vendor)
+                    .foregroundStyle(.white)
+            }
+            ModelAccentPip(modelID: modelID)
         }
         .frame(width: 28, height: 28)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task(id: modelID) {
+            // 先塞磁盘缓存（首帧就有图），没有再走下载 / 栅格化。
+            remote = ModelLogoStore.shared.cachedImage(for: modelID)
+            if remote == nil { remote = await ModelLogoStore.shared.image(for: modelID) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ModelLogoStore.didUpdate)) { _ in
+            remote = ModelLogoStore.shared.cachedImage(for: modelID)
+        }
     }
 
-    private enum Brand { case deepseek, gemini, claude, generic }
+    private enum Vendor {
+        case deepseek, kimi, glm, gemini, claude, openai, grok, qwen, minimax, generic
 
-    private var brand: (background: AnyShapeStyle, glyph: AnyView) {
-        let id = modelID.lowercased()
-        if id.hasPrefix("deepseek") {
-            return (
-                AnyShapeStyle(Color.hex(0x4D6BFE)),
-                AnyView(WhaleGlyph().frame(width: 18, height: 18))
-            )
+        init(_ id: String) {
+            let s = id.lowercased()
+            if s.hasPrefix("deepseek") { self = .deepseek }
+            else if s.hasPrefix("kimi") || s.hasPrefix("moonshot") { self = .kimi }
+            else if s.hasPrefix("glm") || s.hasPrefix("zhipu") { self = .glm }
+            else if s.hasPrefix("gemini") { self = .gemini }
+            else if s.hasPrefix("claude") { self = .claude }
+            else if s.hasPrefix("gpt") || s.hasPrefix("o1") || s.hasPrefix("o3")
+                    || s.hasPrefix("codex") || s.hasPrefix("openai") { self = .openai }
+            else if s.hasPrefix("grok") { self = .grok }
+            else if s.hasPrefix("qwen") || s.hasPrefix("tongyi") { self = .qwen }
+            else if s.hasPrefix("minimax") { self = .minimax }
+            else { self = .generic }
         }
-        if id.hasPrefix("gemini") {
-            return (
-                AnyShapeStyle(LinearGradient(colors: [Color.hex(0x4E7BFF), Color.hex(0x9B72FF)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing)),
-                AnyView(FourPointStar().frame(width: 16, height: 16))
-            )
+
+        var fill: AnyShapeStyle {
+            switch self {
+            case .deepseek:
+                return AnyShapeStyle(Color.hex(0x4D6BFE))
+            case .kimi:
+                return AnyShapeStyle(LinearGradient(
+                    colors: [Color.hex(0x171A3A), Color.hex(0x3A2B72)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            case .glm:
+                return AnyShapeStyle(LinearGradient(
+                    colors: [Color.hex(0x3B43D6), Color.hex(0x8B5CF6)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            case .gemini:
+                return AnyShapeStyle(LinearGradient(
+                    colors: [Color.hex(0x4E7BFF), Color.hex(0x9B72FF)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            case .claude:
+                return AnyShapeStyle(Color.hex(0xD97757))
+            case .openai:
+                return AnyShapeStyle(Color.hex(0x16171B))
+            case .grok:
+                return AnyShapeStyle(Color.hex(0x08080A))
+            case .qwen:
+                return AnyShapeStyle(Color.hex(0x615CED))
+            case .minimax:
+                return AnyShapeStyle(LinearGradient(
+                    colors: [Color.hex(0x0FA697), Color.hex(0x34D399)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            case .generic:
+                return AnyShapeStyle(Color.hex(0x8A8F99))
+            }
         }
-        if id.hasPrefix("claude") {
-            return (
-                AnyShapeStyle(Color.hex(0xD97757)),
-                AnyView(StarBurst().frame(width: 17, height: 17))
-            )
+    }
+
+    private var vendor: Vendor { Vendor(modelID) }
+
+    @ViewBuilder
+    private func glyph(for vendor: Vendor) -> some View {
+        switch vendor {
+        case .deepseek:
+            WhaleGlyph().frame(width: 18, height: 18)
+        case .kimi:
+            KimiMoonGlyph().frame(width: 18, height: 18)
+        case .glm:
+            GLMZGlyph().frame(width: 17, height: 17)
+        case .gemini:
+            FourPointStar().frame(width: 16, height: 16)
+        case .claude:
+            StarBurst().frame(width: 17, height: 17)
+        case .openai:
+            OpenAIFlowerGlyph().frame(width: 18, height: 18)
+        case .grok:
+            GrokBladeGlyph().frame(width: 18, height: 18)
+        case .qwen:
+            QwenFoldGlyph().frame(width: 18, height: 18)
+        case .minimax:
+            MiniMaxGlyph().frame(width: 18, height: 18)
+        case .generic:
+            Image(systemName: "sparkles").font(.ae(size: 14, weight: .semibold))
         }
-        return (
-            AnyShapeStyle(Color.hex(0x8A8F99)),
-            AnyView(Image(systemName: "sparkles").font(.ae(size: 14, weight: .semibold)))
-        )
+    }
+}
+
+/// 型号角标：FNV-1a（对 id 的 UTF-8 逐字节滚动求和）是跨进程稳定的，绝不用 `hashValue`。
+/// 10 色 × 3 形状，当前线上 9 个 deepseek-* 型号两两不重样；角标不改品牌底色。
+private enum ModelAccent {
+    static let palette: [Color] = [
+        0xFFFFFF, 0xFFD54A, 0x4ADE80, 0xFF7A6B, 0x35D0E0,
+        0xC79BFF, 0xFF9F45, 0xB4EC51, 0xFF8FD0, 0x7FD3FF
+    ].map { Color.hex($0) }
+
+    static func index(for id: String) -> (color: Int, shape: Int) {
+        var h: UInt32 = 0x811c9dc5
+        for b in id.lowercased().utf8 {
+            h ^= UInt32(b)
+            h = h &* 0x01000193
+        }
+        return (Int(h % UInt32(palette.count)), Int((h / UInt32(palette.count)) % 3))
+    }
+
+    static func color(at i: Int) -> Color { palette[i % palette.count] }
+}
+
+/// 右下角 4pt 小圆点 / 空心圈 / 菱形，外加一个深色小底座保证浅色角标在亮底上也看得见。
+private struct ModelAccentPip: View {
+    let modelID: String
+
+    var body: some View {
+        let accent = ModelAccent.index(for: modelID)
+        let color = ModelAccent.color(at: accent.color)
+        ZStack {
+            Circle().fill(Color.black.opacity(0.22)).frame(width: 6.5, height: 6.5)
+            switch accent.shape {
+            case 0:
+                Circle().fill(color).frame(width: 4, height: 4)
+            case 1:
+                Circle().stroke(color, lineWidth: 1.4).frame(width: 4.4, height: 4.4)
+            default:
+                RoundedRectangle(cornerRadius: 0.8, style: .continuous)
+                    .fill(color)
+                    .frame(width: 3.8, height: 3.8)
+                    .rotationEffect(.degrees(45))
+            }
+        }
+        .padding(.trailing, 3)
+        .padding(.bottom, 3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+    }
+}
+
+/// Kimi：夜蓝紫底上的月牙 + 两颗星点。
+private struct KimiMoonGlyph: View {
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            Path { p in
+                p.move(to: CGPoint(x: w * 0.66, y: h * 0.08))
+                p.addQuadCurve(to: CGPoint(x: w * 0.22, y: h * 0.90),
+                               control: CGPoint(x: w * 0.02, y: h * 0.45))
+                p.addQuadCurve(to: CGPoint(x: w * 0.66, y: h * 0.08),
+                               control: CGPoint(x: w * 0.48, y: h * 0.52))
+                p.addEllipse(in: CGRect(x: w * 0.76, y: h * 0.18, width: w * 0.12, height: h * 0.12))
+                p.addEllipse(in: CGRect(x: w * 0.84, y: h * 0.52, width: w * 0.08, height: h * 0.08))
+            }
+            .fill(.white)
+        }
+    }
+}
+
+/// GLM：蓝紫渐变底上的「Z」形光带。
+private struct GLMZGlyph: View {
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            Path { p in
+                p.move(to: CGPoint(x: w * 0.16, y: h * 0.22))
+                p.addLine(to: CGPoint(x: w * 0.84, y: h * 0.22))
+                p.addLine(to: CGPoint(x: w * 0.16, y: h * 0.78))
+                p.addLine(to: CGPoint(x: w * 0.84, y: h * 0.78))
+            }
+            .stroke(.white, style: StrokeStyle(lineWidth: w * 0.15, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+/// OpenAI / GPT / Codex：近黑底上的六瓣花结（六片叶形首尾相接）。
+private struct OpenAIFlowerGlyph: View {
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            let cx = w / 2, cy = h / 2
+            Path { p in
+                for i in 0..<6 {
+                    let a = Double(i) / 6.0 * 2.0 * .pi - .pi / 2
+                    let tip = CGPoint(x: cx + cos(a) * w * 0.44, y: cy + sin(a) * h * 0.44)
+                    let c1 = CGPoint(x: cx + cos(a - 0.55) * w * 0.22,
+                                     y: cy + sin(a - 0.55) * h * 0.22)
+                    let c2 = CGPoint(x: cx + cos(a + 0.55) * w * 0.22,
+                                     y: cy + sin(a + 0.55) * h * 0.22)
+                    p.move(to: CGPoint(x: cx, y: cy))
+                    p.addQuadCurve(to: tip, control: c1)
+                    p.addQuadCurve(to: CGPoint(x: cx, y: cy), control: c2)
+                }
+            }
+            .fill(.white)
+        }
+    }
+}
+
+/// Grok：黑底上的斜刃 + 短十字。
+private struct GrokBladeGlyph: View {
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            Path { p in
+                p.move(to: CGPoint(x: w * 0.20, y: h * 0.84))
+                p.addLine(to: CGPoint(x: w * 0.80, y: h * 0.16))
+                p.move(to: CGPoint(x: w * 0.46, y: h * 0.54))
+                p.addLine(to: CGPoint(x: w * 0.86, y: h * 0.72))
+            }
+            .stroke(.white, style: StrokeStyle(lineWidth: w * 0.13, lineCap: .round))
+        }
+    }
+}
+
+/// 通义 / Qwen：紫底上的水滴轮廓 + 抽象折线（不写中文字）。
+private struct QwenFoldGlyph: View {
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            Path { p in
+                p.move(to: CGPoint(x: w * 0.50, y: h * 0.08))
+                p.addQuadCurve(to: CGPoint(x: w * 0.86, y: h * 0.62),
+                               control: CGPoint(x: w * 0.80, y: h * 0.20))
+                p.addQuadCurve(to: CGPoint(x: w * 0.14, y: h * 0.62),
+                               control: CGPoint(x: w * 0.50, y: h * 0.84))
+                p.addQuadCurve(to: CGPoint(x: w * 0.50, y: h * 0.08),
+                               control: CGPoint(x: w * 0.20, y: h * 0.20))
+            }
+            .stroke(.white, style: StrokeStyle(lineWidth: w * 0.085, lineCap: .round, lineJoin: .round))
+            Path { p in
+                p.move(to: CGPoint(x: w * 0.34, y: h * 0.62))
+                p.addLine(to: CGPoint(x: w * 0.50, y: h * 0.34))
+                p.addLine(to: CGPoint(x: w * 0.52, y: h * 0.56))
+                p.addLine(to: CGPoint(x: w * 0.70, y: h * 0.42))
+            }
+            .stroke(.white, style: StrokeStyle(lineWidth: w * 0.085, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+/// MiniMax：青绿底上的双 M 折线。
+private struct MiniMaxGlyph: View {
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            Path { p in
+                p.move(to: CGPoint(x: w * 0.14, y: h * 0.74))
+                p.addLine(to: CGPoint(x: w * 0.14, y: h * 0.34))
+                p.addLine(to: CGPoint(x: w * 0.32, y: h * 0.60))
+                p.addLine(to: CGPoint(x: w * 0.50, y: h * 0.34))
+                p.addLine(to: CGPoint(x: w * 0.50, y: h * 0.74))
+                p.move(to: CGPoint(x: w * 0.50, y: h * 0.74))
+                p.addLine(to: CGPoint(x: w * 0.50, y: h * 0.34))
+                p.addLine(to: CGPoint(x: w * 0.68, y: h * 0.60))
+                p.addLine(to: CGPoint(x: w * 0.86, y: h * 0.34))
+                p.addLine(to: CGPoint(x: w * 0.86, y: h * 0.74))
+            }
+            .stroke(.white, style: StrokeStyle(lineWidth: w * 0.085, lineCap: .round, lineJoin: .round))
+        }
     }
 }
 

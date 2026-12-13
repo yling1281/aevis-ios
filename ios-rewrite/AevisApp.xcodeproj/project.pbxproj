@@ -58,6 +58,7 @@
 		A1000000000000000000002B /* BrandMarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002B /* BrandMarks.swift */; };
 		A10000000000000000000030 /* HardCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000030 /* HardCache.swift */; };
 		A10000000000000000000060 /* HotConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000060 /* HotConfig.swift */; };
+		AA0000000000000000000001 /* ModelLogoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000001 /* ModelLogoStore.swift */; };
 		A100000000000000000000F1 /* ChatArchiveZip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F1 /* ChatArchiveZip.swift */; };
 		A1000000000000000000010D /* ImportInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010D /* ImportInbox.swift */; };
 		A1000000000000000000010E /* ActivityCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010E /* ActivityCenterView.swift */; };
@@ -206,6 +207,7 @@
 		B1000000000000000000002B /* BrandMarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandMarks.swift; sourceTree = "<group>"; };
 		B10000000000000000000030 /* HardCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardCache.swift; sourceTree = "<group>"; };
 		B10000000000000000000060 /* HotConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotConfig.swift; sourceTree = "<group>"; };
+		BB0000000000000000000001 /* ModelLogoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelLogoStore.swift; sourceTree = "<group>"; };
 		B100000000000000000000F1 /* ChatArchiveZip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatArchiveZip.swift; sourceTree = "<group>"; };
 		B1000000000000000000010D /* ImportInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportInbox.swift; sourceTree = "<group>"; };
 		B1000000000000000000010E /* ActivityCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityCenterView.swift; sourceTree = "<group>"; };
@@ -333,6 +335,7 @@
 				B1000000000000000000002E /* AevisHosts.swift */,
 				B10000000000000000000030 /* HardCache.swift */,
 				B10000000000000000000060 /* HotConfig.swift */,
+				BB0000000000000000000001 /* ModelLogoStore.swift */,
 				B100000000000000000000F1 /* ChatArchiveZip.swift */,
 				B1000000000000000000010D /* ImportInbox.swift */,
 				B10000000000000000000071 /* SilentPrefetch.swift */,
@@ -658,6 +661,7 @@
 				A1000000000000000000002B /* BrandMarks.swift in Sources */,
 				A10000000000000000000030 /* HardCache.swift in Sources */,
 				A10000000000000000000060 /* HotConfig.swift in Sources */,
+				AA0000000000000000000001 /* ModelLogoStore.swift in Sources */,
 				A100000000000000000000F1 /* ChatArchiveZip.swift in Sources */,
 				A1000000000000000000010D /* ImportInbox.swift in Sources */,
 				A1000000000000000000010E /* ActivityCenterView.swift in Sources */,

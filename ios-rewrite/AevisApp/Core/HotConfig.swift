@@ -470,6 +470,45 @@ enum HotConfig {
         return try? JSONDecoder().decode(type, from: raw)
     }
 
+    // MARK: - 热更新图标资源（2026-12-13，后台 `hotcfg.assets.models`）
+
+    /// 一个模型的远端品牌图：`{url, ver}`。
+    /// `ver` 是缓存闸门：只在该数字变化时重新下载 / 重栅格化，图片 URL 不变也照样刷新。
+    struct ModelLogoAsset: Decodable {
+        let url: String
+        let ver: Int
+
+        private enum CodingKeys: String, CodingKey { case url, ver }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            url = ((try? c.decode(String.self, forKey: .url)) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let i = try? c.decode(Int.self, forKey: .ver) {
+                ver = i
+            } else if let d = try? c.decode(Double.self, forKey: .ver) {
+                ver = Int(d)
+            } else if let s = try? c.decode(String.self, forKey: .ver), let i = Int(s) {
+                ver = i
+            } else {
+                ver = 0
+            }
+        }
+    }
+
+    /// `hotcfg.assets.models`：`[modelId: {url, ver}]`。
+    ///
+    /// 数据源与 `shopUi()` 完全一致（bootstrap 快照 → hotcfg 硬缓存）；
+    /// 后台还没下发 / 只下发一半 / JSON 坏掉都返回空字典，调用方直接回落本地自绘。
+    static func modelAssets() -> [String: ModelLogoAsset] {
+        guard let assets = rawSection("assets"),
+              let models = assets["models"] as? [String: Any],
+              !models.isEmpty,
+              JSONSerialization.isValidJSONObject(models),
+              let raw = try? JSONSerialization.data(withJSONObject: models) else { return [:] }
+        return (try? JSONDecoder().decode([String: ModelLogoAsset].self, from: raw)) ?? [:]
+    }
+
     // MARK: - 轮询（已并入 AppBootstrap，这里只做转发，保持老调用点可用）
 
     /// 老调用点：开始轮询。现在等于「启动全量配置轮询」，周期由 `AppBootstrap` 决定
