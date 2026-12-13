@@ -15,6 +15,10 @@ enum GrowthAPI {
         var wechatWorkQrUrl: String = ""
         var activityUrl: String = ""
         var inviteBaseUrl: String = ""
+        /// 2026-12-13：活动页顶部横幅（后台可换图，空串 = 用本地品牌渐变兜底）。
+        var activityBannerUrl: String = ""
+        /// 活动规则正文（纯文本，按行渲染；空串 = 显示「暂未公布」，不是错误）。
+        var activityRules: String = ""
 
         var hasAnyEntry: Bool {
             !groupJoinUrl.isEmpty || !wechatWorkUrl.isEmpty
@@ -178,7 +182,9 @@ enum GrowthAPI {
             wechatWorkUrl: (d["wechatWorkUrl"] as? String) ?? "",
             wechatWorkQrUrl: (d["wechatWorkQrUrl"] as? String) ?? "",
             activityUrl: (d["activityUrl"] as? String) ?? "",
-            inviteBaseUrl: (d["inviteBaseUrl"] as? String) ?? ""
+            inviteBaseUrl: (d["inviteBaseUrl"] as? String) ?? "",
+            activityBannerUrl: (d["activityBannerUrl"] as? String) ?? "",
+            activityRules: (d["activityRules"] as? String) ?? ""
         )
     }
 

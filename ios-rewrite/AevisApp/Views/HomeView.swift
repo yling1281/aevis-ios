@@ -44,6 +44,8 @@ struct HomeView: View {
     /// 服务宫格新增的四个二级页（2026-12-11）：本轮都是占位页，但必须真能 push / 返回
     @State private var showEmojiPack = false
     @State private var showInvite = false
+    /// 活动中心（2026-12-13 独立页）：邀请好友 / 我的邀请码 / 活动规则 / 更多活动 都收在里面。
+    @State private var showActivity = false
     @State private var showPromotion = false
     @State private var showImportDeepSeek = false
     /// 音乐（2026-12-12 用户要求「网易云的那个你也要做一下」）：**从底部整屏 present** `MusicView`
@@ -143,6 +145,9 @@ struct HomeView: View {
             }
             .navigationDestination(isPresented: $showEmojiPack) {
                 EmojiPackView()
+            }
+            .navigationDestination(isPresented: $showActivity) {
+                ActivityCenterView()
             }
             .navigationDestination(isPresented: $showInvite) {
                 InviteView()
@@ -841,6 +846,7 @@ struct HomeView: View {
         ///   plaza → .plaza（两个狗头并排）    qq → .qq（气泡）
         ///   tools → .tools（齿轮）            emojiPack → .emoji（吐舌 + 大星）
         ///   invite → .invite（信封在前）      promo → .promo（礼物盒）
+        ///   activity → .promo（礼物盒 / 星星，与 promo 同一类）
         ///   deepseekImport → .importDeepSeek（大下箭头）  music → .music（耳机横跨头顶）
         /// 云端下发的未知 key 走 `DogIcon.variant(forKey:)`：关键词优先，再按 key 的稳定哈希取，
         /// 同一个 key 每次都是同一个图标（不同 key 大概率不同）。
@@ -882,8 +888,10 @@ struct HomeView: View {
         if AevisHosts.featureEnabled("stickers") {
             items.append(HomeEntry(key: "emojiPack", label: "表情包", color: Color.hex(0xE8913F)))
         }
-        if AevisHosts.featureEnabled("invite") {
-            items.append(HomeEntry(key: "invite", label: "邀请好友", color: Color.hex(0x2C9FD8)))
+        // 2026-12-13 用户：「专门做了一个东西叫活动」—— 邀请好友收进活动页做子页，
+        // 主页只留一个「活动」入口，避免宫格里出现两个意思相近的格子。
+        if AevisHosts.featureEnabledOrTrue("activity") {
+            items.append(HomeEntry(key: "activity", label: "活动", color: Color.hex(0xE5803F)))
         }
         if AevisHosts.featureEnabled("growth") {
             items.append(HomeEntry(key: "promo", label: "宣传活动", color: Color.hex(0xE5484D)))
@@ -954,6 +962,12 @@ struct HomeView: View {
         "vip": "member",
         "tool": "tools",
         "growth": "promo",
+        // 活动中心（2026-12-13）：后台 `homeUi.services` 白名单里如果还配着老的 `invite`，
+        // 必须归到新的「活动」入口 —— 否则会掉进 `fallbackEntry` 变成「即将上线」。
+        // （同一个坑 2026-12-12 踩过一次，见上面 chat / emoji / importDs 的注释。）
+        "invite": "activity",
+        "invitefriend": "activity",
+        "activitycenter": "activity",
         // 音乐（2026-12-12）：后台可能配成这几种写法，统一归到 music
         "netease": "music",
         "cloudmusic": "music",
@@ -1101,6 +1115,9 @@ struct HomeView: View {
                 showEmojiPack = true
             case "invite":
                 showInvite = true
+            case "activity":
+                // 活动中心（2026-12-13）：独立页，邀请好友 / 我的邀请码 / 活动规则 / 更多活动 都在里面。
+                showActivity = true
             case "promo":
                 showPromotion = true
             case "deepseekImport":

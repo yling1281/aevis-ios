@@ -59,6 +59,9 @@
 		A10000000000000000000060 /* HotConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000060 /* HotConfig.swift */; };
 		A100000000000000000000F1 /* ChatArchiveZip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F1 /* ChatArchiveZip.swift */; };
 		A1000000000000000000010D /* ImportInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010D /* ImportInbox.swift */; };
+		A1000000000000000000010E /* ActivityCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010E /* ActivityCenterView.swift */; };
+		A1000000000000000000010F /* ActivityRulesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010F /* ActivityRulesView.swift */; };
+		A10000000000000000000110 /* InviteCodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000110 /* InviteCodeView.swift */; };
 		A100000000000000000000F2 /* ChatConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F2 /* ChatConfigView.swift */; };
 		A100000000000000000000F4 /* FilePorter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F4 /* FilePorter.swift */; };
 		A100000000000000000000F5 /* FontStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F5 /* FontStore.swift */; };
@@ -203,6 +206,9 @@
 		B10000000000000000000060 /* HotConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotConfig.swift; sourceTree = "<group>"; };
 		B100000000000000000000F1 /* ChatArchiveZip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatArchiveZip.swift; sourceTree = "<group>"; };
 		B1000000000000000000010D /* ImportInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportInbox.swift; sourceTree = "<group>"; };
+		B1000000000000000000010E /* ActivityCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityCenterView.swift; sourceTree = "<group>"; };
+		B1000000000000000000010F /* ActivityRulesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityRulesView.swift; sourceTree = "<group>"; };
+		B10000000000000000000110 /* InviteCodeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InviteCodeView.swift; sourceTree = "<group>"; };
 		B100000000000000000000F2 /* ChatConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatConfigView.swift; sourceTree = "<group>"; };
 		B100000000000000000000F4 /* FilePorter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePorter.swift; sourceTree = "<group>"; };
 		B100000000000000000000F5 /* FontStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FontStore.swift; sourceTree = "<group>"; };
@@ -418,6 +424,9 @@
 				B1000000000000000000010A /* MusicShareCard.swift */,
 				B1000000000000000000010C /* NeteaseAccountView.swift */,
 				B1000000000000000000010B /* NeteaseToplistView.swift */,
+				B1000000000000000000010E /* ActivityCenterView.swift */,
+				B1000000000000000000010F /* ActivityRulesView.swift */,
+				B10000000000000000000110 /* InviteCodeView.swift */,
 				B10800000000000000000004 /* UpdateWebView.swift */,
 			);
 			path = Views;
@@ -647,6 +656,9 @@
 				A10000000000000000000060 /* HotConfig.swift in Sources */,
 				A100000000000000000000F1 /* ChatArchiveZip.swift in Sources */,
 				A1000000000000000000010D /* ImportInbox.swift in Sources */,
+				A1000000000000000000010E /* ActivityCenterView.swift in Sources */,
+				A1000000000000000000010F /* ActivityRulesView.swift in Sources */,
+				A10000000000000000000110 /* InviteCodeView.swift in Sources */,
 				A100000000000000000000F2 /* ChatConfigView.swift in Sources */,
 				A100000000000000000000F4 /* FilePorter.swift in Sources */,
 				A100000000000000000000F5 /* FontStore.swift in Sources */,

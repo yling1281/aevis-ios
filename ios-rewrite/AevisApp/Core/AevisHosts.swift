@@ -109,6 +109,29 @@ enum AevisHosts {
         return cached[name] ?? false
     }
 
+    /// 「新功能」专用读法：服务端 features 里**根本没有这个键**时按**开**，
+    /// 只有显式下发 `false` 才隐藏。
+    ///
+    /// 为什么需要它：`featureEnabled` 对「配过但没这一项」返回 false，
+    /// 这是给「下架/白名单」用的正确语义；但活动页这 5 个开关是
+    /// 2026-12-13 客户端的页面开关，后端若还没升级到带这几个键的版本，
+    /// 用 featureEnabled 读会全部返回 false → 整页空白（发版事故）。
+    /// 这里按「没配过 = 放行」处理（与后端 aevis_feature_def.py 的
+    /// 「没配过的 key = 放行 / 视为开」同一条铁律）。
+    static func featureEnabledOrTrue(_ name: String) -> Bool {
+        if let snap = BootstrapStore.snapshot {
+            guard let flags = snap.features else { return true }
+            return flags[name] ?? true
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        if !featureSyncedLocked() { return true }
+        if let memoFeatures { return memoFeatures[name] ?? true }
+        let cached = loadFeatures()
+        memoFeatures = cached
+        return cached[name] ?? true
+    }
+
     /// 开关是否已由服务端接管（读内存 → 读磁盘）。调用方需已持锁。
     private static func featureSyncedLocked() -> Bool {
         if let memoFeatureSynced { return memoFeatureSynced }
