@@ -5,14 +5,20 @@ import UIKit
 ///
 /// ## 设计要点
 /// - **本地硬缓存**：Documents/agreements/<name>.html，冷启动立刻能读
-/// - **云端版本检查**：启动时请求 `/v1/app/agreements?name=<name>` 获取版本号
-/// - **增量更新**：云端版本更高时才下载新内容，否则用本地缓存
-/// - **降级兜底**：更新失败（网络/解析）保留旧缓存，绝不空白
+/// - **云端版本检查**：启动时请求 `/v1/app/legal/<kind>?v=<本地版本>`，服务端只回版本号
+/// - **增量更新**：版本一致（`notModified`）就不下载正文，否则整篇替换
+/// - **降级兜底**：接口失败退回静态 `terms.html` / `privacy.html` / `sdk.html`；
+///   再失败就保留旧缓存，绝不空白
 ///
-/// ## 内容来源
-/// - 硬编码兜底：Bundle 里打包一份 fallback HTML（app 发布时内置）
-/// - 云端热更新：`https://aevis.lingyan.cyou/terms.html` 和 `https://aevis.lingyan.cyou/privacy.html`
-///   （或走后端 API `/v1/app/agreements` 返回版本号和内容）
+/// ## 内容来源（2026-12-13 改：以运营后台为准）
+/// 用户：「用户隐私保护协议 SDK 这些都是可以向云端拉取的……它在我的后台做一个 JSON
+/// 或者 HTML 编辑器编辑我们这堆文本」。运营改的是 `aevis_app_doc` 表，客户端这条链路
+/// 必须是 `GET /v1/app/legal/<kind>`（`kind ∈ privacy / terms / sdk`）——
+/// 以前 `remoteURL` 写死静态 `https://aevis.lingyan.cyou/terms.html`，后台改了 App 永远看不到。
+///
+/// ## 两份内容并存
+/// - `contents`：**纯文本**（`htmlToPlainText` 转过），老调用点（关于页/登录页分块）继续读
+/// - `htmls`：**原始 HTML**，交给 `RichAgreementView` 做结构化排版（标题/段落/项目符号）
 ///
 /// ## 2026-12-11：对外一律是**纯文本**
 /// 用户：「它的这个用户协议它属于一个 HTML 知道吗？它没有去拉取纯文本，我们是要搞纯文本的呀」。
@@ -32,6 +38,8 @@ final class AgreementContentStore: ObservableObject {
     enum Name: String, CaseIterable, Identifiable {
         case terms = "terms"
         case privacy = "privacy"
+        /// 第三方 SDK 清单（2026-12-13 新增）：与另外两份同一条链路，运营后台可编辑
+        case sdk = "sdk"
 
         /// 给 `.sheet(item:)` 用（关于页里点哪条开哪条）
         var id: String { rawValue }
@@ -41,14 +49,19 @@ final class AgreementContentStore: ObservableObject {
             switch self {
             case .terms: return "用户协议"
             case .privacy: return "隐私政策"
+            case .sdk: return "第三方 SDK 清单"
             }
         }
         
-        /// 云端 URL
+        /// 服务端接口用的 kind（`GET /v1/app/legal/<kind>`）
+        var kind: String { rawValue }
+        
+        /// 静态文件兜底 URL（接口失败才用；不删，防止接口整段挂掉时白屏）
         var remoteURL: URL {
             switch self {
             case .terms: return URL(string: "https://aevis.lingyan.cyou/terms.html")!
             case .privacy: return URL(string: "https://aevis.lingyan.cyou/privacy.html")!
+            case .sdk: return URL(string: "https://aevis.lingyan.cyou/sdk.html")!
             }
         }
         
@@ -57,6 +70,7 @@ final class AgreementContentStore: ObservableObject {
             switch self {
             case .terms: return "terms-fallback"
             case .privacy: return "privacy-fallback"
+            case .sdk: return "sdk-fallback"
             }
         }
     }
@@ -65,6 +79,10 @@ final class AgreementContentStore: ObservableObject {
     
     /// 各协议的当前内容（**纯文本**，已从 HTML 转过；磁盘缓存里仍是原始 HTML）
     @Published private(set) var contents: [Name: String] = [:]
+    
+    /// 各协议的**原始 HTML**（结构化排版用，见 `RichAgreementView`）。
+    /// 与 `contents` 同源：读盘 / 下载时两份一起填，绝不只填一份。
+    @Published private(set) var htmls: [Name: String] = [:]
     
     /// 各协议的当前版本（日期字符串）
     @Published private(set) var versions: [Name: String] = [:]
@@ -111,6 +129,12 @@ final class AgreementContentStore: ObservableObject {
         contents[name] ?? ""
     }
     
+    /// 获取协议**原始 HTML**（服务端下发的原文，给 `RichAgreementView` 分块排版）。
+    /// 为空表示还没拉到内容，调用方应退回纯文本或占位。
+    func html(_ name: Name) -> String {
+        htmls[name] ?? ""
+    }
+    
     /// 获取协议版本号
     func version(_ name: Name) -> String {
         versions[name] ?? ""
@@ -125,6 +149,7 @@ final class AgreementContentStore: ObservableObject {
         // 1. 尝试读取磁盘缓存（文件里是 HTML，读出来转纯文本）
         if let data = try? Data(contentsOf: fileURL),
            let html = String(data: data, encoding: .utf8), !html.isEmpty {
+            htmls[name] = html
             contents[name] = Self.htmlToPlainText(html)
             // 读取版本号
             versions[name] = UserDefaults.standard.string(forKey: versionKey(name)) ?? ""
@@ -135,6 +160,7 @@ final class AgreementContentStore: ObservableObject {
         if let url = Bundle.main.url(forResource: name.bundleResource, withExtension: "html"),
            let data = try? Data(contentsOf: url),
            let html = String(data: data, encoding: .utf8) {
+            htmls[name] = html
             contents[name] = Self.htmlToPlainText(html)
             // 内置版本号
             versions[name] = "builtin"
@@ -142,6 +168,7 @@ final class AgreementContentStore: ObservableObject {
         }
         
         // 3. 连内置都没有，返回空（后续云端更新会填上）
+        htmls[name] = ""
         contents[name] = ""
         versions[name] = ""
     }
@@ -152,6 +179,7 @@ final class AgreementContentStore: ObservableObject {
         do {
             try html.write(to: fileURL, atomically: true, encoding: .utf8)
             UserDefaults.standard.set(version, forKey: versionKey(name))
+            htmls[name] = html
             contents[name] = Self.htmlToPlainText(html)
             versions[name] = version
         } catch {
@@ -256,12 +284,80 @@ final class AgreementContentStore: ObservableObject {
         }
     }
     
-    /// 检查并更新单个协议
+    /// 检查并更新单个协议：**先走运营后台的接口**，失败才退回静态文件。
+    ///
+    /// 顺序不能反 —— 静态 `terms.html` 是官网那份，后台改的是 `aevis_app_doc` 表，
+    /// 先拉静态等于把后台的编辑永久覆盖掉（这正是修之前的老 bug）。
     @MainActor
     private func checkAndUpdate(_ name: Name) async {
-        // 1. 尝试从云端获取版本号（通过 HEAD 请求检查 Last-Modified）
-        // 如果云端版本更高，才下载内容
-        
+        if await fetchFromServer(name) { return }
+        await fetchFromStaticFallback(name)
+    }
+
+    // MARK: - 服务端接口（运营后台 → App）
+
+    /// `GET /v1/app/legal/<kind>?v=<本地版本>`。
+    ///
+    /// 走 `APIClient.request`（换线 / 回落 / 信封解包全在那一层），不自己拼 base，
+    /// 否则用户切了线路这里就 404。返回 `true` 表示「服务端给出了结论，不用再退兜底」。
+    ///
+    /// - `notModified == true`：服务端与本地版本一致（或服务端压根没这份文档），
+    ///   沿用内存/磁盘缓存，**一个字都不改**；
+    /// - 否则把 `html` **原文**落盘 + 存版本号。
+    @MainActor
+    private func fetchFromServer(_ name: Name) async -> Bool {
+        var path = "/v1/app/legal/\(name.kind)"
+        let localVersion = versions[name] ?? ""
+        if !localVersion.isEmpty && localVersion != "builtin" {
+            let encoded = localVersion.addingPercentEncoding(
+                withAllowedCharacters: .urlQueryAllowed) ?? localVersion
+            path += "?v=\(encoded)"
+        }
+
+        do {
+            let json = try await APIClient.request(path)
+
+            let notModified = (json["notModified"] as? Bool) ?? false
+            let version = (json["version"] as? String) ?? ""
+
+            if notModified {
+                // 本地有货 → 什么都不做；本地没货（服务端也没有这份文档）→ 交给静态兜底
+                let hasLocal = !(htmls[name] ?? "").isEmpty
+                if !hasLocal && version.isEmpty { return false }
+                if !version.isEmpty { versions[name] = version }
+                NSLog("AgreementContentStore: \(name.rawValue) 未更新（notModified）")
+                return true
+            }
+
+            let html = (json["html"] as? String) ?? ""
+            guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                // 服务端返回空正文：不要拿空串覆盖掉本地好内容
+                NSLog("AgreementContentStore: \(name.rawValue) 服务端正文为空，保留缓存")
+                return false
+            }
+
+            let serverVersion = version.isEmpty
+                ? ISO8601DateFormatter().string(from: Date())
+                : version
+            saveToCache(name, html: html, version: serverVersion)
+            NSLog("AgreementContentStore: \(name.rawValue) 已更新至 \(serverVersion)（接口）")
+            return true
+
+        } catch {
+            // 失败不上抛：保留旧缓存，界面照旧能看
+            NSLog("AgreementContentStore: 拉取 \(name.rawValue) 失败: \(error)")
+            if (contents[name] ?? "").isEmpty {
+                lastError = "加载 \(name.displayName) 失败: \(error.localizedDescription)"
+            }
+            return false
+        }
+    }
+
+    // MARK: - 静态文件兜底（接口整段挂掉时才走到这里）
+
+    /// 老的静态拉取逻辑，原样保留作兜底。
+    @MainActor
+    private func fetchFromStaticFallback(_ name: Name) async {
         // 简化方案：直接请求内容，用 ETag / Last-Modified 做版本号
         var request = URLRequest(url: name.remoteURL)
         request.httpMethod = "GET"

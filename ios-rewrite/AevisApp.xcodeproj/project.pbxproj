@@ -46,6 +46,7 @@
 		A10000000000000000000023 /* CharacterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* CharacterSettingsView.swift */; };
 		A10000000000000000000024 /* AevisMascotMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000024 /* AevisMascotMark.swift */; };
 		A10000000000000000000025 /* RegisterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000025 /* RegisterView.swift */; };
+		A10000000000000000000111 /* RichAgreementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000111 /* RichAgreementView.swift */; };
 		A10000000000000000000026 /* AgreementContentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000026 /* AgreementContentStore.swift */; };
 		A10000000000000000000029 /* PlazaCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000029 /* PlazaCacheStore.swift */; };
 		A10000000000000000000027 /* MemberView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000027 /* MemberView.swift */; };
@@ -193,6 +194,7 @@
 		B10000000000000000000023 /* CharacterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterSettingsView.swift; sourceTree = "<group>"; };
 		B10000000000000000000024 /* AevisMascotMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AevisMascotMark.swift; sourceTree = "<group>"; };
 		B10000000000000000000025 /* RegisterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterView.swift; sourceTree = "<group>"; };
+		B10000000000000000000111 /* RichAgreementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichAgreementView.swift; sourceTree = "<group>"; };
 		B10000000000000000000026 /* AgreementContentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgreementContentStore.swift; sourceTree = "<group>"; };
 		B10000000000000000000029 /* PlazaCacheStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlazaCacheStore.swift; sourceTree = "<group>"; };
 		B10000000000000000000027 /* MemberView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberView.swift; sourceTree = "<group>"; };
@@ -388,6 +390,7 @@
 				B10000000000000000000023 /* CharacterSettingsView.swift */,
 				B10000000000000000000024 /* AevisMascotMark.swift */,
 				B10000000000000000000025 /* RegisterView.swift */,
+				B10000000000000000000111 /* RichAgreementView.swift */,
 				B10000000000000000000027 /* MemberView.swift */,
 				B10000000000000000000028 /* PlazaView.swift */,
 				B10000000000000000000061 /* PlazaDetailViews.swift */,
@@ -642,6 +645,7 @@
 				A10000000000000000000023 /* CharacterSettingsView.swift in Sources */,
 				A10000000000000000000024 /* AevisMascotMark.swift in Sources */,
 				A10000000000000000000025 /* RegisterView.swift in Sources */,
+				A10000000000000000000111 /* RichAgreementView.swift in Sources */,
 				A10000000000000000000026 /* AgreementContentStore.swift in Sources */,
 				A10000000000000000000027 /* MemberView.swift in Sources */,
 				A10000000000000000000028 /* PlazaView.swift in Sources */,

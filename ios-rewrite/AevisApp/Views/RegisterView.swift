@@ -312,42 +312,61 @@ struct RegisterView: View {
     }
 }
 
-// MARK: - 协议正文（2026-12-11：纯文本，SwiftUI 排版）
+// MARK: - 协议正文（2026-12-13：结构化排版）
 
-/// 用户协议 / 隐私政策的阅读页。
+/// 用户协议 / 隐私政策 / 第三方 SDK 清单的阅读页。
 ///
-/// 用户原话：「它的这个用户协议它属于一个 HTML……它没有去拉取纯文本，我们是要搞纯文本的呀」。
-/// 所以这里**不再用 WKWebView**：服务端那份 HTML 进来先由
-/// `AgreementContentStore.htmlToPlainText(_:)` 转成纯文本，再用 `ScrollView + Text` 排版，
-/// 字号 / 行高 / 颜色全跟 App 正文一致（15pt、行高 1.65、`AE.textPrimary`）。
-/// 好处：跟随深浅色、长按能选中复制、不再有网页白底闪一下、也不再吃 CSS 的排版口径。
+/// 演进过程（别再退回去）：
+/// 1. 最早用 WKWebView 直接渲染服务端 HTML —— 字体/配色/行高全归网页管，和 App 两张皮；
+/// 2. 2026-12-11 改成「整篇 HTML 转纯文本 + `ScrollView + Text`」—— 排版全丢，
+///    `<h2>` 跟正文一个样、`<li>` 的项目符号全没；
+/// 3. 2026-12-13（现在）：原始 HTML 交给 `RichAgreementView` **按块排版**
+///    （标题/段落/项目符号/分隔线各按各的样式），纯文本仅作兜底。
+///
+/// 内容来自 `AgreementContentStore`：先 `GET /v1/app/legal/<kind>`（运营后台编辑的那份），
+/// 失败才退回静态 `terms.html` / `privacy.html` / `sdk.html`。
+///
+/// 声明签名（`init(name:)`）**不能改**：账号中心、设置页、登录页三处都在用。
 struct AgreementWebView: View {
     @Environment(\.dismiss) private var dismiss
     let name: AgreementContentStore.Name
 
     @StateObject private var store = AgreementContentStore.shared
+    /// 纯文本（兜底）
     @State private var text: String = ""
+    /// 原始 HTML（结构化排版用，优先）
+    @State private var html: String = ""
     @State private var isRefreshing = false
 
     var body: some View {
         NavigationView {
-            ScrollView(showsIndicators: true) {
-                if text.isEmpty {
-                    // 内容还没读出来（首帧或云端拉取中）：先给个占位，别白屏
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 80)
+            Group {
+                if !html.isEmpty {
+                    RichAgreementView(html: html)
+                } else if !text.isEmpty {
+                    // 没有 HTML（老缓存 / 老版本落盘的纯文本）：退回整篇纯文本
+                    ScrollView(showsIndicators: true) {
+                        Text(text)
+                            .font(.ae(size: 15))
+                            // 行高 1.65：系统默认行高约 1.19em，补 0.45em ≈ 1.65
+                            .lineSpacing(15 * 0.45)
+                            .foregroundStyle(AE.textPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 20)
+                            .padding(.top, 18)
+                            .padding(.bottom, 40)
+                    }
                 } else {
-                    Text(text)
-                        .font(.ae(size: 15))
-                        // 行高 1.65：系统默认行高约 1.19em，补 0.45em ≈ 1.65
-                        .lineSpacing(15 * 0.45)
-                        .foregroundStyle(AE.textPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 20)
-                        .padding(.top, 18)
-                        .padding(.bottom, 40)
+                    // 内容还没读出来（首帧或云端拉取中）：占位 + 明确提示，别白屏也别死转圈
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("内容准备中，点右上角可以刷新")
+                            .font(.ae(size: 12.5))
+                            .foregroundStyle(AE.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80)
                 }
             }
             .background(Color.paper)
@@ -376,8 +395,9 @@ struct AgreementWebView: View {
     }
 
     private func loadContent() {
-        // 只取纯文本：`store.contents` 在读盘/下载时就已经转好了
+        // 两份一起读：HTML 给分块排版，纯文本留作兜底
         text = store.plainText(name)
+        html = store.html(name)
     }
 
     private func refresh() async {

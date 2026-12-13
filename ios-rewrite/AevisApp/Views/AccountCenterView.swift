@@ -1853,7 +1853,6 @@ struct AboutView: View {
 
     @State private var memberDays: Int? = nil
     @State private var doc: AgreementContentStore.Name? = nil
-    @State private var showSDK = false
 
     /// 关闭：外层注入了 `onClose`（整页覆盖呈现）就交给它，否则走系统模态 dismiss。
     private func close() {
@@ -1917,7 +1916,7 @@ struct AboutView: View {
                     divider
                     docRow("用户协议", "doc.text") { doc = .terms }
                     divider
-                    docRow("第三方 SDK 清单", "shippingbox") { showSDK = true }
+                    docRow("第三方 SDK 清单", "shippingbox") { doc = .sdk }
                 }
 
                 Text("Aevis \(version) · build \(build)")
@@ -1998,43 +1997,6 @@ struct AboutView: View {
         }
         .sheet(item: $doc) { n in
             AgreementWebView(name: n)
-        }
-        .sheet(isPresented: $showSDK) { sdkSheet }
-    }
-
-    private var sdkSheet: some View {
-        NavigationView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("本 App 只使用 Apple 系统框架，不接入第三方广告、统计、社交 SDK，也不采集 IDFA。")
-                        .font(.ae(size: 13.5))
-                        .foregroundStyle(AE.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("使用到的系统框架")
-                        .font(.ae(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AE.textSecondary)
-                    ForEach(["SwiftUI / UIKit（界面与协议正文排版）",
-                             "PhotosUI（选头像）",
-                             "AVFoundation / Speech（语音输入）",
-                             "CoreImage（生成二维码）",
-                             "CoreLocation（天气定位，可拒绝）",
-                             "CryptoKit（本地缓存完整性校验）",
-                             "UserNotifications（消息提醒，可关闭）"], id: \.self) { s in
-                        Text("· " + s)
-                            .font(.ae(size: 13))
-                            .foregroundStyle(AE.textPrimary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
-            }
-            .navigationTitle("第三方 SDK 清单")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { showSDK = false }
-                }
-            }
         }
     }
 
