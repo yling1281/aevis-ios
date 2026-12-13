@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVKit
 
 // MARK: - 播放页 =「一起听」页（2026-12-13 第三次重做：整页推倒，不是改参数）
 //
@@ -1046,7 +1047,13 @@ struct MusicPlayerView: View {
         .frame(height: 72)
     }
 
-    /// 底部次行：心 / 评论 / 投屏 / 视频 / 分享，24pt，五等分。
+    /// 底部次行：心 / 评论 / **播放设备** / 视频 / 分享，24pt，五等分。
+    ///
+    /// 2026-12-13 五改：中间那个**不是「分享给其他设备」**（用户原话：「中间那个按钮你好像给的
+    /// 是分享给其他设备，不是这样子的……可能是选择蓝牙设备吧」）。它应该是**选播放设备**：
+    /// 蓝牙耳机 / 音箱 / AirPlay / 本机扬声器。所以换成系统的 `AVRoutePickerView`
+    /// —— 点一下弹出系统自带的音频输出选择器，选哪个就真的从哪个设备出声，
+    /// 不是我们编一句「附近没有可投放的设备」的假提示。
     private var bottomSecondaryRow: some View {
         let liked = store.isLiked(player.song?.id)
         return HStack(spacing: 0) {
@@ -1055,11 +1062,24 @@ struct MusicPlayerView: View {
                 toggleLike()
             }
             bottomSecondaryButton(.comment, "评论") { showComments = true }
-            bottomSecondaryButton(.airplay, "投屏") { showToast("附近没有可投放的设备") }
+            audioRouteButton
             bottomSecondaryButton(.videoSquare, "视频") { showToast("这首歌还没有 MV") }
             bottomSecondaryButton(.share, "分享") { showShare = true }
         }
         .frame(height: 28)
+    }
+
+    /// 播放设备（蓝牙 / AirPlay / 本机扬声器）：系统原生 `AVRoutePickerView`，五等分里的一份。
+    private var audioRouteButton: some View {
+        ZStack {
+            Color.clear
+            AudioRoutePickerButton(tint: Color.white.opacity(0.78))
+                .frame(width: 28, height: 28)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 28)
+        .contentShape(Rectangle())
+        .accessibilityLabel("播放设备")
     }
 
     /// 控制行的单个图标按钮（循环 / 上一首 / 下一首 / 队列）。
@@ -1327,5 +1347,31 @@ struct AEMarquee: View {
         withAnimation(.linear(duration: duration).repeatForever(autoreverses: false)) {
             offset = -distance
         }
+    }
+}
+
+// MARK: - 播放设备选择（系统原生）
+
+/// 系统原生「播放设备」按钮：蓝牙耳机 / 音箱 / AirPlay / 本机扬声器。
+///
+/// 为什么必须用它：`AVRoutePickerView` 是 iOS 上唯一**真的会切换音频输出**的控件 ——
+/// 点一下弹出系统自己的路由选择器，选中哪个设备就立刻从哪个设备出声。
+/// 自己画一个图标再弹一个自定义列表，最多只能"看到已连接"，切不了路由（用户投诉的正是这个）。
+struct AudioRoutePickerButton: UIViewRepresentable {
+    var tint: Color = .white
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.backgroundColor = .clear
+        v.tintColor = UIColor(tint)
+        v.activeTintColor = UIColor(tint)
+        // 只列音频设备（耳机/音箱/AirPlay），不列视频设备
+        v.prioritizesVideoDevices = false
+        return v
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        uiView.tintColor = UIColor(tint)
+        uiView.activeTintColor = UIColor(tint)
     }
 }
