@@ -129,7 +129,10 @@ struct LoginView: View {
         ZStack {
             // 全 App 同一张背景图（用户选的图 / 预设渐变），登录页不再压不透明底
             AppBackground()
-            ScrollView(showsIndicators: false) {
+            // 2026-12-13：原来这里是 showsIndicators: false，小屏（SE 那档可用高 ≈647pt）上
+            // 「其他登录方式 / QQ 登录」正好落在折线以下，又没有滚动条提示 ——
+            // 用户看到的就是「登录页那块直接没了」。打开滚动指示，让下面还有内容可被发现。
+            ScrollView(showsIndicators: true) {
                 VStack(spacing: 0) {
                     topBar
                     // 被封禁 / 冻结 / 注销被踢回来时，先告诉用户真实原因（不是「登录已过期」）
@@ -483,6 +486,14 @@ struct LoginView: View {
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(canSubmit ? LK.accent : AE.accentSoft)
+                    // 2026-12-13：禁用态原来是 #EAEDF4 实心 + 灰字，叠在白色玻璃卡 / 亮背景上
+                    // 几乎看不见，用户会以为「登录按钮没了」。补一圈淡描边，让它始终是个按钮。
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(canSubmit ? Color.clear
+                                              : AE.textSecondary.opacity(0.30),
+                                    lineWidth: 1)
+                    )
             )
         }
         // 账号 / 密码没成形时是禁用态（截图：内容为空时按钮变浅灰且不可点）
