@@ -20,6 +20,21 @@ final class BackgroundKeepAlive: ObservableObject {
         return true
     }
 
+    /// 音乐播放器是否已经接管了这条共享音频会话（2026-12-13 补）。
+    ///
+    /// 全 App 只有一个 `AVAudioSession`，保活和音乐共用。音乐一旦接管，
+    /// 保活这边**既不再改类别、也不再 deactivate**，否则会踩两个真 bug：
+    ///
+    /// 1. 保活把类别改成 `.playback + .mixWithOthers` → 系统不认本 App 是主音频 App，
+    ///    `MPNowPlayingInfoCenter` 写的内容进不了控制中心 / 锁屏的「正在播放」
+    ///    （用户报的「为什么系统那里没有」就是这个根）。
+    /// 2. 保活 `stop()` 里的 `setActive(false)` 会把整个 App 的会话停掉，
+    ///    正在放的歌当场被系统暂停（用户报的「退出再进来歌就暂停」）。
+    ///
+    /// 由 `MusicPlayer.activateSession()` 在真正接管时置 true，之后不再复位：
+    /// 类别已经是音乐设的 `.playback`，保活照样能在后台跑，只是不再抢所有权。
+    static var musicOwnsSession = false
+
     private var player: AVAudioPlayer?
     private var playing = false
     private var silentURL: URL?
@@ -28,8 +43,12 @@ final class BackgroundKeepAlive: ObservableObject {
         guard !playing else { return }
         do {
             let session = AVAudioSession.sharedInstance()
-            // .mixWithOthers：不打断用户正在听的音乐/视频。
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            // 音乐已经接管会话时，类别必须保持音乐设的 `.playback`（不带 .mixWithOthers），
+            // 否则控制中心 / 锁屏的「正在播放」会被系统判成「非主音频 App」而不显示。
+            if !BackgroundKeepAlive.musicOwnsSession {
+                // .mixWithOthers：不打断用户正在听的音乐/视频。
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            }
             try session.setActive(true)
 
             let url = try makeSilentWAVIfNeeded()
@@ -54,8 +73,12 @@ final class BackgroundKeepAlive: ObservableObject {
         player?.stop()
         player = nil
         playing = false
-        try? AVAudioSession.sharedInstance().setActive(false,
-                                                      options: [.notifyOthersOnDeactivation])
+        // ⚠️ 音乐在放时**绝对不能** setActive(false)：全 App 共用一条会话，
+        // 这一句会把正在播的歌一起停掉（用户报的「退出再进来歌就暂停」的根）。
+        if !BackgroundKeepAlive.musicOwnsSession {
+            try? AVAudioSession.sharedInstance().setActive(false,
+                                                          options: [.notifyOthersOnDeactivation])
+        }
         NSLog("[KeepAlive] 静音后台音频已停止")
     }
 

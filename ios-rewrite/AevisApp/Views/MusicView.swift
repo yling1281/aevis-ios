@@ -10,11 +10,22 @@ import UIKit
 //
 // 音频会话策略（用户明确要求「不要在 App 启动时抢音频焦点」）：
 // - `AVAudioSession` 只在**用户真的点了播放**时才 `setActive(true)`，App 启动时一次都不碰；
-// - 工程里还有一个全局静音保活播放器（`BackgroundKeepAlive`，也是 `.playback`），
-//   两者共用同一个 session，所以**暂停 / 播放结束都不 `setActive(false)`**——
-//   一停就会把保活那条静音也掐掉，后台就收不到主动消息了。
-// - 我们只在用户点播时把类别设成 `.playback`，不做 `.mixWithOthers`：用户点歌就是要听歌，
-//   此时盖掉别的 App 的声音是符合预期的（保活那条是静音，不受影响）。
+// - 工程里还有一个全局静音保活播放器（`BackgroundKeepAlive`），两者共用同一个 session。
+//
+// ⚠️ 2026-12-13 三处真 bug（用户报「退出再进来歌就暂停」「控制中心没有正在播放」）：
+// 1. 旧版 `activateSession()` 用 `guard !sessionReady else { return }` 这个**布尔锁**，
+//    只有第一次播放会设 category。可 `BackgroundKeepAlive.start()`（进后台时由
+//    `AevisApp` 的 `scenePhase` 调）会把类别改成 `.playback + .mixWithOthers`，
+//    回前台时 `stop()` 又 `setActive(false, .notifyOthersOnDeactivation)` ——
+//    这一下直接把整个 App 的音频会话停掉，AVPlayer 被系统暂停（歌停了）。之后
+//    因为 `sessionReady == true`，我们再也不会把类别改回来 → 永远是「混音 + 非活跃」。
+// 2. `.mixWithOthers` 让系统认为本 App **不是**主音频 App：`MPNowPlayingInfoCenter`
+//    写进去的东西进不了控制中心 / 锁屏的「正在播放」。这是「为什么系统那里没有」的根。
+// 3. 会话被停用后不重新要回来，锁屏点播放也「看起来在播但没声」。
+//
+// 现在的口径：**每次播放 / 恢复都核对一次真实会话状态**（不看布尔锁），音乐一旦接管
+// 会话就把 `BackgroundKeepAlive.musicOwnsSession` 置 true，保活那边从此既不重设
+// category、也不 deactivate —— 音乐自己在后台接着放。
 
 @MainActor
 final class MusicPlayer: ObservableObject {
@@ -58,6 +69,8 @@ final class MusicPlayer: ObservableObject {
     private var interruptionObserver: NSObjectProtocol?
     /// 回前台对账（灵动岛 / 锁屏 / 系统暂停都可能在我们不在前台时改状态）
     private var foregroundObserver: NSObjectProtocol?
+    /// 进后台：把「正在播放」和会话所有权再确认一次（锁屏 / 控制中心才认我们）
+    private var backgroundObserver: NSObjectProtocol?
     private var wasPlayingBeforeInterruption = false
     /// 锁屏 / 控制中心的封面缓存（按 songId）：下载一次复用，不跟 `AsyncImage` 重复拉
     private var artworkCache: [Int64: UIImage] = [:]
@@ -150,6 +163,23 @@ final class MusicPlayer: ObservableObject {
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.syncPlaybackState() }
+        }
+
+        // 进后台：**只做两件事** —— 把「正在播放」按真实进度重写一次、确认会话还归我们。
+        // 绝不 pause、绝不 setActive(false)：要的就是退到桌面以后歌还在放
+        // （用户原话「退出了这个 APP 再进入这个 APP 这个歌就会暂停」）。
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                guard self.song != nil, self.player.currentItem != nil else { return }
+                // `BackgroundKeepAlive` 的 `scenePhase` 回调可能比这条通知晚，也可能更早；
+                // 这里无条件再要一次会话 + 重设类别（幂等），锁屏卡就不会因为我们
+                // 被别人改成「可混音」而消失。
+                self.activateSession()
+                self.updateNowPlaying()
+            }
         }
     }
 
@@ -272,10 +302,10 @@ final class MusicPlayer: ObservableObject {
             if let current = song { Task { await load(current) } }
             return
         }
+        // 旧版这里还有一句 `try? setActive(true)`：那时 `activateSession()` 被布尔锁挡住、
+        // 根本不会重设任何东西，只能靠这一句硬要回来。现在 `activateSession()` 每次都会
+        // 核对真实会话（类别 + 活跃度），所以只留它一个入口，别两处各自改会话。
         activateSession()
-        // 打断（来电 / 闹钟）结束后系统会把 session 置回非活跃，这里再要一次，
-        // 否则在锁屏上点播放会「看起来在播但没声」。
-        try? AVAudioSession.sharedInstance().setActive(true)
         player.play()
         isPlaying = true
         updateNowPlaying()
@@ -395,16 +425,30 @@ final class MusicPlayer: ObservableObject {
         syncLiveActivityLyric()
     }
 
-    /// 首次播放时才激活（用户要求：启动不抢焦点）
+    /// 首次播放时才激活（用户要求：启动不抢焦点），之后**每次播放 / 恢复都核对一遍**。
+    ///
+    /// 关键：这里**不再用 `sessionReady` 当门闩**。真实世界是会变的 ——
+    /// `BackgroundKeepAlive` 进后台时把类别改成 `.playback + .mixWithOthers`，
+    /// 回前台时又 `setActive(false)`。一个布尔值记不住这些变化，结果就是
+    /// 「歌被暂停」「控制中心没有正在播放」两条用户投诉。现在每次都对着
+    /// `AVAudioSession.sharedInstance()` 的实际状态判断，缺什么补什么（幂等）。
     private func activateSession() {
         setupRemoteCommands()
-        guard !sessionReady else { return }
         let session = AVAudioSession.sharedInstance()
+        // 类目必须是 `.playback` **且不含 `.mixWithOthers`**：
+        // 混音的 App 不被系统当成主音频 App，锁屏 / 控制中心的「正在播放」就是空的。
+        let categoryOK = session.category == .playback
+            && !session.categoryOptions.contains(.mixWithOthers)
         do {
-            // `.allowAirPlay`：锁屏 / 控制中心能投到 HomePod、AirPods、车机
-            try session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
+            if !categoryOK {
+                // `.allowAirPlay`：锁屏 / 控制中心能投到 HomePod、AirPods、车机
+                try session.setCategory(.playback, mode: .default, options: [.allowAirPlay])
+                NSLog("[Music] 音频类别已纠正为 .playback（非混音）")
+            }
             try session.setActive(true)
             sessionReady = true
+            // 音乐接管了会话：通知保活那边**别再动 category、别再 deactivate**
+            BackgroundKeepAlive.musicOwnsSession = true
         } catch {
             // 激活失败不致命：静音键 / 后台可能受影响，但当前前台仍能出声
             NSLog("[Music] 音频会话激活失败：\(error.localizedDescription)")
@@ -417,6 +461,18 @@ final class MusicPlayer: ObservableObject {
         guard !remoteReady else { return }
         remoteReady = true
         let center = MPRemoteCommandCenter.shared()
+
+        // 先把「我们不管的」关掉。lock screen 上一次只显示两三个键，如果
+        // `skipForward/Backward` 是开的，系统会优先画那两个「15 秒」键，把我们
+        // 真正想给的上一首 / 下一首挤掉 —— 看起来就像「控制中心没有我们的控件」。
+        center.skipForwardCommand.isEnabled = false
+        center.skipBackwardCommand.isEnabled = false
+        center.seekForwardCommand.isEnabled = false
+        center.seekBackwardCommand.isEnabled = false
+        center.ratingCommand.isEnabled = false
+        center.likeCommand.isEnabled = false
+        center.dislikeCommand.isEnabled = false
+        center.bookmarkCommand.isEnabled = false
 
         center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak self] _ in
@@ -615,7 +671,10 @@ final class MusicPlayer: ObservableObject {
     /// 歌名、歌手、总时长、当前进度、播放速率、封面。缺哪个，锁屏上就少一块。
     func updateNowPlaying() {
         guard let song = song else {
+            // 只有「真的没有歌」才清空。用户返回主页 / 退到桌面**不**走这里 ——
+            // 旧版之所以控制中心空着，一半是因为分类被改成混音、一半是因为有路径把它清成了 nil。
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
             return
         }
         let total = duration > 0 ? duration : song.seconds
@@ -624,13 +683,28 @@ final class MusicPlayer: ObservableObject {
             MPMediaItemPropertyArtist: song.artist,
             MPMediaItemPropertyAlbumTitle: song.album,
             MPMediaItemPropertyPlaybackDuration: total,
+            MPMediaItemPropertyAlbumTrackCount: queue.isEmpty ? 1 : queue.count,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            // 下面三项是「系统认不认这张卡」的配套：缺 MediaType 时某些系统版本
+            // 会把它当未知类型，控制中心就不画播放器区块。
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyIsLiveStream: false,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
+        if queue.count > 1 {
+            info[MPMediaItemPropertyAlbumTrackNumber] = queueIndex + 1
+        }
         if let image = artworkCache[song.id] {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        // iOS 13+ 用播放状态决定锁屏卡停在「播放中」还是「已暂停」；
+        // 只写 rate 不写 state 时，部分机型会把它渲染成「未在播放」。
+        center.playbackState = isPlaying ? .playing : .paused
+        NSLog("[Music] NowPlaying 已更新：%@ · %@ · %.1f/%.1fs · rate=%.0f",
+              song.name, song.artist, elapsed, total, isPlaying ? 1.0 : 0.0)
     }
 
     /// 把「界面 / 锁屏 / 灵动岛」全部对齐到 `AVPlayer` 的**真实状态**。
