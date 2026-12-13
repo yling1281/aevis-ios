@@ -1539,7 +1539,23 @@ struct ChatView: View {
         await performSend(text: text, allowLineRetry: true)
     }
 
-    /// 失败后重发：删掉最后一条 user 及其后的回复，把那条 user 的原文重新送一遍。
+    /// 失败后重发：把**最后一轮**重来一遍。
+    ///
+    /// 普通文本：删掉那条 user 及其后的回复，把原文重新送一遍（一直是这么做的）。
+    ///
+    /// 分享卡片（2026-12-13 用户报「发送了这个的话，它说分享卡片不能重发一次」）：
+    /// 这里以前是 `guard lastUser.music.isEmpty else { error = "分享卡片不能重发…" }`。
+    /// 拦截的理由本身没错 —— 卡片的 `content` 是**给模型看的说明文字**（`[分享了歌曲] 歌名 · 歌手`），
+    /// 拿它当用户原话再发一遍等于让用户把这句话说两次；但结论不该是「不能重发」：
+    /// 首轮正好赶上 `/v1/llm/chat` 返 400 4003 失败时，用户就**永远发不出去**了。
+    ///
+    /// 正确做法是换一种方式重发（和分享面板当时走的是同一条路）：
+    ///   1. 卡片气泡**留在原地**：`Msg.music` 那份 payload 就是卡片本身，
+    ///      既不需要重建、也绝不能新建第二条（否则会「两条卡片」）；
+    ///   2. 只砍掉卡片之后这一轮的残骸：空占位已经由 `reportFailure` 撤掉，
+    ///      半截回复（尾巴带「回复中断」那句）留着会让新一轮回复挂在它下面；
+    ///   3. `appendText: false` 重开一轮 —— 不往会话里插任何文本，
+    ///      上下文里卡片那条 `content` 仍然只出现一次（`performSend` 里 `dropLast` 掉新占位）。
     @MainActor
     private func resend() async {
         guard session.token != nil else {
@@ -1547,18 +1563,21 @@ struct ChatView: View {
             withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
             return
         }
-        guard let lastUser = msgs.last(where: { $0.role == "user" }) else { return }
-        // 分享卡片不能「重发」：它的 content 是给模型看的说明文字，原样重发等于把那句说明
-        // 当成用户原话再说一遍。要重来就回音乐页再分享一次。
-        guard lastUser.music.isEmpty else {
-            error = "分享卡片不能重发，重新分享一次吧"
-            errorKind = .retry
+        // 正在收上一轮时不允许再开一轮（错误条按钮已 disabled，这里再兜一次）
+        guard !sending else { return }
+        guard let lastUserIdx = msgs.lastIndex(where: { $0.role == "user" }) else { return }
+        let lastUser = msgs[lastUserIdx]
+
+        if !lastUser.music.isEmpty {
+            // 卡片（`content` 是给模型的说明，`music` 是界面载荷）：卡片保留，只清掉这一轮的回复。
+            msgs = Array(msgs.prefix(through: lastUserIdx))
+            LocalStore.save(pid: persona.id, msgs: msgs)
+            await performSend(text: "", allowLineRetry: true, appendText: false)
             return
         }
+
         let text = lastUser.content
-        if let idx = msgs.lastIndex(where: { $0.role == "user" }) {
-            msgs = Array(msgs.prefix(upTo: idx))
-        }
+        msgs = Array(msgs.prefix(upTo: lastUserIdx))
         LocalStore.save(pid: persona.id, msgs: msgs)
         await performSend(text: text, allowLineRetry: true)
     }
@@ -1729,7 +1748,9 @@ struct ChatView: View {
     }
 
     /// 错误 → (人话提示, 动作类型)。覆盖：401/4401/403 掉签、4113/4114/4115 账号状态、
-    /// 402/额度不足、SSL/网络、其它。文案一律走 `APIError.userFacingMessage`，本文件不写死。
+    /// 402/额度不足、SSL/网络、其它。服务端给了 msg 的一律走 `APIError.userFacingMessage`
+    /// （全工程唯一口径，本文件不另写一套）；只有**服务端连 msg 都没给**时，
+    /// 这里补一句「状态码 + 这一轮没发出去 + 可以重发」—— 不糊成「网络不太稳定」。
     static func classify(_ error: Error) -> (String, ErrorKind) {
         if let api = error as? APIError {
             switch api {
@@ -1740,8 +1761,14 @@ struct ChatView: View {
                 if code == 402 || code == 4020 || code == 4021 || code == 4022 {
                     return ("本周额度已用完，请充值墨点或开通会员。", .recharge)
                 }
-                let m = msg.isEmpty ? "请求失败（\(code)）" : msg
-                return (m, .retry)
+                // 服务端给了人话就原样用它（`userFacingMessage` 的同一套口径：服务端 msg 优先）。
+                // `attemptChatStream` 非 2xx 时 msg 恒为空串（它只抛状态码），
+                // 以前这里补的是「请求失败（400）」—— 纯技术话术，用户不知道发生了什么、
+                // 也不知道下一步做什么（2026-12-13 用户报分享卡片发不出去就是这个 400）。
+                // 现在空 msg 时给出「状态码 + 这一轮没发出去 + 可以重发」三件事。
+                if !msg.isEmpty { return (msg, .retry) }
+                let head = code > 0 ? "服务端返回 \(code)" : "线路暂不可用"
+                return (head + "，这一轮没有发出去，可点「重发」再试一次。", .retry)
             case let .decode(m):
                 return ("数据解析失败：\(m)", .retry)
             case .offline:
