@@ -140,73 +140,45 @@ enum UpdatePageBuilder {
         <meta name="color-scheme" content="light dark">
         <title>Aevis 更新</title>
         <style>
-          :root {
-            --ink: #1C2231;
-            --ink-dim: #6B7183;
-            --accent: #2F3A56;
-            --card-fill: rgba(255, 255, 255, 0.56);
-            --card-line: rgba(255, 255, 255, 0.74);
-            --card-shadow: 0 14px 36px rgba(28, 34, 49, 0.12);
-            --chip: rgba(47, 58, 86, 0.08);
-            --panel: rgba(255, 255, 255, 0.42);
-            --panel-line: rgba(47, 58, 86, 0.10);
-            --btn-text: #FFFFFF;
-            --ghost: rgba(47, 58, 86, 0.06);
-          }
-          @media (prefers-color-scheme: dark) {
-            :root {
-              --ink: #F2F1EC;
-              --ink-dim: #9EA2AE;
-              --accent: #A9B7D8;
-              --card-fill: rgba(30, 32, 40, 0.54);
-              --card-line: rgba(255, 255, 255, 0.10);
-              --card-shadow: 0 14px 36px rgba(0, 0, 0, 0.46);
-              --chip: rgba(169, 183, 216, 0.14);
-              --panel: rgba(255, 255, 255, 0.05);
-              --panel-line: rgba(255, 255, 255, 0.08);
-              --btn-text: #16181F;
-              --ghost: rgba(255, 255, 255, 0.07);
-            }
-          }
-          * {
-            box-sizing: border-box;
-            -webkit-tap-highlight-color: transparent;
-          }
+          /* 2026-12-13 全量重做（用户：「更新页面为什么弹窗现在变成这样子了」）。
+             上一版三个毛病：① `.card` 用 `flex:1 1 auto` 撑满整屏，更新说明只有一条时
+             中间空出一大片；② 底部按钮被 `margin-top:auto` 顶到最远，卡片看着像断了；
+             ③ 右上角有个半透明圆斑，是 `backdrop-filter` 叠在无背景元素上的渲染残影。
+             这一版：卡片**贴底、高度跟内容走**，内容多才滚动；不用任何装饰性伪元素。 */
+          * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
           html, body {
             margin: 0;
             padding: 0;
-            height: 100%;
             background: transparent;
           }
           body {
-            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
-            color: var(--ink);
-            -webkit-font-smoothing: antialiased;
-            -webkit-user-select: none;
-            user-select: none;
-            display: flex;
-            padding: calc(12px + env(safe-area-inset-top)) 16px calc(12px + env(safe-area-inset-bottom)) 16px;
-          }
-          .card {
-            flex: 1 1 auto;
-            min-height: 0;
+            min-height: 100vh;
             display: flex;
             flex-direction: column;
-            border-radius: 26px;
+            /* 贴底升起：卡片多高就多高，剩余空间留在上方（露出后面模糊的主页） */
+            justify-content: flex-end;
+            padding: 0 12px calc(10px + env(safe-area-inset-bottom)) 12px;
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+            color: #1C2231;
+            -webkit-font-smoothing: antialiased;
+          }
+
+          .card {
+            width: 100%;
+            max-height: 88vh;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
             padding: 20px 18px 16px 18px;
-            background: var(--card-fill);
-            border: 1px solid var(--card-line);
-            box-shadow: var(--card-shadow);
-            -webkit-backdrop-filter: blur(26px) saturate(170%);
-            backdrop-filter: blur(26px) saturate(170%);
-            overflow: hidden;
+            border-radius: 28px;
+            background: rgba(250, 249, 246, 0.95);
+            -webkit-backdrop-filter: saturate(180%) blur(24px);
+            backdrop-filter: saturate(180%) blur(24px);
+            box-shadow: 0 18px 48px rgba(20, 24, 36, 0.16), 0 0 0 0.5px rgba(31, 45, 63, 0.07);
           }
-          @supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
-            .card { background: rgba(250, 249, 246, 0.96); }
-            @media (prefers-color-scheme: dark) {
-              .card { background: rgba(22, 24, 30, 0.96); }
-            }
-          }
+
+          /* ---- 头部：图标 + 标题 + 版本行 ---- */
           .head {
             display: flex;
             align-items: center;
@@ -214,71 +186,108 @@ enum UpdatePageBuilder {
             flex: 0 0 auto;
           }
           .logo {
-            width: 46px;
-            height: 46px;
-            flex: 0 0 46px;
-            border-radius: 15px;
+            width: 44px;
+            height: 44px;
+            flex: 0 0 44px;
+            border-radius: 14px;
             overflow: hidden;
-            box-shadow: 0 6px 16px rgba(28, 34, 49, 0.22);
           }
-          .logo svg { display: block; width: 46px; height: 46px; }
-          .titles { min-width: 0; }
+          .logo svg { display: block; width: 44px; height: 44px; }
+          .titles {
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+          }
           .title {
-            font-size: 18px;
+            font-size: 17px;
             font-weight: 700;
+            line-height: 1.2;
             letter-spacing: 0.2px;
-            line-height: 1.25;
-            color: var(--accent);
           }
           .subline {
-            margin-top: 4px;
-            font-size: 11.5px;
-            color: var(--ink-dim);
-            font-variant-numeric: tabular-nums;
             display: flex;
             align-items: center;
             gap: 6px;
+            font-size: 12px;
+            line-height: 1.2;
           }
-          .ver-old { text-decoration: line-through; opacity: 0.8; }
-          .arrow { opacity: 0.55; }
-          .ver-new {
-            font-weight: 700;
-            color: var(--accent);
-          }
+          .ver-old { color: #8A90A0; font-variant-numeric: tabular-nums; }
+          .arrow { color: #B4BAC8; font-size: 11px; }
+          .ver-new { color: #2F3A56; font-weight: 700; font-variant-numeric: tabular-nums; }
           .chip {
-            margin-left: 2px;
             padding: 1px 7px;
             border-radius: 8px;
+            background: rgba(47, 58, 86, 0.08);
+            color: #5A6478;
             font-size: 10.5px;
-            font-weight: 600;
-            color: var(--ink-dim);
-            background: var(--chip);
             font-variant-numeric: tabular-nums;
-            text-decoration: none;
           }
-          .force-block {
+
+          /* ---- 更新内容：自适应高度，超了内部滚动 ---- */
+          .section {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-height: 0;
+            padding: 12px 14px;
+            border-radius: 16px;
+            background: rgba(255, 255, 255, 0.72);
+            box-shadow: inset 0 0 0 0.5px rgba(31, 45, 63, 0.06);
+          }
+          .section-title {
             flex: 0 0 auto;
+            font-size: 13px;
+            font-weight: 700;
+            color: #2F3A56;
+          }
+          .notes {
+            margin: 0;
+            padding: 0;
+            list-style: none;
+            min-height: 0;
+            max-height: 34vh;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+          }
+          .notes li {
+            position: relative;
+            padding-left: 13px;
+            font-size: 13.5px;
+            line-height: 1.6;
+            color: #3A4152;
+            word-break: break-word;
+          }
+          .notes li + li { margin-top: 6px; }
+          .notes li::before {
+            content: "";
+            position: absolute;
+            left: 2px;
+            top: 0.62em;
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: #A9B0C2;
+          }
+
+          /* ---- 强制更新的分步指引（非强制时 display:none）---- */
+          .force-block {
             display: __FORCE_DISPLAY__;
             flex-direction: column;
-            gap: 7px;
-            margin-top: 14px;
-            padding: 12px 13px;
+            gap: 8px;
+            flex: 0 0 auto;
+            padding: 12px 14px;
             border-radius: 16px;
-            background: var(--panel);
-            border: 1px solid var(--panel-line);
+            background: rgba(47, 58, 86, 0.055);
           }
-          .force-title {
-            font-size: 12.5px;
-            font-weight: 600;
-            color: var(--accent);
-          }
+          .force-title { font-size: 13px; font-weight: 700; color: #2F3A56; }
           .step {
             display: flex;
             align-items: flex-start;
             gap: 8px;
-            font-size: 12px;
-            line-height: 1.45;
-            color: var(--ink-dim);
+            font-size: 12.5px;
+            line-height: 1.5;
+            color: #4A5265;
           }
           .step-num {
             flex: 0 0 16px;
@@ -286,131 +295,99 @@ enum UpdatePageBuilder {
             height: 16px;
             margin-top: 1px;
             border-radius: 50%;
-            background: var(--accent);
-            color: var(--btn-text);
+            background: #2F3A56;
+            color: #FFFFFF;
             font-size: 10px;
             font-weight: 700;
-            line-height: 16px;
             text-align: center;
+            line-height: 16px;
           }
-          .section {
-            flex: 0 1 auto;
-            min-height: 0;
-            max-height: 320px;
+
+          /* ---- 底部：说明 + 主按钮 + 稍后 ---- */
+          .foot {
             display: flex;
             flex-direction: column;
-            margin-top: 14px;
-            padding: 14px 14px 10px 14px;
-            border-radius: 18px;
-            background: var(--panel);
-            border: 1px solid var(--panel-line);
-          }
-          .section-title {
+            gap: 10px;
             flex: 0 0 auto;
-            font-size: 12.5px;
-            font-weight: 600;
-            color: var(--accent);
-            letter-spacing: 0.3px;
-          }
-          .notes {
-            flex: 0 1 auto;
-            min-height: 0;
-            max-height: 250px;
-            margin: 9px 0 0 0;
-            padding: 0 2px 0 0;
-            list-style: none;
-            overflow-y: auto;
-            -webkit-overflow-scrolling: touch;
-            font-size: 13.5px;
-            line-height: 1.62;
-            color: var(--ink);
-          }
-          .notes li {
-            position: relative;
-            padding-left: 14px;
-            margin: 0 0 7px 0;
-            word-break: break-word;
-          }
-          .notes li:last-child { margin-bottom: 0; }
-          .notes li::before {
-            content: "";
-            position: absolute;
-            left: 2px;
-            top: 8px;
-            width: 5px;
-            height: 5px;
-            border-radius: 50%;
-            background: var(--accent);
-            opacity: 0.6;
-          }
-          .foot {
-            flex: 0 0 auto;
-            margin-top: auto;
-            padding-top: 14px;
           }
           .hint {
-            font-size: 11px;
-            line-height: 1.5;
-            color: var(--ink-dim);
-            margin-bottom: 10px;
+            font-size: 11.5px;
+            line-height: 1.55;
+            color: #7A8296;
           }
           button {
             font-family: inherit;
             border: 0;
-            width: 100%;
             cursor: pointer;
+            -webkit-appearance: none;
           }
           .primary {
-            height: 50px;
-            border-radius: 15px;
-            font-size: 15.5px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 52px;
+            border-radius: 14px;
+            background: #2F3A56;
+            color: #FFFFFF;
+            font-size: 16px;
             font-weight: 600;
-            color: var(--btn-text);
-            background: linear-gradient(180deg, #404C6B 0%, #2F3A56 100%);
-            box-shadow: 0 8px 20px rgba(47, 58, 86, 0.30);
-            transition: transform 0.12s ease, box-shadow 0.12s ease;
+            letter-spacing: 0.3px;
+            box-shadow: 0 8px 20px rgba(47, 58, 86, 0.20);
+            transition: transform 0.12s ease, opacity 0.12s ease;
           }
-          @media (prefers-color-scheme: dark) {
-            .primary {
-              background: linear-gradient(180deg, #C3CFE8 0%, #A9B7D8 100%);
-              box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
-            }
-          }
-          .primary:active {
-            transform: scale(0.978);
-            box-shadow: 0 4px 12px rgba(47, 58, 86, 0.24);
-          }
+          .primary:active { transform: scale(0.985); opacity: 0.92; }
           .ghost {
             display: __LATER_DISPLAY__;
             align-items: center;
             justify-content: center;
-            height: 36px;
-            margin-top: 8px;
+            height: 42px;
             border-radius: 12px;
-            border: 1px solid var(--panel-line);
-            font-size: 13px;
-            font-weight: 500;
-            color: var(--ink-dim);
-            background: var(--chip);
+            background: transparent;
+            color: #8A90A0;
+            font-size: 14px;
+            transition: background 0.12s ease;
           }
-          .ghost:active { opacity: 0.7; }
+          .ghost:active { background: rgba(31, 45, 63, 0.05); }
+
+          /* ---- 深色 ---- */
+          @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+            .card { background: rgb(250, 249, 246); }
+            @media (prefers-color-scheme: dark) {
+              .card { background: rgb(22, 24, 30); }
+            }
+          }
+          @media (prefers-color-scheme: dark) {
+            body { color: #EDEFF5; }
+            .card {
+              background: rgba(22, 24, 30, 0.95);
+              box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+            }
+            .ver-old { color: #8890A4; }
+            .ver-new { color: #C6D0E8; }
+            .chip { background: rgba(169, 183, 216, 0.14); color: #A9B7D8; }
+            .section { background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.07); }
+            .section-title { color: #C6D0E8; }
+            .notes li { color: #C9CEDA; }
+            .notes li::before { background: #6B7488; }
+            .force-block { background: rgba(169, 183, 216, 0.10); }
+            .force-title { color: #C6D0E8; }
+            .step { color: #A8B0C2; }
+            .step-num { background: #A9B7D8; color: #16181E; }
+            .hint { color: #8890A4; }
+            .primary { background: #A9B7D8; color: #16181E; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32); }
+            .ghost { color: #98A0B4; }
+            .ghost:active { background: rgba(255, 255, 255, 0.06); }
+          }
         </style>
         </head>
         <body>
           <div class="card">
             <div class="head">
               <div class="logo">
-                <svg viewBox="0 0 46 46">
-                  <defs>
-                    <linearGradient id="aevisMark" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0" stop-color="#A99BF5"></stop>
-                      <stop offset="0.55" stop-color="#6F7CA8"></stop>
-                      <stop offset="1" stop-color="#2F3A56"></stop>
-                    </linearGradient>
-                  </defs>
-                  <rect x="0" y="0" width="46" height="46" rx="15" fill="url(#aevisMark)"></rect>
-                  <path d="M22.6 12.4 L31.2 33.4 L26.5 33.4 L22.6 22.9 L18.7 33.4 L14 33.4 Z" fill="#FFF8EC"></path>
-                  <circle cx="33.4" cy="13.6" r="2.6" fill="#FFC6A6"></circle>
+                <svg viewBox="0 0 46 46" width="44" height="44" aria-hidden="true">
+                  <rect x="0" y="0" width="46" height="46" rx="13" fill="#2F3A56"></rect>
+                  <path d="M22.6 12.4 L31.2 33.4 L26.5 33.4 L22.6 22.9 L18.7 33.4 L14 33.4 Z" fill="#FBF8F2"></path>
+                  <circle cx="33.2" cy="14.2" r="2.4" fill="#E8B08A"></circle>
                 </svg>
               </div>
               <div class="titles">
@@ -419,16 +396,9 @@ enum UpdatePageBuilder {
                   <span class="ver-old">__CURRENT__</span>
                   <span class="arrow">&#8594;</span>
                   <span class="ver-new">__LATEST__</span>
-                  <span class="chip">build __BUILD__</span>
+                  <span class="chip">当前 build __BUILD__</span>
                 </div>
               </div>
-            </div>
-
-            <div class="force-block">
-              <div class="force-title">安装包已就绪（__LATEST__）</div>
-              <div class="step"><span class="step-num">1</span><span>点下方「下载安装包」，浏览器会开始下载</span></div>
-              <div class="step"><span class="step-num">2</span><span>下完在「文件」里找到它，用全能签导入签名安装</span></div>
-              <div class="step"><span class="step-num">3</span><span>装好后重新打开 Aevis 即可继续使用</span></div>
             </div>
 
             <div class="section">
@@ -436,6 +406,13 @@ enum UpdatePageBuilder {
               <ul class="notes">
                   __NOTES__
               </ul>
+            </div>
+
+            <div class="force-block">
+              <div class="force-title">安装包已就绪（__LATEST__）</div>
+              <div class="step"><span class="step-num">1</span><span>点下方「下载安装包」，浏览器会开始下载</span></div>
+              <div class="step"><span class="step-num">2</span><span>下完在「文件」里找到它，用全能签导入签名安装</span></div>
+              <div class="step"><span class="step-num">3</span><span>装好后重新打开 Aevis 即可继续使用</span></div>
             </div>
 
             <div class="foot">

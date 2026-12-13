@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - 材质 Token（2026-11-25 定妆；2026-12-12 透明度下调 + 分 iOS 版本）
 //
@@ -618,31 +619,38 @@ struct InkIcon: View {
 ///
 /// **iPhone 全系（最宽 16 Pro Max 440pt）都走原样分支，版式一个像素都不变。**
 private struct PhoneCanvasModifier: ViewModifier {
-    /// 手机画布最大宽度：iPhone 16 Pro Max 是 440，取它当上限
+    /// 手机画布最大宽度：iPhone 16 Pro Max 是 440，取 393 作上限（iPhone 15/16 Pro 的实际宽度），
+    /// 这样在 iPad 上锁出来的形状最贴近用户自己的手机。
     let maxWidth: CGFloat
     /// 高宽比：19.5:9 约等于 2.1667，取 2.16（iPhone 15/16 全系）
     let aspect: CGFloat
 
+    /// iPad / Mac 才算"宽设备"。iPhone 上无论容器怎么撑，都必须按手机宽度收住。
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+    }
+
     func body(content: Content) -> some View {
         GeometryReader { geo in
-            if geo.size.width <= maxWidth {
-                // iPhone：原样返回，不插任何 frame 干预（避免动到现有版式）
-                content
-            } else {
-                // iPad / 分屏 / 横屏：锁成手机比例，居中，四周黑
-                content
-                    .frame(width: maxWidth, height: min(geo.size.height, maxWidth * aspect))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
-            }
+            // 2026-12-13 二次修：真机上容器宽度可能被某个子视图撑得比屏幕还宽
+            // （截图里顶栏右侧 4 个圆按钮、控制行「下一首/队列」全被挤出屏幕）。
+            // 所以 iPhone 上**宽度硬封顶到屏幕物理宽**，不再信 `geo.size.width`。
+            let screenW = UIScreen.main.bounds.width
+            let w = isPhone ? min(geo.size.width, screenW) : min(maxWidth, geo.size.width)
+            let h = isPhone ? geo.size.height : min(geo.size.height, w * aspect)
+
+            content
+                .frame(width: w, height: h)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(isPhone ? Color.clear : Color.black)
         }
     }
 }
 
 extension View {
-    /// 把内容强制锁进手机画布（宽不超过 440、比例 19.5:9、居中）。
-    /// iPhone 上无副作用；iPad / 分屏 / 横屏上变成有黑边的手机形状。
-    func phoneCanvas(maxWidth: CGFloat = 440) -> some View {
+    /// 把内容强制锁进手机画布（宽不超过 maxWidth、比例 19.5:9、居中）。
+    /// iPhone 上宽度封顶到屏幕物理宽，内容再也不会被撑宽；iPad 上变成有黑边的手机形状。
+    func phoneCanvas(maxWidth: CGFloat = 393) -> some View {
         modifier(PhoneCanvasModifier(maxWidth: maxWidth, aspect: 2.16))
     }
 }
