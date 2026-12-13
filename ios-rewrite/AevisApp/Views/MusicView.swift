@@ -949,6 +949,9 @@ struct MusicCloudBrowser: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 2026-12-13：强制锁成手机比例（宽 ≤ 440）。iPad / 分屏 / 横屏上内容不再被拉宽，
+        // 而是居中成一块手机画布。iPhone 上走原样分支，版式不变。
+        .phoneCanvas()
         .aeEdgeSwipeBack { dismiss() }
         .onChange(of: query) { value in scheduleSearch(value) }
         // 在本页登录成功 → 立刻补一次「我的音乐」，不用退出去再进来

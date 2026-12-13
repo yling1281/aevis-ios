@@ -28,12 +28,6 @@ struct AevisApp: App {
     /// 这样用户从后台切回来也能看到「强制更新」，不必杀掉进程重开。
     @Environment(\.scenePhase) private var scenePhase
 
-    /// iPad 上跑「Aevis 后台」而不是客户端（2026-12-07）。
-    /// 这是同一个 App 包：iPad 打开就是后台，iPhone 打开还是原来的客户端。
-    private var isPadAdmin: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad
-    }
-
     /// CI 截图模式（-demo）下不检查更新、不弹窗，避免网络和弹窗干扰截图。
     private var isDemo: Bool {
         #if DEBUG

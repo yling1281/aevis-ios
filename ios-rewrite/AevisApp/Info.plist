@@ -51,6 +51,16 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<!-- 2026-12-13 用户拍板：「我们这个不适配平板，只适配手机」。
+	     设备族已改成 1（只 iPhone），下面这两个键是二次保险：
+	     万一以后谁把 TARGETED_DEVICE_FAMILY 改回 1,2，iPad 上也不许横屏、不许分屏，
+	     只能整屏竖屏跑 —— 否则 iPad 上一分屏，窗口就成了宽扁形，整页被拉宽成「横屏感」。 -->
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于显示你所在城市的天气</string>
 	<!-- 2026-11-25 补：主题页「选相册图片当背景」与账号中心「更换头像」都走系统相册选择器。

@@ -148,6 +148,9 @@ struct MusicPlayerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
+        // 2026-12-13：强制锁成手机比例（宽 ≤ 440）。iPad / 分屏 / 横屏上不再被拉宽，
+        // 内容居中成一块手机画布。iPhone 上走原样分支，版式不变。
+        .phoneCanvas()
         // ⚠️ 这里**不能**再挂 `.aeEdgeSwipeBack`：它是整屏跟着手指横滑的返回修饰符，
         // 用户投诉的「往右滑才进得来」就是这类横向位移造成的。返回只走顶栏胶囊里的向下箭头。
         .sheet(isPresented: $showQueue) { MusicQueueSheet() }

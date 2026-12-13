@@ -600,3 +600,49 @@ struct InkIcon: View {
             .accessibilityLabel("墨点")
     }
 }
+
+// MARK: - 强制手机画布（2026-12-13）
+
+/// 把内容强制锁进「手机形状」，任何比 iPhone 更宽的容器都不许把内容拉宽。
+///
+/// 用户原话（这一轮的判据）：「我们这个不适配平板，只适配手机，你看一下是不是比例的问题，
+/// 能不能强制性把它这个比例，就是放到一个顶，就是把适配到这个苹果手机。」
+///
+/// 病根是两层，两层都要治：
+/// 1. `AevisApp.xcodeproj/project.pbxproj` 里 `TARGETED_DEVICE_FAMILY = "1,2"` ——
+///    App 自己声明支持 iPad，于是 iPad 上按 iPad 原生尺寸跑（还能分屏 / 横屏），
+///    `maxWidth: .infinity` 把每一层都拉满，音乐页就成了又宽又扁的样子 ——
+///    用户反复说的「还是横的」「像平板」就是它。已改回 `1`（只 iPhone）。
+/// 2. 代码层再兜一道：容器宽超过手机上限时，把内容装进 440×950 的画布居中，四周留黑。
+///    这样即使将来又把设备族改回去、或者 iPad 上跑分屏，版式也只会是手机比例。
+///
+/// **iPhone 全系（最宽 16 Pro Max 440pt）都走原样分支，版式一个像素都不变。**
+private struct PhoneCanvasModifier: ViewModifier {
+    /// 手机画布最大宽度：iPhone 16 Pro Max 是 440，取它当上限
+    let maxWidth: CGFloat
+    /// 高宽比：19.5:9 约等于 2.1667，取 2.16（iPhone 15/16 全系）
+    let aspect: CGFloat
+
+    func body(content: Content) -> some View {
+        GeometryReader { geo in
+            if geo.size.width <= maxWidth {
+                // iPhone：原样返回，不插任何 frame 干预（避免动到现有版式）
+                content
+            } else {
+                // iPad / 分屏 / 横屏：锁成手机比例，居中，四周黑
+                content
+                    .frame(width: maxWidth, height: min(geo.size.height, maxWidth * aspect))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+            }
+        }
+    }
+}
+
+extension View {
+    /// 把内容强制锁进手机画布（宽不超过 440、比例 19.5:9、居中）。
+    /// iPhone 上无副作用；iPad / 分屏 / 横屏上变成有黑边的手机形状。
+    func phoneCanvas(maxWidth: CGFloat = 440) -> some View {
+        modifier(PhoneCanvasModifier(maxWidth: maxWidth, aspect: 2.16))
+    }
+}
