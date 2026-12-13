@@ -97,6 +97,9 @@
 		A10000000000000000000107 /* NeteaseLoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000106 /* NeteaseLoginSheet.swift */; };
 		A10000000000000000000108 /* NeteaseWebLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000107 /* NeteaseWebLoginView.swift */; };
 		A10000000000000000000109 /* NeteaseMineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000109 /* NeteaseMineView.swift */; };
+		A1000000000000000000010A /* MusicShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010A /* MusicShareCard.swift */; };
+		A1000000000000000000010C /* NeteaseAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010C /* NeteaseAccountView.swift */; };
+		A1000000000000000000010B /* NeteaseToplistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010B /* NeteaseToplistView.swift */; };
 		A20000000000000000000001 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* AppIcon60x60@2x.png */; };
 		A20000000000000000000002 /* AppIcon60x60@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* AppIcon60x60@3x.png */; };
 		A20000000000000000000003 /* AppIcon1024.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* AppIcon1024.png */; };
@@ -236,6 +239,9 @@
 		B10000000000000000000106 /* NeteaseLoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseLoginSheet.swift; sourceTree = "<group>"; };
 		B10000000000000000000107 /* NeteaseWebLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseWebLoginView.swift; sourceTree = "<group>"; };
 		B10000000000000000000109 /* NeteaseMineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseMineView.swift; sourceTree = "<group>"; };
+		B1000000000000000000010A /* MusicShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicShareCard.swift; sourceTree = "<group>"; };
+		B1000000000000000000010C /* NeteaseAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseAccountView.swift; sourceTree = "<group>"; };
+		B1000000000000000000010B /* NeteaseToplistView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseToplistView.swift; sourceTree = "<group>"; };
 		B10000000000000000000039 /* NetPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPathMonitor.swift; sourceTree = "<group>"; };
 		B20000000000000000000011 /* brand-qq.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-qq.png"; sourceTree = "<group>"; };
 		B20000000000000000000012 /* brand-wechat.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "brand-wechat.png"; sourceTree = "<group>"; };
@@ -406,6 +412,9 @@
 				B10000000000000000000106 /* NeteaseLoginSheet.swift */,
 				B10000000000000000000107 /* NeteaseWebLoginView.swift */,
 				B10000000000000000000109 /* NeteaseMineView.swift */,
+				B1000000000000000000010A /* MusicShareCard.swift */,
+				B1000000000000000000010C /* NeteaseAccountView.swift */,
+				B1000000000000000000010B /* NeteaseToplistView.swift */,
 				B10800000000000000000004 /* UpdateWebView.swift */,
 			);
 			path = Views;
@@ -674,6 +683,9 @@
 				A10000000000000000000107 /* NeteaseLoginSheet.swift in Sources */,
 				A10000000000000000000108 /* NeteaseWebLoginView.swift in Sources */,
 				A10000000000000000000109 /* NeteaseMineView.swift in Sources */,
+				A1000000000000000000010A /* MusicShareCard.swift in Sources */,
+				A1000000000000000000010C /* NeteaseAccountView.swift in Sources */,
+				A1000000000000000000010B /* NeteaseToplistView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -747,7 +759,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 105;
+				CURRENT_PROJECT_VERSION = 106;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -756,7 +768,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.98;
+				MARKETING_VERSION = 2.99;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -770,7 +782,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 105;
+				CURRENT_PROJECT_VERSION = 106;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -779,7 +791,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.98;
+				MARKETING_VERSION = 2.99;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -793,7 +805,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 105;
+				CURRENT_PROJECT_VERSION = 106;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AevisMusicWidget/Info.plist;
@@ -803,7 +815,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.98;
+				MARKETING_VERSION = 2.99;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app.AevisMusicWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -818,7 +830,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 105;
+				CURRENT_PROJECT_VERSION = 106;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AevisMusicWidget/Info.plist;
@@ -828,7 +840,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.98;
+				MARKETING_VERSION = 2.99;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app.AevisMusicWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

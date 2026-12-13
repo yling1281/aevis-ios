@@ -173,6 +173,7 @@ struct MusicPlayerView: View {
             MusicShareSheet(songName: player.song?.name ?? "",
                             artist: player.song?.artist ?? "",
                             songID: player.song?.id,
+                            cover: player.song?.cover?.absoluteString ?? "",
                             personas: personas)
         }
         .sheet(isPresented: $showSubtitle) { MusicSubtitleSheet() }
@@ -299,8 +300,24 @@ struct MusicPlayerView: View {
     /// ⑥ 底部 5 图标（喜欢 / 评论 / 投放 / 视频 / 分享）
     private func soloPage(_ geo: GeometryProxy) -> some View {
         VStack(spacing: 0) {
-            lyricCapsule
-                .padding(.top, 6)
+            // ⚠️ 2026-12-13 补回四个入口：个人听态原来**一个入口都没有** ——
+            // 那四个圆钮只长在 `topBar` 上（= 一起听那套），所以切到单人听之后
+            // 既切不回一起听（用户原话「切换到单人听之后切不换回去」），
+            // 也进不去「我的音乐库 / 设置 / 网易云」。
+            // 现在原样搬一份到歌词胶囊右边，逻辑与一起听态共用 `circleButton` + `toggleTogether()`。
+            HStack(spacing: 8) {
+                lyricCapsule
+
+                circleButton(.musicList, "我的音乐库") { showLibrary = true }
+                circleButton(.gear, "设置") { showSubtitle = true }
+                circleButton(.musicNote, "网易云") { showBrowser = true }
+                circleButton(together ? .personDouble : .person,
+                             together ? "一起听：已开启" : "一起听：已关闭",
+                             active: together) {
+                    toggleTogether()
+                }
+            }
+            .padding(.top, 6)
 
             soloTitleRow
                 .padding(.top, 10)
@@ -404,7 +421,11 @@ struct MusicPlayerView: View {
     private func soloStage(_ geo: GeometryProxy) -> some View {
         ZStack {
             if soloStageMode == .lyrics {
-                lyricPanel(activeSize: 30, restSize: 26, restOpacity: 0.35,
+                // 2026-12-13 缩字号：用户原话「这个音乐的字就是很大」。
+                // 原来 30 / 26，一行中文歌词在 390 宽上已经顶到两边，
+                // 「编曲：C.Y.Kong/唐奕聪/Davy Chan」这种长行直接折两行、把整屏占满。
+                // 现在降到 24 / 20（非当前行也一并缩小），行距由 14 收到 12。
+                lyricPanel(activeSize: 24, restSize: 20, restOpacity: 0.35,
                            restWeight: .semibold, activeOpacity: 1)
             } else {
                 soloCoverStage(geo)
@@ -489,8 +510,8 @@ struct MusicPlayerView: View {
                 Spacer(minLength: 0)
                 Text(MusicTime.short(max(total, 0)))
             }
-            .font(.system(size: 12))
-            .foregroundStyle(Color.white.opacity(0.6))
+            .font(.system(size: 13))   // 2026-12-13：12 → 13（用户「下面那个有很小啥的」）
+            .foregroundStyle(Color.white.opacity(0.66))
             .monospacedDigit()
         }
     }
@@ -499,15 +520,15 @@ struct MusicPlayerView: View {
 
     private var soloControls: some View {
         HStack(spacing: 0) {
-            iconButton(repeatIcon, "循环模式", size: 22) { player.cycleRepeat() }
+            iconButton(repeatIcon, "循环模式", size: 25) { player.cycleRepeat() }
             Spacer(minLength: 0)
-            iconButton(.prev, "上一首", size: 24) { player.previous() }
+            iconButton(.prev, "上一首", size: 28) { player.previous() }
             Spacer(minLength: 0)
             soloPlayButton
             Spacer(minLength: 0)
-            iconButton(.next, "下一首", size: 24) { player.next() }
+            iconButton(.next, "下一首", size: 28) { player.next() }
             Spacer(minLength: 0)
-            iconButton(.queue, "播放列表", size: 22) { showQueue = true }
+            iconButton(.queue, "播放列表", size: 25) { showQueue = true }
         }
     }
 
@@ -541,15 +562,27 @@ struct MusicPlayerView: View {
     private var soloBottomRow: some View {
         HStack(spacing: 0) {
             iconButton(.heart,
-                       "喜欢", size: 22,
+                       "喜欢", size: 25,
                        filled: store.isLiked(player.song?.id),
                        tint: store.isLiked(player.song?.id) ? Color.hex(0xE15C6B) : Color.white.opacity(0.92)) {
                 toggleLike()
             }
-            iconButton(.comment, "热门评论", size: 22) { showComments = true }
-            iconButton(.airplay, "投放到设备", size: 22) { showToast("附近没有可投放的设备") }
-            iconButton(.videoSquare, "这支歌的视频", size: 22) { showToast("这首歌还没有 MV") }
-            iconButton(.share, "分享这首歌", size: 22) { showShare = true }
+            iconButton(.comment, "热门评论", size: 25) { showComments = true }
+            // 中间那颗原来是自己画的 `.airplay` + 假提示「附近没有可投放的设备」——
+            // 2.96 只在「一起听」那套的次行换成了系统 `AVRoutePickerView`，**单人听这套漏了**。
+            // 现在这里也是真控件：点了直接出系统设备列表（蓝牙耳机 / 音箱 / AirPlay / 本机）。
+            // ⚠️ 不能直接复用 `audioRouteButton`：那是「一起听」次行专用的（`maxWidth: .infinity`
+            // + 定高 28），塞进这条等分 HStack 会把其余四个图标挤走。这里按 44×44 命中区写死。
+            ZStack {
+                Color.clear
+                AudioRoutePickerButton(tint: Color.white.opacity(0.92))
+                    .frame(width: 25, height: 25)
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .accessibilityLabel("播放设备")
+            iconButton(.videoSquare, "这支歌的视频", size: 25) { showToast("这首歌还没有 MV") }
+            iconButton(.share, "分享这首歌", size: 25) { showShare = true }
         }
         .frame(maxWidth: .infinity)
     }
@@ -942,7 +975,7 @@ struct MusicPlayerView: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 14) {
+                        VStack(spacing: 12) {
                             ForEach(lines.indices, id: \.self) { index in
                                 lyricRow(index: index, line: lines[index],
                                          activeSize: activeSize, restSize: restSize,

@@ -122,15 +122,16 @@ struct MusicSubtitleOverlay: View {
     @ObservedObject private var settings = MusicSubtitleSettings.shared
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            MusicSubtitleFloatLayer(hidesOnMusicScreen: true)
-            MusicMiniPlayerBar()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .onChange(of: settings.position) { _ in
-            // 用户选了预设位置 → 清掉拖拽记忆，立刻按预设走
-            settings.resetOffset()
-        }
+        // 2026-12-13 用户要求删掉底部那条迷你播放条：
+        // 「下面箭头指的那个直接删掉，因为的话那个的话没必要，你上面那个是可以拖动的」。
+        // 会随手拖动的歌词浮层已经在放歌了，底下再常驻一条横条是重复入口，还挡住主页内容。
+        // 所以这一层**只留歌词浮层**，不再包含任何底栏（`MusicMiniPlayerBar` 结构体保留但不再挂载）。
+        MusicSubtitleFloatLayer(hidesOnMusicScreen: true)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .onChange(of: settings.position) { _ in
+                // 用户选了预设位置 → 清掉拖拽记忆，立刻按预设走
+                settings.resetOffset()
+            }
     }
 }
 
@@ -242,6 +243,9 @@ struct MusicSubtitleFloatLayer: View {
                 Text(lines[i - 1].text)
                     .font(.system(size: 11))
                     .foregroundStyle(settings.startColor.opacity(0.55))
+                    // 用户要的「歌词那种模糊动效」：当前行清晰，上下两句跟着离得远就越糊。
+                    // 三行只差一行，所以固定一个 2pt 的柔化就够；切换行时靠下面那条 animation 淡进淡出。
+                    .blur(radius: 2)
             }
             Text(currentText)
                 .font(.system(size: 15, weight: .bold))
@@ -250,8 +254,11 @@ struct MusicSubtitleFloatLayer: View {
                 Text(lines[i + 1].text)
                     .font(.system(size: 11))
                     .foregroundStyle(settings.startColor.opacity(0.55))
+                    .blur(radius: 2)
             }
         }
+        // 换行时三行的模糊/亮度一起过渡，不要「咔」地跳
+        .animation(.easeInOut(duration: 0.32), value: index)
         .multilineTextAlignment(.center)
         .lineLimit(2)
         .padding(.horizontal, 14)
@@ -744,12 +751,15 @@ struct MusicCommentsSheet: View {
 
 /// 左「取消」+ 标题；卡片：`歌名 · 歌手` + 一句想说的话；「发给」列表＝角色名（蓝字）。
 ///
-/// 站内发送：**没有现成的「往会话插一条歌曲卡片」接口**（本轮不改后端，也不碰 ChatStore），
-/// 所以按任务书给的第二条路走：点角色 = 复制这首歌的网易云链接 + 提示「去聊天里发给 TA」。
+/// 2026-12-13 改真发送：用户原话「分享是直接就是分享这个气泡加那个，就是还要发一条消息」。
+/// 点角色 = 往那个角色的会话里插一条 `Msg`（`music` 存卡片 JSON、`content` 存给模型看的说明），
+/// 有附言再插一条；然后发 `MusicShareInbox.arrived`，聊天页收到就让 TA 回一条。
+/// 不再碰剪贴板，也不要用户自己去粘贴。
 struct MusicShareSheet: View {
     let songName: String
     let artist: String
     let songID: Int64?
+    let cover: String
     let personas: [Persona]
 
     @Environment(\.dismiss) private var dismiss
@@ -761,11 +771,6 @@ struct MusicShareSheet: View {
     private var songLine: String {
         let title = songName.isEmpty ? "这首歌" : songName
         return artist.isEmpty ? title : "\(title) · \(artist)"
-    }
-
-    private var link: String {
-        guard let id = songID, id > 0 else { return "" }
-        return "https://music.163.com/song?id=\(id)"
     }
 
     var body: some View {
@@ -842,8 +847,7 @@ struct MusicShareSheet: View {
                     .padding(.horizontal, 12)
                     .glassCard(cornerRadius: 16)
 
-                    Text("点角色会把这首歌的网易云链接复制到剪贴板，直接粘到聊天里发出去；"
-                         + "点歌卡片发送（站内消息）等聊天侧接口齐了再接。")
+                    Text("点角色会把这张卡片直接发进我和 TA 的聊天，TA 会当场看到并回我。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -867,15 +871,29 @@ struct MusicShareSheet: View {
     }
 
     private func send(to persona: Persona) {
-        if link.isEmpty {
-            show("这首歌没有网易云链接，先换成网易云的歌再分享")
+        guard let id = songID, id > 0 else {
+            show("这首歌拿不到网易云 id，先换成网易云的歌再分享")
             return
         }
-        UIPasteboard.general.string = link
+        let info = MusicCardInfo(id: id,
+                                 name: songName.isEmpty ? "这首歌" : songName,
+                                 artist: artist,
+                                 cover: cover)
         let tail = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        show(tail.isEmpty
-             ? "已复制歌曲链接，去聊天里发给 \(persona.name) 吧"
-             : "已复制歌曲链接，去聊天里发给 \(persona.name) 吧（附言：\(tail)）")
+        var list = LocalStore.load(pid: persona.id)
+        // 卡片：content 是给模型看的说明（落进上下文），music 是给界面渲染的载荷
+        var card = Msg(role: "user", content: "[分享了歌曲] \(songLine)")
+        card.music = info.encoded()
+        list.append(card)
+        if !tail.isEmpty { list.append(Msg(role: "user", content: tail)) }
+        LocalStore.save(pid: persona.id, msgs: list)
+        // 会话列表按最近聊天排序、未读角标都靠这一个通知重算
+        LocalStore.notifyConvsChanged()
+        // 聊天页没在的时候（分享面板是从音乐页弹的）收不到通知，留个标记让它进页面时补一轮回复
+        UserDefaults.standard.set(true, forKey: "aevisMusicSharePending_\(persona.id)")
+        NotificationCenter.default.post(name: MusicShareInbox.arrived, object: nil,
+                                        userInfo: ["pid": persona.id])
+        show("已发给 \(persona.name)，去聊天里看看")
     }
 
     private func show(_ text: String) {

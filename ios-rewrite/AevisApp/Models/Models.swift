@@ -209,6 +209,10 @@ struct Msg: Identifiable, Codable, Equatable {
     /// 老数据（没有 `t` 字段）加载后是 0，不参与计算；下次 `LocalStore.save` 会给 0 的行
     /// 补上当时的写入时间，所以升级后新产生的消息一定有值。
     var ts: Double = 0
+    /// 网易云分享卡片。存 JSON 字符串，空串 = 普通消息。
+    /// 形如 `{"id":2071234567,"name":"失恋99天","artist":"江辰/小凌","cover":"https://..."}`
+    /// （编码/解码在 `Views/MusicShareCard.swift` 的 `MusicCardInfo`）
+    var music: String = ""
 
     enum CodingKeys: String, CodingKey {
         case role, content
@@ -217,6 +221,7 @@ struct Msg: Identifiable, Codable, Equatable {
         case skip = "x"
         case quote = "q"
         case ts = "t"
+        case music = "mu"
     }
 
     init(role: String, content: String, img: String = "") {
@@ -236,6 +241,7 @@ struct Msg: Identifiable, Codable, Equatable {
         skip = try c.decodeIfPresent(Bool.self, forKey: .skip) ?? false
         quote = try c.decodeIfPresent(String.self, forKey: .quote) ?? ""
         ts = try c.decodeIfPresent(Double.self, forKey: .ts) ?? 0
+        music = try c.decodeIfPresent(String.self, forKey: .music) ?? ""
     }
 }
 
@@ -262,6 +268,8 @@ enum LocalStore {
             // 老文件没有 `t`：按 0 处理（不参与「加好友天数」，等下次写盘补）
             m.ts = (row["t"] as? NSNumber)?.doubleValue
                 ?? (row["t"] as? Double) ?? 0
+            // 音乐卡片（2026-12-13）：老行没有 `mu`，空串即普通消息
+            m.music = row["mu"] as? String ?? ""
             return m
         }
     }
@@ -275,6 +283,8 @@ enum LocalStore {
             if !m.img.isEmpty { row["i"] = m.img }
             if m.skip { row["x"] = "1" }
             if !m.quote.isEmpty { row["q"] = m.quote }
+            // 音乐卡片载荷（JSON 串）；普通消息不写这个键，保持老格式干净
+            if !m.music.isEmpty { row["mu"] = m.music }
             // 写入时间：已有就沿用（内存里的老行可能是从磁盘加载的），没有就记「现在」。
             // 只给缺的补，保证同一条消息反复写盘时间戳不会被刷新。
             row["t"] = m.ts > 0 ? m.ts : now

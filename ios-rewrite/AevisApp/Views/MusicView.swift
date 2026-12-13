@@ -864,9 +864,11 @@ struct MusicCloudBrowser: View {
     @ObservedObject private var ncSession = NeteaseSession.shared
 
     @State private var showLogin = false
-    /// 已登录时点右上角头像 → 整屏「我的」页（`NeteaseMineView`）。
-    /// 退出登录的按钮就落在那一页里，顶栏不再直接弹「退出登录？」。
+    /// 已登录时点右上角头像 → 整屏「我的设置」页（`NeteaseMineView`）。
+    /// 账号详情（退出登录 / 切换账号）在那页里再点头像才进，见 `NeteaseAccountView`。
     @State private var showMine = false
+    /// 排行榜全屏二级页（三列渐变网格）
+    @State private var showToplist = false
 
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
@@ -982,6 +984,25 @@ struct MusicCloudBrowser: View {
                 tracks = []
                 tracksError = ""
                 Task { await loadTracks(list) }
+            }
+        }
+        // 排行榜全屏二级页。同样用 `fullScreenCover`：本页根 ZStack 里有
+        // `AppBackground().ignoresSafeArea()`（会把尺寸算歪），叠在里面的子视图会跟着偏。
+        .fullScreenCover(isPresented: $showToplist) {
+            NeteaseToplistView { list in
+                showToplist = false
+                opened = list
+                tracks = []
+                tracksError = ""
+                Task { await loadTracks(list) }
+            }
+        }
+        // 「切换账号」：账号详情页已经 signOut 并发出信号，这里负责关掉「我的」再把登录面板拉起来。
+        // 中间留 0.45s —— fullScreenCover 正在收起时立刻 present sheet，系统会吞掉这次 present。
+        .onReceive(NotificationCenter.default.publisher(for: NeteaseAccountSwitch.requested)) { _ in
+            showMine = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                if !ncSession.loggedIn { showLogin = true }
             }
         }
         .task {
@@ -1242,7 +1263,28 @@ struct MusicCloudBrowser: View {
     /// 榜单卡片**直接复用 `playlistCard`**（和推荐歌单同一套样式），点开就是整单曲目。
     private var topBlock: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("排行榜", note: "点开看整单")
+            // 用户要的层级：主页（推荐页）往下滑能看到「排行榜」这一块，
+            // **点它进全屏的排行榜二级页**（三列渐变网格，`NeteaseToplistView`），
+            // 二级页里点某个榜单才打开曲目 —— 所以这里所有点击都统一进二级页，不在这里直接开单。
+            HStack(spacing: 8) {
+                Text("排行榜")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Spacer(minLength: 0)
+                Button { showToplist = true } label: {
+                    HStack(spacing: 3) {
+                        Text("全部")
+                            .font(.system(size: 11.5, weight: .medium))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(AE.accent)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看全部排行榜")
+            }
+            .padding(.horizontal, 2)
 
             if topsLoading {
                 loadingRow
@@ -1255,10 +1297,9 @@ struct MusicCloudBrowser: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
-                        ForEach(tops) { list in
+                        ForEach(tops.prefix(6)) { list in
                             Button {
-                                opened = list
-                                Task { await loadTracks(list) }
+                                showToplist = true
                             } label: {
                                 playlistCard(list)
                             }

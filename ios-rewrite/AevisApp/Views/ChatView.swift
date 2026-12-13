@@ -536,6 +536,17 @@ struct ChatView: View {
             msgs = LocalStore.load(pid: persona.id)
             LocalStore.setUnread(persona.id, 0)
         }
+        // 2026-12-13：在音乐页「分享这首歌」里点了这个角色 —— 卡片已经落盘，
+        // 这里把会话重新读进来，再让 TA 就着这张卡片回一条（用户要的「卡片 + 一条消息」）。
+        .onReceive(NotificationCenter.default.publisher(for: MusicShareInbox.arrived)) { note in
+            guard (note.userInfo?["pid"] as? String) == persona.id else { return }
+            msgs = LocalStore.load(pid: persona.id)
+            LocalStore.setUnread(persona.id, 0)
+            // 已经当场接住了，别让后面的「补一次」再发一轮
+            UserDefaults.standard.set(false, forKey: "aevisMusicSharePending_\(persona.id)")
+            // appendText: false —— 用户那句话（如果有）分享面板已经落盘了，这里不能再插一条空消息
+            Task { await performSend(text: "", appendText: false) }
+        }
         // 语音识别结果实时写进输入框（不自动发送，让用户确认/编辑）
         .onChange(of: speech.transcript) { text in
             if !text.isEmpty { input = text }
@@ -573,6 +584,13 @@ struct ChatView: View {
             // 那看起来像抽搐。只有这之后新到/新发的才播进场动效。
             poppedIDs = Set(msgs.map { $0.id.uuidString })
             reloadPersonaConfig()
+            // 2026-12-13 补一次：分享卡片是在音乐页发生的，那会儿这个聊天页可能不在（通知收不到）。
+            // 面板留了一个 pending 标记，进页面时补上那一轮回复；标记当场清掉，不会重复。
+            let pendingKey = "aevisMusicSharePending_\(persona.id)"
+            if UserDefaults.standard.bool(forKey: pendingKey) {
+                UserDefaults.standard.set(false, forKey: pendingKey)
+                Task { await performSend(text: "", appendText: false) }
+            }
         }
     }
 
@@ -1139,7 +1157,8 @@ struct ChatView: View {
     /// 只返回 [String]，不创建 Msg —— 落盘仍是一条 content 含 \n 的消息，
     /// 所以发给模型的上下文、LocalStore 备份格式和云备份都不受影响。
     private func bubbleLines(_ m: Msg, mine: Bool) -> [String] {
-        guard !mine, m.img.isEmpty,
+        // 分享卡片（`m.music` 非空）不参与拆行：它整块就是一个卡片气泡
+        guard m.music.isEmpty, !mine, m.img.isEmpty,
               APIClient.outputStyle(for: chatPersona) == "chat" else { return [] }
         let lines = m.content.split(separator: "\n", omittingEmptySubsequences: true)
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1151,7 +1170,12 @@ struct ChatView: View {
     @ViewBuilder
     private func bubble(_ m: Msg, text: String, mine: Bool,
                         bubbleID: String, popSlot: Int) -> some View {
-        if !m.img.isEmpty, let imgURL = URL(string: m.img) {
+        if let info = MusicCardInfo.decode(m.music) {
+            // 网易云分享卡片（2026-12-13）：整块点击 = 直接播这首歌
+            MusicCardBubble(info: info, mine: mine) { playSharedSong(info) }
+                .modifier(BubblePressFeedback())
+                .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
+        } else if !m.img.isEmpty, let imgURL = URL(string: m.img) {
             // 表情包图片消息：走同一套硬缓存；没有缓存时显示占位，不转圈。
             CachedRemoteImage(url: imgURL, scope: "sticker:\(m.id.uuidString)") {
                 ZStack {
@@ -1198,6 +1222,30 @@ struct ChatView: View {
             dark: Color.hex(0x232630).opacity(AEGlass.bubbleDarkFillOpacity),
             light: Color.white.opacity(AEGlass.bubbleFillOpacity)
         )
+    }
+
+    // MARK: - 点分享卡片直接放歌（2026-12-13）
+
+    /// 卡片上点一下：把这首歌拼成 `NeteaseSong` 塞进播放器队列，从第一首开始放。
+    /// 没有网易云 id 的卡片（理论上不会有）给一句明确提示，不假装在播。
+    @MainActor
+    private func playSharedSong(_ info: MusicCardInfo) {
+        guard info.id > 0 else {
+            chatToast = "这首歌没有可播放的地址"
+            return
+        }
+        var cover = info.cover.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cover.hasPrefix("http://") {
+            cover = "https://" + cover.dropFirst("http://".count)
+        }
+        let song = NeteaseSong(id: info.id,
+                               name: info.name.isEmpty ? "这首歌" : info.name,
+                               artist: info.artist,
+                               album: "",
+                               durationMs: 0,
+                               cover: URL(string: cover),
+                               fee: 0)
+        Task { await MusicPlayer.shared.playInQueue([song], startAt: 0) }
     }
 
     // MARK: - 底部悬浮区（2026-11-25）
@@ -1489,6 +1537,13 @@ struct ChatView: View {
             return
         }
         guard let lastUser = msgs.last(where: { $0.role == "user" }) else { return }
+        // 分享卡片不能「重发」：它的 content 是给模型看的说明文字，原样重发等于把那句说明
+        // 当成用户原话再说一遍。要重来就回音乐页再分享一次。
+        guard lastUser.music.isEmpty else {
+            error = "分享卡片不能重发，重新分享一次吧"
+            errorKind = .retry
+            return
+        }
         let text = lastUser.content
         if let idx = msgs.lastIndex(where: { $0.role == "user" }) {
             msgs = Array(msgs.prefix(upTo: idx))
@@ -1500,17 +1555,25 @@ struct ChatView: View {
     /// 发送一段文本：落盘用户消息 → SSE 逐字收增量 → 落盘完整回复。
     /// 线路回落（直连→北京）已内置在 `APIClient.sendChatStream` 里，
     /// 这里不再做二次换线重试（否则已出字时会重复内容）。`allowLineRetry` 仅为兼容旧调用保留。
+    ///
+    /// `appendText`（2026-12-13）：`false` = **不再往会话里插这句文本**，只走后面的
+    /// 「占位 assistant → payload → SSE → 收尾」。分享卡片用的就是这条路：
+    /// 卡片（和用户附言）已经在 `MusicShareSheet.send(to:)` 里落盘了，这里只需要让 TA 回一条，
+    /// 所以 `text` 是空串也不能提前 return。
     @MainActor
-    private func performSend(text: String, allowLineRetry: Bool = true) async {
+    private func performSend(text: String, allowLineRetry: Bool = true,
+                             appendText: Bool = true) async {
         guard let token = session.token else {
             errorKind = .relogin
             withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
             return
         }
-        var mine = Msg(role: "user", content: text)
-        mine.id = UUID()
-        msgs.append(mine)
-        LocalStore.save(pid: persona.id, msgs: msgs)
+        if appendText {
+            var mine = Msg(role: "user", content: text)
+            mine.id = UUID()
+            msgs.append(mine)
+            LocalStore.save(pid: persona.id, msgs: msgs)
+        }
 
         #if DEBUG
         if demo {

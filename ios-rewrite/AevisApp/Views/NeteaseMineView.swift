@@ -1,13 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// 网易云「我的」——点「网易云」页右上角头像进来的**整屏页**。
+/// 网易云「我的设置」——点「网易云」页右上角头像进来的**整屏页**。
 ///
-/// 用户原话：「这个应该是登录完点右上角头像的……应该是有一个这个全屏……
-/// 那个要做一个那个退出网易云登录按钮，反正就是我的是这里，不要做你那个在主页那里那样子。」
+/// 用户原话（2026-12-13）：「点击右上角的头像，进入个人的"我的设置"，可以看到账号信息、
+/// 我的歌单以及我的收藏。**再次点击头像**，可以看到账号的具体信息，并支持退出登录和切换账号等操作。」
 ///
-/// 所以这里**刻意不复用**「网易云」页的横滑卡片那套（那是内容发现页的版式），
-/// 而是照官方「我的」页做成：大头像 + 昵称 + 关注/粉丝 → 纵向歌单行 → 底部退出登录。
+/// 所以这一页的职责只剩「看」：
+///   大头像 + 昵称 + 关注/粉丝 → 我喜欢的音乐 → 我创建的歌单 → 我收藏的歌单 → 底部说明。
+/// **退出登录 / 切换账号已经从本页移走**，只在账号详情页（`NeteaseAccountView`）里，
+/// 入口是点这张 `profileCard`（右侧有 chevron 暗示「还能再点一层」）。
 ///
 /// ⚠️ 两条踩过的坑，别改回去：
 /// 1. 背景一律写成 `.background { … }`，**绝不能**当 `ZStack` 的兄弟节点。
@@ -21,6 +23,7 @@ struct NeteaseMineView: View {
 
     /// 点歌单 → 交回 `MusicCloudBrowser` 打开曲目。
     /// 本页不重复实现一套曲目列表 / 播放队列，免得两边行为不一致。
+    /// ⚠️ 这是**唯一**参数，调用方按尾随闭包在用，别再加第二个。
     var onOpenPlaylist: (NeteasePlaylist) -> Void
 
     @State private var lists: [NeteasePlaylist] = []
@@ -28,10 +31,8 @@ struct NeteaseMineView: View {
     @State private var loadError = ""
     @State private var detail: NeteaseUserDetail?
     @State private var avatarImage: UIImage?
-    @State private var confirmSignOut = false
-
-    /// 退出登录按钮的语义色（浅色深红 / 深色提亮，别用纯 `.red`，夜间刺眼）
-    private let dangerTint = Color.adaptive(dark: Color.hex(0xFF8B80), light: Color.hex(0xC93A2E))
+    /// 账号详情页（更详细的信息 + 退出登录 / 切换账号）
+    @State private var showAccount = false
 
     // MARK: 分组
 
@@ -80,14 +81,13 @@ struct NeteaseMineView: View {
                         }
                     }
 
-                    signOutButton
-
                     Text("登录态（cookie）只存在这台手机上，退出后会彻底清掉；搜索和免费曲照常能听。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(AE.textSecondary.opacity(0.9))
                         .frame(maxWidth: .infinity, alignment: .center)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 8)
+                        .padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
@@ -102,14 +102,13 @@ struct NeteaseMineView: View {
         .aeEdgeSwipeBack { dismiss() }
         .task { await load() }
         .task(id: session.avatar) { await loadAvatar() }
-        .confirmationDialog("退出网易云登录？", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("退出登录", role: .destructive) {
-                session.signOut()
+        // 点头像卡片 → 账号详情（退出登录 / 切换账号都在那一页）
+        .fullScreenCover(isPresented: $showAccount) {
+            NeteaseAccountView {
+                // 已退出登录：本页（我的设置）也没意义了，连它一起关掉
+                showAccount = false
                 dismiss()
             }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("退出后回到游客态：搜索和免费曲照常能听，会员曲会变灰。")
         }
     }
 
@@ -135,7 +134,7 @@ struct NeteaseMineView: View {
             .padding(.horizontal, 16)
             .padding(.top, 4)
 
-            Text("我的")
+            Text("我的设置")
                 .font(.system(size: 27, weight: .bold))
                 .foregroundStyle(AE.textPrimary)
                 .padding(.horizontal, 16)
@@ -143,56 +142,68 @@ struct NeteaseMineView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: 用户信息
+    // MARK: 用户信息（整卡可点 → 账号详情）
 
     private var profileCard: some View {
-        HStack(alignment: .center, spacing: 14) {
-            avatarView
+        Button {
+            showAccount = true
+        } label: {
+            HStack(alignment: .center, spacing: 14) {
+                avatarView
 
-            VStack(alignment: .leading, spacing: 7) {
-                Text(displayName)
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(AE.textPrimary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(displayName)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
 
-                HStack(spacing: 6) {
-                    if let d = detail, d.level > 0 {
-                        Text("Lv.\(d.level)")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(AE.accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(AE.accent.opacity(0.14)))
+                    HStack(spacing: 6) {
+                        if let d = detail, d.level > 0 {
+                            Text("Lv.\(d.level)")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(AE.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(AE.accent.opacity(0.14)))
+                        }
+                        if let d = detail, d.isVip {
+                            Text("VIP")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(Color.hex(0xB8860B))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.hex(0xF2E2A8).opacity(0.55)))
+                        }
+                        Text("网易云音乐")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(AE.textSecondary)
                     }
-                    if let d = detail, d.isVip {
-                        Text("VIP")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Color.hex(0xB8860B))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.hex(0xF2E2A8).opacity(0.55)))
+
+                    if let d = detail {
+                        HStack(spacing: 18) {
+                            statCell("关注", d.follows)
+                            statCell("粉丝", d.fans)
+                            statCell("累计听歌", d.listenSongs)
+                        }
+                        .padding(.top, 2)
                     }
-                    Text("网易云音乐")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(AE.textSecondary)
                 }
 
-                if let d = detail {
-                    HStack(spacing: 18) {
-                        statCell("关注", d.follows)
-                        statCell("粉丝", d.fans)
-                        statCell("累计听歌", d.listenSongs)
-                    }
-                    .padding(.top, 2)
-                }
+                Spacer(minLength: 0)
+
+                // 「再点一层看账号详情」的暗示（本页只负责看，退出登录在下一层）
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.55))
             }
-
-            Spacer(minLength: 0)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassSurface(in: RoundedRectangle(cornerRadius: 22, style: .continuous),
+                          material: .ultraThinMaterial)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassSurface(in: RoundedRectangle(cornerRadius: 22, style: .continuous),
-                      material: .ultraThinMaterial)
+        .buttonStyle(AevisPressStyle(scale: 0.99))
+        .accessibilityLabel("\(displayName)，查看账号信息")
     }
 
     private func statCell(_ title: String, _ value: Int) -> some View {
@@ -372,36 +383,6 @@ struct NeteaseMineView: View {
         .padding(.vertical, 30)
         .glassSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous),
                       material: .ultraThinMaterial)
-    }
-
-    // MARK: 退出登录
-
-    private var signOutButton: some View {
-        Button {
-            confirmSignOut = true
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "rectangle.portrait.and.arrow.right")
-                    .font(.system(size: 13, weight: .semibold))
-                Text("退出网易云登录")
-                    .font(.system(size: 14.5, weight: .semibold))
-            }
-            .foregroundStyle(dangerTint)
-            .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(dangerTint.opacity(0.10))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(dangerTint.opacity(0.28), lineWidth: 0.8)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(AevisPressStyle(scale: 0.98))
-        .padding(.top, 4)
-        .accessibilityLabel("退出网易云登录")
     }
 
     // MARK: 数据

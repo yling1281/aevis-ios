@@ -1,0 +1,161 @@
+import SwiftUI
+import UIKit
+
+// MARK: - 分享卡片载荷（2026-12-13）
+//
+// 用户原话：「分享音乐的气泡你是不是没做啊？……应该是分享是直接就是分享这个气泡加那个，
+// 就是还要发一条消息啥的」。以前点角色只是把网易云链接塞进剪贴板，让用户自己去聊天里粘贴；
+// 现在点角色 = 直接往那个角色的会话里插一条**卡片消息**（`Msg.music` 存这份 JSON），
+// 并由 `ChatView` 立刻触发一轮回复。
+
+/// 分享卡片的载荷。存进 `Msg.music` 的就是 `encoded()` 出来的 JSON。
+struct MusicCardInfo: Codable, Equatable {
+    var id: Int64
+    var name: String
+    var artist: String
+    var cover: String
+
+    func encoded() -> String {
+        let enc = JSONEncoder()
+        // 字段顺序固定（排序键），方便排查 + 同一条消息反复编码结果稳定
+        enc.outputFormatting = [.sortedKeys]
+        guard let data = try? enc.encode(self),
+              let text = String(data: data, encoding: .utf8) else { return "" }
+        return text
+    }
+
+    /// `raw` 空串 / 坏 JSON 一律返回 nil —— 老消息（没有 `mu`）继续走普通文本气泡。
+    static func decode(_ raw: String) -> MusicCardInfo? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let data = text.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(MusicCardInfo.self, from: data)
+    }
+}
+
+/// 分享给某个角色后的通知：`ChatView` 收到就把卡片接进会话，并让 TA 回一条。
+enum MusicShareInbox {
+    static let arrived = Notification.Name("aevisMusicShareArrived")
+}
+
+// MARK: - 聊天里的音乐卡片气泡
+
+/// 卡片外观（照用户给的截图）：236×72 圆角 16，左封面 52、中间三行字、右侧红圆播放键。
+/// 整块可点 —— 点了就把这首歌塞进播放器队列开始放。
+struct MusicCardBubble: View {
+    let info: MusicCardInfo
+    let mine: Bool
+    var onPlay: () -> Void
+
+    private let cardWidth: CGFloat = 236
+    private let cardHeight: CGFloat = 72
+
+    var body: some View {
+        HStack(spacing: 10) {
+            MusicCardCover(urlText: info.cover, songID: info.id)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                    .lineLimit(1)
+                Text(artist)
+                    .font(.system(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+                // 截图里最后那行小字
+                Text("♪ 网易云 · 一起听")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(AE.textSecondary.opacity(0.85))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ZStack {
+                Circle().fill(Color.hex(0xE5453C))
+                Image(systemName: "play.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 30, height: 30)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .frame(width: cardWidth, height: cardHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.adaptive(dark: Color.hex(0x1E2028).opacity(0.94),
+                                     light: Color.white.opacity(0.88)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AE.textSecondary.opacity(0.16), lineWidth: 0.5)
+        )
+        // 截图上整块都能点：点哪儿都开始播
+        .contentShape(Rectangle())
+        .onTapGesture { onPlay() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("歌曲 \(title)，\(artist)")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var title: String {
+        let t = info.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "这首歌" : t
+    }
+
+    private var artist: String {
+        let a = info.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        return a.isEmpty ? "未知歌手" : a
+    }
+}
+
+/// 卡片左侧封面：52×52、圆角 10，走 `MusicArtworkCache` 的硬缓存（内存 → 磁盘 → 网络）。
+/// 拿不到图就画 `AE.accentSoft` 底 + 音符占位，**不转圈**（转圈在聊天里像没加载完）。
+private struct MusicCardCover: View {
+    let urlText: String
+    let songID: Int64
+
+    @State private var image: UIImage?
+
+    private var url: URL? {
+        let t = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        if t.hasPrefix("//") { return URL(string: "https:" + t) }
+        if t.hasPrefix("http://") { return URL(string: "https://" + t.dropFirst("http://".count)) }
+        return URL(string: t)
+    }
+
+    private var cacheKey: String {
+        songID > 0 ? MusicArtworkCache.songKey(songID) : ""
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    AE.accentSoft
+                    Image(systemName: "music.note")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(AE.textSecondary.opacity(0.7))
+                }
+            }
+        }
+        .frame(width: 52, height: 52)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .task(id: cacheKey) { await load() }
+    }
+
+    private func load() async {
+        guard let url, !cacheKey.isEmpty else { image = nil; return }
+        if let hit = MusicArtworkCache.shared.memoryImage(for: cacheKey) {
+            image = hit
+            return
+        }
+        // 52pt @3x ≈ 156px，别为一张小图解码整张大封面
+        image = await MusicArtworkCache.shared.image(for: cacheKey, url: url, maxPixel: 180)
+    }
+}

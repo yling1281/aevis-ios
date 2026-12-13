@@ -201,11 +201,14 @@ struct MainTabView: View {
     }
 
     private var dockItems: [DockItem] {
-        var items: [DockItem] = [DockItem(id: 0, title: "主页", icon: "house.fill")]
+        // 2026-12-13 用户：「你那个点击还有文字，你把那个文字取消掉，然后你把那些 logo 的话改一下吧……
+        // 反正就是说比较怪怪的吧。」→ 选中项不再显示文字（只留图标），
+        // 图标从 `.fill` 实心胖图换成**线条**版，和全 App 其余图标（`AEIcon` 2.5pt 线宽）同一套语汇。
+        var items: [DockItem] = [DockItem(id: 0, title: "主页", icon: "house")]
         if AevisHosts.featureEnabled("chat") {
-            items.append(DockItem(id: 1, title: "聊天", icon: "bubble.left.and.bubble.right.fill"))
+            items.append(DockItem(id: 1, title: "聊天", icon: "bubble.left.and.bubble.right"))
         }
-        items.append(DockItem(id: 2, title: "设置", icon: "gearshape.fill"))
+        items.append(DockItem(id: 2, title: "设置", icon: "gearshape"))
         return items
     }
 
@@ -245,38 +248,30 @@ struct MainTabView: View {
         .buttonStyle(.plain)
     }
 
-    /// 固定宽度（选中 96 / 未选 60）：靠 `frame` 而不是 padding 撑开，
-    /// 这样切换 tab 时其它项不会被推着走（用户说的「撞掉」就是宽度变化导致的挤动）。
+    /// **三项等宽**（56）：没有文字之后选中/未选中宽度一致，切换 tab 不会有任何挤动。
+    /// 选中态靠「一块品牌色实底胶囊 + 图标提亮 + 字重加粗」表态，不再靠变宽和文字。
     @ViewBuilder
     private func dockLabel(_ item: DockItem, on: Bool) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: item.icon)
-                .font(.system(size: 17, weight: .semibold))
-            if on {
-                Text(item.title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .lineLimit(1)
-            }
-        }
-        // 2026-12-12 暗色修复：未选中图标 0.55 压在亮照片上的 Dock 上只剩 **2.51:1**（<3）。
-        // 深色提到 0.78（3.44:1）；浅色仍是 0.55，一个像素没动。
-        .foregroundStyle(on ? Color.white
-                            : Color.adaptive(dark: AE.textPrimary.opacity(0.78),
-                                             light: AE.textPrimary.opacity(0.55)))
-        .frame(width: on ? 96 : 60, height: 46)
-        // 2026-12-13 用户：「Dock 有点怪怪的，玻璃光效像很古老那个版本、拟物风」。
-        // 原来选中项是「双色渐变 + 0.7pt 白描边 + 彩色投影」三件套 —— 那是拟物塑料胶囊的做法。
-        // 现在收成**一块纯色**（品牌色），不描边、不投影：
-        // 液态玻璃时代的选中态靠颜色和字重表态，不靠高光和厚度。
-        // 未选中项保持全透明，只留图标；颜色透明度已按暗色对比度调过（0.78 / 0.55）。
-        .background(
-            Group {
-                if on {
-                    Capsule(style: .continuous).fill(AE.accent)
+        Image(systemName: item.icon)
+            .font(.system(size: 21, weight: on ? .semibold : .regular))
+            // 2026-12-12 暗色修复：未选中图标 0.55 压在亮照片上的 Dock 上只剩 **2.51:1**（<3）。
+            // 深色提到 0.78（3.44:1）；浅色仍是 0.55。
+            .foregroundStyle(on ? Color.white
+                                : Color.adaptive(dark: AE.textPrimary.opacity(0.78),
+                                                 light: AE.textPrimary.opacity(0.55)))
+            .frame(width: 56, height: 46)
+            // 选中态收成**一块纯色**（品牌色）：不描边、不投影、不做双色渐变。
+            // 液态玻璃时代靠颜色和字重表态，不靠高光和厚度。
+            .background(
+                Group {
+                    if on {
+                        Capsule(style: .continuous).fill(AE.accent)
+                    }
                 }
-            }
-        )
-        .contentShape(Capsule())
+            )
+            .contentShape(Capsule())
+            .accessibilityLabel(item.title)
+            .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 }
 
