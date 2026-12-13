@@ -148,9 +148,11 @@ struct MusicPlayerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        // 2026-12-13：强制锁成手机比例（宽 ≤ 440）。iPad / 分屏 / 横屏上不再被拉宽，
-        // 内容居中成一块手机画布。iPhone 上走原样分支，版式不变。
-        .phoneCanvas()
+        // 2026-12-13 三改：**撤掉 `phoneCanvas()`**（原来这里和 MusicView 各套了一层）。
+        // 它是根上的 `GeometryReader` + 写死 `frame(height: geo.size.height)`，叠在
+        // fullScreenCover 上会让顶层元素被状态栏顶掉、底行被挤出去 —— 真机截图里
+        // 顶栏那颗 X 和右上四个按钮整排都看不见，就是这层包装导致的。
+        // 设备族 / 全屏 / 竖屏已经由工程配置锁死，视图层不再做二次缩放。
         // ⚠️ 这里**不能**再挂 `.aeEdgeSwipeBack`：它是整屏跟着手指横滑的返回修饰符，
         // 用户投诉的「往右滑才进得来」就是这类横向位移造成的。返回只走顶栏胶囊里的向下箭头。
         .sheet(isPresented: $showQueue) { MusicQueueSheet() }
@@ -571,12 +573,15 @@ struct MusicPlayerView: View {
             // 真机上完全看不见。现在**独立的 44×44 圆形退出**钉在最左，任何状态都在，
             // 胶囊只负责切换人物，不再兼职当返回键。这一颗**永远 44**，不许缩。
             Button { dismiss() } label: {
-                AEIcon(name: .close, size: 16)
+                AEIcon(name: .close, size: 17)
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
+                    // 2026-12-13 三改：底色从 0.24 提到 0.46。
+                    // 真机截图里（封面偏亮时）这颗 X 和整排圆按钮全糊在背景里看不见，
+                    // 用户以为「退都退不出来」。退出键必须任何背景都一眼可见。
                     .glassSurface(in: Circle(), material: .ultraThinMaterial,
-                                  tint: Color.black, fillOpacity: 0.24, darkFillOpacity: 0.30,
-                                  strokeOpacity: 0.22)
+                                  tint: Color.black, fillOpacity: 0.46, darkFillOpacity: 0.52,
+                                  strokeOpacity: 0.34)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -604,8 +609,8 @@ struct MusicPlayerView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("切换角色，当前是 \(personaName)")
             .glassSurface(in: Capsule(), material: .ultraThinMaterial,
-                          tint: Color.black, fillOpacity: 0.20, darkFillOpacity: 0.24,
-                          strokeOpacity: 0.16)
+                          tint: Color.black, fillOpacity: 0.34, darkFillOpacity: 0.38,
+                          strokeOpacity: 0.26)
 
             Spacer(minLength: 6)
 
@@ -636,9 +641,9 @@ struct MusicPlayerView: View {
                 .frame(width: 34, height: 34)
                 .glassSurface(in: Circle(), material: .ultraThinMaterial,
                               tint: Color.black,
-                              fillOpacity: active ? 0.34 : 0.20,
-                              darkFillOpacity: active ? 0.38 : 0.24,
-                              strokeOpacity: active ? 0.55 : 0.18)
+                              fillOpacity: active ? 0.50 : 0.38,
+                              darkFillOpacity: active ? 0.54 : 0.42,
+                              strokeOpacity: active ? 0.62 : 0.30)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -769,7 +774,11 @@ struct MusicPlayerView: View {
     /// - 字号 `clamp(22, W × 0.068, 30)`：跟着屏宽走，**不写死 28/30**；
     /// - 行距 1.4（即额外 `.4 × 字号`），当前行加粗提亮，其余降到 0.36。
     private func lyricStage(width w: CGFloat) -> some View {
-        let size = min(max(22, w * 0.068), 30)
+        // 2026-12-13 三改：原来字号取「屏宽 × 6.8%」（393pt 上 = 26.7pt）且 `lineLimit(1)`，
+        // 于是「配唱制作人 Vocal Producer: 程然」这类长句在单行里直接顶到屏幕两边被切掉，
+        // 屏幕上呈现的就是「一排特别宽的横字」—— 用户说的「还是横屏」有一半是这个造成的。
+        // 现在：字号收到 18~24（网易云原生量级），允许折两行，左右各留 12pt，长句不再切边。
+        let size = min(max(18, w * 0.052), 24)
 
         return Group {
             if lines.isEmpty {
@@ -805,9 +814,9 @@ struct MusicPlayerView: View {
                                                       weight: active ? .bold : .regular))
                                         .foregroundStyle(Color.white.opacity(active ? 0.96 : 0.36))
                                         .multilineTextAlignment(.center)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.75)
-                                        .frame(maxWidth: .infinity)
+                                        .lineLimit(2)
+                                        .minimumScaleFactor(0.8)
+                                        .padding(.horizontal, 12)
                                         .contentShape(Rectangle())
                                         .onTapGesture { player.seek(to: lines[index].time) }
                                         .onLongPressGesture { collect(lines[index].text) }
