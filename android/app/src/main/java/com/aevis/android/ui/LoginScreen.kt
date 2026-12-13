@@ -579,7 +579,12 @@ private fun BigField(icon: Int, placeholder: String, value: String,
                 keyboardType = when {
                     secret -> KeyboardType.Password
                     number -> KeyboardType.Number
-                    else -> KeyboardType.Email
+                    // 2026-12-13：注册/登录邮箱框不能输 @ 和标点的根因修复。
+                    // 原先 else 走 KeyboardType.Email → Android TYPE_TEXT_VARIATION_EMAIL_ADDRESS，
+                    // 在部分国产 ROM + 中文输入法下该键盘不提供 @ 与标点键，用户注册被阻断。
+                    // 改走通用文本键盘，任何输入法下都能输入 a@b.com 及 . _ - + 等字符。
+                    // 验证码框仍走上面的 number 分支（6 位数字），不受影响。
+                    else -> KeyboardType.Text
                 },
                 imeAction = if (imeDone) ImeAction.Done else ImeAction.Next
             ),
