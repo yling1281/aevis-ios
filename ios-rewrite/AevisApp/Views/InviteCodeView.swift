@@ -291,7 +291,7 @@ struct InviteCodeView: View {
     private var noteCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(inviteRuleText)
-            Text("宣传投稿经人工审核通过后发放，每条最高奖励 \(GrowthAPI.rewardCap(maxReward)) 墨点。")
+            Text("宣传投稿经人工审核通过后发放，每条最高奖励 \(capPoints) 墨点。")
             // 对方是谁不重要，关键是两种写法后端都认 —— 所以粘贴时不要求用户删前缀。
             Text("对方填 AEVIS-XXXXXX 或直接填 XXXXXX 都可以。")
             Text("新用户注册时填这个码，你得墨点，对方也有见面礼；一个账号只能被邀请一次。")
@@ -302,6 +302,14 @@ struct InviteCodeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(AE.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    /// 宣传投稿的单笔硬上限（后端 `admin_submission_review` 的硬上限，服务端未下发字段）。
+    /// 将来后端下发 `maxRewardPoints`，`PromoInfo.maxRewardPoints` 会自动优先，这里只是兜底。
+    private let maxSubmissionPoints = 1000
+
+    private var capPoints: Int {
+        maxReward > 0 ? maxReward : maxSubmissionPoints
     }
 
     /// 奖励数字**全部取自接口**（`rewardPerInvite` / `newcomerGift`），一个都不写死。

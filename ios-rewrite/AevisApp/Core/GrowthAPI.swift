@@ -220,14 +220,6 @@ enum GrowthAPI {
         return s == "AEVIS" ? "" : s
     }
 
-    /// 单笔奖励上限的兜底值（后端 `maxRewardPoints` 没下发时用它）。
-    static let defaultMaxRewardPoints = 1000
-
-    /// 上限文案：**优先用服务端下发的数值**，取不到才退回 1000（绝不写死在句子中间）。
-    static func rewardCap(_ value: Int) -> Int {
-        value > 0 ? value : defaultMaxRewardPoints
-    }
-
     // MARK: - GET /v1/growth/promo
 
     /// 我的推广码 / 邀请战绩 / 奖励规则（一个账号一条记录）。
@@ -237,7 +229,7 @@ enum GrowthAPI {
         var earnedPoints: Int = 0
         var rewardPerInvite: Int = 0
         var newcomerGift: Int = 0
-        /// 单笔奖励上限；0 = 后端还没下发（调用方用 `GrowthAPI.rewardCap(_:)` 兜底）。
+        /// 单笔奖励上限；0 = 后端还没下发（两个页各自有 `maxSubmissionPoints = 1000` 兜底）。
         var maxRewardPoints: Int = 0
     }
 

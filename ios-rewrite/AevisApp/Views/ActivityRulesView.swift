@@ -13,9 +13,10 @@ import SwiftUI
 /// - `1.` / `1、` 开头 → 列表项（保留序号）；
 /// - 其余按段落（13pt，行距 4）。
 ///
-/// 2026-12-13 追加：顶部固定一块「奖励说明」，永远显示，不依赖后台文案 ——
-/// ① 每邀请一位新用户双方各得多少墨点（取 `rewardPerInvite` / `newcomerGift`）；
-/// ② 宣传投稿经人工审核通过后发放，**每条最高奖励 `maxRewardPoints`（取不到按 1000）**。
+/// 2026-12-13 追加：正文为空（后端还没配这段文案）时，兜底卡里补两条固定口径 ——
+/// ① 每邀请一位新用户双方各得多少墨点（取 `rewardPerInvite` / `newcomerGift`，取不到不写数字）；
+/// ② 宣传投稿经人工审核通过后发放，**每条最高奖励 1000 墨点**（常量 `maxSubmissionPoints`）。
+/// 正文**非空时一个字都不塞**，全由运营写。
 struct ActivityRulesView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: Session
@@ -31,13 +32,14 @@ struct ActivityRulesView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
-                    rewardCard
                     if loading && !loaded {
                         ProgressView()
                             .controlSize(.small)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 40)
                     } else if rulesBody.isEmpty {
+                        // 正文为空（后端还没配 / 这次刚上线的字段）= 走本地兜底：
+                        // 只有这种时候才由客户端补奖励口径，**不往运营写的正文里塞任何字**。
                         emptyCard
                     } else {
                         rulesCard
@@ -92,24 +94,15 @@ struct ActivityRulesView: View {
         .padding(.top, 6)
     }
 
-    // MARK: - 奖励说明（客户端固定两块，不依赖后台文案）
+    // MARK: - 奖励说明（只在「正文为空」的兜底态里出现）
+    //
+    // 口径（2026-12-13 二次确认）：正文非空时**完全**由运营写，客户端一个字不塞；
+    // 只有后端还没配 / 这次刚上线的字段还是空串时，才由客户端补上奖励口径，
+    // 不然用户点进「活动规则」只会看到一句「暂未公布」。
 
-    /// 2026-12-13 用户：「奖励的话，最高是奖励 1000 墨点」。
-    /// 这两行必须**一直**在：后台 `activityRules` 写的自由文案可能漏掉奖励口径，
-    /// 而「多少墨点」和「上限多少」是用户最关心的两件事。
-    /// 数字优先取服务端（`rewardPerInvite` / `newcomerGift` / `maxRewardPoints`），一个都不写死。
-    private var rewardCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("奖励说明")
-                .font(.ae(size: 14, weight: .semibold))
-                .foregroundStyle(AE.textPrimary)
-            rewardLine(inviteRuleText)
-            rewardLine(capText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .glassSurface(cornerRadius: 18)
-    }
+    /// 宣传投稿的单笔硬上限（后端 `admin_submission_review` 的硬上限，服务端未下发字段）。
+    /// 将来后端下发 `maxRewardPoints`，`PromoInfo.maxRewardPoints` 会自动优先，这里只是兜底。
+    private let maxSubmissionPoints = 1000
 
     private func rewardLine(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 7) {
@@ -126,6 +119,7 @@ struct ActivityRulesView: View {
         }
     }
 
+    /// 邀请奖励**取接口数值**（未登录 / 取不到就换成不带数字的说法，绝不写死）。
     private var inviteRuleText: String {
         let reward = promo?.rewardPerInvite ?? 0
         let gift = promo?.newcomerGift ?? 0
@@ -139,7 +133,8 @@ struct ActivityRulesView: View {
     }
 
     private var capText: String {
-        let cap = GrowthAPI.rewardCap(promo?.maxRewardPoints ?? config?.maxRewardPoints ?? 0)
+        let fromServer = promo?.maxRewardPoints ?? config?.maxRewardPoints ?? 0
+        let cap = fromServer > 0 ? fromServer : maxSubmissionPoints
         return "宣传投稿经人工审核通过后发放，每条最高奖励 \(cap) 墨点。"
     }
 
@@ -238,20 +233,33 @@ struct ActivityRulesView: View {
     }
 
     private var emptyCard: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "list.bullet.rectangle")
-                .font(.ae(size: 22))
-                .foregroundStyle(AE.textSecondary)
-            Text("活动规则暂未公布")
-                .font(.ae(size: 14, weight: .medium))
-                .foregroundStyle(AE.textPrimary)
-            Text("加入用户群可查看最新活动公告")
-                .font(.ae(size: 11.5))
-                .foregroundStyle(AE.textSecondary)
-                .multilineTextAlignment(.center)
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(spacing: 8) {
+                Image(systemName: "list.bullet.rectangle")
+                    .font(.ae(size: 22))
+                    .foregroundStyle(AE.textSecondary)
+                Text("活动规则暂未公布")
+                    .font(.ae(size: 14, weight: .medium))
+                    .foregroundStyle(AE.textPrimary)
+                Text("加入用户群可查看最新活动公告")
+                    .font(.ae(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 12)
+
+            Rectangle()
+                .fill(AE.textSecondary.opacity(0.12))
+                .frame(height: 1)
+
+            // 兜底态补上用户最关心的两条口径（正文一旦由运营下发，这里就不再出现）。
+            rewardLine(inviteRuleText)
+            rewardLine(capText)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .padding(.bottom, 6)
         .glassSurface(cornerRadius: 18)
     }
 
