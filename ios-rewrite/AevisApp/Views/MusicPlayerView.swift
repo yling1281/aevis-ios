@@ -542,7 +542,20 @@ struct MusicPlayerView: View {
 
     private var backdrop: some View {
         ZStack {
-            Color.hex(0x14141A)
+            // 2026-12-13 四改（用户：「背景图我们现在固定改成跟手机壁纸一样的」）。
+            //
+            // 病根：原来底色是 `Color.hex(0x14141A)`，只有拿到专辑封面（`backdropImage`）才铺图。
+            // 封面拉不到 / 解码失败 / 这首歌根本没封面时，`backdropImage == nil`
+            // → 整页变成**纯黑**（用户图 1 就是那张）。他给的图 2 才是想要的样子。
+            //
+            // 现在：底色固定用**用户自己设置的全局壁纸**（`AppBackground`，就是主题里那张图），
+            // 再统一模糊 + 压暗 → 任何时候都是「手机壁纸那种糊开的底」，不随歌变、不会黑。
+            // 专辑封面降级成一层很淡的色彩倾向（0.30），拿不到也完全不影响。
+            AppBackground()
+                .scaleEffect(1.18)          // 先放大再模糊，避免 .blur 把四边糊出一圈透明白边
+                .blur(radius: 26)
+                .ignoresSafeArea()
+
             if let image = backdropImage {
                 Image(uiImage: image)
                     .resizable()
@@ -550,7 +563,7 @@ struct MusicPlayerView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
                     .blur(radius: 36)
-                    .opacity(0.92)
+                    .opacity(0.30)
             }
             // 压暗到歌词能读，但仍然看得见背后的封面（截图里歌词是直接铺在图上的）
             LinearGradient(
