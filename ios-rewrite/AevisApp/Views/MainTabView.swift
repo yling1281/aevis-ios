@@ -154,6 +154,9 @@ struct MainTabView: View {
                 ActivityCenterView(onClose: {
                     withAnimation(AEMotion.pageAnimation) { showActivity = false }
                 })
+                // 系统边缘右滑返回（2026-12-14）：活动页自己 push 规则页，整页覆盖时
+                // 用的是这一条 stack —— 宿主必须挂在这条 stack 内部才拿得到 navigationController。
+                .background(AEPopGestureRevive().frame(width: 1, height: 1).allowsHitTesting(false))
             }
             .environmentObject(session)
             .transition(AEMotion.pagePopTransition)

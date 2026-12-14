@@ -156,6 +156,9 @@ struct PlazaView: View {
         .background(AppBackground())
         // 2026-12-12 重做：整屏跟手右滑返回（原来只在抬手时判一次阈值，滑动过程中页面不动、
         // 还容易被内部 ScrollView 吃掉手势导致「卡住」）。实现见 `AEScreenSwipeBack`。
+        // 2026-12-14：**保留**这条自定义手势 —— 广场是「同层 ZStack 整页覆盖」（MainTabView /
+        // HomeView），没有 UINavigationController，系统 pop 无处可触发；`AEPopGestureRevive`
+        // 只在 push 页里替代它，两者不是一回事。
         .aeSwipeBack { close() }
         .task {
             normalizeTab()

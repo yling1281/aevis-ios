@@ -129,6 +129,9 @@ struct SettingsView: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
+            // 系统边缘右滑返回（2026-12-14）：挂在 `NavigationStack` 内部，靠 parent 链拿
+            // UINavigationController；1×1 零尺寸宿主，不参与布局、不吃点击。
+            .background(AEPopGestureRevive().frame(width: 1, height: 1).allowsHitTesting(false))
             .navigationDestination(for: SettingsSection.self) { sec in
                 sectionDetail(sec)
             }

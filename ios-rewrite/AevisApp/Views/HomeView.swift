@@ -174,6 +174,10 @@ struct HomeView: View {
             .fullScreenCover(isPresented: $showMusic) {
                 MusicView()
             }
+            // 系统边缘右滑返回（2026-12-14）：必须在 `NavigationStack` **内部**挂，
+            // 靠 parent 链才找得到 UINavigationController，挂在 stack 外面等于没挂。
+            // 只放一个 1×1 的零尺寸宿主，不参与布局、不吃点击。
+            .background(AEPopGestureRevive().frame(width: 1, height: 1).allowsHitTesting(false))
             .toolbar(.hidden, for: .navigationBar)
         }
         .sheet(isPresented: $showShop) {

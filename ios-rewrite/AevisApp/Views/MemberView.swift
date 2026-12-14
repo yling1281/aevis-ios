@@ -185,9 +185,12 @@ struct MemberView: View {
         // 贴底支付栏（2026-11-25）：开通按钮不跟着滚。
         .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar }
         // 2026-12-12：整屏跟手右滑返回（位移在 safeAreaInset 之后 → 底部开通栏也一起走）。
-        // 2026-12-14：导航栏藏掉后系统 interactive pop 一并没了，所以**一律打开**本页的
-        // 右滑返回（原来 push 进来是关的，怕和系统手势打架 —— 现在没有第二套手势了）。
-        .aeSwipeBack { close() }
+        // 2026-12-14：**只在「整页覆盖」时挂**（`onClose != nil`）。本页两种呈现方式：
+        //   ① `MainTabView` / `ShopView` 同层 ZStack 覆盖 —— 没有 UINavigationController，
+        //      系统 pop 无从触发，右滑只能靠这条自定义手势；
+        //   ② `SettingsView` 里 `NavigationLink` push —— 已经有系统 interactive pop（见
+        //      `AEPopGestureRevive`），再挂一条全屏 DragGesture 就是「双 pop / 卡半路」。
+        .aeSwipeBack(enabled: onClose != nil) { close() }
         // 2026-12-14：系统导航栏整条藏掉 —— 标题进胶囊，不再有第二条顶栏。
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)

@@ -90,6 +90,10 @@ extension View {
 
 /// 二级页「右滑返回」：**整屏跟着手指走**（不是抬手才判定一次）。
 ///
+/// ⚠️ 2026-12-14 起全站改用系统 pop（见文件末尾 `AEPopGestureRevive`），本修饰符仅备用：
+/// 只有「不在 `NavigationStack` 里、纯 ZStack 整页覆盖」的页（商城 / 会员 / 广场）还在用，
+/// 它们没有 UINavigationController，系统手势无处可 pop。
+///
 /// 用户原话：「从右向左滑的话你可以重新录一下，因为现在不是整个界面，容易有时候卡住」。
 /// 上一版（PlazaView）只在 `onEnded` 比一次阈值，滑动过程中页面纹丝不动，所以：
 ///
@@ -198,5 +202,76 @@ extension View {
     /// 二级页整屏跟手右滑返回：`.aeSwipeBack { close() }`
     func aeSwipeBack(enabled: Bool = true, onClose: @escaping () -> Void) -> some View {
         modifier(AEScreenSwipeBack(enabled: enabled, onClose: onClose))
+    }
+}
+
+// MARK: - 系统边缘右滑返回复活（2026-12-14）
+//
+// 背景：全站二级页改成自绘磨砂返回胶囊后，每页都调了 `navigationBarBackButtonHidden(true)`。
+// 副作用是系统的 `interactivePopGestureRecognizer` 跟着失效，用户只能点胶囊返回，边缘右滑没反应。
+//
+// 为什么**不**复用上面的 `aeSwipeBack`（上一轮实测确认，别推翻）：
+// 1. **双 pop** —— 它是 `.simultaneousGesture` 挂的全屏 DragGesture，吞不掉系统识别器，
+//    右滑会同时触发自定义退场和系统 pop → 连退两页 / 卡半路；
+// 2. **横向分页误触** —— 广场详情的 hero 是横向 TabView，全屏手势一横拖就退页；
+// 3. **露底板** —— `offset` 只移动本页内容，push 场景下 NavigationStack 宿主底板不动，
+//    滑动过程会露一条底。
+//
+// 所以这里改成「复活系统识别器」，交给 UIKit 自己跟手（底板、转场、橡皮筋全都是系统的）。
+// 关键点是**换门控 delegate**，而不是老写法 `delegate = nil`：
+// 设 nil 的经典 bug 是根页右滑也会触发栈底 pop → 界面卡死不响应。
+final class AEPopGestureRevive: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController { _Host() }
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+
+    /// 零尺寸宿主：唯一作用是拿到所在 `NavigationStack` 的 UINavigationController。
+    ///
+    /// 必须挂在 `NavigationStack { }` **内部**：靠在 responder / parent 链上找
+    /// `navigationController`，挂在 stack 外面找不到，等于没挂。
+    private final class _Host: UIViewController, UIGestureRecognizerDelegate {
+        /// 兜底重排只做一次（见 `install`），避免拿不到 nav 时无限下一帧重试。
+        private var didRetry = false
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            install()
+        }
+
+        /// 转场回来（比如 pop 回到根页）再装一次：`didMove` 时宿主可能还没进栈。
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            install()
+        }
+
+        private func hostNav() -> UINavigationController? {
+            navigationController ?? parent?.navigationController
+        }
+
+        private func install() {
+            guard let nav = hostNav() else {
+                // 宿主刚创建、还没接进 VC 层级：下一帧补一次就够，不要写成定时轮询。
+                guard !didRetry else { return }
+                didRetry = true
+                DispatchQueue.main.async { [weak self] in self?.install() }
+                return
+            }
+            // 一键退回开关（不用发版）：`UserDefaults` 里把 `aevisSystemPopGesture` 置 false，
+            // 系统手势会被关掉，只剩自绘胶囊可点。**只在安装时判断**，不做逐手势开销。
+            let on = (UserDefaults.standard.object(forKey: "aevisSystemPopGesture") as? Bool) ?? true
+            nav.interactivePopGestureRecognizer?.delegate = self
+            nav.interactivePopGestureRecognizer?.isEnabled = on
+        }
+
+        /// ⚠️ 关键：栈里只剩一层时必须返回 false。
+        /// 设成 `delegate = nil` 的经典 bug 是**根页**右滑触发栈底 pop → 界面卡死不响应。
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let nav = hostNav() else { return false }
+            return nav.viewControllers.count > 1
+        }
+
+        /// 别抢走 scrollView / 横滑分页的手势：只在贴左边 20pt 起手时认。
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            touch.location(in: g.view).x <= 20
+        }
     }
 }

@@ -172,6 +172,8 @@ struct ShopView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar }
         // 2026-12-12 用户：「商城点击返回页做不了」+ 没手势。整屏跟手右滑返回，
         // 位移加在 `safeAreaInset` 之后 → 底部支付栏也一起跟着走，不是只有内容区动。
+        // 2026-12-14：**保留** —— 商城是「同层 ZStack 整页覆盖」，不在 NavigationStack 里，
+        // 系统 interactive pop 无从触发；push 页那套改由 `AEPopGestureRevive` 复活系统手势。
         .aeSwipeBack { close() }
         .task { await load() }
         .sheet(isPresented: $showChannelPicker) { channelPicker }

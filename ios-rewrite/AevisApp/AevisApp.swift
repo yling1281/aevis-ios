@@ -79,7 +79,12 @@ struct AevisApp: App {
         } else if session.token == nil {
             // 2.71：第三方登录 need_email 要 push 一个完整二级页，登录页需要有 NavigationStack。
             // 只包登录页，不动已登录的 MainTabView（它自己管栈）。
-            NavigationStack { LoginView() }
+            // 2026-12-14：注册 / 忘记密码 / 绑定邮箱同样是「藏系统导航栏 + 自绘胶囊」的二级页，
+            // 边缘右滑返回靠 `AEPopGestureRevive` 复活系统识别器 —— 宿主必须挂在这条 stack 内部。
+            NavigationStack {
+                LoginView()
+                    .background(AEPopGestureRevive().frame(width: 1, height: 1).allowsHitTesting(false))
+            }
         } else {
             MainTabView()
                 // 冷启动上飘：只在这里（已登录根视图）挂，进程启动飘一次

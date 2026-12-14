@@ -62,6 +62,9 @@ struct ChatListView: View {
             .background(Color.clear)   // 背景统一由 MainTabView 最底层提供
             // 2026-12-12：NavigationStack 的宿主底色会挡住根层那张图，这里自己再垫一份
             .appBackground()
+            // 系统边缘右滑返回（2026-12-14）：挂在 `NavigationStack` 内部，靠 parent 链拿
+            // UINavigationController；1×1 零尺寸宿主，不参与布局、不吃点击。
+            .background(AEPopGestureRevive().frame(width: 1, height: 1).allowsHitTesting(false))
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
