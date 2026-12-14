@@ -21,6 +21,9 @@ import UniformTypeIdentifiers
 /// 整页透明（`Color.clear`），背景由全局 `AppBackground` 透上来。
 struct SettingsView: View {
     @EnvironmentObject private var session: Session
+    // 2026-12-14：设置二级页改成自绘顶栏（`AEBackPill`，与全站一致、箭头更细）后，
+    // 返回由这里调 dismiss()（NavigationStack push 的页会被弹出）。
+    @Environment(\.dismiss) private var dismiss
 
     /// 只为了「货币名热更新 → 重绘」：`HotConfig.texts()` 是同步读快照，需要订阅源才刷新。
     @ObservedObject private var bootstrap = AppBootstrap.shared
@@ -654,16 +657,26 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
-            .padding(.bottom, 40)
+            // 2026-12-14：底部多留一段安全区（用户：「可以再往下滑，留点安全区」）——
+            // 滚到最底时最后一行不会贴死在 Dock / 屏幕底边上，单手也点得到。
+            .padding(.bottom, 28)
+        }
+        // 2026-12-14：顶栏改成自绘磨砂返回胶囊（与聊天页/工具页同一颗 `AEBackPill`），
+        // 系统导航栏整条藏掉 —— 用户口径「左上角那个箭头太粗了」，系统返回键厚得压不住，
+        // 统一成自绘 1.6pt 线宽的那颗。列表往上滑时内容从胶囊底下穿过去（无蒙版）。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: sec.title) { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
         }
         .background(Color.clear)
         // 2026-12-12：push 进来的设置二级页同样要自己垫一张背景
         .appBackground()
-        // 顶栏与主设置页同口径：磨砂（盖掉 `MainTabView` 那条几乎不透明的纸色带）
-        .toolbarBackground(.thinMaterial, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .navigationTitle(sec.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
         // 2026-12-07：进设置二级页要收起底部 Dock，不能让它浮在列表上
         .hidesCapsuleDock()
     }

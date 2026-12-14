@@ -1271,6 +1271,24 @@ struct APIClient {
         return (v == "narrative") ? "narrative" : "chat"
     }
 
+    /// 一轮非流式回复的解析结果（2026-12-14）。
+    /// `reply` = 正文（服务端已剥离 `<status>` 标记）；`status` = 本轮「当前状态」串（可能为空）。
+    struct ChatTurn {
+        let reply: String
+        let status: String
+    }
+
+    /// 读某角色最近一次的「当前状态」（聊天页顶栏名字下面那行）。
+    /// 服务端：`GET /v1/chat/status?persona_id=…` → `{data:{personaId,status,updatedAt}}`。
+    static func chatStatus(token: String, personaID: String) async throws -> String {
+        let enc = personaID.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed) ?? personaID
+        let json = try await request(
+            "/v1/chat/status?persona_id=\(enc)", method: "GET", token: token)
+        let d = (json["data"] as? [String: Any]) ?? json
+        return (d["status"] as? String) ?? ""
+    }
+
     static func sendChat(
         token: String,
         model: String,
@@ -1282,6 +1300,28 @@ struct APIClient {
         // 本轮 system 附加段（「一起听」状态等）。只进 system，不进任何 user 消息。
         systemExtra: String? = nil
     ) async throws -> String {
+        try await sendChatTurn(
+            token: token, model: model, messages: messages, temperature: temperature,
+            persona: persona, env: env, extra: extra, systemExtra: systemExtra).reply
+    }
+
+    /// 非流式发一轮对话（`stream:false`），返回**正文 + 当前状态**。
+    ///
+    /// 2026-12-14 起聊天页走这里：用户口径「不是流式的，整条发到手机端再在手机端一个一个发出来」——
+    /// ① 服务端一次给全，本地逐字显示；② 格式/标记不会半截漏进正文；
+    /// ③ 只传一次包，省流量 / 省电。
+    /// 解析顺序：新契约 `data.reply` → 老 `data.content` → OpenAI `choices[0].message.content`。
+    /// 状态取 `data.status`（新契约顶层也有一份），老服务端没有 → 空串，不报错。
+    static func sendChatTurn(
+        token: String,
+        model: String,
+        messages: [[String: String]],
+        temperature: Double? = nil,
+        persona: ChatPersona? = nil,
+        env: EnvSnapshot? = nil,
+        extra: [String: Any]? = nil,
+        systemExtra: String? = nil
+    ) async throws -> ChatTurn {
         var body: [String: Any] = [
             "model": model,
             "messages": messagesWithPersona(messages, persona: persona, env: env,
@@ -1301,10 +1341,17 @@ struct APIClient {
             token: token
         )
         let d = (json["data"] as? [String: Any]) ?? json
-        if let text = d["content"] as? String { return text }
+        let status = (d["status"] as? String) ?? (json["status"] as? String) ?? ""
+        if let text = d["reply"] as? String, !text.isEmpty { return ChatTurn(reply: text, status: status) }
+        if let text = d["content"] as? String { return ChatTurn(reply: text, status: status) }
+        if let choices = json["choices"] as? [[String: Any]],
+           let msg = choices.first?["message"] as? [String: Any],
+           let text = msg["content"] as? String { return ChatTurn(reply: text, status: status) }
         if let choices = d["choices"] as? [[String: Any]],
            let msg = choices.first?["message"] as? [String: Any],
-           let text = msg["content"] as? String { return text }
+           let text = msg["content"] as? String { return ChatTurn(reply: text, status: status) }
+        // 纯状态没有正文也算成功（极少见），别把它当解析失败
+        if !status.isEmpty { return ChatTurn(reply: "", status: status) }
         throw APIError.decode("没有回复正文")
     }
 

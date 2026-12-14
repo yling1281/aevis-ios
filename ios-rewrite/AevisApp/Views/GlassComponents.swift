@@ -720,7 +720,9 @@ struct AEBackPill: View {
                 // 为什么再锁一层 `frame(width: 13)`：`AEIcon` 的**布局宽**等于 size，不锁回 13
                 // 会把右边文字整体顶开 6pt（箭头 19 + 间距 5 = 24 起排 vs 原来 18）。
                 // 锁 13×13 之后：文字起排位置不变，19pt 的字形在框内居中溢出（View 不裁切）。
-                AEIcon(name: .chevronLeft, size: 19)
+                // 2026-12-14：用户反馈「左上角箭头太粗了」—— 线宽从默认 2.5 单位（19pt 画布上 ≈1.98pt）
+                // 收到 1.6pt。只动笔画重量，size 19 / 13×13 占位 / 与文字的间距全不变。
+                AEIcon(name: .chevronLeft, size: 19, lineWidth: 1.6)
                     .frame(width: 13, height: 13)
                 Text(title)
                     .font(.ae(size: 15, weight: .medium))
@@ -809,7 +811,8 @@ struct AEBackPillTwoLine: View {
                     // 同 `AEBackPill`：自绘 chevronLeft，size 19（画布边长；字形实际 4.4×7.9pt）。
                     // 11pt 占位框**必须保留**：副标题的缩进靠 `arrowBox + arrowGap` 算，
                     // 字形在框内居中溢出（不裁切），文字起排位置和以前一样，不会被顶开。
-                    AEIcon(name: .chevronLeft, size: 19)
+                    // 2026-12-14：与 `AEBackPill` 同步把线宽收到 1.6pt（用户：太粗）。
+                    AEIcon(name: .chevronLeft, size: 19, lineWidth: 1.6)
                         .frame(width: Self.arrowBox, alignment: .center)
                     Text(title)
                         .font(.ae(size: 17, weight: .semibold))

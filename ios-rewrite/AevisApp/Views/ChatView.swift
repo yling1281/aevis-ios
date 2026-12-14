@@ -38,6 +38,12 @@ struct ChatView: View {
     /// 流式时 msgs.count 不变、content 变，靠这个 tick 触发滚动贴底。
     @State private var scrollTick = 0
 
+    // MARK: - 「当前状态」（2026-12-14）
+    // 顶栏名字下面那行不是人设，是角色**此刻的状态**，每轮聊完由模型重新出一个。
+    // 数据源：`/v1/llm/chat` 非流式返回的 `status`（服务端已剥离 <status> 标记并落库），
+    // 进页时用 `GET /v1/chat/status?persona_id=` 取回上一次的。空串 = 还没出过状态。
+    @State private var chatStatus = ""
+
     enum ErrorKind { case none, relogin, recharge, retry }
 
     @AppStorage("msgSize") private var msgSize = 1          // 0 小 / 1 标准 / 2 大
@@ -198,7 +204,12 @@ struct ChatView: View {
             // 2026-12-14：顶栏改自绘（照用户参考图）。系统导航栏整条藏掉，
             // 顶栏直接排在**真实安全区**里 —— 不手工加 44pt 去猜状态栏高度（灵动岛机型的坑）。
             // 做法与刚上线的 `ToolsView` 完全一致，别再改回 `.navigationTitle`。
-            topBar
+            //
+            // 2026-12-14 第二次改（用户：「人家上面那个是没有遮罩的，不会遮到，
+            // 内容还是在的，只是按钮压在上面」）：顶栏不再占 VStack 一行把列表顶下去，
+            // 改成 ScrollView 的 `.safeAreaInset(edge: .top)` —— 起手时列表自然从顶栏下方开始，
+            // 往上滑时气泡**从胶囊底下穿过去**（顶栏本身没有背景、没有渐变蒙版），
+            // 只有胶囊/圆按钮那一小块盖住内容。别再给它加 `.background` 或渐变。
 
             ScrollViewReader { proxy in
                 // 用 GeometryReader 拿视口高度，配合底部哨兵算出「离底部多远」→ 判断是否贴底。
@@ -256,8 +267,15 @@ struct ChatView: View {
                                     }
                                 )
                         }
-                        .padding(.vertical, 10)
+                        // 2026-12-14：底部再多留一段「安全区」（用户：「可以再往下滑，留点安全区，
+                        // 不然每次都要滑才能点到最后一个」）—— 滚到最底时最后一条气泡和输入栏之间
+                        // 有 28pt 呼吸，不会贴死在输入栏上沿。顶部 .padding(.top, 10) 保持原样。
+                        .padding(.top, 10)
+                        .padding(.bottom, 28)
                     }
+                    // 2026-12-14：顶栏改成 safeAreaInset —— 不占布局行、无背景无蒙版，
+                    // 列表往上滑时从胶囊下面穿过去；起手时内容仍从顶栏下方开始。
+                    .safeAreaInset(edge: .top, spacing: 0) { topBar }
                     .coordinateSpace(name: "chatScroll")
                     // 用户手动拖列表（≥5pt）→ 立刻停掉所有自动贴底，绝不把他拽回底部。
                     // 只有真正回到「距底 < 16pt」时（见下面的 onPreferenceChange）才恢复跟随。
@@ -663,6 +681,8 @@ struct ChatView: View {
             // 那看起来像抽搐。只有这之后新到/新发的才播进场动效。
             poppedIDs = Set(msgs.map { $0.id.uuidString })
             reloadPersonaConfig()
+            // 2026-12-14：进页先把「当前状态」拿来（先本机缓存秒开，再拉 `GET /v1/chat/status`）。
+            await loadChatStatus()
             // 2026-12-13 补一次：分享卡片是在音乐页发生的，那会儿这个聊天页可能不在（通知收不到）。
             // 面板留了一个 pending 标记，进页面时补上那一轮回复；标记当场清掉，不会重复。
             let pendingKey = "aevisMusicSharePending_\(persona.id)"
@@ -670,6 +690,39 @@ struct ChatView: View {
                 UserDefaults.standard.set(false, forKey: pendingKey)
                 Task { await performSend(text: "", appendText: false) }
             }
+        }
+    }
+
+    // MARK: - 「当前状态」（2026-12-14）
+
+    /// 每角色独立的本机缓存键（先显示上次状态，网络回来再覆盖）。
+    private var statusStoreKey: String { "aevisChatStatus_\(persona.id)" }
+
+    /// 顶栏第二行：优先「当前状态」，没出过状态才退回角色签名（`tagline`）。
+    private var topBarSubtitle: String {
+        let s = chatStatus.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? livePersona.tagline : s
+    }
+
+    /// 把一轮回复里带来的状态写进界面 + 本机缓存。空串不动（后端没出状态时保留旧值）。
+    @MainActor
+    private func applyChatStatus(_ raw: String) {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return }
+        chatStatus = s
+        UserDefaults.standard.set(s, forKey: statusStoreKey)
+    }
+
+    /// 进页时取状态：先本机缓存秒开，再 `GET /v1/chat/status?persona_id=` 拿最新的。
+    @MainActor
+    private func loadChatStatus() async {
+        if chatStatus.isEmpty,
+           let cached = UserDefaults.standard.string(forKey: statusStoreKey), !cached.isEmpty {
+            chatStatus = cached
+        }
+        guard let token = session.token else { return }
+        if let fresh = try? await APIClient.chatStatus(token: token, personaID: persona.id) {
+            applyChatStatus(fresh)
         }
     }
 
@@ -687,11 +740,12 @@ struct ChatView: View {
     private var topBar: some View {
         HStack(spacing: 8) {
             // 主标题沿用原有优先级：本地备注名优先，没备注才用角色本名。
-            // 副标题取 `Persona.tagline`（一句话人设/签名，角色设置页头部也在用同一个字段）；
-            // tagline 为空时 `AEBackPillTwoLine` 自己不渲染那一行 —— 这里**不编默认文案**。
+            // 副标题 = 「当前状态」（每轮由模型重新出，见 `chatStatus`），不是人设签名；
+            // 还没出过状态（新角色 / 首次打开）时才退回 `Persona.tagline` 兜底，
+            // 两者都为空时 `AEBackPillTwoLine` 自己不渲染那一行 —— 不编默认文案。
             AEBackPillTwoLine(
                 title: titleName.isEmpty ? livePersona.name : titleName,
-                subtitle: livePersona.tagline,
+                subtitle: topBarSubtitle,
                 accessibilityText: "返回聊天列表"
             ) { dismiss() }
 
@@ -2212,14 +2266,11 @@ struct ChatView: View {
         #endif
 
         // 先插一条空 assistant 占位（滚动 / 落盘都靠这个 id），但**不渲染**它
-        // （见列表里的 `isPendingAssistant` 过滤）—— 2026-12-08：AI 消息不做逐字，
-        // 等这一轮收完整条气泡弹出。
+        // （见列表里的 `isPendingAssistant` 过滤）—— 等整条收完，气泡才出现并开始本地逐字。
         let assistantID = UUID()
         var placeholder = Msg(role: "assistant", content: "")
         placeholder.id = assistantID
         msgs.append(placeholder)
-        // 增量先攒在缓冲里：一个字都不往气泡上写，否则就会出现"一条一条字符挤出来"。
-        let buffer = StreamBuffer()
 
         sending = true
         error = ""
@@ -2230,21 +2281,29 @@ struct ChatView: View {
         let payload: [[String: String]] = msgs.dropLast().suffix(20).map {
             ["role": $0.role, "content": modelContent(for: $0)]
         }
-        // 2026-12-14：正在一起听什么，**只进 system 段**（见 `streamReply` 的 `systemExtra`）。
+        // 2026-12-14：正在一起听什么，**只进 system 段**（见 `turnReply` 的 `systemExtra`）。
         // 以前是拼到最后一条 user 消息后面 —— 线上实测用户只说 2~6 字，其余 337 字全是注入，
         // 模型被这段指令带跑（第三人称旁白、凭空换场景）。user 消息现在必须是纯用户语义。
         let listening = listeningContextLine()
 
         do {
-            let full = try await streamReply(token: token, payload: payload,
-                                             buffer: buffer, voice: voice,
-                                             systemExtra: listening)
+            // 2026-12-14：改成**非流式**（用户：「不是流式的，整条发到手机端再在手机端一个一个发出来」）。
+            // 服务端一次给全（含 `status`），本地逐字显示 —— 标记不会半截漏进正文，也省流量。
+            let turn = try await turnReply(token: token, payload: payload,
+                                           voice: voice, systemExtra: listening)
+            // 当前状态：每轮更新顶栏第二行（服务端已落库，下次进页 GET 也能取到）。
+            applyChatStatus(turn.status)
             // 2026-12-14：AI 回复里可能带着「想和你一起听」的指令块（`<listen_invite>{…}</listen_invite>`）。
             // 当场剥出来：正文照常落 `content`，载荷落 `invite` —— 界面渲染成卡片，不是一坨 JSON。
             // TODO(后端)：`listen_invite` 字段后端还没上线，这里按标签协议先兼容；后端补上即生效。
-            let parsed = ListenInviteMarkup.split(full)
+            let parsed = ListenInviteMarkup.split(turn.reply)
             let finalText = parsed.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            // 收尾：用完整文本校准（防止增量回调排队丢帧），落盘 + 触发云备份
+            // 整条收完 → 「正在输入…」收掉 → 气泡本地逐字显示（一个字一个字冒出来）。
+            sending = false
+            if !finalText.isEmpty {
+                await revealText(finalText, id: assistantID)
+            }
+            // 收尾：用完整文本校准，落盘 + 触发云备份
             await MainActor.run {
                 if let i = msgs.firstIndex(where: { $0.id == assistantID }) {
                     // 只用剥完标记的正文：纯邀请卡时它是空串（气泡靠 `invite` 渲染），
@@ -2269,12 +2328,38 @@ struct ChatView: View {
                 }
             }
         } catch {
-            // 线路回落已由 APIClient.sendChatStream 内部完成（直连→北京）。
-            // 这里不再二次换线重试 —— 否则已吐字的情况下会重复拼内容。
-            // 只需：把最终失败归类成可见错误 + 处理空气泡（可点「重发」）。
-            await reportFailure(error, assistantID: assistantID, partial: buffer.text)
+            // 线路回落已由 `APIClient.request` 内部完成（直连→北京）。
+            // 非流式：失败时还没拿到正文，partial 恒为空 → 撤掉空气泡、可点「重发」。
+            await reportFailure(error, assistantID: assistantID, partial: "")
         }
         sending = false
+    }
+
+    /// 本地逐字显示（2026-12-14）：整条正文已经到手，这里只在界面上「一个字一个字冒出来」。
+    /// - 只有界面在变，不产生任何请求；
+    /// - 长文按长度提步长（1/2/4 字一拍），避免 2000 字要等半分钟；
+    /// - 每吐一次 `scrollTick += 1`，贴底时列表跟着往下滑；
+    /// - 气泡被删 / 切走会话时直接返回，不报错。
+    @MainActor
+    private func revealText(_ full: String, id: UUID) async {
+        let chars = Array(full)
+        guard !chars.isEmpty else { return }
+        let step: Int
+        let interval: UInt64
+        if chars.count > 900 { step = 4; interval = 12_000_000 }
+        else if chars.count > 320 { step = 2; interval = 15_000_000 }
+        else { step = 1; interval = 22_000_000 }
+        var shown = 0
+        while shown < chars.count {
+            if Task.isCancelled { break }
+            shown = min(shown + step, chars.count)
+            guard let i = msgs.firstIndex(where: { $0.id == id }) else { return }
+            msgs[i].content = String(chars[0..<shown])
+            scrollTick += 1
+            if shown < chars.count {
+                try? await Task.sleep(nanoseconds: interval)
+            }
+        }
     }
 
     /// AI 最终回复落库后发本地通知。
@@ -2308,15 +2393,17 @@ struct ChatView: View {
         return String(s.prefix(60))
     }
 
-    /// 发一轮 SSE 流式请求（抽出来供「首次 + 线路重试」两处复用）。
+    /// 发一轮**非流式**请求，返回正文 + 当前状态。
+    /// 2026-12-14：不再走 SSE（用户：「不是流式的，整条发到手机端再在手机端一个一个发出来」）。
+    /// 线路回落由 `APIClient.request` 内部按 orderedLines 做（直连→北京），这里不再自己循环。
     /// model 用**该角色**选中的模型（modelForPersona）；temperature 用该角色温度设置。
     @MainActor
-    private func streamReply(
-        token: String, payload: [[String: String]], buffer: StreamBuffer,
+    private func turnReply(
+        token: String, payload: [[String: String]],
         voice: Bool = false,
         // 本轮 system 附加段（「一起听」状态）。nil = 这一段都不加，行为与以前一致。
         systemExtra: String? = nil
-    ) async throws -> String {
+    ) async throws -> APIClient.ChatTurn {
         // 模型 id 现在完全来自服务端（`/v1/llm/models` 的 default 或用户选择）。
         // 还没拉到列表时**不能**瞎猜一个模型发出去 —— 那等于客户端替服务端做计费决策，
         // 而且用户会看到一条「用错模型」的回复却查不出原因。宁可让他点一次重发。
@@ -2329,7 +2416,7 @@ struct ChatView: View {
         // 2026-12-11：角色设置里的「时间感知」关掉后，这一轮就不带环境段。
         let env = APIClient.timeAwareEnabled(for: chatPersona)
             ? await EnvContext.shared.snapshot(maxWait: 1.5) : nil
-        return try await APIClient.sendChatStream(
+        return try await APIClient.sendChatTurn(
             token: token, model: model, messages: payload,
             temperature: temperature,
             // 2026-12-03：**每轮都带人设**。不传的话 `/v1/llm/chat` 拿到的是一份
@@ -2345,16 +2432,10 @@ struct ChatView: View {
             // `[语音消息 0:05]` 做了同样的提示（见 `modelContent`），不依赖后端也能生效。
             extra: voice ? (["is_voice": true, "msg_type": "voice"] as [String: Any]) : nil,
             // 2026-12-14：「一起听」状态并进 system 段（人设 → 环境 → 这段），不碰 user 消息。
-            systemExtra: systemExtra,
-            onDelta: { delta in
-                // 2026-12-08：onDelta 在 URLSession 后台线程串行回调，只往缓冲里堆文本；
-                // 不碰 @State、不逐字刷新气泡（气泡要整条弹出）。
-                buffer.text += delta
-            }
-        )
+            systemExtra: systemExtra)
     }
 
-    /// 归类错误并撤/标记空气泡。SSE 出错时可能已经吐了半段，`partial` 就是已经收下的部分。
+    /// 归类错误并撤/标记空气泡。`partial` 是已经收下的正文（非流式下恒为空串）。
     @MainActor
     private func reportFailure(_ error: Error, assistantID: UUID, partial: String) {
         let (msg, kind) = Self.classify(error)
