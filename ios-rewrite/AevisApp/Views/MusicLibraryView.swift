@@ -125,22 +125,9 @@ struct MusicLibraryView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            // 真正的返回箭头（不是「×」）：圆形浅底 + chevron.left + 44×44 命中区
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.ae(size: 17, weight: .semibold))
-                    .foregroundStyle(AE.textPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(AE.textPrimary.opacity(0.06)))
-                    .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-
-            Text("我的音乐库")
-                .font(.ae(size: 17, weight: .semibold))
-                .foregroundStyle(AE.textPrimary)
+            // 2026-12-14：返回统一成磨砂胶囊（原来是「圆形浅底 + chevron.left」），
+            // 标题进胶囊，右边那颗自绘圆底的 plus 保持不动。
+            AEBackPill(title: "我的音乐库") { dismiss() }
 
             Spacer(minLength: 0)
 

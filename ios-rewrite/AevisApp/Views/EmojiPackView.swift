@@ -95,19 +95,8 @@ struct EmojiPackView: View {
 
     private var topBar: some View {
         HStack(spacing: 2) {
-            Button { dismiss() } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                    Text("表情包")
-                        .font(.ae(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(AE.textPrimary)
-                .frame(minWidth: 64, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
+            // 2026-12-14：统一磨砂返回胶囊（原来手写 chevron.left + Text）。
+            AEBackPill(title: "表情包") { dismiss() }
 
             Spacer(minLength: 0)
 
@@ -362,36 +351,21 @@ private struct LocalPackPage: View {
     }
 
     private var topBar: some View {
-        ZStack {
-            Text(pack.name)
-                .font(.ae(size: 16, weight: .semibold))
-                .foregroundStyle(AE.textPrimary)
-                .lineLimit(1)
-                .padding(.horizontal, 90)
+        // 2026-12-14：返回统一成磨砂胶囊，标题由胶囊承担（原来居中的标题去掉，不重复显示）。
+        HStack(spacing: 2) {
+            AEBackPill(title: pack.name) { dismiss() }
 
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                        .frame(width: 44, height: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回")
+            Spacer(minLength: 8)
 
-                Spacer()
-
-                Button { confirmDelete = true } label: {
-                    Image(systemName: "trash")
-                        .font(.ae(size: 15, weight: .medium))
-                        .foregroundStyle(AE.warm)
-                        .frame(width: 44, height: 44, alignment: .trailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("删除本机这套表情")
+            Button { confirmDelete = true } label: {
+                Image(systemName: "trash")
+                    .font(.ae(size: 15, weight: .medium))
+                    .foregroundStyle(AE.warm)
+                    .frame(width: 44, height: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("删除本机这套表情")
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)
@@ -631,35 +605,20 @@ private struct EmojiPackDetailPage: View {
     }
 
     private var topBar: some View {
-        ZStack {
-            Text(name)
-                .font(.ae(size: 16, weight: .semibold))
-                .foregroundStyle(AE.textPrimary)
-                .lineLimit(1)
-                .padding(.horizontal, 80)
+        // 2026-12-14：同上 —— 返回换成磨砂胶囊，居中的标题由胶囊承担。
+        HStack(spacing: 2) {
+            AEBackPill(title: name) { dismiss() }
 
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                        .frame(width: 44, height: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回")
+            Spacer(minLength: 8)
 
-                Spacer()
-
-                Button { dismiss() } label: {
-                    Text("完成")
-                        .font(.ae(size: 15, weight: .medium))
-                        .foregroundStyle(AE.accent)
-                        .frame(width: 44, height: 44, alignment: .trailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            Button { dismiss() } label: {
+                Text("完成")
+                    .font(.ae(size: 15, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 44, height: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)

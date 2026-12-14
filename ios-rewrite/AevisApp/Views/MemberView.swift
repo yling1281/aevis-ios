@@ -25,15 +25,12 @@ struct MemberView: View {
     /// 仍走 `fullScreenCover`（商城/设置里的入口）时退回系统 `dismiss()`。
     var onClose: (() -> Void)? = nil
 
-    /// 是否**自绘顶栏**（‹ 返回 + 居中「AEVIS 会员」）。
+    /// **已废弃、仅为调用点兼容保留**（2026-12-14）。
     ///
-    /// - `true`（默认）：整页覆盖 / `fullScreenCover` 呈现 —— 外面没有导航栏，必须自己画；
-    /// - `false`：被 `NavigationStack` push 进来（设置 →「我的墨点」）——
-    ///   顶栏交给系统导航栏，这样才有**系统原生**的右进左退转场 + 跟手的 interactive pop，
-    ///   和工程里其它二级页完全一致；否则页内那颗 chevron 会和系统返回键叠成两个。
-    ///
-    /// 2026-12 修「我的墨点」转场的配套改动：push 时同时关掉本页的 `aeSwipeBack`
-    /// （自绘的整屏右滑返回），否则两套手势会打架。
+    /// 原来：`true` = 整页覆盖时自绘顶栏；`false` = push 进来交给系统导航栏。
+    /// 现在按用户口径「每个返回都改这个」统一成**一律自绘磨砂胶囊 + 藏掉系统导航栏**，
+    /// 两种呈现方式共用同一颗顶栏，本参数不再分支任何布局。
+    /// `SettingsView` 仍按老签名传 `showsOwnHeader: false`（那个文件不归本次改动）。
     var showsOwnHeader: Bool = true
 
     @State private var products: [APIClient.ShopProduct] = []
@@ -147,35 +144,26 @@ struct MemberView: View {
         if let onClose { onClose() } else { dismiss() }
     }
 
-    /// 自绘顶栏（‹ 返回 + 居中标题 + 右侧 44pt 占位）。
-    /// 只在整页覆盖 / `fullScreenCover` 时使用；push 场景由系统导航栏接管。
+    /// 自绘顶栏（‹ 返回胶囊，标题在胶囊里）。
+    ///
+    /// 2026-12-14 用户口径：「返回的就是不用做遮罩，是每个返回都改这个」——
+    /// 本页不再分「覆盖呈现 / push 两种顶栏」，一律自绘，系统导航栏整条藏掉。
     private var header: some View {
-        HStack {
-            // 2026-12-12：返回按钮 44pt 命中区（原来只有 17pt 图标可点，容易点不中）。
-            Button { close() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.ae(size: 17, weight: .semibold))
-                    .foregroundStyle(AE.accent)
-                    .frame(width: 44, height: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Spacer()
-            Text("AEVIS 会员").font(.ae(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
-            Spacer()
-            // 右侧占位同宽 44：左右等宽标题才真的居中。
-            Color.clear.frame(width: 44, height: 44)
-            // 2026-12-04：折扣已在后端彻底关闭（member-discount → enabled:false, rate:1.0），
-            // 这里不再有任何「九折 / 限时」入口，价格一律用接口返回的最终价。
+        HStack(spacing: 2) {
+            AEBackPill(title: "AEVIS 会员") { close() }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
+        // 2026-12-04：折扣已在后端彻底关闭（member-discount → enabled:false, rate:1.0），
+        // 这里不再有任何「九折 / 限时」入口，价格一律用接口返回的最终价。
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            // 自绘顶栏只在「整页覆盖」时出现；push 进来走系统导航栏（见 `showsOwnHeader`）
-            if showsOwnHeader { header }
+            // 2026-12-14：顶栏一律自绘（原来 push 进来时交给系统导航栏，和胶囊叠成两套）。
+            header
 
             usageBanner
 
@@ -197,15 +185,12 @@ struct MemberView: View {
         // 贴底支付栏（2026-11-25）：开通按钮不跟着滚。
         .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar }
         // 2026-12-12：整屏跟手右滑返回（位移在 safeAreaInset 之后 → 底部开通栏也一起走）。
-        // 2026-12 修「我的墨点」：**push 进来时关掉** —— 系统 NavigationStack 自带跟手的
-        // interactive pop，两套一起抢手势会互相打断（表现就是「滑一半弹回去」）。
-        .aeSwipeBack(enabled: showsOwnHeader) { close() }
-        .navigationTitle("AEVIS 会员")
-        .navigationBarTitleDisplayMode(.inline)
-        // 2026-12-12：与设置页同口径的磨砂顶栏；push 进来时（showsOwnHeader == false）
-        // 系统导航栏才真的存在，这条才有意义，覆盖呈现时是空转。
-        .toolbarBackground(.thinMaterial, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
+        // 2026-12-14：导航栏藏掉后系统 interactive pop 一并没了，所以**一律打开**本页的
+        // 右滑返回（原来 push 进来是关的，怕和系统手势打架 —— 现在没有第二套手势了）。
+        .aeSwipeBack { close() }
+        // 2026-12-14：系统导航栏整条藏掉 —— 标题进胶囊，不再有第二条顶栏。
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         .task { await load() }
         .sheet(isPresented: $showBenefits) { benefitsSheet }
         .sheet(isPresented: $showChannelPicker) { channelPicker }

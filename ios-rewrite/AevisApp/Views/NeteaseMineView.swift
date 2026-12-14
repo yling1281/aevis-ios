@@ -117,27 +117,14 @@ struct NeteaseMineView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(AE.textPrimary.opacity(0.06)))
-                        .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回")
+                // 2026-12-14：返回统一成磨砂胶囊（原来「圆形浅底 + chevron.left」）。
+                // 标题进胶囊 —— 下面那颗 27pt 的「我的设置」大字一并去掉，不留第二份同名标题。
+                AEBackPill(title: "我的设置") { dismiss() }
 
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
-
-            Text("我的设置")
-                .font(.ae(size: 27, weight: .bold))
-                .foregroundStyle(AE.textPrimary)
-                .padding(.horizontal, 16)
         }
         .padding(.bottom, 8)
     }

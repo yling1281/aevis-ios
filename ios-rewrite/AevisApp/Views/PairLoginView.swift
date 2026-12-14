@@ -113,19 +113,13 @@ struct PairLoginView: View {
     }
 
     private var backBar: some View {
-        // 与「找回账号」同一个返回样式：系统 chevron + 44x44 触控区，不自绘图标
-        Button {
+        // 2026-12-14：全站返回统一成磨砂胶囊（原来「系统 chevron + 44x44 触控区」）。
+        // 标题固定用入口名「小程序登录」—— 下面的 22pt 大标题是**状态**文案
+        // （用小程序登录 / 配对成功 …），两者不重复。
+        AEBackPill(title: "小程序登录") {
             stopPolling()
             dismiss()
-        } label: {
-            Image(systemName: "chevron.left")
-                .font(.ae(size: 17, weight: .semibold))
-                .foregroundStyle(AE.brandInk)
-                .frame(width: 44, height: 44, alignment: .leading)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("返回")
     }
 
     private var title: String {

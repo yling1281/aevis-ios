@@ -82,19 +82,8 @@ struct PlazaPersonaDetailView: View {
 
     private var topBar: some View {
         HStack {
-            Button { dismiss() } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                    Text("人设详情")
-                        .font(.ae(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(AE.textPrimary)
-                .frame(minWidth: 84, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
+            // 2026-12-14：统一磨砂返回胶囊（原来手写 chevron.left + Text）。
+            AEBackPill(title: "人设详情") { dismiss() }
 
             Spacer()
 
@@ -393,35 +382,20 @@ struct PlazaPackDetailView: View {
     }
 
     private var topBar: some View {
-        ZStack {
-            Text(pack.name)
-                .font(.ae(size: 16, weight: .semibold))
-                .foregroundStyle(AE.textPrimary)
-                .lineLimit(1)
-                .padding(.horizontal, 90)
+        // 2026-12-14：返回统一成磨砂胶囊，标题由胶囊承担（原来居中的 pack.name 去掉，不重复）。
+        HStack(spacing: 2) {
+            AEBackPill(title: pack.name) { dismiss() }
 
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                        .frame(width: 44, height: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回")
+            Spacer(minLength: 8)
 
-                Spacer()
-
-                Button { dismiss() } label: {
-                    Text("完成")
-                        .font(.ae(size: 15, weight: .medium))
-                        .foregroundStyle(AE.accent)
-                        .frame(width: 44, height: 44, alignment: .trailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            Button { dismiss() } label: {
+                Text("完成")
+                    .font(.ae(size: 15, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 44, height: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .padding(.top, 6)

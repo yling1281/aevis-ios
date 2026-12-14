@@ -111,27 +111,13 @@ struct ShopView: View {
         // 内层 VStack 保持原缩进，避免整块缩进产生无意义 diff。
         ZStack {
         VStack(spacing: 0) {
-            // 顶部标题 + 返回
-            HStack {
-                // 2026-12-12：「点击返回页做不了」—— 原来只有 17pt 图标本身可点，
-                // 手指稍偏就点不中。这里撑到 44pt 命中区（Apple 最小可点尺寸），
-                // 并用 `.contentShape` 让整块透明区域都接手势。
-                Button { close() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                        .foregroundStyle(AE.accent)
-                        .frame(width: 44, height: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("商城").font(.ae(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
-                Spacer()
-                // 右侧占位同宽 44：否则左边加宽后标题会被推向右边、不再居中。
-                Color.clear.frame(width: 44, height: 44)
+            // 顶部返回（2026-12-14：统一磨砂胶囊，标题「商城」进胶囊，居中标题一并去掉）
+            HStack(spacing: 0) {
+                AEBackPill(title: "商城") { close() }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
 
             // 余额（数字滚动）—— 只出现在货币相关处，不冒充额度
             HStack(spacing: 6) {

@@ -86,19 +86,8 @@ struct ActivityCenterView: View {
 
     private var topBar: some View {
         HStack(spacing: 2) {
-            Button { close() } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                    Text("活动")
-                        .font(.ae(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(AE.textPrimary)
-                .frame(minWidth: 64, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
+            // 2026-12-14：左上角统一成磨砂返回胶囊（`AEBackPill`），不再手写 chevron.left + Text。
+            AEBackPill(title: "活动") { close() }
 
             Spacer(minLength: 0)
 
@@ -608,19 +597,8 @@ struct ActivityMoreView: View {
 
     private var topBar: some View {
         HStack(spacing: 2) {
-            Button { dismiss() } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                    Text("全部活动")
-                        .font(.ae(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(AE.textPrimary)
-                .frame(minWidth: 64, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
+            // 2026-12-14：同上，统一磨砂返回胶囊。
+            AEBackPill(title: "全部活动") { dismiss() }
 
             Spacer(minLength: 0)
 

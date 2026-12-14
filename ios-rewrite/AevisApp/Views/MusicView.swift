@@ -1094,21 +1094,8 @@ struct MusicCloudBrowser: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.ae(size: 17, weight: .semibold))
-                    .foregroundStyle(AE.textPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(AE.textPrimary.opacity(0.06)))
-                    .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-
-            Text("网易云")
-                .font(.ae(size: 17, weight: .semibold))
-                .foregroundStyle(AE.textPrimary)
+            // 2026-12-14：返回统一成磨砂胶囊（原来「圆形浅底 + chevron.left」），标题进胶囊。
+            AEBackPill(title: "网易云") { dismiss() }
 
             Spacer(minLength: 0)
 
@@ -1471,8 +1458,10 @@ struct MusicCloudBrowser: View {
                 tracksError = ""
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 11, weight: .semibold))
+                    // 2026-12-14：这一处是**卡片内的面包屑**（从歌单曲目退回推荐列表），
+                    // 不在页面顶栏，所以不套 38pt 玻璃胶囊（会把卡片撑变形）——
+                    // 只把 SF Symbol 换成同一套自绘 chevronLeft，尺寸/颜色/间距不变。
+                    AEIcon(name: .chevronLeft, size: 11, lineWidth: 1.8)
                     Text("推荐歌单")
                         .font(.ae(size: 12, weight: .medium))
                 }

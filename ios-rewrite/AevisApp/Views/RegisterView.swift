@@ -52,28 +52,15 @@ struct RegisterView: View {
                     .onTapGesture { focused = nil }
                 
                 VStack(alignment: .leading, spacing: 0) {
-                    // 返回按钮
-                    Button { dismiss() } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.ae(size: 17, weight: .semibold))
-                            .foregroundStyle(AE.brandInk)
-                            .frame(width: 44, height: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("返回")
-                    
-                    // 标题
-                    Text("创建账号")
-                        .font(.ae(size: 22, weight: .semibold))
-                        .foregroundStyle(AE.brandInk)
-                        .padding(.top, 6)
-                    
+                    // 2026-12-14：返回统一成磨砂胶囊（原来是裸露的 chevron.left）。
+                    // 标题进胶囊 —— 下面那颗 22pt 的「创建账号」大字去掉，不留第二份同名标题。
+                    AEBackPill(title: "创建账号") { dismiss() }
+
                     Text("设置密码后，用邮箱验证码完成注册。")
                         .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .lineSpacing(2)
-                        .padding(.top, 6)
+                        .padding(.top, 10)
                     
                     // 表单卡
                     formCard

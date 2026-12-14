@@ -51,21 +51,9 @@ struct NeteaseToplistView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.ae(size: 17, weight: .semibold))
-                    .foregroundStyle(AE.textPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(AE.textPrimary.opacity(0.06)))
-                    .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-
-            Text("排行榜")
-                .font(.ae(size: 20, weight: .bold))
-                .foregroundStyle(AE.textPrimary)
+            // 2026-12-14：返回统一成磨砂胶囊（原来「圆形浅底 + chevron.left」），
+            // 标题「排行榜」进胶囊，同一行不再重复第二份。
+            AEBackPill(title: "排行榜") { dismiss() }
 
             Spacer(minLength: 0)
         }

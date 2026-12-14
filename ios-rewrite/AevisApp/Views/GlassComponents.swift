@@ -709,8 +709,9 @@ struct AEBackPill: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: "chevron.left")
-                    .font(.ae(size: 13, weight: .semibold))
+                // 2026-12-14：箭头改自绘（`AEIcon.chevronLeft`），尺寸仍是 13 —— SF Symbol
+                // 的字形随 iOS 版本变，`chevronDown` 同源的一笔才和全站图标同一套笔画。
+                AEIcon(name: .chevronLeft, size: 13)
                 Text(title)
                     .font(.ae(size: 15, weight: .medium))
                     .lineLimit(1)
@@ -795,8 +796,9 @@ struct AEBackPillTwoLine: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: Self.arrowGap) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 13, weight: .semibold))
+                    // 同 `AEBackPill`：箭头改自绘 chevronLeft，11pt 占位框原样保留
+                    // （副标题的缩进靠 `arrowBox + arrowGap` 算，这个框不能变）。
+                    AEIcon(name: .chevronLeft, size: 13)
                         .frame(width: Self.arrowBox, alignment: .center)
                     Text(title)
                         .font(.ae(size: 17, weight: .semibold))

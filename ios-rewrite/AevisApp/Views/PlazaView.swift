@@ -201,19 +201,8 @@ struct PlazaView: View {
 
     private var topBar: some View {
         HStack {
-            // 44pt 热区 + 文字：之前只有 17pt chevron，手指稍偏点不到（用户报「返不回」）。
-            Button { close() } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                    Text("广场").font(.ae(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(AE.textPrimary)
-                .frame(minWidth: 64, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
+            // 2026-12-14：统一磨砂返回胶囊（原来手写 chevron.left + Text「广场」）。
+            AEBackPill(title: "广场") { close() }
 
             Spacer()
 

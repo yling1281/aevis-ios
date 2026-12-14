@@ -14,20 +14,14 @@ struct CheckInView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                        .foregroundStyle(AE.accent)
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("每日签到").font(.ae(size: 17, weight: .semibold)).foregroundStyle(AE.textPrimary)
-                Spacer()
-                Color.clear.frame(width: 24, height: 24)
+            // 2026-12-14：左上角统一磨砂返回胶囊（原来是裸露的 chevron.left）。
+            // 原来居中的「每日签到」由胶囊承担，不再重复显示第二份标题。
+            HStack(spacing: 0) {
+                AEBackPill(title: "每日签到") { dismiss() }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 14) {

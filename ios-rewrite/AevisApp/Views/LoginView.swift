@@ -864,19 +864,8 @@ struct ForgotPasswordPage: View {
     /// 左上角 `‹ 登录`
     private var backBar: some View {
         HStack {
-            Button { dismiss() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 15, weight: .semibold))
-                    Text("登录")
-                        .font(.ae(size: 15))
-                }
-                .foregroundStyle(AE.brandInk)
-                .frame(height: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回登录")
+            // 2026-12-14：统一磨砂返回胶囊（原来手写 chevron.left + Text("登录")）。
+            AEBackPill(title: "登录") { dismiss() }
             Spacer(minLength: 0)
         }
     }
@@ -1128,19 +1117,8 @@ struct RegisterPage: View {
 
     private var backBar: some View {
         HStack {
-            Button { dismiss() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 15, weight: .semibold))
-                    Text("登录")
-                        .font(.ae(size: 15))
-                }
-                .foregroundStyle(AE.brandInk)
-                .frame(height: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回登录")
+            // 2026-12-14：统一磨砂返回胶囊（原来手写 chevron.left + Text("登录")）。
+            AEBackPill(title: "登录") { dismiss() }
             Spacer(minLength: 0)
         }
     }

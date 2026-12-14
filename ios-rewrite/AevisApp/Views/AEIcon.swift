@@ -21,6 +21,7 @@ import SwiftUI
 enum AEIconName {
     case close              // ✕ 退出
     case chevronDown        // 收起 / 下滑
+    case chevronLeft        // 返回（左上角）
     case chevronUpDown      // 展开选择（人物胶囊右侧）
     case comment            // 评论气泡
     case play               // ▶︎
@@ -152,6 +153,15 @@ private enum AEGlyph {
             let p = polyline([CGPoint(x: 7, y: 9.5),
                               CGPoint(x: 12, y: 15),
                               CGPoint(x: 17, y: 9.5)])
+            return [stroke(p, w)]
+
+        case .chevronLeft:
+            // 就是 `.chevronDown` 绕 (12,12) 逆时针转 90°：顶点 (12,15) → (9,12)，
+            // 两端 (7,9.5)/(17,9.5) → (14.5,7)/(14.5,17)。深度 5.5 / 开口 10 全部不变，
+            // 不另画一套顶点 —— 两个 chevron 的笔画重量必须一模一样。
+            let p = polyline([CGPoint(x: 14.5, y: 7),
+                              CGPoint(x: 9, y: 12),
+                              CGPoint(x: 14.5, y: 17)])
             return [stroke(p, w)]
 
         case .chevronUpDown:

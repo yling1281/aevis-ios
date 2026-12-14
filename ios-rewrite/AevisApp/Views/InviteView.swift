@@ -65,19 +65,8 @@ struct InviteView: View {
 
     private var topBar: some View {
         HStack(spacing: 2) {
-            Button { dismiss() } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 17, weight: .semibold))
-                    Text("邀请好友")
-                        .font(.ae(size: 16, weight: .semibold))
-                }
-                .foregroundStyle(AE.textPrimary)
-                .frame(minWidth: 64, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
+            // 2026-12-14：统一磨砂返回胶囊（原来手写 chevron.left + Text）。
+            AEBackPill(title: "邀请好友") { dismiss() }
 
             Spacer(minLength: 0)
 
