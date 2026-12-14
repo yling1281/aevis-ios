@@ -22,6 +22,8 @@ import SwiftUI
 /// 那些是用户明确砍掉的（后端也没有对应实现）。
 struct ToolsView: View {
     @EnvironmentObject private var session: Session
+    /// 返回用（左上角磨砂返回胶囊）。本页不再走系统导航栏，所以必须自己 dismiss。
+    @Environment(\.dismiss) private var dismiss
 
     /// 工具开关（整份对象）。初值取本机缓存，进页面后再被服务端覆盖。
     @State private var tools: [String: Bool] = GlobalToolsStore.load()
@@ -31,41 +33,72 @@ struct ToolsView: View {
     private var enabledCount: Int { GlobalToolsStore.enabledCount(tools) }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: AE.groupGap) {
-                headerCard
+        // 2026-12-14：**不再用系统导航栏**（用户截图：左上角那颗磨砂返回胶囊 + 顶部被灵动岛压住）。
+        //
+        // 原来的写法是 `.navigationTitle("工具") + .toolbar(.visible, for: .navigationBar)`：
+        // 主页那个 NavigationStack 根页把导航栏 `.toolbar(.hidden)` 了，push 到本页时再显式要回来 ——
+        // 于是「这一页到底有没有 44pt 导航栏」在 SwiftUI 里来回变，ScrollView 的顶部安全区在
+        // 一次布局里按「没有导航栏」算好了（只留状态栏 59pt），导航栏随后才出现并压在 59–103 这段，
+        // 首行卡片（「已开启 N / 8」那行字）就正好画在导航栏底下、紧贴灵动岛 ——
+        // 截图里被截掉一半的残留文字就是它。同时导航栏从 MainTabView 继承的是
+        // `Color.paper.opacity(0.97)` 实色纸底，也不是用户要的磨砂玻璃。
+        //
+        // 现在按工程里二级页已有的做法（PromotionView / ActivityRulesView / InviteView 同款）：
+        // 导航栏整条藏掉，顶栏自己做（`topBar` = `AEBackPill`），它和 ScrollView 一起排在
+        // **真实安全区之内** —— 没有 44pt 导航栏参与布局，就不存在「安全区算早一拍」的问题，
+        // 内容永远不会顶到灵动岛下面。
+        VStack(spacing: 0) {
+            topBar
 
-                ForEach(GlobalToolGroup.allCases) { g in
-                    groupCard(g)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AE.groupGap) {
+                    headerCard
+
+                    ForEach(GlobalToolGroup.allCases) { g in
+                        groupCard(g)
+                    }
+
+                    // 2026-12：工具页补一个「QQ」入口 —— 这些开关本来就是给 QQ 里的回复用的，
+                    // 用户找不到 QQ 绑定/机器人页就会以为工具是「空开关」。
+                    // 直接 push 已有的 `QQBindView`（QQ 接入整页），**不新建空壳页**。
+                    qqCard
+
+                    if !tip.isEmpty {
+                        Text(tip)
+                            .font(.ae(size: 12))
+                            .foregroundStyle(AE.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 2)
+                    }
                 }
-
-                // 2026-12：工具页补一个「QQ」入口 —— 这些开关本来就是给 QQ 里的回复用的，
-                // 用户找不到 QQ 绑定/机器人页就会以为工具是「空开关」。
-                // 直接 push 已有的 `QQBindView`（QQ 接入整页），**不新建空壳页**。
-                qqCard
-
-                if !tip.isEmpty {
-                    Text(tip)
-                        .font(.ae(size: 12))
-                        .foregroundStyle(AE.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 2)
-                }
+                .padding(.horizontal, 18)
+                .padding(.top, 6)
+                .padding(.bottom, 40)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 10)
-            .padding(.bottom, 40)
         }
         .background(Color.clear)
         // 2026-12-12：push 进来的页面系统会给不透明宿主底色，根层背景透不上来 —— 自己垫一张
         .appBackground()
-        .navigationTitle("工具")
-        .navigationBarTitleDisplayMode(.inline)
-        // 主页那层为了保持「无导航栏」把 bar 藏了，这里显式要回来（push 进来要有返回键）
-        .toolbar(.visible, for: .navigationBar)
+        // 导航栏藏掉后返回箭头/右滑手势都要自己给：箭头 = topBar 里的 AEBackPill。
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .hidesCapsuleDock()
         .task { await loadFromServer() }
+    }
+
+    // MARK: - 顶栏（2026-12-14）
+
+    /// 左上角磨砂返回胶囊。高度 38 / 圆角全圆 / 底是 ultraThinMaterial（见 `AEBackPill`）。
+    /// 顶栏高度按「胶囊 38 + 上下各 2 / 6」排，**不额外留 44pt 导航栏高度**。
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            AEBackPill(title: "工具") { dismiss() }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 
     // MARK: - 顶部说明

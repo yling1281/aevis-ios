@@ -18,6 +18,8 @@ import UIKit
 //    气泡样式与气泡颜色目前只有本页预览在消费，ChatView 侧尚未读取（不在本次可改范围）。
 struct ChatConfigView: View {
     @EnvironmentObject private var session: Session
+    /// 返回用（左上角磨砂返回胶囊）。本页 2026-12-14 起不再走系统导航栏。
+    @Environment(\.dismiss) private var dismiss
 
     // MARK: 上下文（服务端）
     @State private var cfg = ContextConfigData()
@@ -54,38 +56,44 @@ struct ChatConfigView: View {
     }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: AE.groupGap) {
-                groupTitle("上下文")
-                contextCard
+        // 2026-12-14：顶栏换成 `AEBackPill`（用户参考图里那颗「‹ 聊天配置」磨砂胶囊），
+        // 导航栏整条藏掉 —— 和 ToolsView / CharacterSettingsView 同一套做法。
+        VStack(spacing: 0) {
+            topBar
 
-                groupTitle("聊天气泡")
-                bubbleCard
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: AE.groupGap) {
+                    groupTitle("上下文")
+                    contextCard
 
-                groupTitle("显示")
-                displayCard
+                    groupTitle("聊天气泡")
+                    bubbleCard
 
-                groupTitle("主动消息")
-                proactiveCard
+                    groupTitle("显示")
+                    displayCard
 
-                if !tip.isEmpty {
-                    Text(tip)
-                        .font(.ae(size: 11.5))
-                        .foregroundStyle(AE.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
+                    groupTitle("主动消息")
+                    proactiveCard
+
+                    if !tip.isEmpty {
+                        Text(tip)
+                            .font(.ae(size: 11.5))
+                            .foregroundStyle(AE.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
+                    }
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 6)
+                .padding(.bottom, 40)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 10)
-            .padding(.bottom, 40)
         }
         // 整页透明：背景由全局 AppBackground 提供
         .background(Color.clear)
         // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
-        .navigationTitle("聊天配置")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         .hidesCapsuleDock()
         .task { await load() }
         .onAppear { importLegacyKeysOnce() }
@@ -103,6 +111,19 @@ struct ChatConfigView: View {
         .sheet(item: $colorTarget) { target in
             colorPickerSheet(target)
         }
+    }
+
+    // MARK: - 顶栏（2026-12-14）
+
+    /// 左上角磨砂返回胶囊：「‹ 聊天配置」（用户参考图里那颗就是它）。
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            AEBackPill(title: "聊天配置") { dismiss() }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 
     // MARK: - 上下文

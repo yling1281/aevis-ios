@@ -164,32 +164,38 @@ struct CharacterSettingsView: View {
     }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 14) {
-                searchEntry
-                headerCard
-                if showProfileEdit { profileEditCard }
-                statsRow
+        // 2026-12-14：顶栏换成 `AEBackPill`（用户指定的磨砂返回胶囊），导航栏整条藏掉。
+        // 口径与 ToolsView 一致：本页不再依赖系统导航栏，顶栏和内容一起排在安全区之内。
+        VStack(spacing: 0) {
+            topBar
 
-                sectionTitle("常用")
-                commonGrid
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    searchEntry
+                    headerCard
+                    if showProfileEdit { profileEditCard }
+                    statsRow
 
-                sectionTitle("设置")
-                settingsCard
+                    sectionTitle("常用")
+                    commonGrid
 
-                dangerCard
+                    sectionTitle("设置")
+                    settingsCard
+
+                    dangerCard
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 6)
+                .padding(.bottom, 34)
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 8)
-            .padding(.bottom, 34)
         }
         // 整页透明：背景由 AppBackground 提供
         .background(Color.clear)
         // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
         .hidesCapsuleDock()
-        .navigationTitle("角色设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showModelSheet) { modelSheet }
         .sheet(isPresented: $showChatMode) { chatModeSheet }
         .overlay(alignment: .bottom) {
@@ -248,6 +254,20 @@ struct CharacterSettingsView: View {
 
     /// 当前展示用的角色（2.70：直接读 PersonaStore，本地唯一真源）。
     private var displayedPersona: Persona { PersonaStore.get(id: persona.id) ?? persona }
+
+    // MARK: - 顶栏（2026-12-14）
+
+    /// 左上角磨砂返回胶囊（用户给的参考图：半透明胶囊里「‹ 角色设置」）。
+    /// 标题用页面名；参考图里还带角色名（「‹ 凌劜聿 | 角色设置」），要加就改这一处传参。
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            AEBackPill(title: "角色设置") { dismiss() }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+    }
 
     // MARK: - 搜索
 

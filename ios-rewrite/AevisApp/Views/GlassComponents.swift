@@ -666,3 +666,81 @@ extension View {
         modifier(PhoneCanvasModifier(designWidth: design.width, designHeight: design.height))
     }
 }
+
+// MARK: - 二级页磨砂返回胶囊（2026-12-14 用户指定）
+//
+// 用户给了一张竞品二级页截图，左上角是一颗**磨砂玻璃胶囊**：能透出后面的背景、全圆角、
+// 里面是「‹ 页面标题」。原话：「二级菜单模拟人家这个返回在左上角是拿磨砂玻璃那个做的」。
+//
+// 之前全工程每个二级页各写一套 `chevron.left + Text`（PromotionView / ActivityRulesView /
+// InviteView …），图标粗细、内边距、有没有底全不一样 —— 所以收敛成这**唯一一个**组件，
+// 以后调样式只改这里。
+//
+// 规格（2026-12-14 定，别自己发挥）：
+// - 高 38，左右内边距 14，箭头与文字间距 5；
+// - 箭头 13pt semibold，文字 15pt medium + 单行截断（最长 屏宽 × 0.6）；
+// - 底：`Capsule` + `.ultraThinMaterial`，其上再压一层白膜（浅 0.45 / 深 0.10）——
+//   ⚠️ 顺序与 `AEGlassSurface.legacy` 一致：材质在最底（采样真实背景），膜在它之上。
+//   反了就不是玻璃（Material 采样到纯白膜，模糊形同虚设 —— 2026-12-12 踩过这个坑）；
+// - 描边白 1pt（浅 0.55 / 深 0.18），阴影 black 6% / radius 8 / y 2；
+// - 前景色走 `AE.textPrimary`（不硬编码 hex），暗色下自动提亮；
+// - 按压：复用工程现成的 `AEPressScaleStyle`（0.96 缩放 + 0.9 透明度 + 120ms），不另造数字。
+//
+// 用法（页面自己负责放进安全区，别让内容顶到状态栏）：
+// ```swift
+// HStack {
+//     AEBackPill(title: "工具") { dismiss() }
+//     Spacer(minLength: 0)
+// }
+// .padding(.horizontal, 16)
+// ```
+struct AEBackPill: View {
+    /// 箭头右边显示的文字，一般是当前页标题。
+    let title: String
+    var action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var isDark: Bool { scheme == .dark }
+
+    /// 文字最长宽度：屏宽 60%（再长就截断，胶囊不会被标题撑到整行）。
+    private var maxTextWidth: CGFloat { UIScreen.main.bounds.width * 0.6 }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left")
+                    .font(.ae(size: 13, weight: .semibold))
+                Text(title)
+                    .font(.ae(size: 15, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    // `maxWidth` 只封顶、不撑满：短标题（「工具」）保持紧凑宽度，
+                    // 长标题才吃到 60% 屏宽并在尾部截断。
+                    .frame(maxWidth: maxTextWidth, alignment: .leading)
+            }
+            // 让 HStack 按内容取宽，`frame(maxWidth:)` 才会「短则跟随、长则封顶」。
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(AE.textPrimary)
+            .padding(.horizontal, 14)
+            .frame(height: 38)
+            .background {
+                ZStack {
+                    Capsule().fill(.ultraThinMaterial)          // 最底：真模糊
+                    Capsule().fill(Color.white.opacity(isDark ? 0.10 : 0.45))  // 其上：薄膜只压亮度
+                }
+            }
+            .overlay {
+                Capsule().stroke(Color.white.opacity(isDark ? 0.18 : 0.55), lineWidth: 1)
+            }
+            .clipShape(Capsule())
+            .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 2)
+        }
+        // 按压反馈走工程现成的 `AEPressScaleStyle`（0.96 缩放 + 0.9 透明度 + 120ms，
+        // MusicPlayerView 里全 App 可点图标都用它）—— 不在这里另写一套时长。
+        .buttonStyle(AEPressScaleStyle())
+        .contentShape(Capsule())
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isButton)
+    }
+}
