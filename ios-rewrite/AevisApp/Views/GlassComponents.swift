@@ -744,3 +744,98 @@ struct AEBackPill: View {
         .accessibilityAddTraits(.isButton)
     }
 }
+
+// MARK: - 两行版磨砂返回胶囊（2026-12-14 聊天页顶栏）
+//
+// 用户给了一张聊天页参考图：左上角是一颗**两行**的磨砂玻璃胶囊 ——
+// 第一行「‹ 角色名」，第二行是角色状态/签名，小一号、次级灰，**缩进对齐到名字的左边缘**。
+// 原话：「左边是一颗磨砂玻璃胶囊，里面两行」。
+//
+// 为什么新建而不是改 `AEBackPill`：工具页 / 角色设置 / 聊天配置三页刚按单行版上线，
+// 那些页面的签名一个参数都不能动。这里只**追加**，玻璃数值全部沿用 `AEBackPill`：
+// - 底：`Capsule` + `.ultraThinMaterial`，其上再压白膜（浅 0.45 / 深 0.10）——
+//   ⚠️ 顺序不能反：材质必须在最底采样真实背景，膜只负责压亮度（2026-12-12 踩过）；
+// - 描边白 1pt（浅 0.55 / 深 0.18），阴影 black 6% / radius 8 / y 2；
+// - 前景 `AE.textPrimary` / 副标题 `AE.textSecondary`，按压 `AEPressScaleStyle`。
+//
+// 与单行版的差异只有三处（参考图口径）：
+// - 高度 38 → **56**（塞得下两行 + 上下各约 9pt 呼吸）；
+// - 主标题 15 medium → **17 semibold**；副标题 **12**、单行截断；
+// - 副标题左缩进 = 箭头占位宽 + 箭头文字间距，正好对齐主标题的文字左边缘。
+//
+// `subtitle` 为空只出单行（不占那一行、不留空白），调用方不需要自己判断。
+struct AEBackPillTwoLine: View {
+    /// 第一行主标题（聊天页是角色名）。
+    let title: String
+    /// 第二行副标题（角色状态 / 一句话签名）。`trim` 后为空 = 整行不渲染。
+    var subtitle: String = ""
+    /// 无障碍朗读文本。视觉文字仍是 `title`。
+    var accessibilityText: String = "返回"
+    var action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var isDark: Bool { scheme == .dark }
+
+    /// 文字最长宽度：屏宽 46%（聊天页右边还要放两个 40pt 圆形按钮 + 左右 16pt 边距，
+    /// 320pt 的 SE 上也塞得下：胶囊 191 + 按钮区 120 = 311 < 320）。
+    private var maxTextWidth: CGFloat { UIScreen.main.bounds.width * 0.46 }
+
+    /// 箭头占位宽度 / 箭头与文字间距 —— 副标题的缩进直接由这两个数算，
+    /// 不靠字面量猜，改了这里两行永远对齐。
+    private static let arrowBox: CGFloat = 11
+    private static let arrowGap: CGFloat = 5
+
+    /// `trim` 后为空就不出这一行（不编默认文案，宁可只剩名字）。
+    private var shownSubtitle: String {
+        subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: Self.arrowGap) {
+                    Image(systemName: "chevron.left")
+                        .font(.ae(size: 13, weight: .semibold))
+                        .frame(width: Self.arrowBox, alignment: .center)
+                    Text(title)
+                        .font(.ae(size: 17, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        // 只封顶、不撑满：短名字保持紧凑，长名字吃到 46% 屏宽再截断。
+                        .frame(maxWidth: maxTextWidth, alignment: .leading)
+                }
+                if !shownSubtitle.isEmpty {
+                    Text(shownSubtitle)
+                        .font(.ae(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: maxTextWidth, alignment: .leading)
+                        // 缩进到主标题的文字左缘（箭头占位 + 间距），不是缩进到箭头左缘。
+                        .padding(.leading, Self.arrowBox + Self.arrowGap)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(AE.textPrimary)
+            .padding(.horizontal, 14)
+            .frame(height: 56)
+            .background {
+                ZStack {
+                    Capsule().fill(.ultraThinMaterial)                      // 最底：真模糊
+                    Capsule().fill(Color.white.opacity(isDark ? 0.10 : 0.45))  // 其上：薄膜只压亮度
+                }
+            }
+            .overlay {
+                Capsule().stroke(Color.white.opacity(isDark ? 0.18 : 0.55), lineWidth: 1)
+            }
+            .clipShape(Capsule())
+            .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 2)
+        }
+        .buttonStyle(AEPressScaleStyle())
+        .contentShape(Capsule())
+        .accessibilityLabel(accessibilityText)
+        .accessibilityValue(shownSubtitle.isEmpty ? title : "\(title)，\(shownSubtitle)")
+        .accessibilityAddTraits(.isButton)
+    }
+}

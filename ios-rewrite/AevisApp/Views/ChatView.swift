@@ -192,6 +192,11 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // 2026-12-14：顶栏改自绘（照用户参考图）。系统导航栏整条藏掉，
+            // 顶栏直接排在**真实安全区**里 —— 不手工加 44pt 去猜状态栏高度（灵动岛机型的坑）。
+            // 做法与刚上线的 `ToolsView` 完全一致，别再改回 `.navigationTitle`。
+            topBar
+
             ScrollViewReader { proxy in
                 // 用 GeometryReader 拿视口高度，配合底部哨兵算出「离底部多远」→ 判断是否贴底。
                 // iOS 16 没有 onScrollGeometryChange，只能用坐标对比这一套。
@@ -345,9 +350,21 @@ struct ChatView: View {
                 if voiceMode { voicePanel }
 
                 HStack(spacing: 10) {
-                    // 左：猫咪图标（参考图此处是品牌点缀，不做按钮；表情包入口移到右侧加号）
-                    AevisMascotMark(pose: .front, size: 24)
-                        .accessibilityHidden(true)
+                    // 2026-12-14：**这里是表情包快捷入口**，不是装饰。
+                    // 用户口径（原话）：「左边的是表情包按钮（快捷）」—— 点一下直接出表情包页，
+                    // 不再绕「加号 → 功能网格 → 表情包」两步。
+                    // 24 → 26：24 是品牌点缀的尺寸，做按钮太小；外面再包 32×32 保证命中区。
+                    Button {
+                        plusTip = ""
+                        plusTab = 1          // 1 = 表情包页（见 plusPanel）
+                        showPlusPanel = true
+                    } label: {
+                        AevisMascotMark(pose: .front, size: 26)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressScaleButtonStyle())
+                    .accessibilityLabel("表情包")
 
                     if voiceMode {
                         holdToTalkButton
@@ -360,17 +377,29 @@ struct ChatView: View {
                     if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         // 空输入：右麦 + 加号（参考图形态）
                         micGlyph
-                        Button {
-                            plusTab = 0
-                            plusTip = ""
-                            showPlusPanel = true
-                        } label: {
-                            Image(systemName: "plus.circle.fill")
-                                .font(.ae(size: 24))
-                                .foregroundStyle(AE.accent)
+                        // 2026-12-14：面板展开时这颗按钮变「✕」——同一个位置开/关，
+                        // 和面板头部（plusHeader）里的关闭键行为一致。
+                        if showPlusPanel {
+                            Button { showPlusPanel = false } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.ae(size: 24))
+                                    .foregroundStyle(AE.accent)
+                            }
+                            .buttonStyle(PressScaleButtonStyle())
+                            .accessibilityLabel("关闭面板")
+                        } else {
+                            Button {
+                                plusTab = 0
+                                plusTip = ""
+                                showPlusPanel = true
+                            } label: {
+                                Image(systemName: "plus.circle.fill")
+                                    .font(.ae(size: 24))
+                                    .foregroundStyle(AE.accent)
+                            }
+                            .buttonStyle(PressScaleButtonStyle())
+                            .accessibilityLabel("打开更多面板")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("打开更多面板")
                     } else {
                         // 有内容：右侧换成发送键（微信式，不多占一个位置）
                         Button { Task { await send() } } label: {
@@ -426,8 +455,10 @@ struct ChatView: View {
         .appBackground()
         // 聊天页白膜压得轻：背景图看得清，文字靠气泡承载
         .appBackgroundIntensity(AEGlass.veilChat)
-        .navigationTitle(titleName.isEmpty ? livePersona.name : titleName)
-        .navigationBarTitleDisplayMode(.inline)
+        // 2026-12-14：**不再有系统导航栏** —— 标题/返回/菜单全在自绘 `topBar` 里
+        // （参考图：左边两行磨砂胶囊，右边两个圆形玻璃按钮）。
+        // 原来这里的 `.navigationTitle` + `.navigationBarTitleDisplayMode(.inline)` 已删，
+        // 顶栏排在安全区内，所以不会被灵动岛/状态栏压住。
         .hidesCapsuleDock()
         // 进聊天详情时收起底部 Dock：系统原生 tab bar 在 push 时不会自动隐藏，
         // 必须由被 push 的目的页声明；加在 ChatListView / 外层会把列表根页的 Dock 也藏掉。
@@ -436,35 +467,13 @@ struct ChatView: View {
         // 这里给一个显式返回按钮直接调 dismiss()。**不禁用** interactivePopGesture，
         // 系统侧滑照常可用（navigationBarBackButtonHidden 只影响箭头，不影响手势）。
         .navigationBarBackButtonHidden(true)
-        .toolbar {
-            // 返回在左、三点在右（2026-11-29 按用户要求三点回到右上角）
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.ae(size: 16, weight: .semibold))
-                        .foregroundStyle(AE.accent)
-                        .frame(width: 24, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("返回聊天列表")
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                // 2026-12-11 用户口径：三点**直接进角色设置整页**，不要再弹半屏二级菜单。
-                // 「角色设置」页本身就是二级入口（聊天模式/记忆/历史/主动唤醒…都在里面）。
-                Button { showSettings = true } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.ae(size: 17, weight: .medium))
-                        .foregroundStyle(AE.accent)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("角色设置")
-            }
-        }
+        // 顶栏改自绘后，系统导航栏整条藏掉（否则会留一条 44pt 空白 + 压住胶囊）。
+        .toolbar(.hidden, for: .navigationBar)
         // 2026-12-11：原「三点 → 自绘二级菜单（ConvMenuSheet）」整块删除。
         // 用户口径：三点直接跳角色设置整页，不要在聊天页再套一层半屏菜单。
         // 清空会话 / 置顶 / 重命名 / 导出这些仍在「聊天列表左滑」里（ChatListView 用的同一个
         // ConvMenuSheet），聊天内只保留「角色设置」这一条主路径。
+        // 现在入口是 topBar 右侧第二颗圆形玻璃按钮（三横线）。
         .sheet(isPresented: Binding(
             get: { shareURL != nil },
             set: { if !$0 { shareURL = nil } }
@@ -519,7 +528,9 @@ struct ChatView: View {
                     fillOpacity: 0.94,
                     darkFillOpacity: 0.94)
                 .padding(.horizontal, 16)
-                .padding(.top, 56)
+                // 2026-12-14：顶栏改自绘后占 64pt（上 2 + 胶囊 56 + 下 6），
+                // 浮条原本的 56 是给系统导航栏留的，会正好压在胶囊上 → 让到顶栏下面。
+                .padding(.top, 68)
             }
         }
         .overlay(alignment: .bottom) {
@@ -657,6 +668,53 @@ struct ChatView: View {
                 Task { await performSend(text: "", appendText: false) }
             }
         }
+    }
+
+    // MARK: - 顶栏（2026-12-14 按用户参考图自绘）
+    //
+    // 参考图口径（用户原话）：「人家的上面和下面，左边的是表情包按钮（快捷）」。
+    // 上面 = 左边一颗**两行磨砂玻璃胶囊**（‹ 角色名 / 角色状态），右边**两个圆形玻璃按钮**；
+    // 系统导航栏整条藏掉（见 body 上的 `.toolbar(.hidden, for: .navigationBar)`），
+    // 顶栏排在真实安全区内 —— 与刚上线的 `ToolsView.topBar` 同一套做法。
+    //
+    // 三个按钮的分工（别串了）：
+    //   · 左胶囊（整颗可点）→ dismiss()，回会话列表；
+    //   · 右① 狗头/猫头 → 表情包页（`plusTab = 1`），和输入框左边那颗是同一个入口；
+    //   · 右② 三横线 → 角色设置整页（`showSettings`），原三点菜单的位置。
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            // 主标题沿用原有优先级：本地备注名优先，没备注才用角色本名。
+            // 副标题取 `Persona.tagline`（一句话人设/签名，角色设置页头部也在用同一个字段）；
+            // tagline 为空时 `AEBackPillTwoLine` 自己不渲染那一行 —— 这里**不编默认文案**。
+            AEBackPillTwoLine(
+                title: titleName.isEmpty ? livePersona.name : titleName,
+                subtitle: livePersona.tagline,
+                accessibilityText: "返回聊天列表"
+            ) { dismiss() }
+
+            Spacer(minLength: 0)
+
+            // 表情包快捷键（猫头/狗头 = 我们自己的品牌 mascot）
+            ChatTopCircleButton(action: {
+                plusTip = ""
+                plusTab = 1
+                showPlusPanel = true
+            }) {
+                AevisMascotMark(pose: .front, size: 22)
+            }
+            .accessibilityLabel("表情包")
+
+            // 菜单 → 角色设置整页（原 `.ellipsis.circle` 的行为原样保留）
+            ChatTopCircleButton(action: { showSettings = true }) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.ae(size: 16, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+            }
+            .accessibilityLabel("角色设置")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 
     // MARK: - 滚到底（2026-12-12：修「发完消息没到最底」）
@@ -2508,6 +2566,57 @@ private struct PressScaleButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? pressedScale : 1)
             .animation(.spring(response: 0.22, dampingFraction: 0.7),
                        value: configuration.isPressed)
+    }
+}
+
+// MARK: - 顶栏圆形玻璃按钮（2026-12-14 按用户参考图）
+
+/// 聊天顶栏右侧的 40×40 圆形玻璃按钮。
+///
+/// 玻璃数值**整套抄 `AEBackPill`**（`Views/GlassComponents.swift`），一个都不另发明：
+/// - 底：`Circle` + `.ultraThinMaterial`，其上再压白膜（浅 0.45 / 深 0.10）——
+///   ⚠️ 顺序不能反，材质必须在最底采样真实背景（2026-12-12 踩过）；
+/// - 描边白 1pt（浅 0.55 / 深 0.18），阴影 black 6% / radius 8 / y 2；
+/// - 按压走 `AEPressScaleStyle`（0.96 缩放，全 App 玻璃按钮统一手感）。
+///
+/// 与 `AEBackPill` 的唯一差别是形状：`Capsule` → `Circle`。
+/// 只在聊天页用，所以留在本文件（不往 GlassComponents 塞一次性组件）。
+private struct ChatTopCircleButton<Label: View>: View {
+    var size: CGFloat = 40
+    let action: () -> Void
+    let label: Label
+
+    init(size: CGFloat = 40,
+         action: @escaping () -> Void,
+         @ViewBuilder label: () -> Label) {
+        self.size = size
+        self.action = action
+        self.label = label()
+    }
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var isDark: Bool { scheme == .dark }
+
+    var body: some View {
+        Button(action: action) {
+            label
+                .frame(width: size, height: size)
+                .background {
+                    ZStack {
+                        Circle().fill(.ultraThinMaterial)                        // 最底：真模糊
+                        Circle().fill(Color.white.opacity(isDark ? 0.10 : 0.45)) // 其上：薄膜只压亮度
+                    }
+                }
+                .overlay {
+                    Circle().stroke(Color.white.opacity(isDark ? 0.18 : 0.55), lineWidth: 1)
+                }
+                .clipShape(Circle())
+                .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 2)
+                .contentShape(Circle())
+        }
+        .buttonStyle(AEPressScaleStyle())
+        .accessibilityAddTraits(.isButton)
     }
 }
 
