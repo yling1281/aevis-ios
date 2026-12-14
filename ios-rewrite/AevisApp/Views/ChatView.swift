@@ -153,9 +153,9 @@ struct ChatView: View {
     //   · 文字：气泡就是文字，音频文件转写完立刻删掉。
     /// 录音状态机（计时 / 波形 / 60 秒自动收尾）全在它里面。
     @StateObject private var recorder = VoiceRecorder()
-    /// 输入栏在「键盘 / 语音」之间切。**默认语音态**：常态就是微信式「按住 说话」宽胶囊，
-    /// 点左侧圆形键盘键切回文字输入（2026-12-14 晚按零砚两张参考图重做，见 `VoiceHoldOverlay`）。
-    @State private var voiceMode = true
+    /// 输入栏在「键盘 / 语音」之间切。**默认文字态**：进聊天页就是可打字的输入框，
+    /// 语音降级为左侧圆钮可切换的能力，不再一进来就强制「按住 说话」（2026-12-15 用户反馈）。
+    @State private var voiceMode = false
     /// 手指正按在「按住 说话」上：一次按住只 `begin()` 一次（60 秒自动收尾后继续按住不会重录）。
     @State private var voiceHolding = false
     /// 手指当前落在哪个区：默认松手发语音 / 左「取消」/ 右「转文字」。
@@ -472,18 +472,18 @@ struct ChatView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                // 2026-12-13（液态玻璃补全）：这条输入栏原来是**一块纯色半透圆角块**
-                // （`RoundedRectangle(22).fill(白 0.72 / 深 0x232630 0.90)`）—— 用户说的
-                // 「有些地方还是用的是扁平化」就包括它。改成统一玻璃底座：
-                // iOS 26 走系统液态玻璃（随背景图流动），老系统走超薄磨砂 + 同一层薄膜。
-                // ⚠️ 膜色/膜量**沿用原值**（浅白 0.72 / 深 0x232630 0.90）：
-                // 输入框上直接坐占位符，2026-12-12 那次暗色对比度修复（0.72→0.90）必须保留。
-                // 圆角 22 连续圆角、内边距、高度一个都没动。
+                // 2026-12-15（输入栏玻璃重做）：这条输入栏原来是一块**浅灰/深蓝厚实底**
+                // （tint 深 0x232630 / 浅白 + fill 0.72 / dark 0.90）—— 0.72 ≥ denseThreshold(0.30)，
+                // 老系统一律退回 `.regularMaterial`（七成白），iOS 26 之外看着就是纯色实板，
+                // 正是用户截图里「玻璃效果没有了、配色太雷」的来源。
+                // 现在 tint 交回组件默认（浅白/深黑自适应低饱和膜），膜量降到卡片级 0.10 / 0.32：
+                // 老系统走 `.ultraThinMaterial` 真磨砂（能透出背后聊天背景）；
+                // iOS 26+ 这一支的 tint/fill 本就被忽略，`AEGlassSurface` 走 `.glassEffect` 液态玻璃，
+                // 厚膜已移除，不会再盖死折射。圆角 22 / 内边距 / 高度不变。
                 .glassSurface(
                     in: RoundedRectangle(cornerRadius: 22, style: .continuous),
-                    tint: Color.adaptive(dark: Color.hex(0x232630), light: .white),
-                    fillOpacity: 0.72,
-                    darkFillOpacity: 0.90)
+                    fillOpacity: AEGlass.cardFillOpacity,       // 0.10（原 0.72）
+                    darkFillOpacity: AEGlass.cardDarkFillOpacity) // 0.32（原 0.90）
                 // 发送瞬间输入条轻微回弹 0.98 → 1（2026-12-03 用户要的「Q 弹」）
                 .scaleEffect(inputBounce ? 0.98 : 1)
             }
@@ -1087,6 +1087,8 @@ struct ChatView: View {
 
                 Button {
                     showPlusPanel = false
+                    // 这里是用户**主动点「语音」磁贴**（确有进语音态的语义），故保留 true。
+                    // 默认入口已在 :158 改为文字态，两者不冲突：进来默认文字，点语音才进语音。
                     voiceMode = true
                 } label: {
                     plusTile(icon: "mic", label: "语音")
@@ -2214,38 +2216,36 @@ struct ChatView: View {
         }
     }
 
-    /// 圆形操作按钮（深底 + 浅色描边/图标，照参考图 1：键盘 / 笑脸 / 加号）。
+    /// 圆形操作按钮（键盘 / 笑脸 / 加号）：统一走玻璃底座——iOS 26 液态玻璃、
+    /// 老系统超薄磨砂；图标改自适应正文色（浅深都看得清），不再手搓深蓝实底 + 纯白描边。
+    /// 与 `AEGlassCircleButton` 同一配方（`.glassSurface(in: Circle(), interactive: true)`），
+    /// 但保留本工程自己的 `PressScaleButtonStyle` 按压 Q 弹与无障碍标签。
     private func roundBarButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.ae(size: 16, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.94))
+                .foregroundStyle(Color.adaptive(dark: AE.textPrimary.opacity(0.92),
+                                                light: AE.textPrimary.opacity(0.86)))
                 .frame(width: 38, height: 38)
-                .background(
-                    Circle().fill(Color.adaptive(dark: Color.hex(0x2A2E38), light: Color.hex(0x2F3542)))
-                )
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+                .glassSurface(in: Circle(), interactive: true)
                 .contentShape(Circle())
         }
         .buttonStyle(PressScaleButtonStyle())
         .accessibilityLabel(label)
     }
 
-    /// 常态「按住 说话」宽胶囊：深色底 + 居中白字（参考图 1）。
+    /// 常态「按住 说话」宽胶囊：玻璃底（iOS 26 液态玻璃 / 老系统超薄磨砂）+ 居中自适应正文色文字。
     ///
     /// 手势 `minimumDistance: 0` = 按下即触发；用**全局坐标**是为了判断手指落在浮层底部
     /// 哪枚区按钮上（左「取消」/ 右「滑到这里 转文字」/ 其它 = 默认发送）。
     private var holdToTalkCapsule: some View {
         Text("按住 说话")
             .font(.ae(size: 15, weight: .medium))
-            .foregroundStyle(.white)
+            .foregroundStyle(AE.textPrimary)
             .frame(maxWidth: .infinity)
             .frame(height: 38)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.adaptive(dark: Color.hex(0x2A2E38), light: Color.hex(0x2E3442)))
-            )
-            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+            // 2026-12-15：复用统一玻璃底座，描边/高光交给组件，不再手搓白线与深蓝实底。
+            .glassSurface(in: Capsule(style: .continuous), interactive: true)
             .scaleEffect(voiceHolding ? 0.98 : 1)
             .opacity(voiceHolding ? 0.88 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.72), value: voiceHolding)
@@ -2269,22 +2269,32 @@ struct ChatView: View {
                     .onEnded { _ in endVoiceGesture() }
             )
             .accessibilityLabel("按住 说话")
-            .accessibilityHint("按住录音，松手发送；向左滑到取消，向右滑到转文字")
+            .accessibilityHint("按住录音，松手发送；向左滑到取消，向右或向上滑到转文字")
     }
 
     /// 手指全局坐标 → 所在区。
-    /// 优先用浮层上报的按钮真实坐标（外扩一圈好命中）；坐标还没到就退回「按下点位移」兜底
-    /// （左移 50pt = 取消，右移 50pt = 转文字）。
+    /// 优先用浮层上报的按钮真实坐标（外扩一圈好命中）；没命中任何按钮就退回「按下点位移」兜底：
+    /// 左移 50pt = 取消，右移 50pt = 转文字，上滑 50pt 且纵向为主 = 转文字（微信口径，2026-12-15 补）。
     private func updateVoiceZone() {
         guard voiceHolding, let p = voiceFinger else { return }
         var next: VoiceHoldZone = .send
+        // ① 浮层按钮坐标优先：手指落在「取消 / 转文字」按钮上（外扩一圈）就直接采用。
         for z in [VoiceHoldZone.cancel, VoiceHoldZone.toText] {
-            if let r = voiceZoneRects[z] {
-                if r.insetBy(dx: -12, dy: -34).contains(p) { next = z; break }
-            } else {
-                let dx = p.x - voiceHoldStart.x
-                if z == .cancel, dx < -50 { next = .cancel; break }
-                if z == .toText, dx > 50 { next = .toText; break }
+            if let r = voiceZoneRects[z], r.insetBy(dx: -12, dy: -34).contains(p) {
+                next = z
+                break
+            }
+        }
+        // ② 没命中按钮 → 位移兜底（浮层坐标还没上报时也生效，上滑同样能转文字）。
+        if next == .send {
+            let dx = p.x - voiceHoldStart.x
+            let dy = p.y - voiceHoldStart.y   // 全局坐标向上为负
+            if dy < -50 && abs(dy) > abs(dx) {
+                next = .toText               // 上滑转文字（纵向为主，优先于左右判定）
+            } else if dx < -50 {
+                next = .cancel
+            } else if dx > 50 {
+                next = .toText
             }
         }
         if next != voiceZone { voiceZone = next }

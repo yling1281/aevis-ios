@@ -63,8 +63,6 @@ struct ServerStatusView: View {
     /// 「数据是新的」。history 的 `t` 是真实探测桶的起始时间（epoch，跨时区安全），
     /// 非空桶的 `t + bucket_sec` 才是「数据实际覆盖到哪一刻」，监控停了它就不动了。
     @State private var probeCoverageEnd: Int?
-    /// 点开的那只模型的详情（2026-12-03：模型区改成每模型一行，点整行进详情）
-    @State private var detailModel: ModelStatus?
 
     // MARK: - 数据模型
 
@@ -78,8 +76,6 @@ struct ServerStatusView: View {
         /// 一格代表多少分钟。`beats` = 30（后端 `BEAT_STEP = 1800`），
         /// `recent` 回落 = 1（逐分钟），`history` 回落 = `bucket_sec / 60`。
         let stepMinutes: Int
-        /// 这批 samples 的时间范围文案，**按「格数 × 每格分钟」算**，不写死。
-        var rangeLabel: String { ModelStatus.rangeText(minutes: samples.count * stepMinutes) }
         let avgLatency: Double? // 平均响应秒数；服务端没给就是 nil，界面上不显示这一行
         let total: Int          // 时间范围内**有数据**的探测格数（用于排序）
         let probes: Int         // 服务端探测次数
@@ -87,20 +83,12 @@ struct ServerStatusView: View {
         let coverageMinutes: Int // 服务端 coverage_minutes：实际有探测数据的分钟数（老服务端 0）
         let recentSource: String // 服务端 recent_source："provider_aggregate"（老服务端空串）
         /// 官方状态来源文案（`rows[].official_status`，可能没有）。
-        /// 2026-12-03：详情页要显示"官方状态来源"，服务端没给就留空，界面上如实说没有，不编。
+        /// 2026-12-15：用户要求不在界面展示「来源/通联成功」类文案，字段保留仅供解析兼容，不外显。
         var official: String = ""
         /// 最近失败记录（`rows[].recent_errors[]`，后端 2026-12-03 上线）。
         /// 空数组 = 近期没失败，**不是**错误态。
         var recentErrors: [String] = []
 
-        /// 格数 × 每格分钟 → 「近 N 分钟 / 近 N 小时」。
-        /// 48 × 30 = 1440 → 「近 24 小时」；30 × 1 = 30 → 「近 30 分钟」。
-        static func rangeText(minutes: Int) -> String {
-            guard minutes > 0 else { return "暂无探测数据" }
-            if minutes >= 24 * 60 { return "近 24 小时" }
-            if minutes % 60 == 0 { return "近 \(minutes / 60) 小时" }
-            return "近 \(minutes) 分钟"
-        }
     }
 
     /// 一格 = 30 分钟（后端 `BEAT_STEP = 1800`）。
@@ -203,9 +191,6 @@ struct ServerStatusView: View {
                     modelsBlock
 
                     hint("模型左侧标签（正常 / 波动 / 异常 / 未监控）按服务端最近一次探测的 providers 判定，是「此刻还能不能用」；右侧百分比与那排格子统一是近 24 小时的探测结果（48 格 × 每格 30 分钟，服务端没有心跳序列时才回落），两者不是一回事。浅灰格 = 那一格还没攒到探测，不是失败。延迟超过 3 秒记为不通。")
-                    if usesProviderAggregate {
-                        hint("百分比与竖条为 provider 级聚合：按模型挂载渠道的探测合并，非逐模型对话探测。")
-                    }
                 }
             }
             .padding(.horizontal, 18)
@@ -233,10 +218,6 @@ struct ServerStatusView: View {
         .onReceive(NotificationCenter.default.publisher(for: APIClient.lineDidChange)) { _ in
             activeID = APIClient.activeLine.id
             autoLine = APIClient.autoLineEnabled
-        }
-        // 模型详情（2026-12-03）：点某一行打开
-        .sheet(item: $detailModel) { m in
-            ModelDetailSheet(model: m, coverageEnd: probeCoverageEnd)
         }
     }
 
@@ -582,11 +563,9 @@ struct ServerStatusView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(g.models) { m in
-                        // 2026-12-03：卡片改成**一行**，点整行看详情
-                        Button { detailModel = m } label: {
-                            modelRow(m)
-                        }
-                        .buttonStyle(.plain)
+                        // 2026-12-15：按用户反馈改为不可点击的纯展示玻璃卡
+                        // （原来整行 Button 点开会弹逐格时间段详情，用户明确要「点不动」）
+                        modelCard(m)
                     }
                 }
             }
@@ -669,7 +648,7 @@ struct ServerStatusView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .glassCard(cornerRadius: AE.cardRadius, material: .regular, tintOpacity: 0.20)
+        .glassCard(cornerRadius: AE.cardRadius, material: .ultraThinMaterial, tintOpacity: 0.12)
         .shadow(color: AE.shadowColor, radius: 8, y: 3)
     }
 
@@ -887,26 +866,17 @@ struct ServerStatusView: View {
         String(format: "%.0f%%", rate * 100)
     }
 
-    /// 顶部右侧的时间范围：取「跨度最大的那批格子」的口径，**算出来**而不是写死。
+    /// 顶部右侧时间范围口径：**固定「近 24 小时」= 48 格 × 每格 30 分钟**（当前时间段）。
     ///
-    /// 2026-12-14 起一格 = 30 分钟、一屏 48 格 → 48 × 30 = 「近 24 小时」。
-    /// 逐格回落的 `recent`（30 × 1 分钟）跨度更短，不会盖掉 24 小时口径；
-    /// 一条数据都没有时也写默认的 24 小时口径（这是页面实际在等的跨度）。
+    /// 2026-12-15 按用户反馈：模型区只展示当前这段时间窗口，不再按回落数据
+    /// 动态算出更短且与 48 格口径不符的旧文案（逐格时间段胶囊也一并去掉）。
     private var seriesRangeLabel: String {
-        let spans = groups.flatMap { $0.models }.filter { $0.hasData }
-            .map { $0.samples.count * $0.stepMinutes }
-        return ModelStatus.rangeText(minutes: spans.max() ?? (Self.beatSlots * Self.beatStepMinutes))
+        "近 \(Self.beatSlots * Self.beatStepMinutes / 60) 小时"
     }
 
-    /// 每格多少分钟（给标题底下的小字用）。没有数据时按后端节奏写 30。
+    /// 每格多少分钟（给标题底下的小字用）：跟随后端半小时一次的探测节奏，固定 30。
     private var seriesStepMinutes: Int {
-        groups.flatMap { $0.models }.first { $0.hasData }?.stepMinutes ?? Self.beatStepMinutes
-    }
-
-    /// 服务端是否下发了「provider 级聚合」口径（方案 A 新增可选字段）。
-    /// 老服务端缺字段时不显示这条说明，保持向后兼容。
-    private var usesProviderAggregate: Bool {
-        groups.flatMap { $0.models }.contains { $0.recentSource == "provider_aggregate" }
+        Self.beatStepMinutes
     }
 
     /// 我们实际在用的三个模型（probes 常为 0，但必须列出来）
@@ -1322,223 +1292,6 @@ struct ServerStatusView: View {
         }
         if aliveCount == 0 { return .down }
         return aliveFailSum > 0 ? .unstable : .ok
-    }
-}
-
-// MARK: - 模型：一行一只 + 详情（2026-12-03）
-
-/// 用 extension 而不是插进原 struct：`private` 在 Swift 里是**文件级**可见，
-/// 同文件 extension 照样能拿到 `ModelStatus` / `LiveStatus` / 配色常量，
-/// 这样不用在原文件中间做括号手术，改动面最小。
-extension ServerStatusView {
-
-    /// 一行一只模型：状态点 + 名称 + 实时状态 + 平均响应 + 检测时间 + 可用率 + chevron，
-    /// 下面再压一排格子（2026-12-14 恢复：一格 = 一次探测 = 30 分钟，48 格 = 24 小时）。
-    ///
-    /// 为什么把格子放回行里：顶部标题写的是「近 24 小时 · 每格 30 分钟」，
-    /// 行里没有格子的话这句话没有落点；用户截图里每行也都是「百分比 + 平均响应 + 一排格子」。
-    @ViewBuilder
-    fileprivate func modelRow(_ m: ServerStatusView.ModelStatus) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(dotColor(m.live))
-                    .frame(width: 7, height: 7)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(m.id)
-                        .font(.ae(size: 13.5, weight: .medium))
-                        .foregroundStyle(AE.textPrimary)
-                        .lineLimit(1)
-                    HStack(spacing: 8) {
-                        Text(m.live.text)
-                            .font(.ae(size: 10.5))
-                            .foregroundStyle(dotColor(m.live))
-                        if let ms = m.avgLatency {
-                            Text(String(format: "%.2fs", ms))
-                                .font(.ae(size: 10.5))
-                                .monospacedDigit()
-                                .foregroundStyle(AE.textSecondary)
-                        }
-                        Text(coverageLabel)
-                            .font(.ae(size: 10.5))
-                            .foregroundStyle(AE.textSecondary)
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                Text(m.hasData ? "\(Int((m.rate * 100).rounded()))%" : "—")
-                    .font(.ae(size: 13, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(m.hasData ? dotColor(m.live) : AE.textSecondary)
-
-                Image(systemName: "chevron.right")
-                    .font(.ae(size: 10.5, weight: .semibold))
-                    .foregroundStyle(AE.textSecondary.opacity(0.6))
-            }
-
-            // 左边缩进 17pt，和上面的模型名对齐（躲开状态点）。
-            seriesBars(m.samples)
-                .padding(.leading, 17)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contentShape(Rectangle())
-    }
-
-    private func dotColor(_ s: LiveStatus) -> Color {
-        switch s {
-        case .ok:       return goodGreen
-        case .unstable: return warnOrange
-        case .down:     return badRed
-        case .unknown:  return AE.textSecondary
-        }
-    }
-
-    /// 「检测于 HH:mm」——用**探测数据覆盖时刻**而不是请求时刻（接口的 `at` 永远显示“刚刚”）。
-    private var coverageLabel: String {
-        guard let e = probeCoverageEnd else { return "暂无检测时间" }
-        // 2026-12-11：DateFormatter 构造很贵，原来每行渲染都 new 一个，
-        // ScrollView 滚动时反复创建是列表卡顿的一个直接来源。改成静态单例。
-        return "检测于 " + Self.coverageFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
-    }
-
-    private static let coverageFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
-    /// 第 `index` 格（0 = 最左）的时间窗：**结束 = 这一格的起始时刻 + 一格**。
-    ///
-    /// 后端 `beats` 只给「最近 48 次心跳」的 1/0/null，**不逐格给时间戳**；
-    /// 唯一可靠的锚点是 `coverageEnd`（最新一格探测到的时刻，见 `latestProbeCoverageEnd`）。
-    /// 所以从右往左倒推：最右一格 = coverageEnd − step … coverageEnd，往左每格再减一个 step。
-    ///
-    /// 2026-12-14 起 `stepMinutes = 30`（后端 `BEAT_STEP = 1800`）——
-    /// 原来按 1 分钟 / 30 秒推的算法在半小时一次的节奏下会把「昨天 13:30–14:00」
-    /// 算成「13:30–13:31」，所以这里必须用每格自己的步长，不能写死。
-    fileprivate static func beatWindow(index: Int, count: Int, stepMinutes: Int,
-                                       coverageEnd: Int) -> (start: Date, end: Date)? {
-        guard count > 0, stepMinutes > 0, index >= 0, index < count else { return nil }
-        let step = Double(stepMinutes) * 60
-        let end = Double(coverageEnd) - Double(count - 1 - index) * step
-        return (Date(timeIntervalSince1970: end - step), Date(timeIntervalSince1970: end))
-    }
-}
-
-/// 模型详情页。
-///
-/// 只展示**服务端真给了的**字段：
-/// - 可用率：用 `samples`（48 格 × 30 分钟 = 24 小时）算出来的 `rate`，范围和格数都按
-///   实际数据算（`model.rangeLabel` / `model.stepMinutes`），不写死「近 30 分钟」；
-/// - 最近一格的时间窗：`beatWindow` 按每格 30 分钟倒推（结束 = 起始 + 一格）；
-/// - 最近 5 次失败原因：`rows[]` 里**没有这个字段**，如实写「接口暂未提供」，不编；
-/// - 官方状态来源：`official_status` 解析出来的文案，没有就写「未配置」。
-private struct ModelDetailSheet: View {
-    let model: ServerStatusView.ModelStatus
-    let coverageEnd: Int?
-
-    @Environment(\.dismiss) private var dismiss
-
-    private var coverageText: String {
-        guard let e = coverageEnd else { return "—" }
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm"
-        return f.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
-    }
-
-    /// 最新一格的时间窗（「昨天 13:30–14:00」那种）。按每格 30 分钟推，锚点是数据覆盖时刻。
-    private var latestBeatText: String {
-        guard let e = coverageEnd, !model.samples.isEmpty,
-              let w = ServerStatusView.beatWindow(index: model.samples.count - 1,
-                                                  count: model.samples.count,
-                                                  stepMinutes: model.stepMinutes,
-                                                  coverageEnd: e) else { return "—" }
-        let f = ModelDetailSheet.beatFormatter
-        return f.string(from: w.start) + "–" + f.string(from: w.end)
-    }
-
-    private static let beatFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm"
-        return f
-    }()
-
-    var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    info("模型", model.id)
-                    info("实时状态", model.live.text)
-                    // 范围/格数都从这批数据算出来：48 格 × 30 分钟 → 「近 24 小时」。
-                    info("可用率", model.hasData
-                         ? "\(Int((model.rate * 100).rounded()))%（\(model.rangeLabel)）"
-                         : "暂无数据")
-                    info("平均响应", model.avgLatency.map { String(format: "%.2f s", $0) } ?? "—")
-                    info("格子步长", "每格 \(model.stepMinutes) 分钟 · 共 \(model.samples.count) 格")
-                    info("最近一格", latestBeatText)
-                    info("探测次数", "\(model.probes)")
-                    info("数据覆盖", coverageText)
-
-                    sectionTitle("最近 5 次失败原因")
-                    if model.recentErrors.isEmpty {
-                        // 后端约定：空数组 = 近期没失败。**不是**加载失败，别画成错误态。
-                        Text("暂无失败记录")
-                            .font(.ae(size: 12.5))
-                            .foregroundStyle(AE.textSecondary)
-                    } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(model.recentErrors, id: \.self) { e in
-                                Text(e)
-                                    .font(.ae(size: 12))
-                                    .foregroundStyle(AE.textPrimary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-
-                    sectionTitle("官方状态来源")
-                    Text(model.official.isEmpty ? "未配置官方状态来源" : model.official)
-                        .font(.ae(size: 12.5))
-                        .foregroundStyle(AE.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
-            }
-            // 整页透明：背景由 AppBackground 提供
-            .background(Color.clear)
-            .navigationTitle(model.id)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-        }
-    }
-
-    private func sectionTitle(_ s: String) -> some View {
-        Text(s)
-            .font(.ae(size: 12.5, weight: .semibold))
-            .foregroundStyle(AE.textPrimary)
-            .padding(.top, 4)
-    }
-
-    private func info(_ k: String, _ v: String) -> some View {
-        HStack(spacing: 12) {
-            Text(k).font(.ae(size: 13)).foregroundStyle(AE.textSecondary)
-            Spacer(minLength: 8)
-            Text(v)
-                .font(.ae(size: 13.5, weight: .medium))
-                .foregroundStyle(AE.textPrimary)
-                .multilineTextAlignment(.trailing)
-        }
-        .frame(minHeight: 30)
     }
 }
 

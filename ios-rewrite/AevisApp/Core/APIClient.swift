@@ -2097,6 +2097,62 @@ struct APIClient {
         }
     }
 
+    /// 支付宝 **APP 支付**（alipay.trade.app.pay）原生唤起：服务端 native 模式返回的
+    /// `order_str` 是一整串已签名订单参数，内含 `&` `=` 等字符。
+    ///
+    /// 标准唤起：
+    ///   `alipays://platformapi/startapp?appId=20000000&appSeq=<毫秒时间戳>&orderStr=<RFC3986 编码>`
+    /// order_str 作为 query 值必须整体编码：只留 alphanumerics + `-._~`（RFC3986 unreserved），
+    /// 用 `.urlQueryAllowed` 会漏掉 `&` `=`，参数会被截断（与 openAlipayApp 同一套编码口径）。
+    ///
+    /// 与 `openAlipayApp`（appId=20000067 打开支付宝内置浏览器 H5，付完落在 RETURN_URL 网页）不同：
+    /// APP 支付**不支持 return_url，也不靠它回跳**。付完到账走服务端异步 notify，
+    /// 客户端靠收银台已有的 `/v1/shop/paylink/<oid>/state` 轮询 + 回前台补查确认。
+    ///
+    /// 不用 `canOpenURL` 预判（没 LSApplicationQueriesSchemes 白名单恒 false）；直接 `open`，
+    /// `alipays://` 没接住再试 `alipay://` 备选，全失败才回调 onFail 让 H5 退二维码。
+    @MainActor
+    static func openAlipayNativeOrder(_ orderStr: String,
+                                      onOpened: @escaping () -> Void,
+                                      onFail: @escaping (String) -> Void) {
+        let trimmed = orderStr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            onFail("支付宝订单串为空")
+            return
+        }
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        guard let enc = trimmed.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            onFail("支付宝订单串编码失败")
+            return
+        }
+        let seq = String(Int64(Date().timeIntervalSince1970 * 1000))
+        let query = "appId=20000000&appSeq=\(seq)&orderStr=\(enc)"
+        guard let u = URL(string: "alipays://platformapi/startapp?\(query)") else {
+            onFail("支付宝订单串无效")
+            return
+        }
+        UIApplication.shared.open(u, options: [:]) { ok in
+            DispatchQueue.main.async {
+                if ok {
+                    onOpened()
+                } else {
+                    // 备选 scheme：部分版本支付宝也注册了 alipay://
+                    if let alt = URL(string: "alipay://platformapi/startapp?\(query)") {
+                        UIApplication.shared.open(alt, options: [:]) { ok2 in
+                            DispatchQueue.main.async {
+                                if ok2 { onOpened() }
+                                else { onFail("没能唤起支付宝，已改用 App 内二维码") }
+                            }
+                        }
+                    } else {
+                        onFail("没能唤起支付宝，已改用 App 内二维码")
+                    }
+                }
+            }
+        }
+    }
+
     /// 查单结果：paid 表示已到账；amount 是到账墨点数或天数；unit 是展示单位。
     struct PayVerifyResult {
         let paid: Bool

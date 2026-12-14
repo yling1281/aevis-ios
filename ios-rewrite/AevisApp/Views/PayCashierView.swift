@@ -24,10 +24,12 @@ import WebKit
 //       POST {apiBase}/v1/shop/alipay/create {order_id, pc:false}    → 支付宝 pay_url
 //     万一同源 fetch 被 CORS 拦（理论上不会：baseURL 就是公网入口，同源），H5 会自动改走
 //     `aevisPay.fetch` 原生桥，由本文件用 URLSession 代发并回填；
-//   · 支付宝：H5 调原生桥 `aevisPay.openAlipay` → 这里用 `APIClient.openAlipayApp`（alipays://）
-//     直接唤起支付宝 App，**不打开 Safari**；唤起失败回调 `window.__aevisAlipayResult(false,msg)`，
-//     H5 自己退回 App 内二维码（从下往上滑出的玻璃抽屉）+ 复制链接兜底；
-//   · 到账：H5 收到 `/state` 的 paid 后 `postMessage({action:'paid'})` → 这里换算成
+//   · 支付宝：native 模式 H5 调 `aevisPay.openAlipayNative`（orderStr 原样传，不在 H5 拼 URL）
+//     → `APIClient.openAlipayNativeOrder` 用 alipays:// appId=20000000 拉起 APP 支付；
+//     无 order_str（降级 wap）才走 `aevisPay.openAlipay` → `APIClient.openAlipayApp`（内置浏览器 H5）。
+//     唤起失败回调 `window.__aevisAlipayResult(false,msg)`，H5 自己退回 App 内二维码抽屉 + 复制链接兜底；
+//   · 到账：APP 支付不靠 return_url 回跳，走服务端 notify + 本页 /state 轮询（回前台 onForeground 补查）。
+//     H5 收到 `/state` 的 paid 后 `postMessage({action:'paid'})` → 这里换算成
 //     `APIClient.PayVerifyResult` 交给宿主（关闭全屏 + 弹成功卡）。
 //
 // iOS 16 兼容：不用双参 onChange / scrollTargetBehavior / ContentUnavailableView。
@@ -326,6 +328,8 @@ struct PayCashierWeb: UIViewRepresentable {
                 handlePaid(body)
             case "openAlipay":
                 openAlipay((body["url"] as? String) ?? "")
+            case "openAlipayNative":
+                openAlipayNative((body["orderStr"] as? String) ?? "")
             case "openUrl":
                 openExternalScheme((body["url"] as? String) ?? "")
             case "copy":
@@ -345,6 +349,24 @@ struct PayCashierWeb: UIViewRepresentable {
         @MainActor
         private func openAlipay(_ link: String) {
             APIClient.openAlipayApp(link, onOpened: { [weak self] in
+                self?.eval("window.__aevisAlipayResult && window.__aevisAlipayResult(true, '')")
+            }, onFail: { [weak self] msg in
+                self?.eval("window.__aevisAlipayResult && window.__aevisAlipayResult(false, \(PayCashierBridge.jsString(msg)))")
+            })
+        }
+
+        /// 支付宝原生 APP 支付（alipay.trade.app.pay）：H5 把服务端下发的 order_str 原样
+        /// 经 bridge 传过来（内含 `&` `=`，绝不在 H5 拼 URL），这里交给 APIClient 做 RFC3986
+        /// 编码后塞进 `alipays://platformapi/startapp?orderStr=` 拉起支付宝。
+        /// 付完**不靠 return_url 回跳**：到账走服务端 notify + 本页 /state 轮询确认，
+        /// 唤起成功回调 `__aevisAlipayResult(true)` 会触发 poll(true) 开始轮询。
+        @MainActor
+        private func openAlipayNative(_ orderStr: String) {
+            guard !orderStr.isEmpty else {
+                eval("window.__aevisAlipayResult && window.__aevisAlipayResult(false, '支付宝订单串为空')")
+                return
+            }
+            APIClient.openAlipayNativeOrder(orderStr, onOpened: { [weak self] in
                 self?.eval("window.__aevisAlipayResult && window.__aevisAlipayResult(true, '')")
             }, onFail: { [weak self] msg in
                 self?.eval("window.__aevisAlipayResult && window.__aevisAlipayResult(false, \(PayCashierBridge.jsString(msg)))")
