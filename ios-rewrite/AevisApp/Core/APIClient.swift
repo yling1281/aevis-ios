@@ -1217,6 +1217,12 @@ struct APIClient {
         /// （没有 `tagline`、没有 `speechStyle` —— 别自己起名，后端读不到就等于没传。）
         var json: [String: Any] {
             var d: [String: Any] = [:]
+            // 2026-12-14：把角色 id 带上。服务端 `_persona_meta()` 读 `persona.id` 作为
+            // 「当前状态」`chat_status` 表的落库 key（persona_id）——不带就会落在空 key 上，
+            // 下次进页拿 `GET /v1/chat/status?persona_id=…` 取不到。`_persona_prompt` 只认
+            // name/relation/personality/appearance/worldview，多这个键不会进提示词。
+            let pid = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !pid.isEmpty { d["id"] = pid }
             let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !n.isEmpty { d["name"] = n }
             let rel = relation.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1330,6 +1336,9 @@ struct APIClient {
             "output_style": outputStyle(for: persona),
         ]
         if let persona, persona.isUsable { body["persona"] = persona.json }
+        // 2026-12-14：顶层再带一份 persona_id（服务端 `_persona_meta()` 优先读它）——
+        // 「当前状态」按 (账号, persona_id) 落库，客户端 GET 时用的是同一个 persona.id。
+        if let persona, !persona.id.isEmpty { body["persona_id"] = persona.id }
         if let temperature { body["temperature"] = temperature }
         // 附带字段（语音等本轮标记）：只加在**请求体顶层**。
         // ⚠️ 不塞进 `messages[i]` —— `/v1/llm/chat` 会把 messages 原样转发给上游，
