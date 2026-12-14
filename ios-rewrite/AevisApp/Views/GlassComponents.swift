@@ -709,9 +709,19 @@ struct AEBackPill: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                // 2026-12-14：箭头改自绘（`AEIcon.chevronLeft`），尺寸仍是 13 —— SF Symbol
-                // 的字形随 iOS 版本变，`chevronDown` 同源的一笔才和全站图标同一套笔画。
-                AEIcon(name: .chevronLeft, size: 13)
+                // 2026-12-14：箭头改自绘（`AEIcon.chevronLeft`）。SF Symbol 的字形随 iOS 版本变，
+                // `chevronDown` 同源的一笔才和全站图标同一套笔画。
+                //
+                // 为什么 `size` 是 19 而不是 13：`AEIcon` 的 `size` 是**画布边长**，chevron 在
+                // 24 画布里只占 5.5 宽 × 10 高 —— size 13 时真实笔画只有 3.0×5.4pt（比原来那颗
+                // SF 13pt semibold 小了近一半）。按 10/24 反推：19 × 10/24 = 7.9pt 高、4.4pt 宽、
+                // 线宽 2.5×19/24 ≈ 2.0pt，正好对上原来的视觉重量。
+                //
+                // 为什么再锁一层 `frame(width: 13)`：`AEIcon` 的**布局宽**等于 size，不锁回 13
+                // 会把右边文字整体顶开 6pt（箭头 19 + 间距 5 = 24 起排 vs 原来 18）。
+                // 锁 13×13 之后：文字起排位置不变，19pt 的字形在框内居中溢出（View 不裁切）。
+                AEIcon(name: .chevronLeft, size: 19)
+                    .frame(width: 13, height: 13)
                 Text(title)
                     .font(.ae(size: 15, weight: .medium))
                     .lineLimit(1)
@@ -796,9 +806,10 @@ struct AEBackPillTwoLine: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: Self.arrowGap) {
-                    // 同 `AEBackPill`：箭头改自绘 chevronLeft，11pt 占位框原样保留
-                    // （副标题的缩进靠 `arrowBox + arrowGap` 算，这个框不能变）。
-                    AEIcon(name: .chevronLeft, size: 13)
+                    // 同 `AEBackPill`：自绘 chevronLeft，size 19（画布边长；字形实际 4.4×7.9pt）。
+                    // 11pt 占位框**必须保留**：副标题的缩进靠 `arrowBox + arrowGap` 算，
+                    // 字形在框内居中溢出（不裁切），文字起排位置和以前一样，不会被顶开。
+                    AEIcon(name: .chevronLeft, size: 19)
                         .frame(width: Self.arrowBox, alignment: .center)
                     Text(title)
                         .font(.ae(size: 17, weight: .semibold))

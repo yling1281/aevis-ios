@@ -1460,8 +1460,10 @@ struct MusicCloudBrowser: View {
                 HStack(spacing: 5) {
                     // 2026-12-14：这一处是**卡片内的面包屑**（从歌单曲目退回推荐列表），
                     // 不在页面顶栏，所以不套 38pt 玻璃胶囊（会把卡片撑变形）——
-                    // 只把 SF Symbol 换成同一套自绘 chevronLeft，尺寸/颜色/间距不变。
-                    AEIcon(name: .chevronLeft, size: 11, lineWidth: 1.8)
+                    // 只把 SF Symbol 换成同一套自绘 chevronLeft。size 13 = 画布边长
+                    // （字形实际 3.0×5.4pt，旁边是 12pt 文字，不会超出字高）；lineWidth 2.0
+                    // 是像素线宽，换算回画布 2.0×24/13 ≈ 3.7 单位，笔画重量对齐胶囊那颗。
+                    AEIcon(name: .chevronLeft, size: 13, lineWidth: 2.0)
                     Text("推荐歌单")
                         .font(.ae(size: 12, weight: .medium))
                 }
