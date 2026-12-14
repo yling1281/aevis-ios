@@ -298,7 +298,7 @@ struct PayCashierView: View {
                 }
                 let content = r.qrcode.trimmingCharacters(in: .whitespacesAndNewlines)
                 if content.lowercased().hasPrefix("weixin:") {
-                    if let u = URL(string: content) { UIApplication.shared.open(u) }
+                    if let u = URL(string: content) { UIApplication.shared.open(u, options: [:], completionHandler: nil) }
                     qrTitle = "微信扫码支付"
                     qrContent = ""
                     qrTip = "已在微信里为你打开付款页，付完回到这里会自动确认到账"
@@ -314,7 +314,7 @@ struct PayCashierView: View {
                 }
                 let sch = r.scheme.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !sch.isEmpty, let u = URL(string: sch) {
-                    UIApplication.shared.open(u)
+                    UIApplication.shared.open(u, options: [:], completionHandler: nil)
                     hintText = "已在微信里为你打开付款页，付完回到这里会自动确认到账"
                     return
                 }
@@ -381,7 +381,7 @@ struct PayCashierView: View {
             }
             let sch = r.scheme.trimmingCharacters(in: .whitespacesAndNewlines)
             if !sch.isEmpty, let u = URL(string: sch) {
-                UIApplication.shared.open(u)
+                UIApplication.shared.open(u, options: [:], completionHandler: nil)
                 return
             }
         }
