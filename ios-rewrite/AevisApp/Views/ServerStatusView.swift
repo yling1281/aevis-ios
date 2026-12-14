@@ -17,10 +17,18 @@ import Foundation
 ///    一排细竖条（一根 = 一个时间点，绿=正常 红=异常）。
 ///
 /// **实时状态与成功率分开看**（用户反馈过「模型挂了还显示正常」）：
-/// - 状态标签（正常/波动/异常/未监控）来自 `rows[].providers[].alive`，监控每 60 秒探一次；
-/// - 百分比与竖条统一用 `recent`（近 30 分钟逐点 1/0），范围标签固定「近 30 分钟」；
-///   只有 `recent` 完全缺失 / 空数组才回落 `history`（30 分钟一桶，近 24 小时）并如实写出；
+/// - 状态标签（正常/波动/异常/未监控）来自 `rows[].providers[].alive`，是**最近一次**探测的结论；
+/// - 百分比与竖条用 `beats`（型号级心跳，**48 格 × 30 分钟 = 近 24 小时**），
+///   一格 = 一次探测 = 30 分钟（后端 `BEAT_STEP = 1800` / `BEAT_SLOTS = 48`）。
+///   `beats` 里的 `null` = 那一格还没攒到探测（新上架 / 刚重启），画**浅灰**，
+///   **不能画成红色失败**；只有 `0` 才是探测失败。
+/// - `beats` 全是 null 时才回落 `recent`（provider 级近 30 分钟）/ `history`（30 分钟一桶），
+///   范围标签按「格数 × 每格分钟」算出来，不写死字符串；
 /// - 顶部「数据更新于…」用非空探测桶的 `t + bucket_sec` 判断，不用接口的 `at`（那是请求时刻）。
+///
+/// 2026-12-14：后端探测节奏改成「半小时一次、max_tokens=1、无上下文」，
+/// 一格的时间含义从 60 秒变成 30 分钟 —— 页面口径必须跟着走，否则「近 30 分钟」
+/// 只剩一个点，整排看起来是空的。
 ///
 /// 本文件自己发请求（不改 APIClient，别的地方在用），复用 `APIClient.session`
 /// （直连这条带自签证书 pinning，自己新建 URLSession 会 SSL 失败）。
@@ -60,13 +68,19 @@ struct ServerStatusView: View {
     fileprivate struct ModelStatus: Identifiable {
         let id: String          // model 名
         let live: LiveStatus    // 实时状态（来自 providers[].alive，最近一次探测）
-        let rate: Double        // 0...1，时间范围内的成功率
-        let samples: [Bool]     // 竖条：true = 正常（绿），false = 异常（红），按时间从左到右
-        let rangeLabel: String  // 这批 samples 的时间范围："近 30 分钟" / "近 24 小时"
+        let rate: Double        // 0...1，时间范围内的成功率（只算有数据的那几格）
+        /// 竖条：true = 正常（绿）/ false = 失败（红）/ **nil = 还没攒到探测（浅灰，不是失败）**。
+        /// 按时间从左到右；`beats` 走这条路时是 48 格。
+        let samples: [Bool?]
+        /// 一格代表多少分钟。`beats` = 30（后端 `BEAT_STEP = 1800`），
+        /// `recent` 回落 = 1（逐分钟），`history` 回落 = `bucket_sec / 60`。
+        let stepMinutes: Int
+        /// 这批 samples 的时间范围文案，**按「格数 × 每格分钟」算**，不写死。
+        var rangeLabel: String { ModelStatus.rangeText(minutes: samples.count * stepMinutes) }
         let avgLatency: Double? // 平均响应秒数；服务端没给就是 nil，界面上不显示这一行
-        let total: Int          // 时间范围内的总请求数（用于排序）
+        let total: Int          // 时间范围内**有数据**的探测格数（用于排序）
         let probes: Int         // 服务端探测次数
-        let hasData: Bool       // false = 没有任何时间序列数据
+        let hasData: Bool       // false = 没有任何时间序列数据（全是 nil 也算 false）
         let coverageMinutes: Int // 服务端 coverage_minutes：实际有探测数据的分钟数（老服务端 0）
         let recentSource: String // 服务端 recent_source："provider_aggregate"（老服务端空串）
         /// 官方状态来源文案（`rows[].official_status`，可能没有）。
@@ -75,7 +89,24 @@ struct ServerStatusView: View {
         /// 最近失败记录（`rows[].recent_errors[]`，后端 2026-12-03 上线）。
         /// 空数组 = 近期没失败，**不是**错误态。
         var recentErrors: [String] = []
+
+        /// 格数 × 每格分钟 → 「近 N 分钟 / 近 N 小时」。
+        /// 48 × 30 = 1440 → 「近 24 小时」；30 × 1 = 30 → 「近 30 分钟」。
+        static func rangeText(minutes: Int) -> String {
+            guard minutes > 0 else { return "暂无探测数据" }
+            if minutes >= 24 * 60 { return "近 24 小时" }
+            if minutes % 60 == 0 { return "近 \(minutes / 60) 小时" }
+            return "近 \(minutes) 分钟"
+        }
     }
+
+    /// 一格 = 30 分钟（后端 `BEAT_STEP = 1800`）。
+    ///
+    /// 2026-12-14 用户定死「半小时一次、不管有没有人在线」之后，这里必须跟后端同一个数：
+    /// 写死 1 分钟会让「一格」的时间窗全错，写死别的值会让标签和实际跨度对不上。
+    private static let beatStepMinutes = 30
+    /// 一屏 48 格（后端 `BEAT_SLOTS = 48`）→ 48 × 30 分钟 = 24 小时。
+    private static let beatSlots = 48
 
     /// 实时状态。**不用 history 推**：history 是 30 分钟聚合，模型刚挂时那一桶还是绿的，
     /// 最多滞后半小时（用户就是这么发现「挂了还显示正常」的）。
@@ -168,9 +199,9 @@ struct ServerStatusView: View {
                 if AevisHosts.featureEnabled("modelStatus") {
                     modelsBlock
 
-                    hint("模型左侧标签（正常 / 波动 / 异常 / 未监控）按服务端最近一次探测的 providers 判定，是「此刻还能不能用」；右侧百分比与竖条统一是近 30 分钟的探测结果（服务端没有 recent 时才回落近 24 小时），两者不是一回事。延迟超过 3 秒记为不通。")
+                    hint("模型左侧标签（正常 / 波动 / 异常 / 未监控）按服务端最近一次探测的 providers 判定，是「此刻还能不能用」；右侧百分比与那排格子统一是近 24 小时的探测结果（48 格 × 每格 30 分钟，服务端没有心跳序列时才回落），两者不是一回事。浅灰格 = 那一格还没攒到探测，不是失败。延迟超过 3 秒记为不通。")
                     if usesProviderAggregate {
-                        hint("百分比与竖条为 provider 级聚合：按模型挂载渠道的探测逐分钟合并，非逐模型对话探测。")
+                        hint("百分比与竖条为 provider 级聚合：按模型挂载渠道的探测合并，非逐模型对话探测。")
                     }
                 }
             }
@@ -210,7 +241,7 @@ struct ServerStatusView: View {
         }
         // 模型详情（2026-12-03）：点某一行打开
         .sheet(item: $detailModel) { m in
-            ModelDetailSheet(model: m, coverageEnd: probeCoverageEnd, rangeLabel: seriesRangeLabel)
+            ModelDetailSheet(model: m, coverageEnd: probeCoverageEnd)
         }
     }
 
@@ -278,7 +309,12 @@ struct ServerStatusView: View {
             .padding(.horizontal, 4)
         } else if hasFreshnessInfo {
             let minutes = freshMinutes
-            let stale = (minutes ?? 0) > 10
+            // 2026-12-14：探测改成 30 分钟一格，滞后门槛必须跟着放宽。
+            // 原来写 >10 分钟就标橙 —— 半小时一次的话「最新一格」天然就可能是 20 多分钟前，
+            // 于是永远橙色「可能已滞后」，等于把正常状态误报成异常。
+            // 现在 2 格 + 10 分钟余量 = 70 分钟才算真滞后。
+            let staleLimit = Self.beatStepMinutes * 2 + 10
+            let stale = (minutes ?? 0) > staleLimit
             HStack(spacing: 6) {
                 Image(systemName: stale ? "clock.badge.exclamationmark" : "clock")
                     .font(.ae(size: 10.5, weight: .medium))
@@ -440,7 +476,9 @@ struct ServerStatusView: View {
                     .foregroundStyle(AE.textSecondary)
                 Spacer()
                 if !groups.isEmpty {
-                    Text(seriesRangeLabel)
+                    // 2026-12-14：一格 = 一次探测 = 30 分钟，标题底下必须写清楚，
+                    // 否则用户会拿「近 30 分钟」的印象去看这排 48 格。
+                    Text("\(seriesRangeLabel) · 每格 \(seriesStepMinutes) 分钟")
                         .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
@@ -615,7 +653,7 @@ struct ServerStatusView: View {
     }
 
     /// 一根根细竖条：目标 3pt 宽、14pt 高、圆角 1.5，从左到右是时间顺序。
-    /// 根数不写死（默认 recent 有几个点画几根 / 仅当 recent 完全为空才按 history 非空桶画）；
+    /// 根数不写死（`beats` 48 格 / 回落 `recent`、`history` 各有几格画几格）；
     /// 根数少时把多余宽度摊进间距把整行铺满，根数多时自动变细以免溢出。
     /// 算每根竖条的宽度与间距：根数少时把富余宽度摊进间距，根数多时自动变细，整行铺满不溢出。
     /// ⚠️ 必须放在普通函数里：ViewBuilder 闭包内不允许 `var` 与赋值语句
@@ -634,13 +672,22 @@ struct ServerStatusView: View {
         return (barW, gap)
     }
 
-    private func seriesBars(_ samples: [Bool]) -> some View {
+    /// 一格的颜色：绿 = 正常，红 = 失败，**浅灰 = 还没攒到数据**。
+    ///
+    /// 后端 `model_beats` 返回 `[None] * n + [0/1 ...]` —— `null` 是「这格还没探过」，
+    /// 不是「探了但失败」。画成红色等于把新上架的型号直接判死（用户会当成服务挂了）。
+    private func beatColor(_ ok: Bool?) -> Color {
+        guard let ok else { return AE.textSecondary.opacity(0.16) }
+        return ok ? goodGreen : badRed
+    }
+
+    private func seriesBars(_ samples: [Bool?]) -> some View {
         GeometryReader { geo in
             let usable = max(geo.size.width, 1)
             let m = barMetrics(count: samples.count, usable: usable)
 
             ZStack(alignment: .leading) {
-                // 一条很淡的轴线：数据点还少（后端刚开始按分钟记，很多模型只有 1–2 格）时，
+                // 一条很淡的轴线：数据点还少（新上架的型号前面全是浅灰）时，
                 // 也不至于看起来像「卡片空了一行」，能看出这是条时间轴。
                 RoundedRectangle(cornerRadius: 1)
                     .fill(AE.textSecondary.opacity(0.10))
@@ -654,7 +701,7 @@ struct ServerStatusView: View {
                     } else {
                         ForEach(Array(samples.enumerated()), id: \.offset) { pair in
                             RoundedRectangle(cornerRadius: 1.5)
-                                .fill(pair.element ? goodGreen : badRed)
+                                .fill(beatColor(pair.element))
                                 .frame(width: m.w, height: 14)
                         }
                     }
@@ -819,14 +866,20 @@ struct ServerStatusView: View {
         String(format: "%.0f%%", rate * 100)
     }
 
-    /// 顶部右侧的时间范围：统一近 30 分钟口径。
-    /// 只要有一张卡用的是 recent 就写「近 30 分钟」；全部卡片都只能回落 history 时，
-    /// 才如实写「近 24 小时」。不再出现「近 30 分钟 / 近 24 小时」这种混合口径。
+    /// 顶部右侧的时间范围：取「跨度最大的那批格子」的口径，**算出来**而不是写死。
+    ///
+    /// 2026-12-14 起一格 = 30 分钟、一屏 48 格 → 48 × 30 = 「近 24 小时」。
+    /// 逐格回落的 `recent`（30 × 1 分钟）跨度更短，不会盖掉 24 小时口径；
+    /// 一条数据都没有时也写默认的 24 小时口径（这是页面实际在等的跨度）。
     private var seriesRangeLabel: String {
-        let labels = Set(groups.flatMap { $0.models }.map { $0.rangeLabel })
-        if labels.contains("近 30 分钟") { return "近 30 分钟" }
-        if labels.contains("近 24 小时") { return "近 24 小时" }
-        return "近 30 分钟"   // 还没数据 / 全部空数据：默认口径，不写 24 小时
+        let spans = groups.flatMap { $0.models }.filter { $0.hasData }
+            .map { $0.samples.count * $0.stepMinutes }
+        return ModelStatus.rangeText(minutes: spans.max() ?? (Self.beatSlots * Self.beatStepMinutes))
+    }
+
+    /// 每格多少分钟（给标题底下的小字用）。没有数据时按后端节奏写 30。
+    private var seriesStepMinutes: Int {
+        groups.flatMap { $0.models }.first { $0.hasData }?.stepMinutes ?? Self.beatStepMinutes
     }
 
     /// 服务端是否下发了「provider 级聚合」口径（方案 A 新增可选字段）。
@@ -1112,12 +1165,13 @@ struct ServerStatusView: View {
         .filter { !$0.models.isEmpty || $0.matched > 0 }
     }
 
-    /// 解析一行模型。时间序列**统一近 30 分钟口径**：
-    /// 1. `recent`（近 30 分钟，1=正常 0=异常）→ 竖条与百分比都用它，范围标签「近 30 分钟」。
-    /// 2. 只有 `recent` 字段完全缺失 / 空数组才回落 `history`（30 分钟一桶，共 24 小时），
-    ///    只取有探测量的桶，桶内全成功算绿、否则红；此时如实写「近 24 小时」。
-    ///    `recent` 存在但内容无效时**不回落**，按无数据显示，避免拿 24h 旧口径冒充 30 分钟。
-    /// 3. 两者都没有 → `hasData = false`，卡片显示「—」和一条灰色占位条。
+    /// 解析一行模型。时间序列**按格子的真实步长算**（2026-12-14 起一格 = 30 分钟）：
+    /// 1. `beats`（型号级心跳，48 格 × 30 分钟 = 近 24 小时）→ 竖条与百分比都用它。
+    ///    `null` = 那格还没攒到探测 → 保留成 nil（画浅灰），**不当失败**。
+    /// 2. `beats` 全是 null 才回落 `recent`（provider 级近 30 分钟，逐分钟一格），
+    ///    范围标签按 30 格 × 1 分钟算出来。
+    /// 3. 两者都没有才回落 `history`（`bucket_sec` 一桶，48 桶 = 24 小时），只取有探测量的桶。
+    /// 4. 全都没有 → `hasData = false`，卡片显示「—」和一条灰色占位条。
     ///
     /// `avg_latency_sec` 有才显示「平均响应」（延迟），没有就 nil（界面不占位、不编数字）。
     private func build(_ row: [String: Any]) -> ModelStatus? {
@@ -1126,32 +1180,66 @@ struct ServerStatusView: View {
 
         let avg = (row["avg_latency_sec"] as? NSNumber)?.doubleValue
 
-        var samples: [Bool] = []
-        var rate = 0.0
-        var total = 0
-        var range = ""
-
-        // 1) recent：近 30 分钟逐点序列（契约 1=正常 / 0=异常；按 ≥0.5 判绿，兼容 0.0~1.0 的写法）。
-        //    只要服务端给了非空的 recent，就以它为准：竖条和百分比都取这份，范围写「近 30 分钟」。
-        let recentRaw = row["recent"] as? [Any]
-        if let raw = recentRaw, !raw.isEmpty {
-            let values = raw.compactMap { ($0 as? NSNumber)?.doubleValue }
-            if values.count == raw.count, !values.isEmpty {
-                samples = values.map { $0 >= 0.5 }
-                let ok = samples.filter { $0 }.count
-                rate = Double(ok) / Double(values.count)
-                total = values.count
-            }
-            range = "近 30 分钟"   // recent 存在就锁 30 分钟口径，内容无效也不偷换 24h
+        /// 一份序列 + 它的格子步长；rate / total 只统计**有数据**的格子。
+        func tally(_ seq: [Bool?]) -> (samples: [Bool?], rate: Double, total: Int) {
+            let known = seq.compactMap { $0 }
+            let ok = known.filter { $0 }.count
+            return (seq, known.isEmpty ? 0 : Double(ok) / Double(known.count), known.count)
         }
 
-        // 2) 只有 recent 完全缺失 / 空数组，才回落 history（30 分钟一桶）。
-        //    空桶跳过，不把「没探测过」画成红；范围如实写「近 24 小时」。
-        if recentRaw == nil || (recentRaw?.isEmpty ?? true) {
+        var samples: [Bool?] = []
+        var stepMinutes = Self.beatStepMinutes
+        var rate = 0.0
+        var total = 0
+
+        // 1) beats：型号级心跳（后端 `model_beats` → `[None]*n + [0/1 ...]`）。
+        //    2026-12-14 探测改成 30 分钟一次，这一排 48 格 **就是** 24 小时；
+        //    前面那些 null 全部留着当浅灰，不补绿也不补红。
+        let beatsRaw = row["beats"] as? [Any]
+        if let raw = beatsRaw, !raw.isEmpty {
+            // 只留**最近的** 48 格：来源里的 beats 可能比 48 长（上游给 50 格），
+            // 取 prefix 会把最新那两格丢掉，等于整排右移两格。
+            let tail: [Any] = raw.count > Self.beatSlots ? Array(raw.suffix(Self.beatSlots)) : raw
+            var seq: [Bool?] = tail.map { (v: Any) -> Bool? in
+                guard let n = v as? NSNumber else { return nil }   // NSNull → nil = 无数据
+                return n.doubleValue >= 0.5
+            }
+            // 服务端给的格子可能不足 48（新上架 / 刚重启）：左边补 nil，让「没数据」靠左对齐。
+            if seq.count < Self.beatSlots {
+                seq = [Bool?](repeating: nil, count: Self.beatSlots - seq.count) + seq
+            }
+            if seq.contains(where: { $0 != nil }) {
+                let t = tally(seq)
+                samples = t.samples
+                stepMinutes = Self.beatStepMinutes
+                rate = t.rate
+                total = t.total
+            }
+        }
+
+        // 2) beats 全是 null（老服务端没有 beats / 一次都没探到）→ 回落 recent。
+        //    契约 1=正常 / 0=异常；按 ≥0.5 判绿。30 个点 × 1 分钟 = 近 30 分钟。
+        if samples.isEmpty {
+            let recentRaw = row["recent"] as? [Any]
+            if let raw = recentRaw, !raw.isEmpty {
+                let values = raw.compactMap { ($0 as? NSNumber)?.doubleValue }
+                if values.count == raw.count, !values.isEmpty {
+                    let t = tally(values.map { (v: Double) -> Bool? in v >= 0.5 })
+                    samples = t.samples
+                    stepMinutes = 1
+                    rate = t.rate
+                    total = t.total
+                }
+            }
+        }
+
+        // 3) 两个都没有 → 回落 history（`bucket_sec` 一桶）。空桶跳过，
+        //    不把「没探测过」画成红；步长按 bucket_sec 算（老服务端 1800 秒 = 30 分钟）。
+        if samples.isEmpty {
             let history = (row["history"] as? [[String: Any]]) ?? []
             var okSum = 0
             var totalSum = 0
-            var histSamples: [Bool] = []
+            var histSamples: [Bool?] = []
             for h in history {
                 let t = (h["total"] as? NSNumber)?.intValue ?? 0
                 guard t > 0 else { continue }
@@ -1161,10 +1249,11 @@ struct ServerStatusView: View {
                 histSamples.append(ok >= t)     // 一格里全成功才绿
             }
             if totalSum > 0 {
+                let bucketMin = max(1, ((row["bucket_sec"] as? NSNumber)?.intValue ?? 1800) / 60)
                 samples = histSamples
+                stepMinutes = bucketMin
                 rate = Double(okSum) / Double(totalSum)
                 total = totalSum
-                range = "近 24 小时"
             }
         }
 
@@ -1178,12 +1267,11 @@ struct ServerStatusView: View {
             live: liveStatus(row),
             rate: min(max(rate, 0), 1),
             samples: samples,
-            // 没有数据时也按默认口径写「近 30 分钟」，不要凭空冒出 24 小时口径。
-            rangeLabel: range.isEmpty ? "近 30 分钟" : range,
+            stepMinutes: stepMinutes,
             avgLatency: avg,
             total: total,
             probes: probes,
-            hasData: !samples.isEmpty,
+            hasData: samples.contains { $0 != nil },
             coverageMinutes: coverageMinutes,
             recentSource: recentSource
         )
@@ -1223,48 +1311,59 @@ struct ServerStatusView: View {
 /// 这样不用在原文件中间做括号手术，改动面最小。
 extension ServerStatusView {
 
-    /// 一行一只模型：状态点 + 名称 + 实时状态 + 平均响应 + 检测时间 + 可用率 + chevron。
+    /// 一行一只模型：状态点 + 名称 + 实时状态 + 平均响应 + 检测时间 + 可用率 + chevron，
+    /// 下面再压一排格子（2026-12-14 恢复：一格 = 一次探测 = 30 分钟，48 格 = 24 小时）。
+    ///
+    /// 为什么把格子放回行里：顶部标题写的是「近 24 小时 · 每格 30 分钟」，
+    /// 行里没有格子的话这句话没有落点；用户截图里每行也都是「百分比 + 平均响应 + 一排格子」。
     @ViewBuilder
     fileprivate func modelRow(_ m: ServerStatusView.ModelStatus) -> some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(dotColor(m.live))
-                .frame(width: 7, height: 7)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(dotColor(m.live))
+                    .frame(width: 7, height: 7)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(m.id)
-                    .font(.ae(size: 13.5, weight: .medium))
-                    .foregroundStyle(AE.textPrimary)
-                    .lineLimit(1)
-                HStack(spacing: 8) {
-                    Text(m.live.text)
-                        .font(.ae(size: 10.5))
-                        .foregroundStyle(dotColor(m.live))
-                    if let ms = m.avgLatency {
-                        Text(String(format: "%.2fs", ms))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(m.id)
+                        .font(.ae(size: 13.5, weight: .medium))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
+                    HStack(spacing: 8) {
+                        Text(m.live.text)
                             .font(.ae(size: 10.5))
-                            .monospacedDigit()
+                            .foregroundStyle(dotColor(m.live))
+                        if let ms = m.avgLatency {
+                            Text(String(format: "%.2fs", ms))
+                                .font(.ae(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(AE.textSecondary)
+                        }
+                        Text(coverageLabel)
+                            .font(.ae(size: 10.5))
                             .foregroundStyle(AE.textSecondary)
                     }
-                    Text(coverageLabel)
-                        .font(.ae(size: 10.5))
-                        .foregroundStyle(AE.textSecondary)
                 }
+
+                Spacer(minLength: 8)
+
+                Text(m.hasData ? "\(Int((m.rate * 100).rounded()))%" : "—")
+                    .font(.ae(size: 13, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(m.hasData ? dotColor(m.live) : AE.textSecondary)
+
+                Image(systemName: "chevron.right")
+                    .font(.ae(size: 10.5, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.6))
             }
 
-            Spacer(minLength: 8)
-
-            Text(m.hasData ? "\(Int((m.rate * 100).rounded()))%" : "—")
-                .font(.ae(size: 13, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(m.hasData ? dotColor(m.live) : AE.textSecondary)
-
-            Image(systemName: "chevron.right")
-                .font(.ae(size: 10.5, weight: .semibold))
-                .foregroundStyle(AE.textSecondary.opacity(0.6))
+            // 左边缩进 17pt，和上面的模型名对齐（躲开状态点）。
+            seriesBars(m.samples)
+                .padding(.leading, 17)
         }
         .padding(.horizontal, 14)
-        .frame(height: 54)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(AE.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -1291,18 +1390,36 @@ extension ServerStatusView {
         f.dateFormat = "HH:mm"
         return f
     }()
+
+    /// 第 `index` 格（0 = 最左）的时间窗：**结束 = 这一格的起始时刻 + 一格**。
+    ///
+    /// 后端 `beats` 只给「最近 48 次心跳」的 1/0/null，**不逐格给时间戳**；
+    /// 唯一可靠的锚点是 `coverageEnd`（最新一格探测到的时刻，见 `latestProbeCoverageEnd`）。
+    /// 所以从右往左倒推：最右一格 = coverageEnd − step … coverageEnd，往左每格再减一个 step。
+    ///
+    /// 2026-12-14 起 `stepMinutes = 30`（后端 `BEAT_STEP = 1800`）——
+    /// 原来按 1 分钟 / 30 秒推的算法在半小时一次的节奏下会把「昨天 13:30–14:00」
+    /// 算成「13:30–13:31」，所以这里必须用每格自己的步长，不能写死。
+    fileprivate static func beatWindow(index: Int, count: Int, stepMinutes: Int,
+                                       coverageEnd: Int) -> (start: Date, end: Date)? {
+        guard count > 0, stepMinutes > 0, index >= 0, index < count else { return nil }
+        let step = Double(stepMinutes) * 60
+        let end = Double(coverageEnd) - Double(count - 1 - index) * step
+        return (Date(timeIntervalSince1970: end - step), Date(timeIntervalSince1970: end))
+    }
 }
 
 /// 模型详情页。
 ///
 /// 只展示**服务端真给了的**字段：
-/// - 24 小时可用率：用 `history[]` 算出来的 `rate` + 服务端给的 `rangeLabel`；
+/// - 可用率：用 `samples`（48 格 × 30 分钟 = 24 小时）算出来的 `rate`，范围和格数都按
+///   实际数据算（`model.rangeLabel` / `model.stepMinutes`），不写死「近 30 分钟」；
+/// - 最近一格的时间窗：`beatWindow` 按每格 30 分钟倒推（结束 = 起始 + 一格）；
 /// - 最近 5 次失败原因：`rows[]` 里**没有这个字段**，如实写「接口暂未提供」，不编；
 /// - 官方状态来源：`official_status` 解析出来的文案，没有就写「未配置」。
 private struct ModelDetailSheet: View {
     let model: ServerStatusView.ModelStatus
     let coverageEnd: Int?
-    let rangeLabel: String
 
     @Environment(\.dismiss) private var dismiss
 
@@ -1313,18 +1430,36 @@ private struct ModelDetailSheet: View {
         return f.string(from: Date(timeIntervalSince1970: TimeInterval(e)))
     }
 
+    /// 最新一格的时间窗（「昨天 13:30–14:00」那种）。按每格 30 分钟推，锚点是数据覆盖时刻。
+    private var latestBeatText: String {
+        guard let e = coverageEnd, !model.samples.isEmpty,
+              let w = ServerStatusView.beatWindow(index: model.samples.count - 1,
+                                                  count: model.samples.count,
+                                                  stepMinutes: model.stepMinutes,
+                                                  coverageEnd: e) else { return "—" }
+        let f = ModelDetailSheet.beatFormatter
+        return f.string(from: w.start) + "–" + f.string(from: w.end)
+    }
+
+    private static let beatFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        return f
+    }()
+
     var body: some View {
         NavigationView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     info("模型", model.id)
                     info("实时状态", model.live.text)
-                    // 2026-12-03 后端澄清：`history[]` = 48 格 × 30 分钟 = **24 小时**，
-                    // 所以这里不再用服务端给的 rangeLabel（老文案写的是「近 30 分钟」，是错的）。
+                    // 范围/格数都从这批数据算出来：48 格 × 30 分钟 → 「近 24 小时」。
                     info("可用率", model.hasData
-                         ? "\(Int((model.rate * 100).rounded()))%（近 24 小时）"
+                         ? "\(Int((model.rate * 100).rounded()))%（\(model.rangeLabel)）"
                          : "暂无数据")
                     info("平均响应", model.avgLatency.map { String(format: "%.2f s", $0) } ?? "—")
+                    info("格子步长", "每格 \(model.stepMinutes) 分钟 · 共 \(model.samples.count) 格")
+                    info("最近一格", latestBeatText)
                     info("探测次数", "\(model.probes)")
                     info("数据覆盖", coverageText)
 
