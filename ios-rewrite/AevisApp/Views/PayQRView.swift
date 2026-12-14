@@ -323,3 +323,61 @@ struct PayQRView: View {
         }
     }
 }
+
+// MARK: - 静默查单浮条（2026-12-14）
+
+/// 下单后**不再弹半屏收银台面板**（用户原话：「那现在查单的话就不用弹那个弹窗了」），
+/// 改成页面顶部一条轻量胶囊：小转圈 + 「正在确认到账…」+「看不到了？」兜底入口。
+///
+/// 为什么写在 `PayQRView.swift`：本文件是支付观感的唯一归属，商城 / 会员两页共用同一个
+/// 组件才不会越改越不一样；同时**不新增文件**（pbxproj 在 Windows 上手改容易炸）。
+///
+/// - `note` 为空 → 等待态：转圈 + 提示 + 「看不到了？」（打开原面板）；
+/// - `note` 非空 → 超时态：不转圈，只显示一句人话（调用方 3 秒后自己收起来）。
+///
+/// 它不是弹窗：由调用方当成页面顶部**一行**插在返回胶囊下面，不抢占 presenter、
+/// 不挡操作、也不盖住返回键。
+struct PayWatchPill: View {
+    var note: String = ""
+    var onOpenPanel: () -> Void = {}
+
+    private var isWaiting: Bool {
+        note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if isWaiting {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .scaleEffect(0.62)
+                    .frame(width: 14, height: 14)
+            } else {
+                Image(systemName: "clock")
+                    .font(.ae(size: 11, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary)
+            }
+
+            Text(isWaiting ? "正在确认到账…" : note)
+                .font(.ae(size: 12, weight: .medium))
+                .foregroundStyle(AE.textPrimary)
+                .lineLimit(1)
+
+            if isWaiting {
+                Button(action: onOpenPanel) {
+                    Text("看不到了？")
+                        .font(.ae(size: 11.5, weight: .semibold))
+                        .foregroundStyle(AE.accent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .glassSurface(in: Capsule(), material: .thin, tint: AE.accent,
+                      fillOpacity: 0.12, strokeOpacity: 0.22)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+    }
+}

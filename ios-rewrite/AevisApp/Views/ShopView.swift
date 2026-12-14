@@ -17,6 +17,8 @@ import UIKit
 struct ShopView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var session: Session
+    /// 回前台立刻补查一次：用户付完切回来，最多等一个轮询间隔太钝。
+    @Environment(\.scenePhase) private var scenePhase
 
     /// 同 `PlazaView`：主页/设置用「从右往左」整页覆盖呈现时由外层注入关闭动作；
     /// 仍走 `fullScreenCover`（商城里的二级入口）时退回系统 `dismiss()`，两种入口都不写死返回方式。
@@ -74,6 +76,18 @@ struct ShopView: View {
     @State private var showChannelPicker = false
     @State private var activePay: ActivePay? = nil
     @State private var showWeChatQR = false
+
+    // 静默查单（2026-12-14 用户：「那现在查单的话就不用弹那个弹窗了」）
+    //
+    // 下单成功后**不再** `showWeChatQR = true` 弹半屏收银台面板，改成：
+    //   · 页面顶部一条轻量浮条（`PayWatchPill`）说明「正在确认到账…」；
+    //   · 前台每 4 秒查一次、最多 75 次（≈5 分钟），`scenePhase == .active` 立刻补查；
+    //   · 查到 → 走的还是原来 `payReturn.confirm` 那条成功卡路由（`successTick`）。
+    // `payWatchSeq` 是 `.task(id:)` 的触发器：换一个值就取消旧轮询、起新的一轮。
+    @State private var payWatchSeq = 0
+    @State private var payWatching = false
+    /// 浮条第二态文案（5 分钟没查到）；空串 = 等待态。
+    @State private var payWatchNote = ""
     /// 四类入口里的「会员」：打开 MemberView（它自己一套商品与下单）
     @State private var showMember = false
     @State private var showSuccess = false
@@ -118,6 +132,14 @@ struct ShopView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
+
+            // 静默查单浮条（2026-12-14）：就一行轻量胶囊 + 小转圈，落在安全区内、
+            // 返回胶囊**下面**（不压返回键），也不占 presenter —— 只有用户点
+            // 「看不到了？」才打开原来那个半屏面板当兜底。
+            if payWatching {
+                PayWatchPill(note: payWatchNote) { showWeChatQR = true }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
             // 余额（数字滚动）—— 只出现在货币相关处，不冒充额度
             HStack(spacing: 6) {
@@ -202,6 +224,16 @@ struct ShopView: View {
         .background(PayWaitingSheetHost(who: "shop"))
         // 用户关掉商城时把 owner 交回根视图 —— 否则他在首页等，卡片永远不出现
         .onDisappear { payReturn.demoteOwner("shop") }
+        // 静默查单循环：`payWatchSeq` 一变就取消旧的、起新的（幂等，重复点支付不会叠两套）。
+        .task(id: payWatchSeq) {
+            guard payWatchSeq > 0 else { return }
+            await silentWatchLoop()
+        }
+        // 回前台立刻补查一次（浮条还在等的时候才有意义）
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active, payWatching else { return }
+            Task { _ = await silentCheckOnce() }
+        }
 
         // 会员（2026-12-12 改）：以前是 `.fullScreenCover`（从下往上全屏弹出），
         // 用户说的「商城那些之前从下往上的那个」就是它。按项目口径
@@ -218,6 +250,7 @@ struct ShopView: View {
         }
         }
         .animation(AEMotion.pageAnimation, value: showMember)
+        .animation(.easeInOut(duration: 0.2), value: payWatching)
     }
 
     /// 贴底支付栏：按当前 tab 决定按钮文案与可用性；重置卡 tab 无支付，整条不出现。
@@ -808,44 +841,88 @@ struct ShopView: View {
                     : pkg.amountYuan
             } else { return }
             guard !order.directOpenURL.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
-            // 2026-12-10 支付宝直跳（用户要求「支付宝直接跳出 App，不出二维码」）：
-            // 服务端 channel == "alipay" 时 pay_url 是 openapi.alipay.com 的 H5 网关，
-            // 交给系统打开（支付宝 App 会接管）；**绝不**进 WebView 或自己出码。
-            if order.isAlipayDirect {
-                APIClient.openDirectPayLink(order.directOpenURL,
-                                            onOpened: {
-                    payReturn.armForBrowser(order.orderID, owner: "shop")
-                },
-                                            onFail: { msg in
-                    showTip(msg)
-                })
-                return
-            }
-            // 2026-12-02 用户要求：点「立即支付」**直接跳系统浏览器** —— 在网页收银台里
-            // 选支付方式、付款。2026-12-10 再收一遍：**任何渠道都不在 App 内出码**，
-            // 聚合短链（epay）也一律交给系统打开（微信 / 浏览器自己接管）。
-            let link = order.directOpenURL
-            if link.lowercased().hasPrefix("http") {
-                // 先记账 + 打「为付款离开」标记，**再**跳走；等待弹窗等真的
-                // 从浏览器切回来才弹（见 `PayReturnCenter.checkPendingIfNeeded`），
-                // 避免跳走的瞬间闪一下。owner = "shop" → 弹窗/成功卡都由本页负责。
-                APIClient.openDirectPayLink(link,
-                                            onOpened: {
-                    payReturn.armForBrowser(order.orderID, owner: "shop")
-                },
-                                            onFail: { msg in
-                    showTip(msg)
-                })
-                return
-            }
-            // 浏览器打不开（理论上不会）才回落到收银台面板（同样不出码，只给「打开/复制链接」）
-            payReturn.rememberPending(order.orderID, owner: "shop")
+            // 2026-12-14 用户：「那现在查单的话就不用弹那个弹窗了」——
+            // 下单成功后**不再** `showWeChatQR = true` 弹半屏收银台面板。现在的顺序：
+            //   ① 订单先挂到本页（静默查单 / 成功卡 / 兜底面板都要用 `activePay`）；
+            //   ② 照旧把付款页交给系统（支付宝 H5 由支付宝 App 接管、微信走聚合短链）；
+            //   ③ 打开成功就进静默查单（顶部浮条），打不开才亮原面板当兜底。
+            // 注意通道一律以服务端 `order.payChannel` 为准（`directOpenURL` 内部已按它取链接）。
             activePay = ActivePay(order: order, title: title, channel: channel.rawValue,
                                   isQuota: isQuota, priceYuan: priceYuan)
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            showWeChatQR = true
+            // 不弹「正在确认到账」等待弹窗：先把可能残留的等待态撤掉，只记一笔未完成订单
+            // （回前台时 `PayReturnCenter` 会静默对一次账，付了就弹成功卡，没付不打断）。
+            payReturn.cancelWaiting()
+            payReturn.rememberPending(order.orderID, owner: "shop")
+            APIClient.openDirectPayLink(order.directOpenURL,
+                                        onOpened: { beginSilentWatch() },
+                                        onFail: { msg in
+                showTip(msg)
+                showWeChatQR = true      // 跳不出去：亮面板（里面有「打开付款页 / 复制链接」）
+            })
         } catch {
             showTip("下单失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - 静默查单（不开面板）
+
+    /// 开始一轮静默查单：亮浮条 + 换 `payWatchSeq` 触发 `.task(id:)`。
+    /// 必须在主线程调用（`openDirectPayLink` / 按钮动作本来就在主线程）。
+    @MainActor
+    private func beginSilentWatch() {
+        payWatchNote = ""
+        withAnimation { payWatching = true }
+        payWatchSeq &+= 1
+    }
+
+    /// 前台每 4 秒查一次、最多 75 次（≈5 分钟）；到账就收浮条并弹成功卡。
+    /// 5 分钟还没查到：浮条改成「还没查到到账…」，3 秒后自己消失，**不弹任何 alert / sheet**。
+    private func silentWatchLoop() async {
+        for _ in 0..<75 {
+            if Task.isCancelled { return }
+            if await silentCheckOnce() { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if Task.isCancelled { return }
+        }
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+            withAnimation { payWatchNote = "还没查到到账，稍后在订单里看" }
+        }
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+            withAnimation {
+                payWatching = false
+                payWatchNote = ""
+            }
+        }
+    }
+
+    /// 查一次；已付就交给 `PayReturnCenter` 走既有成功卡路由。返回是否已到账。
+    ///
+    /// 为什么绕 `payReturn.confirm` 而不是直接 `onPaid`：`confirmOnce` 会**清掉未完成订单**，
+    /// 否则下次冷启动 `checkPendingIfNeeded` 会对着这笔已付的单再弹一张成功卡。
+    /// 极少数情况（免鉴权查单比 token 查单慢半步）它没认下来，才回落到本地结果。
+    @discardableResult
+    private func silentCheckOnce() async -> Bool {
+        guard let oid = activePay?.order.orderID else { return false }
+        do {
+            let r = try await verifyActivePay()
+            guard r.paid else { return false }
+            let tickBefore = payReturn.successTick
+            await payReturn.confirm(oid)
+            // 给 SwiftUI 一次跑 `onChange(of: successTick)` 的机会，再判断要不要本地兜底
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            await MainActor.run {
+                if payReturn.successTick == tickBefore { onPaid(r) }
+                withAnimation {
+                    payWatching = false
+                    payWatchNote = ""
+                }
+            }
+            return true
+        } catch {
+            return false             // 网络抖动：本轮跳过，下一轮再试
         }
     }
 
