@@ -1055,33 +1055,100 @@ struct APIClient {
         return parseSquarePersonas(json)
     }
 
-    /// 下载导入广场人设（后端仍叫 adopt）。返回最新 adoptCount。
+    /// 采用（下载）时服务端带回来的人设正文段（2026-12-14）。
+    /// 广场列表为了响应体积只下发 `personality`，真正的整段设定在 `long_text`，
+    /// 只有 `/v1/psquare/adopt` 会把它带回来。全部可空：老后端没有这个段就是 nil。
+    struct PersonaPatch {
+        var name: String?
+        var relation: String?
+        var personality: String?
+        var appearance: String?
+        var worldview: String?
+        var longText: String?
+
+        /// `personality + appearance + worldview` 顺序拼接（老后端没 longText 时用）。
+        var joinedBody: String {
+            [personality, appearance, worldview]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+        }
+
+        /// 正文优先级：`longText`（整段设定）→ P+A+W 拼接 → 空串。
+        /// 返回空串表示服务端确实没有正文，由调用方决定是否退 tagline。
+        var body: String {
+            let lt = (longText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return lt.isEmpty ? joinedBody : lt
+        }
+    }
+
+    /// `/v1/psquare/adopt` 的返回：采用后的计数 + 可选的正文段。
+    struct AdoptResult {
+        let count: Int
+        let persona: PersonaPatch?
+
+        /// 兼容老写法：把结果当 `Int` 用的地方可以 `AdoptResult.legacyCount(res)`。
+        static func legacyCount(_ r: AdoptResult) -> Int { r.count }
+    }
+
+    /// 下载导入广场人设（后端仍叫 adopt）。返回最新 adoptCount + 人设正文。
     /// token 可选：游客也能下载；调用方在成功后把条目写进 PersonaStore 本地库。
     @discardableResult
-    static func adoptPersona(id: String, token: String? = nil) async throws -> Int {
+    static func adoptPersona(id: String, token: String? = nil) async throws -> AdoptResult {
         let json = try await request(
             "/v1/psquare/adopt", method: "POST", body: ["id": id], token: token)
         let d = (json["data"] as? [String: Any]) ?? json
-        return (d["adoptCount"] as? NSNumber)?.intValue ?? 0
+        let count = (d["adoptCount"] as? NSNumber)?.intValue ?? 0
+        var patch: PersonaPatch? = nil
+        if let p = d["persona"] as? [String: Any] {
+            func s(_ k: String) -> String? {
+                guard let v = p[k] as? String else { return nil }
+                return v.isEmpty ? nil : v
+            }
+            patch = PersonaPatch(
+                name: s("name"), relation: s("relation"), personality: s("personality"),
+                appearance: s("appearance"), worldview: s("worldview"),
+                longText: s("longText"))
+        }
+        return AdoptResult(count: count, persona: patch)
     }
 
     // MARK: - 人设（本地化）
 
-    /// 把环境说明 + 人设拼进 messages 的最前面（已有 system 就不重复插）。
+    /// 把环境说明 + 人设（+ 本轮附加语境）拼进 messages 的最前面（已有 system 就不重复插）。
     ///
     /// 2.70：`env` 非空时追加一段固定的中文环境说明，**跟在人设后面空一行**，
     /// 不覆盖人设。两段都没有时原样返回，绝不凭空造 system。
+    ///
+    /// 2026-12-14：新增 `extra`（本轮临时语境，如「一起听」状态）。
+    /// - 非空时作为 `parts` 的**最后一段**（人设 → 环境 → extra），仍是**一条** system；
+    /// - 调用方自带 system 时**不新插第二条**（后端只对第一条 system 追加表演规则），
+    ///   而是把 `extra` 追加到那条 system 的末尾（`原文 + "\n\n" + extra`）；
+    /// - `extra` 为空 = 老行为，逐字节不变（自带 system 就直接 return，不硬塞）。
+    ///
+    /// 为什么不再塞进 user 消息：线上实测每条 user 消息 340+ 字里只有 2~6 字是用户说的，
+    /// 其余是指令式注入 —— 模型注意力被这段指令吃掉，开始旁白 / 答非所问。
     static func messagesWithPersona(
         _ messages: [[String: String]],
         persona: ChatPersona?,
-        env: EnvSnapshot? = nil
+        env: EnvSnapshot? = nil,
+        extra: String? = nil
     ) -> [[String: String]] {
+        let tail = (extra ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // 已经有人自己带了 system：有 extra 就并进那条的末尾，没有就原样返回
+        // （两段 system 会互相稀释，后端也只认第一条）。
+        if messages.first?["role"] == "system" {
+            guard !tail.isEmpty else { return messages }
+            var out = messages
+            let base = out[0]["content"] ?? ""
+            out[0]["content"] = base.isEmpty ? tail : base + "\n\n" + tail
+            return out
+        }
         var parts: [String] = []
         if let persona, persona.isUsable { parts.append(persona.systemPrompt) }
         if let env, !env.desc.isEmpty { parts.append(env.systemNote) }
+        if !tail.isEmpty { parts.append(tail) }
         guard !parts.isEmpty else { return messages }
-        // 已经有人自己带了 system，就不硬塞第二条（两段 system 会互相稀释）
-        if messages.first?["role"] == "system" { return messages }
         return [["role": "system", "content": parts.joined(separator: "\n\n")]] + messages
     }
 
@@ -1174,9 +1241,12 @@ struct APIClient {
             let per = personality.trimmingCharacters(in: .whitespacesAndNewlines)
             let app = appearance.trimmingCharacters(in: .whitespacesAndNewlines)
             let world = worldview.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 2026-12-14：`personality` 现在可能是人设整段正文（采纳广场人设时塞的是 long_text，
+            // 最多 2000 字）。超过 240 字就不再挂「性格：」这个标签 —— 一整篇设定不该被当成一行性格。
+            let perLabel = per.count > 240 ? "人设正文" : "性格"
             return [
                 "你是\(n.isEmpty ? "TA" : String(n.prefix(24)))，与用户的关系是\(rel)。",
-                "性格：\(per.isEmpty ? "温和、有分寸" : per)",
+                "\(perLabel)：\(per.isEmpty ? "温和、有分寸" : per)",
                 "外貌：\(app.isEmpty ? "未设定" : app)",
                 "世界观：\(world.isEmpty ? "当下这座城市" : world)",
                 // 2.71：格式规则完全交给后端 output_style（chat / narrative）决定。
@@ -1208,11 +1278,14 @@ struct APIClient {
         temperature: Double? = nil,
         persona: ChatPersona? = nil,
         env: EnvSnapshot? = nil,
-        extra: [String: Any]? = nil
+        extra: [String: Any]? = nil,
+        // 本轮 system 附加段（「一起听」状态等）。只进 system，不进任何 user 消息。
+        systemExtra: String? = nil
     ) async throws -> String {
         var body: [String: Any] = [
             "model": model,
-            "messages": messagesWithPersona(messages, persona: persona, env: env),
+            "messages": messagesWithPersona(messages, persona: persona, env: env,
+                                           extra: systemExtra),
             "stream": false,
             "output_style": outputStyle(for: persona),
         ]
@@ -1254,11 +1327,14 @@ struct APIClient {
         persona: ChatPersona? = nil,
         env: EnvSnapshot? = nil,
         extra: [String: Any]? = nil,
+        // 本轮 system 附加段（「一起听」状态等）。只进 system，不进任何 user 消息。
+        systemExtra: String? = nil,
         onDelta: @escaping (String) -> Void
     ) async throws -> String {
-        // 人设 + 环境在这里一次性拼好，回落循环里每条线路都用同一份（不要在循环里重复拼，
+        // 人设 + 环境 + 本轮附加语境在这里一次性拼好，回落循环里每条线路都用同一份（不要在循环里重复拼，
         // 否则换线重试时 system 会越插越多）。
-        let outgoing = messagesWithPersona(messages, persona: persona, env: env)
+        let outgoing = messagesWithPersona(messages, persona: persona, env: env,
+                                          extra: systemExtra)
         let personaJSON: [String: Any]? =
             (persona?.isUsable == true) ? persona?.json : nil
         // 线路回落：按 orderedLines（直连→北京）逐条试，线路级错误才换线。
@@ -1287,7 +1363,8 @@ struct APIClient {
                 if !gotAny {
                     let whole = try await sendChat(
                         token: token, model: model, messages: messages,
-                        temperature: temperature, persona: persona, env: env, extra: extra)
+                        temperature: temperature, persona: persona, env: env, extra: extra,
+                        systemExtra: systemExtra)
                     if !whole.isEmpty { onDelta(whole) }
                     return whole
                 }

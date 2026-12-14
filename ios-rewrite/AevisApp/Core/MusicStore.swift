@@ -14,7 +14,34 @@ struct MusicLyricLine: Identifiable, Equatable {
 
 /// LRC 解析。网易云回的 LRC 头里有 `[by:xxx]` / `[ti:xxx]`，这些标签不是时间，
 /// 解析时自然被丢掉（`seconds()` 只认 `mm:ss.xx`）。
+///
+/// 2026-12-14：网易云的交出歌词里还有**带时间轴的制作名单**，例如
+/// `[00:00.00]原唱 : 雷智皓(大能人)` / `[00:01.00]监制 : L…` —— 这些不是歌词，
+/// 以前会被当成歌词塞进聊天上下文，模型读到的「正在唱的一句」成了工作人员名字。
+/// 现在按 `制作名单字段 + 冒号` 的形态丢弃（见 `isMetadata`），**时间轴逻辑一个字没改**。
 enum MusicLRC {
+    /// 制作名单字段（小写比较；中文与英文两套都要）。
+    private static let metadataKeys: Set<String> = [
+        "作词", "作曲", "编曲", "原唱", "监制", "制作人", "出品", "发行",
+        "混音", "母带", "和声", "录音", "统筹", "企划",
+        "lyrics", "composed", "arranged", "produced", "mixed", "mastered",
+    ]
+
+    /// 这一行的正文是不是「制作名单」。
+    ///
+    /// 只认 `字段: 值`（中英文冒号、前后空格都容忍），字段必须**整个**命中词表；
+    /// 英文再容忍一个 `xxx by` 的写法（`lyrics by` → `lyrics`）。
+    /// 不做前缀匹配 —— 宁可能漏掉一个生僻字段，也不能把「作曲家的猫叫了一声」这类歌词丢掉。
+    private static func isMetadata(_ text: String) -> Bool {
+        guard let sep = text.firstIndex(where: { $0 == ":" || $0 == "：" }) else { return false }
+        var key = String(text[text.startIndex..<sep])
+            .filter { !$0.isWhitespace }
+            .lowercased()
+        guard !key.isEmpty, key.count <= 16 else { return false }
+        if key.hasSuffix("by"), key.count > 2 { key.removeLast(2) }
+        return metadataKeys.contains(key)
+    }
+
     static func parse(_ raw: String) -> [MusicLyricLine] {
         var rows: [(Double, String)] = []
         for line in raw.components(separatedBy: .newlines) {
@@ -28,6 +55,8 @@ enum MusicLRC {
             }
             let text = rest.trimmingCharacters(in: .whitespaces)
             guard !stamps.isEmpty, !text.isEmpty else { continue }
+            // 制作名单不是歌词：整行丢掉（含一行挂多个时间标签的形态）
+            guard !isMetadata(text) else { continue }
             for s in stamps { rows.append((s, text)) }
         }
         rows.sort { $0.0 < $1.0 }

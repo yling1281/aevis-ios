@@ -180,6 +180,9 @@ struct ChatView: View {
     /// - `relation` 用角色自己的关系词，缺省即「恋人」。
     private var chatPersona: APIClient.ChatPersona {
         let p = livePersona
+        // 2026-12-14：本地 `Persona` 只有一整段正文（persona），没有分字段的 appearance /
+        // worldview —— 这两个保持空串，让 `systemPrompt` 走「未设定」兜底，绝不凭空造。
+        // personality 就是正文（采纳广场人设时写入的是 long_text 全文），空时才退一句话标签。
         return APIClient.ChatPersona(
             id: p.id,
             name: titleName.isEmpty ? p.name : titleName,
@@ -1530,10 +1533,16 @@ struct ChatView: View {
         chatToast = "TA 发出了「一起听」邀请"
     }
 
-    /// 当前正在听什么（塞进发消息时的上下文，见 `performSend`）。
+    /// 当前正在听什么（作为本轮 **system 附加段**，见 `performSend` / `streamReply`）。
     ///
     /// 只要「在一起听」模式且播放器里有歌就带上；歌词取**当前这一句**（`MusicLRC.index`），
     /// 让 TA 知道你在听哪句，而不是只知道歌名。**只改 payload，不改落盘的 content。**
+    ///
+    /// 2026-12-14：从 user 消息挪进 system，原因是 337 字指令污染用户语义
+    /// （线上实测每条 user 消息 340+ 字里只有 2~6 字是用户说的，模型开始旁白 / 答非所问）。
+    /// 同时删掉「顺着这个语境接话，别反问我是不是在听」这类指令，只留**状态本身**；
+    /// `listen_invite` 的 JSON 样例也不再每轮注入（只在有可播放歌曲时补一句协议提示）。
+    /// 状态句总长控制在 120 字以内（协议句是标记，不算在内）。
     @MainActor
     private func listeningContextLine() -> String? {
         let player = MusicPlayer.shared
@@ -1543,27 +1552,25 @@ struct ChatView: View {
             return nil
         }
         let artist = song.artist.isEmpty ? "未知歌手" : song.artist
-        var line = "（此刻我正在和你一起听《\(song.name)》- \(artist)"
+        var line = "（此刻和你一起听《\(song.name)》- \(artist)"
         let sec = Int(player.elapsed.rounded())
         if sec > 0 {
-            line += "，已经放到 \(sec / 60):" + String(format: "%02d", sec % 60)
+            line += "，放到 \(sec / 60):" + String(format: "%02d", sec % 60)
         }
         let lyric = currentLyricLine(songID: song.id)
         if !lyric.isEmpty { line += "，正唱到「\(lyric)」" }
         if !player.isPlaying { line += "，现在是暂停的" }
-        line += "。顺着这个语境接话，别反问我是不是在听。）"
-        // AI 怎么发起邀请：把协议直接写进上下文，模型照抄一行，客户端就能渲染成卡片。
-        // 这是「AI 主动邀请」在**零服务层**下的唯一入口（不靠后端下发字段）：
-        // `ListenInviteMarkup.split` 负责剥标记，这里负责告诉模型标记长什么样。
-        // TODO(后端)：后端若在 system 里统一下发同一套协议，这段可以删掉，协议本身不变。
-        if song.id > 0 {
-            let sample = ListenInviteInfo(songId: song.id, songName: song.name,
-                                          artist: artist,
-                                          coverUrl: song.cover?.absoluteString ?? "",
-                                          reason: "想和你一起听这首").encoded()
-            line += "\n（想主动邀我一起听某首歌时，在回复里单独一行写 "
-            line += "<listen_invite>\(sample)</listen_invite>，"
-            line += "字段换成那首歌的真实信息；App 会把它渲染成卡片。不邀请时别出现这个标记。）"
+        line += "。）"
+        // AI 怎么发起邀请：只在有可播放歌曲时给一句极短协议（口语部分 ≤40 字）。
+        // 样例必须**合法 JSON + 真实 song_id**（`ListenInviteMarkup.split` 解不出就原样返回
+        // 正文，标记会漏进气泡，所以不能写 `<歌曲id>` 这类占位符）；只给 `song_id` + `name`
+        // 两个必填字段，其余由 `ListenInviteInfo(json:)` 补默认值。
+        if song.id > 0,
+           let data = try? JSONSerialization.data(
+               withJSONObject: ["song_id": song.id, "name": song.name],
+               options: [.sortedKeys]),
+           let json = String(data: data, encoding: .utf8), !json.isEmpty {
+            line += "\n（要邀我一起听就另起一行：<listen_invite>\(json)</listen_invite>，正文别提标记）"
         }
         return line
     }
@@ -2220,21 +2227,18 @@ struct ChatView: View {
         // 只带最近 20 条；dropLast 去掉刚插入的空 assistant，别把空内容发给模型
         // 2026-12：分享卡片的 `content` 是短句（列表预览用），发给模型时换成**完整版**
         // （见 `modelContent(for:)`）—— 界面短、模型全，两不耽误。
-        var payload = msgs.dropLast().suffix(20).map {
+        let payload: [[String: String]] = msgs.dropLast().suffix(20).map {
             ["role": $0.role, "content": modelContent(for: $0)]
         }
-        // 2026-12-14：正在一起听什么，塞进**这一轮**的上下文（歌名 + 进度 + 当前这句歌词）。
-        // 追加到最后一条（就是用户刚发的那句）后面，不新插 system —— 新插一条 system 会让
-        // `messagesWithPersona` 以为「已经有人设了」而跳过拼接，人设就没了。
-        if let listening = listeningContextLine(), !payload.isEmpty {
-            let last = payload.count - 1
-            let base = payload[last]["content"] ?? ""
-            payload[last]["content"] = base.isEmpty ? listening : base + "\n\n" + listening
-        }
+        // 2026-12-14：正在一起听什么，**只进 system 段**（见 `streamReply` 的 `systemExtra`）。
+        // 以前是拼到最后一条 user 消息后面 —— 线上实测用户只说 2~6 字，其余 337 字全是注入，
+        // 模型被这段指令带跑（第三人称旁白、凭空换场景）。user 消息现在必须是纯用户语义。
+        let listening = listeningContextLine()
 
         do {
             let full = try await streamReply(token: token, payload: payload,
-                                             buffer: buffer, voice: voice)
+                                             buffer: buffer, voice: voice,
+                                             systemExtra: listening)
             // 2026-12-14：AI 回复里可能带着「想和你一起听」的指令块（`<listen_invite>{…}</listen_invite>`）。
             // 当场剥出来：正文照常落 `content`，载荷落 `invite` —— 界面渲染成卡片，不是一坨 JSON。
             // TODO(后端)：`listen_invite` 字段后端还没上线，这里按标签协议先兼容；后端补上即生效。
@@ -2309,7 +2313,9 @@ struct ChatView: View {
     @MainActor
     private func streamReply(
         token: String, payload: [[String: String]], buffer: StreamBuffer,
-        voice: Bool = false
+        voice: Bool = false,
+        // 本轮 system 附加段（「一起听」状态）。nil = 这一段都不加，行为与以前一致。
+        systemExtra: String? = nil
     ) async throws -> String {
         // 模型 id 现在完全来自服务端（`/v1/llm/models` 的 default 或用户选择）。
         // 还没拉到列表时**不能**瞎猜一个模型发出去 —— 那等于客户端替服务端做计费决策，
@@ -2338,6 +2344,8 @@ struct ChatView: View {
             // 你收到的是转写文字，别把它当成打字」。客户端已经用正文前缀
             // `[语音消息 0:05]` 做了同样的提示（见 `modelContent`），不依赖后端也能生效。
             extra: voice ? (["is_voice": true, "msg_type": "voice"] as [String: Any]) : nil,
+            // 2026-12-14：「一起听」状态并进 system 段（人设 → 环境 → 这段），不碰 user 消息。
+            systemExtra: systemExtra,
             onDelta: { delta in
                 // 2026-12-08：onDelta 在 URLSession 后台线程串行回调，只往缓冲里堆文本；
                 // 不碰 @State、不逐字刷新气泡（气泡要整条弹出）。

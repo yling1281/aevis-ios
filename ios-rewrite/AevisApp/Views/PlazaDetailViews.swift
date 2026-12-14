@@ -47,6 +47,19 @@ struct PlazaPersonaDetailView: View {
                 relation: "lover")
     }
 
+    /// 采用成功后真正落本地库的角色（2026-12-14）。
+    /// 正文优先级：服务端回的 `longText`（整段设定）→ P+A+W 拼接 → 本页已有的 `bodyText`
+    /// （即列表下发的 P+A+W，再退 tagline）。绝不写出空正文。
+    private func adoptedPersona(_ patch: APIClient.PersonaPatch?) -> Persona {
+        let fromServer = (patch?.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return Persona(id: persona.id,
+                       name: persona.name,
+                       tagline: persona.tagline,
+                       avatar: persona.avatar,
+                       persona: fromServer.isEmpty ? bodyText : fromServer,
+                       relation: "lover")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
@@ -276,8 +289,8 @@ struct PlazaPersonaDetailView: View {
         guard !added, !busy else { return }
         busy = true
         do {
-            _ = try await APIClient.adoptPersona(id: persona.id, token: session.token)
-            PersonaStore.upsert(localPersona)
+            let res = try await APIClient.adoptPersona(id: persona.id, token: session.token)
+            PersonaStore.upsert(adoptedPersona(res.persona))
             added = true
             tip = "已添加到我的角色，可在聊天列表找到"
             onAdded?()
