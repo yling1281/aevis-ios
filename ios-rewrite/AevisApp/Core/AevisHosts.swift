@@ -31,6 +31,8 @@ import UIKit
 /// - **每次进程启动都拉一次**，不再有 6 小时 TTL 拦截（失败/空配置仍留旧缓存）；
 /// - `/v1/ping` 同时读 `data.busy`，排序时把繁忙线路**排到后面但不删除**，
 ///   自动换线也复用这份实测结果。
+/// - 2026-12-14：`busy` = 服务端判定「这台已过 60%」。**全线都 busy 时按账号轮转首选**
+///   （见 `rankByLatency`），否则所有账号都会挤在最快那台上，两边负载永远拉不平。
 enum AevisHosts {
 
     // MARK: - 存储键
@@ -356,6 +358,11 @@ enum AevisHosts {
     }
 
     /// 最佳候选：可达、非 busy、RTT 最小；排除当前线路。自动换线专用。
+    ///
+    /// 2026-12-14：**全线都 busy 时不再返回 nil**。原来 `busy` 是硬门槛，
+    /// 两台都过 60% 就没有候选 → 自动换线静默放弃。可实际上一台 61%、另一台 95%，
+    /// 留在 95% 那台上才是真的慢。「都过 60%」不等于「都一样糟」，
+    /// 这种时候应该退一步挑**负载率最低**的那条，而不是原地不动。
     static func bestCandidate(excluding id: String) -> (line: APIClient.Line, rtt: Int)? {
         // 先取线路表：`APIClient.lines` → `cloudLines` 内部也会拿 lock，
         // 所以必须在 `lock.lock()` **之前**取完，否则死锁。
@@ -371,12 +378,27 @@ enum AevisHosts {
                 best = (line, s.rtt)
             }
         }
-        return best
+        if let best { return best }
+
+        // 走到这里 = 每条候选都 busy（都过了 60%）。挑 `load5/cpus` 最小的一条；
+        // 负载率相同再比 RTT（同城两台机器负载一样时，快的仍然是更好的选择）。
+        // 没测到的线（`pingState` 无记录）不参与：没有 RTT 就没法判断它是不是更好。
+        var leastLoaded: (line: APIClient.Line, rtt: Int, rate: Double)?
+        for line in pool {
+            guard let s = pingState[line.id] else { continue }
+            let rate = max(0.0, s.load5) / Double(max(1, s.cpus))
+            if let cur = leastLoaded {
+                if rate < cur.rate || (rate == cur.rate && s.rtt < cur.rtt) {
+                    leastLoaded = (line, s.rtt, rate)
+                }
+            } else {
+                leastLoaded = (line, s.rtt, rate)
+            }
+        }
+        if let f = leastLoaded { return (f.line, f.rtt) }
+        return nil
     }
 
-    /// 按 `/v1/ping` 实测结果排序：**非 busy 的按 RTT 升序在前，busy 的排到后面（不删除）**；
-    /// 不可达的仍从候选里剔除（连不通的地址只会让回落白等一个超时，比误报更糟）。
-    /// 同 RTT / 同 busy 按原序，稳定不跳。
     // MARK: - 周期测速（自动分流）
 
     /// 每 30 秒对**每台服务器各测一次**（各自 IP 各自 RTT），
@@ -449,11 +471,61 @@ enum AevisHosts {
         return Double(max(1, s.rtt)) * (1.0 + rate)
     }
 
+    // MARK: - 负载均衡分流（2026-12-14）
+
+    /// 匿名（未登录）设备的分流键。**只生成一次**并落盘。
+    /// 每次现生成 `UUID()` 等于「每次冷启动换一台机器」，比分流本身更让人困惑。
+    private static let anonBalanceKeyDefaultsKey = "aevisAnonBalanceKey"
+
+    /// 「两边都过 60% 就平衡分流」用的分流键。
+    ///
+    /// 用户口径（2026-12-14 拍板）：A 过 60% 就把 A 的人分到 B，B 过 60% 就分到 A，
+    /// 两边都过 60% 就「两边平衡分流」。要做到这一点，同一账号必须**永远**落同一条线 ——
+    /// 分流键因此取**账号维度**，而不是随机数。
+    ///
+    /// 为什么直接读 `UserDefaults["email"]` 而不读 `Session.shared.email`：
+    /// 本函数会在周期测速的后台队列（`autoProbeTick` → `rankByLatency`）里被调用，
+    /// 没必要为拿一个字符串去碰 `Session` 这个 `ObservableObject` 的 `@Published` 属性。
+    /// 键名与 `Session.init` / `Session.save` 写的是同一个（"email"），值等价。
+    /// 邮箱归一化交给 `AccountScope.shortKey`（与本机数据分目录用的是同一套算法）。
+    private static var balanceKey: String {
+        let email = (UserDefaults.standard.string(forKey: "email") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if !email.isEmpty { return "u:" + AccountScope.shortKey(forEmail: email) }
+
+        let d = UserDefaults.standard
+        if let saved = d.string(forKey: anonBalanceKeyDefaultsKey), !saved.isEmpty {
+            return "d:" + saved
+        }
+        let fresh = UUID().uuidString
+        d.set(fresh, forKey: anonBalanceKeyDefaultsKey)
+        return "d:" + fresh
+    }
+
+    /// 两边都过 60% 时的均衡分流键（FNV-1a 64）。
+    ///
+    /// ⚠️ **不能用 `String.hashValue`**：Swift 的哈希种子每个进程随机，
+    /// 同一账号冷启动会算出不同的值、换一台机器，用户看到的就是「服务器老在跳」。
+    /// 这里用纯函数散列，跨进程、跨版本、跨设备都稳定。
+    static func balanceHash(_ key: String) -> Int {
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        for b in key.utf8 { h = (h ^ UInt64(b)) &* 0x0000_0100_0000_01b3 }
+        return Int(h & 0x7fff_ffff_ffff_ffff)
+    }
+
+    /// 按 `/v1/ping` 实测结果排序：**非 busy 的按 RTT 升序在前，busy 的排到后面（不删除）**；
+    /// 不可达的仍从候选里剔除（连不通的地址只会让回落白等一个超时，比误报更糟）。
+    /// 同 RTT / 同 busy 按原序，稳定不跳。
+    /// 例外：**全线都 busy 时按账号轮转首选**（见下方 2026-12-14 注释），否则所有人都挤最快那台。
     static func rankByLatency(_ lines: [APIClient.Line]) -> [APIClient.Line] {
         guard !lines.isEmpty else { return [] }
+        // 分流键在拿锁**之前**算：它要读 UserDefaults（可能落一次盘），
+        // 不该占着 `lock` 让测速 / 换线排队等。
+        let key = balanceKey
         lock.lock()
         defer { lock.unlock() }
-        return lines.enumerated()
+        let sorted = lines.enumerated()
             .filter { pingState[$0.element.id] != nil }
             .sorted { a, b in
                 let sa = pingState[a.element.id]!
@@ -465,6 +537,23 @@ enum AevisHosts {
                 return a.offset < b.offset
             }
             .map { $0.element }
+
+        // 2026-12-14 用户拍板：「如果两个都 60 负载率那么就两边平衡分流」。
+        //
+        // 全线都 busy（每台都过了 60%）时，「谁快」已经不该决定首选：
+        // 再按 RTT 排，结果会是**所有**账号都首选最快那台，把已经过载的机器推到更满，
+        // 另一台反而空着 —— 这正是用户看到的「一边挤爆一边闲着」。
+        // 改成按账号轮转：约一半账号首选 A、另一半首选 B，两边各扛一半。
+        //
+        // 只改**首选顺序**，不删线、不动 `busy` 语义：被转到后面的线仍是失败回落的候选，
+        // 首选那条挂了照样往下走。`count == 1` 时不轮转（取模只可能得 0，白拷一次数组）。
+        guard sorted.count > 1,
+              sorted.allSatisfy({ pingState[$0.id]?.busy == true }) else {
+            return sorted
+        }
+        let shift = balanceHash(key) % sorted.count
+        guard shift > 0 else { return sorted }
+        return Array(sorted[shift...]) + Array(sorted[..<shift])
     }
 
     // MARK: - 缓存
