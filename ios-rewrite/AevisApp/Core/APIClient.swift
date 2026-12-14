@@ -1342,7 +1342,9 @@ struct APIClient {
         )
         let d = (json["data"] as? [String: Any]) ?? json
         let status = (d["status"] as? String) ?? (json["status"] as? String) ?? ""
-        if let text = d["reply"] as? String, !text.isEmpty { return ChatTurn(reply: text, status: status) }
+        // `reply` 键存在就认它（哪怕为空串）—— 新契约的正文在 `choices` 里仍带着 <status> 原文，
+        // 绝不能因为 reply 为空就掉回去读到那份带标记的。
+        if let text = d["reply"] as? String { return ChatTurn(reply: text, status: status) }
         if let text = d["content"] as? String { return ChatTurn(reply: text, status: status) }
         if let choices = json["choices"] as? [[String: Any]],
            let msg = choices.first?["message"] as? [String: Any],
