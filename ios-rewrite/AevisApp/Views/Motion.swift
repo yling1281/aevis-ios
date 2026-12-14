@@ -107,7 +107,8 @@ extension View {
 /// 松手用 `predictedEndTranslation` 判速度 —— 轻扫（位移小但甩得快）也能关掉；
 /// 不关闭就 spring 弹回 0。
 struct AEScreenSwipeBack: ViewModifier {
-    /// 以后想在某些页面关掉滑返（比如页内有横向分页）时传 false，整个手势空转。
+    /// 以后想在某些页面关掉滑返（比如页内有横向分页、或已经由系统 NavigationStack
+    /// 提供 interactive pop 的 push 页）时传 false —— 整条手势不挂，不是空转。
     var enabled: Bool = true
     let onClose: () -> Void
 
@@ -128,55 +129,68 @@ struct AEScreenSwipeBack: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            // 整屏位移：这才是「整个界面跟着手指走」。
-            .offset(x: dx)
-            .simultaneousGesture(
-                // `coordinateSpace: .global` 不能省：默认 `.local` 是「跟着位移的这个视图自己的坐标系」，
-                // 视图 1:1 跟着手指走时，手指在该坐标系里的位置几乎不变 → 算出来的 translation 会被
-                // 自己的位移抵消，实测变成「半速跟手」（页面比手指慢一半，看着还是不像整屏在动）。
-                // 用全局坐标取手指真实位移，跟手才是 1:1。
-                DragGesture(minimumDistance: 8, coordinateSpace: .global)   // 8pt 起手，轻扫也能触发
-                    .onChanged { v in
-                        guard enabled else { return }
-                        let tx = v.translation.width
-                        let ty = v.translation.height
+        Group {
+            if enabled {
+                content
+                    // 整屏位移：这才是「整个界面跟着手指走」。
+                    .offset(x: dx)
+                    .simultaneousGesture(dragGesture)
+            } else {
+                // ⚠️ `enabled == false` 时**这条手势压根不挂**（不是靠 guard 空转）：
+                //    NavigationStack push 进来的页面要交给系统 interactive pop，
+                //    这边再挂一条全屏横向 DragGesture，两套识别器会互相等/互相取消 ——
+                //    表现就是「右滑返回滑一半卡住」。2026-12 修「设置 → 我的墨点」时加的。
+                content
+            }
+        }
+    }
 
-                        if !decided {
-                            // 累计不足 12pt 先不判：太早判容易把「手抖的一点横向」当成横滑。
-                            guard abs(tx) + abs(ty) >= 12 else { return }
-                            decided = true
-                            // 横向要明显压过纵向（1.5 倍）才算横滑，宁可让给 ScrollView。
-                            axisLocked = abs(tx) > abs(ty) * 1.5
-                            if !axisLocked { return }   // 判成纵向：本次手势彻底放弃
-                        }
-                        guard axisLocked else { return }
+    /// 整屏跟手右滑的手势本体（拆出来只为能按 `enabled` 整条挂/不挂）。
+    private var dragGesture: some Gesture {
+        // `coordinateSpace: .global` 不能省：默认 `.local` 是「跟着位移的这个视图自己的坐标系」，
+        // 视图 1:1 跟着手指走时，手指在该坐标系里的位置几乎不变 → 算出来的 translation 会被
+        // 自己的位移抵消，实测变成「半速跟手」（页面比手指慢一半，看着还是不像整屏在动）。
+        // 用全局坐标取手指真实位移，跟手才是 1:1。
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)   // 8pt 起手，轻扫也能触发
+            .onChanged { v in
+                guard enabled else { return }
+                let tx = v.translation.width
+                let ty = v.translation.height
 
-                        // 右滑 1:1 跟手；左滑橡皮筋（0.12），左滑不该把页面向左拖走。
-                        follow(tx >= 0 ? tx : tx * 0.12)
-                    }
-                    .onEnded { v in
-                        guard enabled else { return }
-                        let wasHorizontal = axisLocked
-                        // 复位放在最前面：不管走哪个分支，下一次手势都要重新判定。
-                        decided = false
-                        axisLocked = false
-                        guard wasHorizontal else { return }
+                if !decided {
+                    // 累计不足 12pt 先不判：太早判容易把「手抖的一点横向」当成横滑。
+                    guard abs(tx) + abs(ty) >= 12 else { return }
+                    decided = true
+                    // 横向要明显压过纵向（1.5 倍）才算横滑，宁可让给 ScrollView。
+                    axisLocked = abs(tx) > abs(ty) * 1.5
+                    if !axisLocked { return }   // 判成纵向：本次手势彻底放弃
+                }
+                guard axisLocked else { return }
 
-                        // 用预测终点判速度：轻扫位移不够但甩得快，同样应该关。
-                        let predicted = v.predictedEndTranslation.width
-                        let shouldClose = v.translation.width > width * 0.28
-                            || predicted > width * 0.45
-                        if shouldClose {
-                            // 顺着手指方向滑出屏幕，再回调。**回调后不把 dx 归零**：
-                            // 视图随即被父层移除，归零会先闪回原位一下（`@State` 下次重建自然是 0）。
-                            withAnimation(.easeOut(duration: 0.18)) { dx = width }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { onClose() }
-                        } else {
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { dx = 0 }
-                        }
-                    }
-            )
+                // 右滑 1:1 跟手；左滑橡皮筋（0.12），左滑不该把页面向左拖走。
+                follow(tx >= 0 ? tx : tx * 0.12)
+            }
+            .onEnded { v in
+                guard enabled else { return }
+                let wasHorizontal = axisLocked
+                // 复位放在最前面：不管走哪个分支，下一次手势都要重新判定。
+                decided = false
+                axisLocked = false
+                guard wasHorizontal else { return }
+
+                // 用预测终点判速度：轻扫位移不够但甩得快，同样应该关。
+                let predicted = v.predictedEndTranslation.width
+                let shouldClose = v.translation.width > width * 0.28
+                    || predicted > width * 0.45
+                if shouldClose {
+                    // 顺着手指方向滑出屏幕，再回调。**回调后不把 dx 归零**：
+                    // 视图随即被父层移除，归零会先闪回原位一下（`@State` 下次重建自然是 0）。
+                    withAnimation(.easeOut(duration: 0.18)) { dx = width }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { onClose() }
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { dx = 0 }
+                }
+            }
     }
 }
 

@@ -760,6 +760,10 @@ struct MusicShareSheet: View {
     let artist: String
     let songID: Int64?
     let cover: String
+    /// 时长（秒）与整首歌词：**只用来给模型补充上下文**，卡片上不画
+    /// （2026-12 合并旧工程 `SongShare.modelContext`）。
+    var duration: Double = 0
+    var lyric: String = ""
     let personas: [Persona]
 
     @Environment(\.dismiss) private var dismiss
@@ -875,13 +879,21 @@ struct MusicShareSheet: View {
             show("这首歌拿不到网易云 id，先换成网易云的歌再分享")
             return
         }
+        // 显式标类型：三目里出现 `nil` 时，有上下文类型才推得动（避免 'nil' 与 'Double' 不匹配）
+        let snapDuration: Double? = duration > 0 ? duration : nil
+        let cleanLyric = lyric.trimmingCharacters(in: .whitespacesAndNewlines)
+        let snapLyric: String? = cleanLyric.isEmpty ? nil : cleanLyric
         let info = MusicCardInfo(id: id,
                                  name: songName.isEmpty ? "这首歌" : songName,
                                  artist: artist,
-                                 cover: cover)
+                                 cover: cover,
+                                 duration: snapDuration,
+                                 lyric: snapLyric)
         let tail = note.trimmingCharacters(in: .whitespacesAndNewlines)
         var list = LocalStore.load(pid: persona.id)
         // 卡片：content 是给模型看的说明（落进上下文），music 是给界面渲染的载荷
+        // （2026-12：content 仍是这句短的 —— 预览/列表要短；完整歌词由 `MusicCardInfo` 带着，
+        //   `ChatView` 拼 payload 时才展开，见 `ChatView.modelContent(for:)`）
         var card = Msg(role: "user", content: "[分享了歌曲] \(songLine)")
         card.music = info.encoded()
         list.append(card)

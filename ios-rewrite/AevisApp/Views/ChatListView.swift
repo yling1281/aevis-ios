@@ -438,6 +438,9 @@ struct ChatListView: View {
     private func lastText(_ p: Persona) -> String {
         let msgs = LocalStore.load(pid: p.id)
         guard let last = msgs.last else { return "还没有聊过" }
+        // 2026-12-14：AI 一起听邀请卡（载荷非空）→ 列表显示「[一起听] 歌名 - 歌手」，
+        // 别让纯卡片消息（正文为空）在列表里显示成「还没有聊过」。
+        if let invite = ListenInviteInfo.decode(last.invite) { return "[一起听] \(invite.caption)" }
         if !last.img.isEmpty { return "[图片]" }
         return last.content.isEmpty ? "还没有聊过" : last.content
     }

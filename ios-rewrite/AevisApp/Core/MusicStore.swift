@@ -41,12 +41,25 @@ enum MusicLRC {
         return out
     }
 
-    /// 当前唱到第几行：最后一条 `time <= 当前秒数` 的行。
+    /// 歌词高亮的**提前量**（秒）。
+    ///
+    /// 用户 2026-12 原话：「歌词高亮慢半拍，听到的时候字还没到位置」。
+    /// 这不是时间轴错了，是**动效本身要时间**：滚到下一行 + 字号从 15 变 18、
+    /// 再叠一层「离当前行越远越糊」（见 `MusicPlayerView.lyricBlur`），
+    /// 等眼睛看见的时候已经唱过去半个字了。
+    /// ⇒ 比较时用 `秒数 + lyricLookAhead`，等于把整条歌词轴**整体提前**一点点。
+    ///
+    /// 0.25 秒是「刚好跟手」的那一档（沿用旧工程 `MusicPlayer.lyricLookAhead` 的实测值）：
+    /// 再小还是慢，再大就会在上一句还没唱完时抢先跳到下一句。
+    /// 要调只改这一个常量，合理区间 0.1~0.5。
+    static let lyricLookAhead: Double = 0.25
+
+    /// 当前唱到第几行：最后一条 `time <= 当前秒数 + 提前量` 的行。
     static func index(in lines: [MusicLyricLine], at seconds: Double) -> Int? {
         guard !lines.isEmpty else { return nil }
         var found: Int?
         for (i, line) in lines.enumerated() {
-            if line.time <= seconds + 0.05 { found = i } else { break }
+            if line.time <= seconds + lyricLookAhead { found = i } else { break }
         }
         return found
     }

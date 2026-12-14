@@ -106,6 +106,11 @@
 		A10000000000000000000108 /* NeteaseWebLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000107 /* NeteaseWebLoginView.swift */; };
 		A10000000000000000000109 /* NeteaseMineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000109 /* NeteaseMineView.swift */; };
 		A1000000000000000000010A /* MusicShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010A /* MusicShareCard.swift */; };
+		A10000000000000000000112 /* ListenInviteCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000112 /* ListenInviteCard.swift */; };
+		A10000000000000000000113 /* VoiceRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000113 /* VoiceRecorder.swift */; };
+		A10000000000000000000114 /* VoiceTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000114 /* VoiceTranscriber.swift */; };
+		A10000000000000000000115 /* VoicePlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000115 /* VoicePlayer.swift */; };
+		A10000000000000000000116 /* VoiceBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000116 /* VoiceBubble.swift */; };
 		A1000000000000000000010C /* NeteaseAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010C /* NeteaseAccountView.swift */; };
 		A1000000000000000000010B /* NeteaseToplistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000010B /* NeteaseToplistView.swift */; };
 		A20000000000000000000001 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* AppIcon60x60@2x.png */; };
@@ -256,6 +261,11 @@
 		B10000000000000000000107 /* NeteaseWebLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseWebLoginView.swift; sourceTree = "<group>"; };
 		B10000000000000000000109 /* NeteaseMineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseMineView.swift; sourceTree = "<group>"; };
 		B1000000000000000000010A /* MusicShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicShareCard.swift; sourceTree = "<group>"; };
+		B10000000000000000000112 /* ListenInviteCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListenInviteCard.swift; sourceTree = "<group>"; };
+		B10000000000000000000113 /* VoiceRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRecorder.swift; sourceTree = "<group>"; };
+		B10000000000000000000114 /* VoiceTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceTranscriber.swift; sourceTree = "<group>"; };
+		B10000000000000000000115 /* VoicePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePlayer.swift; sourceTree = "<group>"; };
+		B10000000000000000000116 /* VoiceBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceBubble.swift; sourceTree = "<group>"; };
 		B1000000000000000000010C /* NeteaseAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseAccountView.swift; sourceTree = "<group>"; };
 		B1000000000000000000010B /* NeteaseToplistView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseToplistView.swift; sourceTree = "<group>"; };
 		B10000000000000000000039 /* NetPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetPathMonitor.swift; sourceTree = "<group>"; };
@@ -352,6 +362,9 @@
 				B1000000000000000000003B /* PushCenter.swift */,
 				B1000000000000000000003C /* ProactiveCenter.swift */,
 				B1000000000000000000003D /* BackgroundKeepAlive.swift */,
+				B10000000000000000000113 /* VoiceRecorder.swift */,
+				B10000000000000000000114 /* VoiceTranscriber.swift */,
+				B10000000000000000000115 /* VoicePlayer.swift */,
 				B10000000000000000000040 /* PersonaStore.swift */,
 				B10000000000000000000042 /* EnvContext.swift */,
 				B100000000000000000000F4 /* FilePorter.swift */,
@@ -434,6 +447,8 @@
 				B10000000000000000000107 /* NeteaseWebLoginView.swift */,
 				B10000000000000000000109 /* NeteaseMineView.swift */,
 				B1000000000000000000010A /* MusicShareCard.swift */,
+				B10000000000000000000112 /* ListenInviteCard.swift */,
+				B10000000000000000000116 /* VoiceBubble.swift */,
 				B1000000000000000000010C /* NeteaseAccountView.swift */,
 				B1000000000000000000010B /* NeteaseToplistView.swift */,
 				B1000000000000000000010E /* ActivityCenterView.swift */,
@@ -651,6 +666,9 @@
 				A1000000000000000000003B /* PushCenter.swift in Sources */,
 				A1000000000000000000003C /* ProactiveCenter.swift in Sources */,
 				A1000000000000000000003D /* BackgroundKeepAlive.swift in Sources */,
+				A10000000000000000000113 /* VoiceRecorder.swift in Sources */,
+				A10000000000000000000114 /* VoiceTranscriber.swift in Sources */,
+				A10000000000000000000115 /* VoicePlayer.swift in Sources */,
 				A10000000000000000000021 /* ServerStatusView.swift in Sources */,
 				A10000000000000000000022 /* ThemeSettingsView.swift in Sources */,
 				A10000000000000000000023 /* CharacterSettingsView.swift in Sources */,
@@ -716,6 +734,8 @@
 				A10000000000000000000108 /* NeteaseWebLoginView.swift in Sources */,
 				A10000000000000000000109 /* NeteaseMineView.swift in Sources */,
 				A1000000000000000000010A /* MusicShareCard.swift in Sources */,
+				A10000000000000000000112 /* ListenInviteCard.swift in Sources */,
+				A10000000000000000000116 /* VoiceBubble.swift in Sources */,
 				A1000000000000000000010C /* NeteaseAccountView.swift in Sources */,
 				A1000000000000000000010B /* NeteaseToplistView.swift in Sources */,
 			);
@@ -791,7 +811,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 112;
+				CURRENT_PROJECT_VERSION = 113;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -800,7 +820,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.103;
+				MARKETING_VERSION = 2.104;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -814,7 +834,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 112;
+				CURRENT_PROJECT_VERSION = 113;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -823,7 +843,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.103;
+				MARKETING_VERSION = 2.104;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -837,7 +857,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 112;
+				CURRENT_PROJECT_VERSION = 113;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AevisMusicWidget/Info.plist;
@@ -847,7 +867,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.103;
+				MARKETING_VERSION = 2.104;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app.AevisMusicWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -862,7 +882,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 112;
+				CURRENT_PROJECT_VERSION = 113;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AevisMusicWidget/Info.plist;
@@ -872,7 +892,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.103;
+				MARKETING_VERSION = 2.104;
 				PRODUCT_BUNDLE_IDENTIFIER = com.aevis.app.AevisMusicWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

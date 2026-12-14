@@ -8,12 +8,13 @@ import UniformTypeIdentifiers
 /// - 顶部用户卡（圆头像 + 昵称 + 「账号 xxx」+ 会员小标签 + 右箭头）→ 账号中心（全屏）
 /// - 分组「账号」：个人信息（账号信息页 `AccountInfoView`）/ 个人资料（`ProfileEditView`）/ 我的墨点（右值真实余额）/ 账号与安全
 /// - 分组「配置」：聊天配置（整页 ChatConfigView）/ 存储配置 / 主题配置 / 通知与推送 / 外观与显示
-/// - 分组「系统」：服务器（右值「主服务器」）/ 关于（右值版本号）/ 福利与记录
+/// - 分组「系统」：服务器（右值「主服务器」）/ 关于（右值版本号）/ 记录
 /// - 底部红色「退出登录」（居中，无卡片底）
 ///
 /// **一条功能都没删**：原来的 8 个二级页全部还在，只是按新分组重新入口——
 /// 账号与安全 → 账号组；存储配置 = 原「数据与备份」；通知与推送 → 配置组；
-/// 福利与记录 → 系统组；「上下文与记忆」收进 `ChatConfigView` 的「更多上下文设置」；
+/// 记录（原「福利与记录」，2026-12：只剩日志 + 公众号绑定）→ 系统组；
+/// 「上下文与记忆」收进 `ChatConfigView` 的「更多上下文设置」；
 /// 「外观与显示」（主题深浅 + 字号）与「聊天与服务器」里的主题配置都保留为行入口。
 ///
 /// 视觉照截图：组标题小灰字、卡片白底圆角 16、行高 52、行间发丝线、右侧淡灰 `chevron.right`；
@@ -54,8 +55,11 @@ struct SettingsView: View {
 
     /// 账号中心：点顶部用户卡片 / 个人信息 / 个人资料 打开（**全屏**，2026-12-11 用户要求）。
     @State private var showAccount = false
-    /// 我的墨点：复用现有会员/余额页（`MemberView`，全屏）。
-    @State private var showMember = false
+    /// 我的墨点：**push 进会员页**（2026-12 修转场）——
+    /// 以前这里是 `showMember` + ZStack 覆盖 + `pageTransition`：进页从右往左、
+    /// 返回却往**左**滑走（`pageTransition` 的 removal 是 leading），看着像「biu 一下闪没」，
+    /// 而且没有返回手势。现在改成 `NavigationLink` push（见 `accountCard`），
+    /// 系统转场 + 系统 interactive pop 手势，和其它二级页一模一样。
     /// 关于：整页全屏（用户：「关于也是全屏，它不是一个这种二级页面」）。
     @State private var showAbout = false
 
@@ -161,9 +165,13 @@ struct SettingsView: View {
             }
         }
 
-        // MARK: 三个整页二级页（从右往左，和广场/商城同一套 pageTransition）
+        // MARK: 两个整页二级页（从右往左，和广场/商城同一套 pageTransition）
         // 2026-12-11 用户要求「账号要全屏、不是二级页」—— 这里是**整页盖住**，不是半屏卡片；
         // 只是把「从下往上」换成「从右往左」，页面内部结构一行没改。
+        //
+        // ⚠️「我的墨点」**不在这一层了**（2026-12 修转场）：它改成 `NavigationLink` push，
+        //    系统转场天生「右进左退 + 返回向右滑出」，还自带跟手的 interactive pop。
+        //    留在这层只会又变成「返回往左闪」——`pageTransition` 的 removal 是 leading。
         if showAccount {
             AccountCenterView(onClose: {
                 withAnimation(AEMotion.pageAnimation) { showAccount = false }
@@ -186,25 +194,15 @@ struct SettingsView: View {
             .transition(AEMotion.pageTransition)
             .zIndex(2)
         }
-        if showMember {
-            MemberView(onClose: {
-                withAnimation(AEMotion.pageAnimation) { showMember = false }
-            })
-            .environmentObject(session)
-            .hidesCapsuleDock()
-            .transition(AEMotion.pageTransition)
-            .zIndex(2)
-        }
         }
         .animation(AEMotion.pageAnimation, value: showAccount)
         .animation(AEMotion.pageAnimation, value: showAbout)
-        .animation(AEMotion.pageAnimation, value: showMember)
     }
 
     // MARK: - 二级页（2026-12-07 收纳：主列表只留导航行）
 
     private enum SettingsSection: String, CaseIterable, Identifiable {
-        case security, appearance, notify, contextMemory, data, benefit, about
+        case security, appearance, notify, contextMemory, data, records, about
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -213,7 +211,9 @@ struct SettingsView: View {
             case .notify:     return "通知与推送"
             case .contextMemory: return "上下文与记忆"
             case .data:       return "数据与备份"
-            case .benefit:    return "福利与记录"
+            // 2026-12：原「福利与记录」→「记录」。福利（签到 / 邀请）搬到主页的福利卡，
+            // 这一页只留「记录」语义的两个条目：日志 / 公众号绑定。
+            case .records:    return "记录"
             case .about:      return "关于"
             }
         }
@@ -224,7 +224,7 @@ struct SettingsView: View {
             case .notify:     return "bell"
             case .contextMemory: return "brain"
             case .data:       return "externaldrive"
-            case .benefit:    return "gift"
+            case .records:    return "clock.arrow.circlepath"
             case .about:      return "info.circle"
             }
         }
@@ -235,7 +235,7 @@ struct SettingsView: View {
             case .notify:     return "系统通知、Bark、后台在线"
             case .contextMemory: return "记忆方式、档位、前提摘要"
             case .data:       return "缓存、导入导出"
-            case .benefit:    return "QQ 接入、活动、日志"
+            case .records:    return "日志、公众号绑定"
             case .about:      return "版本、退出登录"
             }
         }
@@ -267,7 +267,18 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             hairline
-            Button { showMember = true } label: {
+            // 我的墨点 → 会员页。**必须是 NavigationLink（push）**，不是全屏覆盖：
+            // 用户 2026-12 报「打开从右往左、返回却往左 biu 一下滑掉，很怪」——
+            // 根因是外层 ZStack + `pageTransition`（removal 往 leading），而且没有返回手势。
+            // push 之后：进 → 系统右进左退；返回 → 向右滑出；跟手返回交给系统 interactive pop。
+            // `showsOwnHeader: false`：顶栏交给系统导航栏，否则页内自绘的那颗 chevron 会和
+            // 系统返回键叠成两个（`MemberView` 默认仍自绘，商城/主页那条覆盖链不受影响）。
+            NavigationLink {
+                MemberView(showsOwnHeader: false)
+                    .environmentObject(session)
+                    .hidesCapsuleDock()
+                    .toolbar(.hidden, for: .tabBar)
+            } label: {
                 rowLabel(icon: "drop.fill", title: "我的\(HotConfig.pointsName())", value: pointsText)
             }
             .buttonStyle(.plain)
@@ -314,7 +325,7 @@ struct SettingsView: View {
         }
     }
 
-    /// 系统组：服务器 / 关于 / 福利与记录
+    /// 系统组：服务器 / 关于 / 记录
     private var systemCard: some View {
         listCard {
             NavigationLink {
@@ -338,8 +349,8 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             hairline
-            NavigationLink(value: SettingsSection.benefit) {
-                rowLabel(icon: "gift", title: "福利与记录")
+            NavigationLink(value: SettingsSection.records) {
+                rowLabel(icon: "clock.arrow.circlepath", title: "记录")
             }
             .buttonStyle(.plain)
         }
@@ -604,26 +615,28 @@ struct SettingsView: View {
                     LocalStorageUsageCard()
 
 
-                case .benefit:
-                    sectionCard(title: "福利与记录", icon: "gift") {
-                    // 2026-11-28：QQ 接入（扫码 + 会话内发六位码确认绑定）
-                    navRow(icon: "bubble.left.and.bubble.right", title: "QQ 接入", value: "") {
-                    QQBindView()
+                case .records:
+                    // 「记录」（2026-12 由「福利与记录」改名）：只放**记录**语义的两个条目 ——
+                    // 日志 / 公众号绑定。福利（签到、邀请好友）已经搬到主页的两张福利卡上，
+                    // 这里不再叫「福利与记录」，也不再把 QQ 接入摆第二遍（账号与安全里已有）。
+                    sectionCard(title: "记录", icon: "clock.arrow.circlepath") {
+                    navRow(icon: "doc.text.magnifyingglass", title: "日志", value: "") {
+                    ChatLogsView()
                     }
                     innerDivider
                     // 2026-12-06：公众号绑定状态（发「支付」直接给订单二维码）
                     navRow(icon: "qrcode", title: "公众号绑定", value: "") {
                     MPBindView()
                     }
-                    innerDivider
+                    }
+
+                    // ⚠️ 原来「福利与记录」里还有「创作者与活动」（`GrowthView`，growth 开关控制）。
+                    //    改名后不能把它弄丢 —— 单独一张卡摆在这页下面，开关语义保持原样。
                     if AevisHosts.featureEnabled("growth") {
+                    sectionCard(title: "创作者", icon: "person.2") {
                     navRow(icon: "person.2", title: "创作者与活动", value: "") {
                     GrowthView()
                     }
-                    innerDivider
-                    }
-                    navRow(icon: "doc.text.magnifyingglass", title: "日志", value: "") {
-                    ChatLogsView()
                     }
                     }
 

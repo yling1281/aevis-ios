@@ -85,9 +85,18 @@ final class ProactiveCenter: ObservableObject {
                 // 之前只发通知 + 加未读，打开会话是空的 —— 等于消息丢了。
                 // 现在先把话写进本地会话，再通知；顺序很重要：先落盘，再去推通知，
                 // 否则用户顺着通知点进来可能读不到那条。
+                //
+                // 2026-12-14：主动消息里可能带着「想和你一起听」的指令块
+                // （`<listen_invite>{…}</listen_invite>`，见 `ListenInviteCard.swift`）。
+                // 这里剥出来存进 `Msg.invite` → 聊天页渲染成卡片，通知正文也是人话不是 JSON。
+                // TODO(后端)：`/v1/proactive/pending` 目前只有 `text`，后端把标记塞进 text 即可生效。
+                let parsed = ListenInviteMarkup.split(item.text)
+                var msg = Msg(role: "assistant", content: parsed.text)
+                if let invite = parsed.invite { msg.invite = invite.encoded() }
                 var conv = LocalStore.load(pid: item.personaID)
-                conv.append(Msg(role: "assistant", content: item.text))
+                conv.append(msg)
                 LocalStore.save(pid: item.personaID, msgs: conv)
+                LocalStore.notifyConvsChanged()
 
                 // 正停在这个会话里的界面立刻接上（ChatView 监听这个通知）。
                 NotificationCenter.default.post(name: Self.arrived,
@@ -98,7 +107,12 @@ final class ProactiveCenter: ObservableObject {
                 let name = item.personaName.isEmpty
                     ? (personas.first(where: { $0.id == item.personaID })?.name ?? "TA")
                     : item.personaName
-                PushCenter.shared.notify(title: name, body: item.text,
+                // 纯邀请卡（正文空）时通知正文用卡片文案，别推一条空白通知
+                var body = parsed.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if body.isEmpty, let invite = parsed.invite {
+                    body = "想和你一起听《\(invite.songName)》"
+                }
+                PushCenter.shared.notify(title: name, body: body,
                                          personaID: item.personaID,
                                          personaName: name, badge: total)
             }

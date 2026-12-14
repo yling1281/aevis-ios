@@ -15,6 +15,24 @@ struct MusicCardInfo: Codable, Equatable {
     var artist: String
     var cover: String
 
+    /// 分享那一刻的快照，**只给模型看**（界面上不画）。
+    ///
+    /// 2026-12（合并旧工程 `SongShare.modelContext` 的做法）：用户要的是「TA 真的知道
+    /// 我分享的这首歌唱的是什么」。只塞一句「分享了歌曲《X》- Y」的话，TA 只能顺着歌名瞎聊。
+    /// ⇒ 分享时把时长和整首歌词一起存进卡片，`ChatView` 拼 payload 时再展开
+    /// （见 `ChatView.modelContent(for:)`）。
+    ///
+    /// ⚠️ 两个字段都是 **Optional**：老存档的卡片 JSON 里没有这两个键，
+    ///    合成出来的 `init(from:)` 用 `decodeIfPresent`，缺了就是 nil，**不会读崩**。
+    var duration: Double? = nil
+    var lyric: String? = nil
+
+    /// 卡片那句「《歌名》- 歌手」（列表预览 / 卡片副标题共用）。
+    var caption: String {
+        let title = name.isEmpty ? "这首歌" : name
+        return artist.isEmpty ? title : "\(title) - \(artist)"
+    }
+
     func encoded() -> String {
         let enc = JSONEncoder()
         // 字段顺序固定（排序键），方便排查 + 同一条消息反复编码结果稳定
@@ -111,7 +129,10 @@ struct MusicCardBubble: View {
 
 /// 卡片左侧封面：52×52、圆角 10，走 `MusicArtworkCache` 的硬缓存（内存 → 磁盘 → 网络）。
 /// 拿不到图就画 `AE.accentSoft` 底 + 音符占位，**不转圈**（转圈在聊天里像没加载完）。
-private struct MusicCardCover: View {
+///
+/// ⚠️ 2026-12-14 从 `private` 放开到模块内：AI 邀请卡（`Views/ListenInviteCard.swift`）
+/// 复用的就是这张封面 —— 两张卡必须同一份缓存、同一个圆角，别另写一份「差不多的」。
+struct MusicCardCover: View {
     let urlText: String
     let songID: Int64
 

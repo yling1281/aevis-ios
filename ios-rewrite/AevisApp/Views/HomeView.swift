@@ -78,6 +78,10 @@ struct HomeView: View {
                     // 开屏元素依次轻微上跳（用户要求）：0.05s 递进，不是整块一起淡入
                     greeting.staggerIn(0)
                     usageCard.staggerIn(1)
+                    // 2026-12：主页两张**福利卡**（用户要求「首页要放两个福利入口」）。
+                    // 位置放在用量卡下面、服务宫格上面 —— 福利是「顺手点一下」的东西，
+                    // 不该压过用量/余额那种每天要看的信息。
+                    benefitCards.staggerIn(2)
                     // 主页公告（2026-12-12：`hotcfg.homeUi.notice`，后台配了就显示，可关）
                     if let notice = serviceNotice {
                         serviceNoticeBanner(notice).staggerIn(1)
@@ -853,7 +857,39 @@ struct HomeView: View {
         var dog: DogIcon { DogIcon.variant(forKey: key) }
     }
 
-    /// 只放真正能跳的入口，且逐项受服务端开关约束：
+    /// 服务入口的**固定次序**（2026-12 用户点名）：
+    /// 商城 → 人设广场 → 表情包 → 导入 DeepSeek → 音乐（工具）→ 活动页。
+    ///
+    /// 这一段是「顺序」的唯一真源：
+    /// - `defaultServiceItems` 按它 append；
+    /// - `serviceItems` 合并云端 `hotcfg.homeUi.services` 之后再按它**重排一次** ——
+    ///   后台排序（`sort` 字段）只能决定「名单外的入口」的先后，前六项的次序始终按用户要的来，
+    ///   否则后台一改排序，主页又回到「商城跑最后」。
+    private static let canonicalServiceOrder: [String] = [
+        "shop",          // 商城
+        "plaza",         // 人设广场
+        "emojiPack",     // 表情包
+        "deepseekImport",// 导入 DeepSeek
+        "music",         // 音乐（工具）
+        "activity"       // 活动页
+    ]
+
+    /// 次序权重：名单内按位置，名单外一律排在后面（保持它们彼此的相对顺序）。
+    private static func canonicalRank(_ key: String) -> Int {
+        canonicalServiceOrder.firstIndex(of: key) ?? canonicalServiceOrder.count
+    }
+
+    /// 按固定次序稳定重排（同权重的保持传入顺序 —— `sorted` 本身不保证稳定，这里显式带下标）。
+    private static func orderedByCanonical(_ items: [HomeEntry]) -> [HomeEntry] {
+        items.enumerated()
+            .sorted { a, b in
+                let ra = canonicalRank(a.element.key), rb = canonicalRank(b.element.key)
+                return ra == rb ? a.offset < b.offset : ra < rb
+            }
+            .map { $0.element }
+    }
+
+    /// 只放真正能跳的入口，且逐项受服务端开关约束。
     /// 商城 → shop / 会员 → member / 广场 → plaza|stickers。
     /// 「群聊」看后台有没有配链接、「工具」是全局开关页（服务端没有对应开关，固定显示）。
     /// 默认全关（服务端不下命令），此时服务宫格只剩「工具」—— 这是预期行为。
@@ -868,8 +904,29 @@ struct HomeView: View {
         // 广场（2026-12-11）：人设广场 + 表情包合并成一个入口，进去顶部胶囊切 tab。
         // 两个开关只要开一个，入口就出现；两个都关才收起来。
         if AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers") {
-            items.append(HomeEntry(key: "plaza", label: "广场", color: Color.hex(0x6C7BC4)))
+            // 2026-12：显示名从「广场」改成「人设广场」（用户给的新次序里就叫这个）。
+            items.append(HomeEntry(key: "plaza", label: "人设广场", color: Color.hex(0x6C7BC4)))
         }
+        // 表情包（独立页）：**紧跟人设广场**（用户次序：商城 → 人设广场 → 表情包 …）。
+        if AevisHosts.featureEnabled("stickers") {
+            items.append(HomeEntry(key: "emojiPack", label: "表情包", color: Color.hex(0xE8913F)))
+        }
+        // 导入 DeepSeek：老服务端的开关是 `chat`（导入本质是聊天记录搬家）。
+        if AevisHosts.featureEnabled("chat") {
+            items.append(HomeEntry(key: "deepseekImport", label: "导入 DeepSeek", color: Color.hex(0x6C7BC4)))
+        }
+        // 音乐（2026-12-12 用户要求）：网易云模块，客户端直连 music.163.com。
+        // **固定显示，不吃 `featureEnabled("music")`** —— 服务端 `features` 里目前没有 music 这个键，
+        // 一旦按开关判断，后台下发的 flags 里查不到就等于 false，入口会直接消失（「和工具一样」的处理）。
+        // 想隐藏的话，后台在 `hotcfg.homeUi.services` 里不下发 music 这个 key 即可
+        // （云端下发列表时是白名单语义，没列的就不显示）。
+        items.append(HomeEntry(key: "music", label: "音乐", color: Color.hex(0xE15C6B)))
+        // 2026-12-13 用户：「专门做了一个东西叫活动」—— 邀请好友收进活动页做子页，
+        // 主页只留一个「活动」入口，避免宫格里出现两个意思相近的格子。
+        if AevisHosts.featureEnabledOrTrue("activity") {
+            items.append(HomeEntry(key: "activity", label: "活动", color: Color.hex(0xE5803F)))
+        }
+        // ——— 以下不在用户点名的六项里，按原样排在它们后面 ———
         // 群聊：后台配了邀请链接/群号才出现，点一下直接跳 QQ 进群（不做群管理）
         if !qqGroup.isEmpty {
             items.append(HomeEntry(key: "qq", label: "群聊", color: Color.hex(0x2C9FD8)))
@@ -877,29 +934,10 @@ struct HomeView: View {
         // 工具（2026-12-11 用户要求）：**全局**开关（对所有角色 + QQ 回复统一生效），
         // 所以单独一个主页入口、push 进二级页。服务端没有对应功能开关，就固定显示。
         items.append(HomeEntry(key: "tools", label: "工具", color: Color.hex(0x8C7BC4)))
-        // 音乐（2026-12-12 用户要求）：网易云模块，客户端直连 music.163.com。
-        // **固定显示，不吃 `featureEnabled("music")`** —— 服务端 `features` 里目前没有 music 这个键，
-        // 一旦按开关判断，后台下发的 flags 里查不到就等于 false，入口会直接消失（「和工具一样」的处理）。
-        // 想隐藏的话，后台在 `hotcfg.homeUi.services` 里不下发 music 这个 key 即可
-        // （云端下发列表时是白名单语义，没列的就不显示）。
-        items.append(HomeEntry(key: "music", label: "音乐", color: Color.hex(0xE15C6B)))
-        // 2026-12-11 第三批（用户原话：「有些功能可以在主页那个服务那里去加」）：
-        // 这四个都是**后台开关可关**的入口，页面本轮先给占位页（能进能返回、不写假数据）。
-        if AevisHosts.featureEnabled("stickers") {
-            items.append(HomeEntry(key: "emojiPack", label: "表情包", color: Color.hex(0xE8913F)))
-        }
-        // 2026-12-13 用户：「专门做了一个东西叫活动」—— 邀请好友收进活动页做子页，
-        // 主页只留一个「活动」入口，避免宫格里出现两个意思相近的格子。
-        if AevisHosts.featureEnabledOrTrue("activity") {
-            items.append(HomeEntry(key: "activity", label: "活动", color: Color.hex(0xE5803F)))
-        }
         if AevisHosts.featureEnabled("growth") {
             items.append(HomeEntry(key: "promo", label: "宣传活动", color: Color.hex(0xE5484D)))
         }
-        if AevisHosts.featureEnabled("chat") {
-            items.append(HomeEntry(key: "deepseekImport", label: "导入 DeepSeek", color: Color.hex(0x6C7BC4)))
-        }
-        return items
+        return Self.orderedByCanonical(items)
     }
 
     /// 服务宫格最终列表（2026-12-12：跟随云端 `hotcfg.homeUi.services`）。
@@ -938,7 +976,9 @@ struct HomeView: View {
             let label = svc.label.isEmpty ? styled.label : svc.label
             items.append(HomeEntry(key: key, label: label, color: styled.color))
         }
-        return items.isEmpty ? defaults : items
+        // 云端排序只对「名单外」的入口有意义：前六项（商城/人设广场/表情包/导入 DeepSeek/
+        // 音乐/活动）一律按用户点名的固定次序排，否则后台一改 sort，主页就又乱了。
+        return items.isEmpty ? defaults : Self.orderedByCanonical(items)
     }
 
     /// 后台 key → 客户端 key 的别名表。
@@ -1154,6 +1194,69 @@ struct HomeView: View {
         }
         .buttonStyle(AevisPressStyle(scale: 0.94))
         .accessibilityLabel(item.label)
+    }
+
+    // MARK: - 福利（2026-12）
+
+    /// 主页的两张**福利卡**（用户：「首页要放两个福利入口」，做成卡片、圆角与动效跟其它入口统一）。
+    ///
+    /// 这两项都是从工程里**已有的**福利 / 活动 / 邀请逻辑里挑的真实入口，不是新造功能：
+    /// - **邀请好友** → `InviteView`（`/v1/growth/promo` 推广码；主页宫格原本就有这条 push 路由）
+    /// - **每日福利** → `CheckInView`（每日签到领墨点、会员双倍；以前只能点顶栏那颗日历小按钮）
+    ///
+    /// TODO(确认)：后台若还有别的「福利」入口（例如限时礼包），把第二张卡换掉即可 ——
+    /// 排版是 2 列等宽，加第三张要改成 3 列或横滑，别硬塞。
+    private var benefitCards: some View {
+        HStack(spacing: 10) {
+            benefitCard(title: "邀请好友",
+                        note: "你得墨点，TA 也有见面礼",
+                        icon: .invite,
+                        tint: Color.hex(0x2C9FD8)) { showInvite = true }
+
+            benefitCard(title: "每日福利",
+                        note: "签到领墨点，会员双倍",
+                        icon: .promo,
+                        tint: Color.hex(0xE5803F)) { showCheckIn = true }
+        }
+    }
+
+    /// 单张福利卡：圆角 16 磨砂底（与设置页行卡同口径），按下缩到 0.96 ——
+    /// 和服务宫格 `gridCell` 的 `AevisPressStyle(scale: 0.94)` 是同一套手感。
+    private func benefitCard(title: String,
+                             note: String,
+                             icon: DogIcon,
+                             tint: Color,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(tint.opacity(0.16))
+                        .frame(width: 38, height: 38)
+                    DogIconView(icon: icon, size: 24)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.ae(size: 13, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
+                    Text(note)
+                        .font(.ae(size: 10.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard(cornerRadius: 16, tintOpacity: 0.12)
+            .shadow(color: AE.shadowColor, radius: 8, y: 3)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(AevisPressStyle(scale: 0.96))
+        .accessibilityLabel(title)
     }
 
     private var tipBanner: some View {

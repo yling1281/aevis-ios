@@ -1207,7 +1207,8 @@ struct APIClient {
         messages: [[String: String]],
         temperature: Double? = nil,
         persona: ChatPersona? = nil,
-        env: EnvSnapshot? = nil
+        env: EnvSnapshot? = nil,
+        extra: [String: Any]? = nil
     ) async throws -> String {
         var body: [String: Any] = [
             "model": model,
@@ -1217,6 +1218,10 @@ struct APIClient {
         ]
         if let persona, persona.isUsable { body["persona"] = persona.json }
         if let temperature { body["temperature"] = temperature }
+        // 附带字段（语音等本轮标记）：只加在**请求体顶层**。
+        // ⚠️ 不塞进 `messages[i]` —— `/v1/llm/chat` 会把 messages 原样转发给上游，
+        // 多出来的键在部分 OpenAI 兼容实现上会直接 400。
+        if let extra { for (k, v) in extra { body[k] = v } }
         let json = try await request(
             "/v1/llm/chat", method: "POST",
             body: body,
@@ -1248,6 +1253,7 @@ struct APIClient {
         temperature: Double? = nil,
         persona: ChatPersona? = nil,
         env: EnvSnapshot? = nil,
+        extra: [String: Any]? = nil,
         onDelta: @escaping (String) -> Void
     ) async throws -> String {
         // 人设 + 环境在这里一次性拼好，回落循环里每条线路都用同一份（不要在循环里重复拼，
@@ -1268,7 +1274,7 @@ struct APIClient {
                 let (full, gotAny) = try await attemptChatStream(
                     line: line, token: token, model: model, messages: outgoing,
                     temperature: temperature, personaJSON: personaJSON,
-                    outputStyle: outputStyle(for: persona),
+                    outputStyle: outputStyle(for: persona), extra: extra,
                     onDelta: { d in emitted = true; onDelta(d) })
                 clearLineFailed(line.id)
                 if preferredLineID != line.id {
@@ -1281,7 +1287,7 @@ struct APIClient {
                 if !gotAny {
                     let whole = try await sendChat(
                         token: token, model: model, messages: messages,
-                        temperature: temperature, persona: persona, env: env)
+                        temperature: temperature, persona: persona, env: env, extra: extra)
                     if !whole.isEmpty { onDelta(whole) }
                     return whole
                 }
@@ -1307,6 +1313,7 @@ struct APIClient {
         messages: [[String: String]], temperature: Double?,
         personaJSON: [String: Any]?,
         outputStyle style: String,
+        extra: [String: Any]? = nil,
         onDelta: @escaping (String) -> Void
     ) async throws -> (String, Bool) {
         let host = line.base
@@ -1326,6 +1333,8 @@ struct APIClient {
         if let temperature { body["temperature"] = temperature }
         // 人设对象：`/v1/ai/chat` 认它，`/v1/llm/chat` 忽略它（那条靠上面的 system 消息）。
         if let personaJSON { body["persona"] = personaJSON }
+        // 本轮附加标记（语音）：顶层字段，绝不塞进 messages（见 sendChat 里的说明）。
+        if let extra { for (k, v) in extra { body[k] = v } }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         // 该线路独立 session（直连走自签 pinning）
@@ -2406,6 +2415,60 @@ struct APIClient {
         let path = (d["url"] as? String) ?? (d["path"] as? String) ?? ""
         guard !path.isEmpty else { throw APIError.decode("上传没有返回路径") }
         return path
+    }
+
+    // MARK: - 语音转写（2026-12-14）
+
+    /// 后端 ASR 是否可用。**现在是 `false`** —— `/v1/asr` 这个接口后端还没有，
+    /// 打开等于每发一条语音先打一个 404。客户端此时自动落到
+    /// 「系统识别 → 手动输入」（见 `VoiceTranscriber`）。
+    /// 后端上线后把这里改成 `true`，其余代码一行都不用动。
+    static let voiceASRReady = false
+
+    /// 语音文件 → 文字。
+    ///
+    /// 编码方式和 `/v1/media` 一致：**JSON + base64**，不是 multipart
+    /// （后端 `request.get_json()` 读不到 multipart，图片上传当年就踩过这个坑）。
+    ///
+    /// TODO(后端)：需要新增 `POST /v1/asr`
+    ///   · 请求：`{"ext": "m4a", "data": "<base64>", "lang": "zh"}`
+    ///   · 响应：`{"text": "…"}` 或 `{"data": {"text": "…"}}`（两种信封这里都认）
+    ///   · 服务端只回**文字**，不回音频：客户端从不上行音频之外的东西，
+    ///     转写文本才是发给 `/v1/llm/chat` 的正文（用户口径：AI 拿到的是文字）。
+    static func transcribeVoice(fileURL: URL, token: String?) async throws -> String {
+        guard let url = URL(string: base + "/v1/asr") else { throw APIError.decode("bad url: /v1/asr") }
+        let data = try Data(contentsOf: fileURL)
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token, !token.isEmpty {
+            req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
+        // 这条不走 `request(...)` 的公共头兜底，和 `/v1/media` 一样自己补 `X-Account`
+        // （`/v1/me` 的 email 是打码的，含 `*` 的一律不发，让后端用 Bearer 反查）。
+        if let raw = Self.storedAccountEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty, !raw.contains("*") {
+            req.setValue(raw, forHTTPHeaderField: "X-Account")
+        }
+        let ext = (fileURL.pathExtension.isEmpty ? "m4a" : fileURL.pathExtension).lowercased()
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "ext": ext,
+            "data": data.base64EncodedString(),
+            "lang": "zh",
+        ])
+
+        let (respData, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+        let json = (try? JSONSerialization.jsonObject(with: respData)) as? [String: Any] ?? [:]
+        guard (200..<300).contains(code) else {
+            Self.notifyIfAccountStatusBlocked(code)
+            throw APIError.http(code, (json["msg"] as? String) ?? "")
+        }
+        let d = (json["data"] as? [String: Any]) ?? json
+        let text = (d["text"] as? String) ?? (d["result"] as? String) ?? ""
+        guard !text.isEmpty else { throw APIError.decode("转写没有返回文字") }
+        return text
     }
 
     /// 把本地会话推上云端（备份）。结构照安卓：`{convs:{pid:[…]}}`。

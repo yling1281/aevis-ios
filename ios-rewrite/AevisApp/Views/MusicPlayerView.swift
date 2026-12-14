@@ -188,6 +188,10 @@ struct MusicPlayerView: View {
                             artist: player.song?.artist ?? "",
                             songID: player.song?.id,
                             cover: player.song?.cover?.absoluteString ?? "",
+                            // 2026-12：把时长 + 整首歌词一起带进分享面板 —— 存进卡片只给模型看，
+                            // 让 TA 真的知道这首歌唱的是什么（旧工程 `SongShare.modelContext`）。
+                            duration: player.duration,
+                            lyric: lines.map(\.text).joined(separator: "\n"),
                             personas: personas)
         }
         .sheet(isPresented: $showSubtitle) { MusicSubtitleSheet() }

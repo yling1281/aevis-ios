@@ -10,8 +10,15 @@ import SwiftUI
 ///     登录后以 `GET /v1/qqbot/status` 的 `tools` 为准（服务端没配过 = 全 true）；
 ///   · 失败一律回滚到上一份并提示，不假装保存成功。
 ///
-/// 合法工具键就是下面 10 个：`sticker, memory, notebook, wake, silence,
-/// revise, mood, profile, diary, search`。别加回画图 / 语音回复 / 资源库 / 动态，
+/// 合法工具键就是下面 8 个：`sticker, search, revise, memory, notebook, profile,
+/// diary, mood` —— 与**服务端能力清单**逐条对齐（2026-12-14 清理假能力）：
+///   · 删 `wake`（唤醒器）：服务端提示词明确写「没有：主动叫醒、闹钟式叫你起床」。
+///     真·主动消息是**按角色**在「角色设置 → 主动唤醒」里控制的，不是这个全局开关；
+///     而且服务端 `_tool_on("wake")` 从来没有调用点，这个开关关掉也不会有任何效果。
+///   · 删 `silence`（适时不回）：全仓没有任何实现，服务端能力清单里也没有这一项 ——
+///     摆出来就是让用户以为能让 TA 闭嘴。
+///   · 服务端 `TOOL_KEYS` 仍然收这两个键（缺省 true），这里少传不会报错、不会 400。
+/// 别加回画图 / 语音回复 / 资源库 / 动态 / 送礼 / 红包 / 转账，
 /// 那些是用户明确砍掉的（后端也没有对应实现）。
 struct ToolsView: View {
     @EnvironmentObject private var session: Session
@@ -31,6 +38,11 @@ struct ToolsView: View {
                 ForEach(GlobalToolGroup.allCases) { g in
                     groupCard(g)
                 }
+
+                // 2026-12：工具页补一个「QQ」入口 —— 这些开关本来就是给 QQ 里的回复用的，
+                // 用户找不到 QQ 绑定/机器人页就会以为工具是「空开关」。
+                // 直接 push 已有的 `QQBindView`（QQ 接入整页），**不新建空壳页**。
+                qqCard
 
                 if !tip.isEmpty {
                     Text(tip)
@@ -69,7 +81,13 @@ struct ToolsView: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            Text("这些开关对所有角色、以及 QQ 里的回复统一生效。关掉后 TA 就真的不会再用这项能力。")
+            // 措辞按**实际生效范围**写，不许比后端做得多：
+            // 服务端 `srv_edit/aevis_qqbot.py` 里真正读这两个键的只有 sticker（2001/2091/3458）
+            // 和 search（2500-2502），memory / notebook / revise / mood / profile / diary
+            // 只被收下存进 site_config.qq_tools，回复链路没有任何 `_tool_on(...)` 判断 ——
+            // 所以只说「硬开关」是表情包和联网搜索，其余是偏好，别写成「关掉就绝不会用」。
+            Text("这些开关对所有角色、以及 QQ 里的回复统一生效。表情包、联网搜索是硬开关；"
+                 + "其余几项目前只是记下你的偏好。")
                 .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -104,6 +122,64 @@ struct ToolsView: View {
                 row(t)
                 if t.id != g.tools.last?.id { divider }
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 4)
+        .glassCard(cornerRadius: 18, material: .regular, tintOpacity: 0.20)
+        .shadow(color: AE.shadowColor, radius: 8, y: 3)
+    }
+
+    // MARK: - QQ 入口（2026-12）
+
+    /// 「QQ」卡：和上面的分组卡同一套长相（磨砂 + 圆角 18 + 同款阴影），
+    /// 里面只有一行，点进去是**已有的** `QQBindView`（QQ 接入：扫码 / 六位码确认绑定 / 机器人设置）。
+    ///
+    /// 为什么不新建页面：QQ 绑定 / 机器人配置早就有整页了（账号与安全 → QQ 接入 也是它），
+    /// 这里只是给「工具」补一条能过去的路，页内结构一个字没动。
+    private var qqCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.ae(size: 12, weight: .semibold))
+                    .foregroundStyle(AE.accent)
+                Text("QQ")
+                    .font(.ae(size: 12.5, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary)
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 13)
+            .padding(.bottom, 9)
+
+            NavigationLink {
+                QQBindView()
+                    .environmentObject(session)
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "person.crop.circle.badge.checkmark")
+                        .font(.ae(size: 15))
+                        .foregroundStyle(AE.accent)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("QQ 接入")
+                            .font(.ae(size: 14, weight: .medium))
+                            .foregroundStyle(AE.textPrimary)
+                        Text("绑定 QQ / 机器人；上面这些工具在 QQ 里回复时同样生效")
+                            .font(.ae(size: 11.5))
+                            .foregroundStyle(AE.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.ae(size: 11.5, weight: .semibold))
+                        .foregroundStyle(AE.textSecondary.opacity(0.45))
+                        .padding(.top, 3)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 4)
@@ -225,10 +301,10 @@ struct ToolsView: View {
     }
 }
 
-// MARK: - 工具清单（10 项，分 3 组）
+// MARK: - 工具清单（8 项，分 3 组）
 
 enum GlobalTool: String, CaseIterable, Identifiable {
-    case sticker, search, revise, memory, notebook, profile, diary, wake, silence, mood
+    case sticker, search, revise, memory, notebook, profile, diary, mood
 
     var id: String { rawValue }
 
@@ -237,8 +313,6 @@ enum GlobalTool: String, CaseIterable, Identifiable {
         case .sticker:  return "表情包"
         case .memory:   return "记忆检索"
         case .notebook: return "笔记本"
-        case .wake:     return "唤醒器"
-        case .silence:  return "适时不回"
         case .revise:   return "修改设定"
         case .mood:     return "情绪控制"
         case .profile:  return "资料卡"
@@ -252,8 +326,6 @@ enum GlobalTool: String, CaseIterable, Identifiable {
         case .sticker:  return "按聊天内容挑合适的表情包发出来"
         case .memory:   return "翻以前的聊天记录，记得你说过什么"
         case .notebook: return "你说「记一下」的事会写进笔记本"
-        case .wake:     return "隔一段时间没聊，会主动来找你"
-        case .silence:  return "不想说话的时候可以不回你"
         case .revise:   return "能按你说的改自己的设定和说话方式"
         case .mood:     return "有自己的情绪起伏，会开心也会闹脾气"
         case .profile:  return "能看、能补自己的资料卡"
@@ -267,8 +339,6 @@ enum GlobalTool: String, CaseIterable, Identifiable {
         case .sticker:  return "face.smiling"
         case .memory:   return "brain"
         case .notebook: return "book"
-        case .wake:     return "alarm"
-        case .silence:  return "moon.zzz"
         case .revise:   return "slider.horizontal.3"
         case .mood:     return "theatermasks"
         case .profile:  return "person.text.rectangle"
@@ -281,7 +351,7 @@ enum GlobalTool: String, CaseIterable, Identifiable {
         switch self {
         case .sticker, .search, .revise:      return .chat
         case .memory, .notebook, .profile, .diary: return .memory
-        case .wake, .silence, .mood:          return .company
+        case .mood:                           return .company
         }
     }
 }

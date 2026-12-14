@@ -195,6 +195,24 @@ struct Persona: Identifiable, Equatable, Codable {
     }
 }
 
+/// 一条消息在界面上到底是什么气泡（2026-12-14）。
+///
+/// 以前只有 `role` 字符串 + 各载荷字段（`img` / `music`），渲染层靠「哪个字段非空」猜。
+/// 现在补一个显式的种类枚举，`ChatView.bubble()` 按种类分支，新种类只加 case 不动旧逻辑。
+///
+/// ⚠️ 只影响**渲染**：`Msg.content` 仍是给模型 / 预览 / 云备份看的正文，
+///    落盘格式没有变（新类别的载荷各占一个短键，见 `Msg.invite`）。
+enum MsgKind: String, Codable {
+    /// 普通文字气泡（含表情包 `img`、群聊 `who`）
+    case text
+    /// 网易云分享歌卡（`Msg.music` 非空）
+    case musicCard
+    /// AI「想和你一起听」邀请卡（`Msg.invite` 非空）
+    case listenInvite
+    /// 用户发的语音（`Msg.isVoice == true`）：气泡是语音条，`content` 仍是转写文本
+    case voice
+}
+
 struct Msg: Identifiable, Codable, Equatable {
     var id = UUID()
     var role: String        // user / assistant
@@ -213,6 +231,41 @@ struct Msg: Identifiable, Codable, Equatable {
     /// 形如 `{"id":2071234567,"name":"失恋99天","artist":"江辰/小凌","cover":"https://..."}`
     /// （编码/解码在 `Views/MusicShareCard.swift` 的 `MusicCardInfo`）
     var music: String = ""
+    /// AI「想和你一起听」邀请卡（2026-12-14）。存 JSON 字符串，空串 = 不是邀请卡。
+    /// 形如 `{"song_id":2071234567,"name":"…","artist":"…","cover":"https://…","reason":"…"}`
+    /// （编码/解码在 `Views/ListenInviteCard.swift` 的 `ListenInviteInfo`）
+    ///
+    /// TODO(后端)：AI 回复里的 `<listen_invite>{…}</listen_invite>` 由
+    /// `ListenInviteMarkup.split` 剥出来写进这里；后端字段还没上线，
+    /// 本地触发入口见 `ChatView.askListenInvite(_:)`（歌卡长按）。
+    var invite: String = ""
+
+    // MARK: - 语音消息（2026-12-14）
+    //
+    // 口径（用户原话）：「发送原文语音其实也就是转文字后给 AI……AI 拿到的东西还是文字，
+    // 它只是知道了你这个状态是语音。」所以三件事分开：
+    //   · `audio`    —— 只是**本机回放**用的文件，永远不上行；
+    //   · `content`  —— 转写文本，两种模式发给 AI 的**都是它**；
+    //   · `isVoice`  —— 只影响渲染（语音条）+ 请求体标记（AI 知道「用户是语音说的」）。
+    //
+    /// 本机音频文件的**相对**路径，形如 `voice/v-<uuid>.m4a`；空串 = 不是语音消息。
+    ///
+    /// ⚠️ 不能存绝对路径：iOS 每次升级/重装，沙盒容器 UUID 会变，历史语音会全部失效。
+    /// 读取统一走 `VoiceStore.resolve(_:)`（拼回当前账号目录，换账号天然隔离）。
+    /// 文字模式的消息**不留** `audio`（文件转写完就删，不给磁盘攒垃圾）。
+    var audio: String = ""
+    /// 语音时长（秒）。只在 `isVoice` 时有意义，气泡按它画宽度和 `0:05`。
+    var duration: Double = 0
+    /// 这条是「用户发的语音」。
+    var isVoice: Bool = false
+
+    /// 这条消息渲染成哪种气泡（见 `MsgKind`）。
+    var kind: MsgKind {
+        if isVoice { return .voice }
+        if !invite.isEmpty { return .listenInvite }
+        if !music.isEmpty { return .musicCard }
+        return .text
+    }
 
     enum CodingKeys: String, CodingKey {
         case role, content
@@ -222,6 +275,10 @@ struct Msg: Identifiable, Codable, Equatable {
         case quote = "q"
         case ts = "t"
         case music = "mu"
+        case invite = "iv"
+        case audio = "au"
+        case duration = "du"
+        case isVoice = "v"
     }
 
     init(role: String, content: String, img: String = "") {
@@ -242,6 +299,11 @@ struct Msg: Identifiable, Codable, Equatable {
         quote = try c.decodeIfPresent(String.self, forKey: .quote) ?? ""
         ts = try c.decodeIfPresent(Double.self, forKey: .ts) ?? 0
         music = try c.decodeIfPresent(String.self, forKey: .music) ?? ""
+        invite = try c.decodeIfPresent(String.self, forKey: .invite) ?? ""
+        // 语音（2026-12-14）：老数据没有这三个键 → 按「不是语音」处理，不整条丢
+        audio = try c.decodeIfPresent(String.self, forKey: .audio) ?? ""
+        duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 0
+        isVoice = try c.decodeIfPresent(Bool.self, forKey: .isVoice) ?? false
     }
 }
 
@@ -274,6 +336,13 @@ enum LocalStore {
                 ?? (row["t"] as? Double) ?? 0
             // 音乐卡片（2026-12-13）：老行没有 `mu`，空串即普通消息
             m.music = row["mu"] as? String ?? ""
+            // AI 一起听邀请卡（2026-12-14）：老行没有 `iv`，空串即普通消息
+            m.invite = row["iv"] as? String ?? ""
+            // 语音（2026-12-14）：`au` 相对路径 / `du` 时长 / `v` = "1"。老行三个键都没有。
+            m.audio = row["au"] as? String ?? ""
+            m.duration = (row["du"] as? NSNumber)?.doubleValue
+                ?? (row["du"] as? Double) ?? 0
+            m.isVoice = (row["v"] as? String) == "1"
             return m
         }
     }
@@ -289,6 +358,14 @@ enum LocalStore {
             if !m.quote.isEmpty { row["q"] = m.quote }
             // 音乐卡片载荷（JSON 串）；普通消息不写这个键，保持老格式干净
             if !m.music.isEmpty { row["mu"] = m.music }
+            // 邀请卡载荷（JSON 串）；同样只在是邀请卡时才出现这个键
+            if !m.invite.isEmpty { row["iv"] = m.invite }
+            // 语音（2026-12-14）：只有语音消息才写这三个键，普通消息保持老格式干净
+            if m.isVoice {
+                row["v"] = "1"
+                row["au"] = m.audio
+                row["du"] = m.duration
+            }
             // 写入时间：已有就沿用（内存里的老行可能是从磁盘加载的），没有就记「现在」。
             // 只给缺的补，保证同一条消息反复写盘时间戳不会被刷新。
             row["t"] = m.ts > 0 ? m.ts : now

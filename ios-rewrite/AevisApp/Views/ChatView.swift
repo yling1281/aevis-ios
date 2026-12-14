@@ -1,6 +1,6 @@
 import SwiftUI
-import AVFoundation
-import Speech
+// 2026-12-14：语音改成「AVAudioRecorder 录音 + 文件识别」，麦克风/会话都在
+// `Core/VoiceRecorder.swift` / `Core/VoiceTranscriber.swift` 里，本文件不再直接用 AVFoundation / Speech。
 // 2026-12-08「+」全屏面板：相册（PhotosPicker）+ 图片压缩（UIImage / UIGraphicsImageRenderer）
 import PhotosUI
 import UIKit
@@ -90,6 +90,19 @@ struct ChatView: View {
     @State private var chatToast = ""
     @State private var shareURL: URL?
 
+    // MARK: - AI「想和你一起听」邀请（2026-12-14）
+    //
+    // 口径：**零服务层** —— 不做心跳、不做房间订阅。AI 只是在聊天里递一张卡，
+    // 用户点了就在本机进播放器（详见 `Views/ListenInviteCard.swift` 顶部注释）。
+    /// 点「一起听」后整页淡入播放器。
+    ///
+    /// 为什么不用 `fullScreenCover`：那条转场是系统**从底部上滑**，用户要的是「淡入」；
+    /// 这里用同层 overlay + `.transition(.opacity)`，是真的一张图淡进来。
+    @State private var showTogetherPlayer = false
+    /// 本页已经接受过的邀请（消息 id）—— 按钮当场变「一起听着」并禁用，防重复点。
+    /// 退出聊天页后靠 `ListenInviteAcceptance` 的本机标记兜住（见 `inviteAccepted(_:)`）。
+    @State private var acceptedInvites: Set<UUID> = []
+
     // MARK: - 长按气泡菜单（2026-12-11：新增「记忆」「回溯」两个动作）
     /// 多选态：点其它气泡只切选中，不再走输入框；顶部浮条给「完成 / 删除所选」。
     @State private var multiSelect = false
@@ -99,17 +112,24 @@ struct ChatView: View {
     @AppStorage("aevisBubbleCompact") private var bubbleCompact = false
     @AppStorage("aevisAutoTranslate") private var autoTranslate = false
 
-    // MARK: - 语音输入（本地 ASR，2026-11-24；替代原来的 TTS）
-    /// 录音/识别/权限全在这里，视图只读它的状态。
-    @StateObject private var speech = SpeechInput()
-    /// 手指是否按在麦克风上（判断一次「按住→松开」的完整手势）。
-    @State private var micPressed = false
-    /// 当前是否落在「上滑取消」区（松手就丢弃这段识别）。
-    @State private var cancelZone = false
-    /// 语音模式（2026-12-04 用户要求照微信）：点图标先切模式，再「按住说话」才录
+    // MARK: - 语音消息（2026-12-14 整块重做）
+    //
+    // 旧的 `SpeechInput`（AVAudioEngine + 实时识别）只能把字打进输入框，**发不出语音**。
+    // 现在：`AVAudioRecorder` 录 `.m4a` → 松手落文件 → 转写 → 两种模式二选一发出去：
+    //   · 原声：气泡是语音条（可播放），`content` 仍是转写文本（AI 拿到的还是文字）；
+    //   · 文字：气泡就是文字，音频文件转写完立刻删掉。
+    /// 录音状态机（计时 / 波形 / 60 秒自动收尾）全在它里面。
+    @StateObject private var recorder = VoiceRecorder()
+    /// 输入栏在「键盘 / 语音」之间切（点麦克风切过来的就是这个面板）。
     @State private var voiceMode = false
-    /// 本次按下的起点，用来判「<1 秒 = 说话时间太短」
-    @State private var recordStartedAt: Date? = nil
+    /// 手指已经上滑到「松开取消」区。
+    @State private var voiceCancelArmed = false
+    /// 正在转写 / 正在发（防连按、给一条进度）。
+    @State private var voiceBusy = false
+    /// 转写没拿到文字时的「手动输入」确认页。
+    @State private var voiceDraft: VoiceDraft?
+    /// 发送模式：`voice` = 发原声（语音条）/ `text` = 发文字。记住上次选择。
+    @AppStorage("aevisVoiceSendMode") private var voiceSendMode = "voice"
 
     // MARK: - 微信式滚动（2026-11-24）
     /// 当前是否贴在底部附近。只有贴底时才自动跟随新消息，用户翻历史时绝不拽回。
@@ -296,16 +316,17 @@ struct ChatView: View {
                 .transition(.opacity)
             }
 
-            // 语音提示条（录音中「松开结束·上滑取消」；不可用/未授权时一行红字）
-            if !speech.hint.isEmpty {
+            // 语音提示条（2026-12-14 重做）：录音中「松开 发送 · 上滑 取消」/ 转写中 / 权限与设备错误。
+            if !voiceBanner.isEmpty {
                 HStack(spacing: 6) {
-                    Image(systemName: speech.recording ? "waveform" : "exclamationmark.circle")
+                    Image(systemName: recorder.isRecording ? "waveform"
+                          : (voiceBusy ? "ellipsis" : "exclamationmark.circle"))
                         .font(.ae(size: 12))
-                    Text(cancelZone ? "松开手指取消" : speech.hint)
+                    Text(voiceBanner)
                         .font(.ae(size: 12))
                     Spacer()
                 }
-                .foregroundStyle(speech.recording ? AE.accent : Color.red)
+                .foregroundStyle(voiceBannerColor)
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .frame(maxWidth: .infinity)
                 .background(.regularMaterial)
@@ -320,6 +341,9 @@ struct ChatView: View {
                     momentPill(moment)
                 }
 
+                // 语音面板（只在语音模式下出现）：左「原声 / 文字」切换 + 右「录音状态」。
+                if voiceMode { voicePanel }
+
                 HStack(spacing: 10) {
                     // 左：猫咪图标（参考图此处是品牌点缀，不做按钮；表情包入口移到右侧加号）
                     AevisMascotMark(pose: .front, size: 24)
@@ -328,13 +352,9 @@ struct ChatView: View {
                     if voiceMode {
                         holdToTalkButton
                     } else {
-                        TextField(
-                            speech.recording ? "正在听你说…" : "发消息",
-                            text: $input, axis: .vertical
-                        )
-                        .lineLimit(1...4)
-                        .textFieldStyle(.plain)
-                        .disabled(speech.recording)
+                        TextField("发消息", text: $input, axis: .vertical)
+                            .lineLimit(1...4)
+                            .textFieldStyle(.plain)
                     }
 
                     if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -519,6 +539,14 @@ struct ChatView: View {
         // 「+」面板：2026-12-12 用户明确不要全屏（「你那个更多直接全屏了，聊天页背景还只在那里面显示」），
         // 改回半屏玻璃 sheet —— 底下的聊天页和背景图仍然看得见。
         .sheet(isPresented: $showPlusPanel) { plusPanel }
+        // 语音没转出文字 → 手动输入确认页（转不出来时宁可让用户补一句，也不发一条空语音）
+        .sheet(item: $voiceDraft) { draft in
+            voiceDraftSheet(draft)
+                .presentationDetents([.height(360)])
+                .presentationDragIndicator(.visible)
+                // 只能走「取消 / 发送」：下滑关闭会绕过文件清理，留下一段没人认领的 m4a
+                .interactiveDismissDisabled()
+        }
         // 面板「聊天背景」→ 主题配置（push 进导航栈，不改全局设置页）
         .navigationDestination(isPresented: $showThemeSettings) {
             ThemeSettingsView()
@@ -557,9 +585,33 @@ struct ChatView: View {
             // appendText: false —— 用户那句话（如果有）分享面板已经落盘了，这里不能再插一条空消息
             Task { await performSend(text: "", appendText: false) }
         }
-        // 语音识别结果实时写进输入框（不自动发送，让用户确认/编辑）
-        .onChange(of: speech.transcript) { text in
-            if !text.isEmpty { input = text }
+        // 录音到 60 秒被自动收尾：界面把这段送出去（否则文件会烂在磁盘上没人发）
+        .onChange(of: recorder.autoFinishTick) { _ in
+            guard let clip = recorder.takeAutoClip() else { return }
+            Task { await deliverVoice(clip) }
+        }
+        // 录音中途退到后台 / 被来电打断：别停在「录音中」，能收尾就收尾（文件不丢）
+        .onChange(of: scenePhase) { phase in
+            guard phase != .active, recorder.isRecording else { return }
+            recorder.refreshInterrupted()
+            if let clip = recorder.takeAutoClip() {
+                Task { await deliverVoice(clip) }
+            } else {
+                // 还没真正断掉（系统只是压了 App）：主动收尾，回来时不会是一条半截录音
+                if let clip = recorder.finish() {
+                    Task { await deliverVoice(clip) }
+                }
+            }
+        }
+        // 2026-12-14：AI 邀请「一起听」→ 播放页**淡入**（整页一起听 = `MusicView`/`MusicPlayerView`）。
+        //
+        // 为什么是 `fullScreenCover` 而不是同层 overlay：播放页里的 X 走的是 `dismiss`，
+        // 塞进 overlay 的话那个 dismiss 会**把聊天页一起弹掉**（用户点 X 直接退回会话列表），
+        // 必须让它是一个真正的 presentation。上滑转场由系统决定，所以「淡入」由
+        // `TogetherPlayerCover` 在内容层再做一遍（滑上来的过程中画面渐显）。
+        // 全 App 只有这一条「从聊天进播放页」的路径，不再另造第二个播放页。
+        .fullScreenCover(isPresented: $showTogetherPlayer) {
+            TogetherPlayerCover()
         }
         .onAppear {
             // 记录「当前角色」：打开聊天清未读角标；并标记「正停在这个角色聊天页」。
@@ -573,6 +625,9 @@ struct ChatView: View {
         }
         .onDisappear {
             PushCenter.shared.clearChatVisible(persona.id)
+            // 离开聊天页：正在录的丢掉（别把麦克风会话带出这个页面），正在放的语音停掉
+            if recorder.isRecording { recorder.cancel() }
+            VoicePlayer.shared.stop()
         }
         .task {
             titleName = livePersona.name
@@ -1008,6 +1063,7 @@ struct ChatView: View {
     /// 2026-12-08：用户要「对方弹出来整条弹」，所以不能边收边显示空壳再往里塞字。
     static func isPendingAssistant(_ m: Msg) -> Bool {
         m.role == "assistant"
+            && m.invite.isEmpty
             && m.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -1152,8 +1208,17 @@ struct ChatView: View {
         guard let i = msgs.firstIndex(where: { $0.id == m.id }) else { return }
         msgs.remove(at: i)
         LocalStore.save(pid: persona.id, msgs: msgs)
+        // 语音文件跟着删（同一条语音被引用了两次时不删，别把还在的那条弄哑）
+        removeVoiceFileIfUnused(m)
         selectedIDs.remove(m.id)
         chatToast = "已删除"
+    }
+
+    /// 删消息时顺手清理它的音频文件（只在没有别的消息还指着它时）。
+    private func removeVoiceFileIfUnused(_ m: Msg) {
+        guard m.isVoice, !m.audio.isEmpty else { return }
+        guard !msgs.contains(where: { $0.audio == m.audio }) else { return }
+        VoiceStore.remove(m.audio)
     }
 
     private func deleteSelected() {
@@ -1161,8 +1226,11 @@ struct ChatView: View {
             multiSelect = false
             return
         }
+        // 先记下被删的语音，等 msgs 改完再判「还有没有别人在用这个文件」
+        let goneVoices = msgs.filter { selectedIDs.contains($0.id) }
         msgs.removeAll { selectedIDs.contains($0.id) }
         LocalStore.save(pid: persona.id, msgs: msgs)
+        for v in goneVoices { removeVoiceFileIfUnused(v) }
         selectedIDs.removeAll()
         multiSelect = false
         chatToast = "已删除所选消息"
@@ -1172,8 +1240,8 @@ struct ChatView: View {
     /// 只返回 [String]，不创建 Msg —— 落盘仍是一条 content 含 \n 的消息，
     /// 所以发给模型的上下文、LocalStore 备份格式和云备份都不受影响。
     private func bubbleLines(_ m: Msg, mine: Bool) -> [String] {
-        // 分享卡片（`m.music` 非空）不参与拆行：它整块就是一个卡片气泡
-        guard m.music.isEmpty, !mine, m.img.isEmpty,
+        // 分享卡片（`m.music` 非空）/ 一起听邀请卡（`m.invite` 非空）/ 语音条整块就是一个气泡，不拆行
+        guard m.music.isEmpty, m.invite.isEmpty, !m.isVoice, !mine, m.img.isEmpty,
               APIClient.outputStyle(for: chatPersona) == "chat" else { return [] }
         let lines = m.content.split(separator: "\n", omittingEmptySubsequences: true)
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1185,11 +1253,40 @@ struct ChatView: View {
     @ViewBuilder
     private func bubble(_ m: Msg, text: String, mine: Bool,
                         bubbleID: String, popSlot: Int) -> some View {
-        if let info = MusicCardInfo.decode(m.music) {
+        if m.isVoice {
+            // 语音条（2026-12-14）：点一下播放 / 暂停；文件丢了给一句 toast，不假装能播。
+            VoiceBubble(message: m, mine: mine, fontSize: fontSize) {
+                chatToast = "语音文件不在了（可能已被清理）"
+            }
+            .modifier(BubblePressFeedback())
+            .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
+        } else if let invite = ListenInviteInfo.decode(m.invite) {
+            // AI「想和你一起听」邀请卡（2026-12-14）：点主按钮 = 本地进播放器，零服务层
+            ListenInviteCard(info: invite, accepted: inviteAccepted(m)) {
+                acceptListenInvite(m, invite)
+            }
+            .modifier(BubblePressFeedback())
+            .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
+        } else if let info = MusicCardInfo.decode(m.music) {
             // 网易云分享卡片（2026-12-13）：整块点击 = 直接播这首歌
             MusicCardBubble(info: info, mine: mine) { playSharedSong(info) }
                 .modifier(BubblePressFeedback())
                 .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
+                // 长按歌卡：本地触发「让 TA 邀请我一起听」。
+                // TODO(后端)：`/v1` 还没有 `listen_invite` 字段，先用这个入口把链路跑通；
+                // 后端上线后这一段可以保留（用户主动要邀请仍然合理），不是临时脚手架。
+                .contextMenu {
+                    Button {
+                        askListenInvite(info)
+                    } label: {
+                        Label("让 TA 邀请我一起听", systemImage: "person.2")
+                    }
+                    Button(role: .destructive) {
+                        deleteMessage(m)
+                    } label: {
+                        Label("删除这条", systemImage: "trash")
+                    }
+                }
         } else if !m.img.isEmpty, let imgURL = URL(string: m.img) {
             // 表情包图片消息：走同一套硬缓存；没有缓存时显示占位，不转圈。
             CachedRemoteImage(url: imgURL, scope: "sticker:\(m.id.uuidString)") {
@@ -1239,28 +1336,188 @@ struct ChatView: View {
         )
     }
 
+    // MARK: - 发给模型的正文（分享卡片要展开）
+
+    /// 一条消息**发给模型**时该用哪段正文。
+    ///
+    /// 默认就是 `m.content`。唯一的例外是网易云分享卡片（`m.music` 非空）：
+    /// 它的 `content` 只有「[分享了歌曲] 《X》 - Y」这一句给列表预览看的短句，
+    /// 模型收到这句只能顺着歌名瞎聊 —— 用户点名「分享过去 TA 应该真的知道这首歌」。
+    /// ⇒ 这里展开成 歌名 / 歌手 / 时长 / 歌词，**歌词最多 1200 字**。
+    ///
+    /// ⚠️ 只改 payload，**不改落盘的 `content`**：
+    ///    预览、会话列表、云端同步读的都是 `content`，那条必须是短的。
+    /// ⚠️ 1200 字的帽是**安全阀**（网易云部分歌词带逐字时间轴，能到几千字），
+    ///    超出就截断 —— 宁可少给几句，也不能让一次请求把上下文撑爆。
+    private func modelContent(for m: Msg) -> String {
+        // 语音（2026-12-14）：AI 收到的就是转写文字，但要**知道这是语音**（用户口径：
+        // 「AI 也知道你发的这是语音，但它拿到的东西还是文字」）。
+        // 用正文前缀最稳：不依赖后端理解新字段，模型在上下文里直接读到这一行；
+        // 同时请求体顶层还带了 `is_voice` / `msg_type`（见 `streamReply`），后端上线后可按需接管。
+        if m.isVoice {
+            let secs = max(1, Int(m.duration.rounded()))
+            let stamp = String(format: "%d:%02d", secs / 60, secs % 60)
+            return "[语音消息 \(stamp)] " + m.content
+        }
+        // 邀请卡：给模型一句「我已经邀请过 TA 一起听这首歌」，别让它再邀请一遍。
+        if let invite = ListenInviteInfo.decode(m.invite) {
+            var text = "[我邀请 TA 一起听] \(invite.caption)"
+            let reason = invite.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !reason.isEmpty { text += "，我当时说：\(reason)" }
+            let body = m.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            return body.isEmpty ? text : text + "\n" + body
+        }
+        guard !m.music.isEmpty, let info = MusicCardInfo.decode(m.music) else { return m.content }
+
+        var text = "[分享了歌曲] \(info.caption)"
+        if let d = info.duration, d > 0 {
+            let total = Int(d.rounded())
+            text += "，时长 \(total / 60) 分 \(total % 60) 秒"
+        }
+        let lyric = (info.lyric ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !lyric.isEmpty {
+            let body = lyric.count > 1200 ? String(lyric.prefix(1200)) + "…" : lyric
+            text += "\n歌词：\n\(body)"
+        }
+        return text
+    }
+
     // MARK: - 点分享卡片直接放歌（2026-12-13）
 
     /// 卡片上点一下：把这首歌拼成 `NeteaseSong` 塞进播放器队列，从第一首开始放。
     /// 没有网易云 id 的卡片（理论上不会有）给一句明确提示，不假装在播。
     @MainActor
     private func playSharedSong(_ info: MusicCardInfo) {
+        guard let song = makeSong(id: info.id, name: info.name,
+                                  artist: info.artist, cover: info.cover) else {
+            chatToast = "这首歌没有可播放的地址"
+            return
+        }
+        Task { await MusicPlayer.shared.playInQueue([song], startAt: 0) }
+    }
+
+    /// 卡片 / 邀请卡 → `NeteaseSong`（两处共用，别再各写一遍 cover 清洗）。
+    private func makeSong(id: Int64, name: String, artist: String, cover raw: String) -> NeteaseSong? {
+        guard id > 0 else { return nil }
+        var cover = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cover.hasPrefix("http://") {
+            cover = "https://" + cover.dropFirst("http://".count)
+        }
+        return NeteaseSong(id: id,
+                           name: name.isEmpty ? "这首歌" : name,
+                           artist: artist,
+                           album: "",
+                           durationMs: 0,
+                           cover: URL(string: cover),
+                           fee: 0)
+    }
+
+    // MARK: - AI「想和你一起听」（2026-12-14，零服务层）
+
+    /// 这张邀请卡的按钮是否已经是「一起听着」：
+    /// 本页点过（`@State`）或者本机标记过（退出重进仍然认）。
+    private func inviteAccepted(_ m: Msg) -> Bool {
+        guard let info = ListenInviteInfo.decode(m.invite) else { return false }
+        return acceptedInvites.contains(m.id)
+            || ListenInviteAcceptance.isAccepted(persona: persona.id, song: info.songId)
+    }
+
+    /// 点「一起听」：**本地**进播放器 —— 不请求服务端、不建房间、不同步状态。
+    ///
+    /// 顺序有讲究：
+    /// 1. 先把按钮状态钉住（立刻变「一起听着」并禁用，连点也只会进一次）；
+    /// 2. 收起键盘（键盘在的话整屏 overlay 会被它顶住）；
+    /// 3. 播放器「一起听模式 + 当前角色」写进 AppStorage（`MusicPlayerView` 读这两个键）；
+    /// 4. 这首歌进队列、从 0 开始放（`playInQueue` 内部就是「加载地址 → play」）；
+    /// 5. 最后淡入播放页。
+    @MainActor
+    private func acceptListenInvite(_ m: Msg, _ info: ListenInviteInfo) {
+        acceptedInvites.insert(m.id)
+        ListenInviteAcceptance.markAccepted(persona: persona.id, song: info.songId)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+        UserDefaults.standard.set(true, forKey: "aevisMusicTogether")
+        UserDefaults.standard.set(persona.id, forKey: "aevisMusicPersonaID")
+        if let song = makeSong(id: info.songId, name: info.songName,
+                               artist: info.artist, cover: info.coverUrl) {
+            Task { await MusicPlayer.shared.playInQueue([song], startAt: 0) }
+        } else {
+            chatToast = "这首歌没有可播放的地址"
+        }
+        withAnimation(.easeInOut(duration: 0.26)) { showTogetherPlayer = true }
+    }
+
+    /// 本地触发入口（后端 `listen_invite` 还没上线时的兜底链路）：
+    /// 长按歌卡 →「让 TA 邀请我一起听」= 以 TA 的身份当场补一条邀请卡。
+    ///
+    /// TODO(后端)：后端在 AI 回复里补上 `<listen_invite>{…}</listen_invite>` 之后，
+    /// 正常路径是 `performSend` 收尾处解析（见那里的 `ListenInviteMarkup.split`），
+    /// 这个入口仍然保留 —— 用户主动索要邀请本来就该有。
+    @MainActor
+    private func askListenInvite(_ info: MusicCardInfo) {
         guard info.id > 0 else {
             chatToast = "这首歌没有可播放的地址"
             return
         }
-        var cover = info.cover.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cover.hasPrefix("http://") {
-            cover = "https://" + cover.dropFirst("http://".count)
+        let invite = ListenInviteInfo(songId: info.id,
+                                      songName: info.name,
+                                      artist: info.artist,
+                                      coverUrl: info.cover,
+                                      reason: "")
+        var card = Msg(role: "assistant", content: "（把另一只耳机递过来）这首，一起听吧。")
+        card.invite = invite.encoded()
+        msgs.append(card)
+        LocalStore.save(pid: persona.id, msgs: msgs)
+        LocalStore.notifyConvsChanged()
+        chatToast = "TA 发出了「一起听」邀请"
+    }
+
+    /// 当前正在听什么（塞进发消息时的上下文，见 `performSend`）。
+    ///
+    /// 只要「在一起听」模式且播放器里有歌就带上；歌词取**当前这一句**（`MusicLRC.index`），
+    /// 让 TA 知道你在听哪句，而不是只知道歌名。**只改 payload，不改落盘的 content。**
+    @MainActor
+    private func listeningContextLine() -> String? {
+        let player = MusicPlayer.shared
+        guard let song = player.song else { return nil }
+        // 个人听模式不带：只有「一起听」才是两个人共享的语境
+        guard UserDefaults.standard.object(forKey: "aevisMusicTogether") as? Bool ?? true else {
+            return nil
         }
-        let song = NeteaseSong(id: info.id,
-                               name: info.name.isEmpty ? "这首歌" : info.name,
-                               artist: info.artist,
-                               album: "",
-                               durationMs: 0,
-                               cover: URL(string: cover),
-                               fee: 0)
-        Task { await MusicPlayer.shared.playInQueue([song], startAt: 0) }
+        let artist = song.artist.isEmpty ? "未知歌手" : song.artist
+        var line = "（此刻我正在和你一起听《\(song.name)》- \(artist)"
+        let sec = Int(player.elapsed.rounded())
+        if sec > 0 {
+            line += "，已经放到 \(sec / 60):" + String(format: "%02d", sec % 60)
+        }
+        let lyric = currentLyricLine(songID: song.id)
+        if !lyric.isEmpty { line += "，正唱到「\(lyric)」" }
+        if !player.isPlaying { line += "，现在是暂停的" }
+        line += "。顺着这个语境接话，别反问我是不是在听。）"
+        // AI 怎么发起邀请：把协议直接写进上下文，模型照抄一行，客户端就能渲染成卡片。
+        // 这是「AI 主动邀请」在**零服务层**下的唯一入口（不靠后端下发字段）：
+        // `ListenInviteMarkup.split` 负责剥标记，这里负责告诉模型标记长什么样。
+        // TODO(后端)：后端若在 system 里统一下发同一套协议，这段可以删掉，协议本身不变。
+        if song.id > 0 {
+            let sample = ListenInviteInfo(songId: song.id, songName: song.name,
+                                          artist: artist,
+                                          coverUrl: song.cover?.absoluteString ?? "",
+                                          reason: "想和你一起听这首").encoded()
+            line += "\n（想主动邀我一起听某首歌时，在回复里单独一行写 "
+            line += "<listen_invite>\(sample)</listen_invite>，"
+            line += "字段换成那首歌的真实信息；App 会把它渲染成卡片。不邀请时别出现这个标记。）"
+        }
+        return line
+    }
+
+    /// 当前这一句歌词（没有歌词文件 / 还没唱到第一句 → 空串）。
+    @MainActor
+    private func currentLyricLine(songID: Int64) -> String {
+        let lines = MusicStore.shared.lines(for: songID)
+        guard !lines.isEmpty,
+              let i = MusicLRC.index(in: lines, at: MusicPlayer.shared.elapsed),
+              lines.indices.contains(i) else { return "" }
+        return lines[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - 底部悬浮区（2026-11-25）
@@ -1313,8 +1570,14 @@ struct ChatView: View {
     /// 2026-12-04 用户：「现在是长按输入框直接开始录音，不对」——改成点一下先切模式。
     private var micGlyph: some View {
         Button {
-            voiceMode.toggle()
-            if !voiceMode, speech.recording { speech.cancel() }
+            if voiceMode {
+                // 切回键盘时把正在录的那段扔掉（文件也删），别留半条
+                if recorder.isRecording { recorder.cancel() }
+                voiceCancelArmed = false
+                voiceMode = false
+            } else {
+                voiceMode = true
+            }
         } label: {
             Image(systemName: voiceMode ? "keyboard" : "mic")
                 .font(.ae(size: 20))
@@ -1326,47 +1589,298 @@ struct ChatView: View {
         .accessibilityLabel(voiceMode ? "切换到键盘" : "切换到语音")
     }
 
-    /// 「按住 说话」大按钮（微信式第二步）：按住录音、松手结束、上滑取消。
+    // MARK: - 语音面板（2026-12-14 重做）
+
+    /// 语音模式下、输入条上方那一行：左「原声 / 文字」二选一，右录音计时 + 实时波形。
+    ///
+    /// 为什么把模式切换放在这里而不是塞进输入条：输入条已经挤了「猫头 / 按住说话 / 麦 / 加号」，
+    /// 再塞分段控件每个热区都会小于 44pt。独立一行既好点，也能把「两种模式的区别」写清楚。
+    private var voicePanel: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 2) {
+                voiceModeChip("原声", value: "voice", icon: "waveform")
+                voiceModeChip("文字", value: "text", icon: "text.bubble")
+            }
+            .padding(2)
+            .glassSurface(
+                in: Capsule(),
+                tint: Color.adaptive(dark: Color.hex(0x2A2D36), light: .white),
+                fillOpacity: 0.72,
+                darkFillOpacity: 0.86)
+
+            Spacer(minLength: 4)
+
+            if recorder.isRecording {
+                Text(timeText(recorder.elapsed))
+                    .font(.ae(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(voiceCancelArmed ? Color.red : AE.accent)
+                voiceWaveBars
+            } else if voiceBusy {
+                ProgressView().controlSize(.mini)
+                Text("转文字…")
+                    .font(.ae(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+            } else {
+                Text(voiceSendMode == "text" ? "转成文字后再发" : "TA 收到的是语音条 + 文字")
+                    .font(.ae(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+        }
+        .padding(.horizontal, 12)
+        .transition(.opacity)
+        .animation(.easeOut(duration: 0.18), value: voiceMode)
+    }
+
+    /// 「原声 / 文字」单颗胶囊。选中用实色深墨靛蓝（白字对比 8:1 以上），未选中全透明。
+    private func voiceModeChip(_ title: String, value: String, icon: String) -> some View {
+        Button {
+            guard !recorder.isRecording else { return }
+            voiceSendMode = value
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.ae(size: 10.5, weight: .medium))
+                Text(title).font(.ae(size: 12, weight: .medium))
+            }
+            .foregroundStyle(voiceSendMode == value ? Color.white : AE.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(voiceSendMode == value ? AE.accentDeep : Color.clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(recorder.isRecording)
+        .accessibilityLabel(value == "voice" ? "发送原声语音" : "发送转写文字")
+        .accessibilityAddTraits(voiceSendMode == value ? AccessibilityTraits.isSelected : [])
+    }
+
+    /// 录音时的实时波形（26 根，来自 `VoiceRecorder.levels`）。
+    private var voiceWaveBars: some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(Array(recorder.levels.enumerated()), id: \.offset) { pair in
+                Capsule(style: .continuous)
+                    .fill(voiceCancelArmed ? Color.red.opacity(0.75) : AE.accent.opacity(0.85))
+                    .frame(width: 2, height: 3 + pair.element * 16)
+            }
+        }
+        .frame(height: 20)
+        .animation(.linear(duration: 0.05), value: recorder.levels)
+    }
+
+    /// 「按住 说话」大按钮：按住录音、松手发送、上滑取消（微信式第二步）。
+    /// 计时/波形在上面的 `voicePanel`，这里只管手势与文案 —— 一块区域一个手势，别互相抢。
     private var holdToTalkButton: some View {
-        Text(speech.recording ? "松开 发送" : "按住 说话")
+        Text(holdToTalkTitle)
             .font(.ae(size: 14, weight: .medium))
-            .foregroundStyle(speech.recording ? Color.white : AE.textPrimary)
+            .foregroundStyle(recorder.isRecording ? Color.white : AE.textPrimary)
             .frame(maxWidth: .infinity)
             .frame(height: 36)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(speech.recording
-                          ? (cancelZone ? AE.textSecondary : AE.accent)
+                    .fill(recorder.isRecording
+                          ? (voiceCancelArmed ? Color.red.opacity(0.88) : AE.accent)
                           : AE.textSecondary.opacity(0.10))
             )
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
-                        if recordStartedAt == nil {
-                            recordStartedAt = Date()
-                            speech.baseText = input
-                            speech.start()
+                        if !recorder.isRecording, !voiceBusy, voiceDraft == nil {
+                            recorder.clearError()
+                            recorder.begin()
                         }
-                        // 上滑超过 60pt = 取消区
-                        cancelZone = v.translation.height < -60
+                        // 上滑 60pt = 取消区（和微信一致），松手就丢弃这一段
+                        voiceCancelArmed = v.translation.height < -60
                     }
-                    .onEnded { _ in
-                        let dur = Date().timeIntervalSince(recordStartedAt ?? Date())
-                        recordStartedAt = nil
-                        if dur < 1.0 {
-                            // <1 秒：整段丢弃并提示，不发送
-                            speech.cancel()
-                            speech.hint = "说话时间太短"
-                        } else if cancelZone {
-                            speech.cancel()
-                        } else {
-                            speech.finish()
-                        }
-                        cancelZone = false
-                    }
+                    .onEnded { _ in endVoiceGesture() }
             )
-            .accessibilityLabel("按住说话")
+            .accessibilityLabel(holdToTalkTitle)
+    }
+
+    private var holdToTalkTitle: String {
+        if voiceBusy { return "正在转成文字…" }
+        if recorder.isRecording { return voiceCancelArmed ? "松开手指，取消发送" : "松开 发送" }
+        return "按住 说话"
+    }
+
+    /// 松手：在取消区就删文件，否则收尾拿 `VoiceClip` 去转写。
+    private func endVoiceGesture() {
+        let armed = voiceCancelArmed
+        voiceCancelArmed = false
+        // 没真正开录（首次授权弹框 / 设备不可用）就什么都不做，别发一条空语音
+        guard recorder.isRecording else { return }
+        if armed {
+            recorder.cancel()
+            return
+        }
+        guard let clip = recorder.finish() else { return }
+        Task { await deliverVoice(clip) }
+    }
+
+    private func timeText(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    /// 顶部提示条文案：录音中 → 转写中 → 错误。
+    private var voiceBanner: String {
+        if recorder.isRecording {
+            return voiceCancelArmed ? "松开手指，取消发送" : "松开 发送 · 上滑 取消"
+        }
+        if voiceBusy { return "正在把语音转成文字…" }
+        return recorder.errorText
+    }
+
+    private var voiceBannerColor: Color {
+        if recorder.isRecording { return voiceCancelArmed ? Color.red : AE.accent }
+        if voiceBusy { return AE.textSecondary }
+        return Color.red
+    }
+
+    // MARK: - 语音发送（转写 → 落消息 → 同一轮 SSE）
+
+    /// 一段录音的下游：转写 → 有文字就直接发，没文字就弹「手动输入」确认页。
+    ///
+    /// 降级链路写在 `VoiceTranscriber` 里（后端 ASR 未上线 → 系统识别 → 手输）。
+    /// 这里只负责：拿不到文字时**不装死**，明确让用户补一句。
+    @MainActor
+    private func deliverVoice(_ clip: VoiceClip) async {
+        guard session.token != nil else {
+            VoiceStore.remove(VoiceStore.relative(clip.url))
+            errorKind = .relogin
+            withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
+            return
+        }
+        if !NetState.isOnline {
+            VoiceStore.remove(VoiceStore.relative(clip.url))
+            errorKind = .retry
+            withAnimation { error = "当前处于离线状态，语音发送需要联网。请检查网络后重试。" }
+            return
+        }
+
+        voiceBusy = true
+        let text = await VoiceTranscriber.transcribe(url: clip.url, token: session.token)
+        voiceBusy = false
+
+        let mode: VoiceDraft.Mode = voiceSendMode == "text" ? .text : .voice
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            // 降级方案：转不出来就让用户自己敲字（原声模式仍可先试听这段录音）
+            voiceDraft = VoiceDraft(url: clip.url, duration: clip.duration,
+                                    mode: mode, text: "")
+            return
+        }
+        await sendVoice(clip: clip, text: trimmed, mode: mode)
+    }
+
+    /// 真正落消息并让 AI 回一条。
+    ///
+    /// **两种模式发给 AI 的都是 `text`**（用户口径：「AI 拿到的东西还是文字」）：
+    /// · 原声 → 先插一条语音气泡（`audio` + `duration` + `isVoice`），再 `appendText: false`
+    ///   让这一轮只发请求、不重复插一条文本消息；
+    /// · 文字 → 音频文件立刻删掉，走普通 `performSend`（消息里只有 `text`）。
+    @MainActor
+    private func sendVoice(clip: VoiceClip, text: String, mode: VoiceDraft.Mode) async {
+        if mode == .text {
+            VoiceStore.remove(VoiceStore.relative(clip.url))
+            await performSend(text: text)
+            return
+        }
+        var mine = Msg(role: "user", content: text)
+        mine.id = UUID()
+        mine.audio = VoiceStore.relative(clip.url)
+        mine.duration = clip.duration
+        mine.isVoice = true
+        msgs.append(mine)
+        LocalStore.save(pid: persona.id, msgs: msgs)
+        await performSend(text: "", appendText: false, voice: true)
+    }
+
+    /// 手动输入确认页里点「发送」。
+    private func sendVoiceDraft() {
+        guard let d = voiceDraft else { return }
+        let text = d.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        VoicePlayer.shared.stop()
+        voiceDraft = nil
+        Task { await sendVoice(clip: VoiceClip(url: d.url, duration: d.duration),
+                               text: text, mode: d.mode) }
+    }
+
+    /// 取消这段语音：删文件，不留垃圾。
+    private func cancelVoiceDraft() {
+        if let d = voiceDraft { VoiceStore.remove(VoiceStore.relative(d.url)) }
+        VoicePlayer.shared.stop()
+        voiceDraft = nil
+    }
+
+    /// 手动输入确认页（只在「转不出文字」时出现）。
+    ///
+    /// 原声模式会先放一个可试听的小条：用户能确认录的是不是自己想说的那段；
+    /// 文字模式没这个必要（反正只发文字）。
+    private func voiceDraftSheet(_ draft: VoiceDraft) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("这段语音没转出文字")
+                    .font(.ae(size: 17, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Text(draft.mode == .voice
+                     ? "补一句文字就能发：消息里是语音条，TA 收到的仍然是这段文字。"
+                     : "补一句文字就能发。")
+                    .font(.ae(size: 12))
+                    .foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if draft.mode == .voice {
+                // 试听这段录音：原声模式下用户得能确认「录的是不是我想说的那段」
+                VoicePreviewRow(id: draft.id,
+                                url: VoiceStore.resolve(VoiceStore.relative(draft.url)),
+                                duration: draft.duration)
+            }
+
+            ZStack(alignment: .topLeading) {
+                if (voiceDraft?.text ?? "").isEmpty {
+                    Text("比如：今天好累，想早点睡")
+                        .font(.ae(size: 14))
+                        .foregroundStyle(AE.textSecondary.opacity(0.75))
+                        .padding(.horizontal, 5).padding(.vertical, 8)
+                }
+                TextEditor(text: Binding(
+                    get: { voiceDraft?.text ?? "" },
+                    set: { voiceDraft?.text = $0 }
+                ))
+                .font(.ae(size: 14))
+                .frame(height: 96)
+                .scrollContentBackground(.hidden)
+                .background(Color.clear)
+            }
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(AE.accentSoft))
+
+            HStack(spacing: 12) {
+                Button("取消") { cancelVoiceDraft() }
+                    .font(.ae(size: 14))
+                    .foregroundStyle(AE.textSecondary)
+                Spacer()
+                Button { sendVoiceDraft() } label: {
+                    Text("发送")
+                        .font(.ae(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 20).frame(height: 36)
+                        .background(AE.accentDeep, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled((voiceDraft?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity((voiceDraft?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(AE.card)
     }
 
     /// 括号内容变浅：`（）()【】[]` 六种括号，用正文色 55% 透明度（与安卓 `chatAnnotated` 同一套）。
@@ -1574,6 +2088,15 @@ struct ChatView: View {
         guard let lastUserIdx = msgs.lastIndex(where: { $0.role == "user" }) else { return }
         let lastUser = msgs[lastUserIdx]
 
+        // 语音（2026-12-14）：气泡和音频文件都留着，只砍掉这一轮的残骸重开一轮。
+        // `content` 就是转写文本，重发仍按「语音」走（payload 顶层还带 is_voice）。
+        if lastUser.isVoice {
+            msgs = Array(msgs.prefix(through: lastUserIdx))
+            LocalStore.save(pid: persona.id, msgs: msgs)
+            await performSend(text: "", allowLineRetry: true, appendText: false, voice: true)
+            return
+        }
+
         if !lastUser.music.isEmpty {
             // 卡片（`content` 是给模型的说明，`music` 是界面载荷）：卡片保留，只清掉这一轮的回复。
             msgs = Array(msgs.prefix(through: lastUserIdx))
@@ -1598,7 +2121,7 @@ struct ChatView: View {
     /// 所以 `text` 是空串也不能提前 return。
     @MainActor
     private func performSend(text: String, allowLineRetry: Bool = true,
-                             appendText: Bool = true) async {
+                             appendText: Bool = true, voice: Bool = false) async {
         guard let token = session.token else {
             errorKind = .relogin
             withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
@@ -1637,14 +2160,37 @@ struct ChatView: View {
         error = ""
         errorKind = .none
         // 只带最近 20 条；dropLast 去掉刚插入的空 assistant，别把空内容发给模型
-        let payload = msgs.dropLast().suffix(20).map { ["role": $0.role, "content": $0.content] }
+        // 2026-12：分享卡片的 `content` 是短句（列表预览用），发给模型时换成**完整版**
+        // （见 `modelContent(for:)`）—— 界面短、模型全，两不耽误。
+        var payload = msgs.dropLast().suffix(20).map {
+            ["role": $0.role, "content": modelContent(for: $0)]
+        }
+        // 2026-12-14：正在一起听什么，塞进**这一轮**的上下文（歌名 + 进度 + 当前这句歌词）。
+        // 追加到最后一条（就是用户刚发的那句）后面，不新插 system —— 新插一条 system 会让
+        // `messagesWithPersona` 以为「已经有人设了」而跳过拼接，人设就没了。
+        if let listening = listeningContextLine(), !payload.isEmpty {
+            let last = payload.count - 1
+            let base = payload[last]["content"] ?? ""
+            payload[last]["content"] = base.isEmpty ? listening : base + "\n\n" + listening
+        }
 
         do {
-            let full = try await streamReply(token: token, payload: payload, buffer: buffer)
+            let full = try await streamReply(token: token, payload: payload,
+                                             buffer: buffer, voice: voice)
+            // 2026-12-14：AI 回复里可能带着「想和你一起听」的指令块（`<listen_invite>{…}</listen_invite>`）。
+            // 当场剥出来：正文照常落 `content`，载荷落 `invite` —— 界面渲染成卡片，不是一坨 JSON。
+            // TODO(后端)：`listen_invite` 字段后端还没上线，这里按标签协议先兼容；后端补上即生效。
+            let parsed = ListenInviteMarkup.split(full)
+            let finalText = parsed.text.trimmingCharacters(in: .whitespacesAndNewlines)
             // 收尾：用完整文本校准（防止增量回调排队丢帧），落盘 + 触发云备份
             await MainActor.run {
                 if let i = msgs.firstIndex(where: { $0.id == assistantID }) {
-                    msgs[i].content = full
+                    // 只用剥完标记的正文：纯邀请卡时它是空串（气泡靠 `invite` 渲染），
+                    // 绝不能把原来的 `full`（里面还带着 JSON 指令）落盘。
+                    msgs[i].content = finalText
+                    if let invite = parsed.invite {
+                        msgs[i].invite = invite.encoded()
+                    }
                     scrollTick += 1
                 }
                 LocalStore.save(pid: persona.id, msgs: msgs)
@@ -1652,7 +2198,13 @@ struct ChatView: View {
                 // 推的是同一份「本地全量 → 云端整包覆盖」，语义没变，只是少打几十次请求。
                 PersonaCloudSync.shared.onMessageSent(token: token)
                 // 最终完整回复落库后发一次本地通知（流式中不弹）。
-                notifyAssistantReply(full)
+                // 纯邀请卡（正文为空）用卡片文案当通知正文，别推一条空白通知。
+                if parsed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   let invite = parsed.invite {
+                    notifyAssistantReply("想和你一起听《\(invite.songName)》")
+                } else {
+                    notifyAssistantReply(parsed.text)
+                }
             }
         } catch {
             // 线路回落已由 APIClient.sendChatStream 内部完成（直连→北京）。
@@ -1698,7 +2250,8 @@ struct ChatView: View {
     /// model 用**该角色**选中的模型（modelForPersona）；temperature 用该角色温度设置。
     @MainActor
     private func streamReply(
-        token: String, payload: [[String: String]], buffer: StreamBuffer
+        token: String, payload: [[String: String]], buffer: StreamBuffer,
+        voice: Bool = false
     ) async throws -> String {
         // 模型 id 现在完全来自服务端（`/v1/llm/models` 的 default 或用户选择）。
         // 还没拉到列表时**不能**瞎猜一个模型发出去 —— 那等于客户端替服务端做计费决策，
@@ -1721,6 +2274,12 @@ struct ChatView: View {
             persona: chatPersona,
             // 2.70：环境说明跟在人设后空一行，让模型能读到城市 / 天气 / 时间。
             env: env,
+            // 2026-12-14 语音：请求体顶层带两个标记（**不塞进 messages** ——
+            // `/v1/llm/chat` 会把 messages 原样转发上游，多出来的键可能直接 400）。
+            // 后端接上后：`is_voice=true` 时可以在 system 里补一句「用户这条是语音说的，
+            // 你收到的是转写文字，别把它当成打字」。客户端已经用正文前缀
+            // `[语音消息 0:05]` 做了同样的提示（见 `modelContent`），不依赖后端也能生效。
+            extra: voice ? (["is_voice": true, "msg_type": "voice"] as [String: Any]) : nil,
             onDelta: { delta in
                 // 2026-12-08：onDelta 在 URLSession 后台线程串行回调，只往缓冲里堆文本；
                 // 不碰 @State、不逐字刷新气泡（气泡要整条弹出）。
@@ -1843,173 +2402,6 @@ private struct InputBarTopKey: PreferenceKey {
     }
 }
 
-/// 本地语音输入（ASR，2026-11-24）。替代原来的 TTS。
-///
-/// 流程（微信式「按住说话」）：
-///   按下麦克风 → 请求麦克风+语音识别权限 → 起 AVAudioEngine 录音 + 实时识别，
-///   partial 结果经 `transcript` 冒给界面写进输入框；松手 `finish()` 结束并保留最终文字；
-///   上滑 `cancel()` 丢弃。
-///
-/// 防崩要点（最常见的内存/崩溃点，逐条处理）：
-///   · 每次开始前先 `engine.stop()` + `removeTap` + `request.endAudio()`，绝不复用旧 tap/request；
-///   · `removeTap` 只在确实装过 tap 时调（没装还调会抛 NSException，Swift 抓不住）；
-///   · 结束时严格顺序：stop engine → removeTap → endAudio → 会话失活；
-///   · 识别结束（isFinal）后把 `task`/`request` 置 nil，不复用。
-final class SpeechInput: ObservableObject {
-    @Published var transcript = ""      // 实时识别文本（base + partial）
-    @Published var recording = false    // 是否正在录音
-    @Published var hint = ""            // 顶部提示（录音中 / 不可用原因）
-
-    /// 录音开始前输入框里已有的文字，识别结果拼在它后面。
-    var baseText = ""
-
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
-    private let engine = AVAudioEngine()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-    private var tapInstalled = false
-    /// 松手早于权限返回时的「待停」标记：权限一通过就立刻收尾，避免卡在录音态。
-    private var stopRequested = false
-
-    // MARK: - 权限
-
-    /// 先语音识别、再麦克风，都通过才算可用。全部主线程回调。
-    private func ensurePermission(_ done: @escaping (Bool) -> Void) {
-        SFSpeechRecognizer.requestAuthorization { status in
-            DispatchQueue.main.async {
-                guard status == .authorized else { done(false); return }
-                AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                    DispatchQueue.main.async { done(granted) }
-                }
-            }
-        }
-    }
-
-    // MARK: - 开始 / 结束 / 取消
-
-    func start() {
-        stopRequested = false
-        hint = ""
-        guard let recognizer, recognizer.isAvailable else {
-            hint = "语音输入不可用"
-            return
-        }
-        ensurePermission { [weak self] ok in
-            guard let self else { return }
-            guard ok else {
-                self.hint = "语音输入不可用（未授权麦克风或语音识别）"
-                return
-            }
-            // 权限弹窗期间用户已松手 → 直接收尾，别起录音
-            if self.stopRequested { self.stopRequested = false; return }
-            do {
-                try self.beginSession()
-            } catch {
-                self.hint = "语音输入不可用"
-                self.teardown()
-            }
-        }
-    }
-
-    private func beginSession() throws {
-        // 先彻底清干净上一次（含 task/request 置 nil），避免复用崩溃
-        teardown()
-
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
-
-        let req = SFSpeechAudioBufferRecognitionRequest()
-        req.shouldReportPartialResults = true
-        request = req
-
-        let node = engine.inputNode
-        let fmt = node.outputFormat(forBus: 0)
-        node.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buffer, _ in
-            self?.request?.append(buffer)
-        }
-        tapInstalled = true
-
-        engine.prepare()
-        try engine.start()
-
-        task = recognizer?.recognitionTask(with: req) { [weak self] result, error in
-            guard let self else { return }
-            DispatchQueue.main.async {
-                if let result {
-                    let text = result.bestTranscription.formattedString
-                    self.transcript = self.baseText + text
-                    // 识别结束：彻底清理 task/request（用户要的「别复用」）。
-                    // 在自己的回调里只置 nil、不 cancel 自己。
-                    if result.isFinal { self.teardown(cancelTask: false) }
-                }
-                if error != nil {
-                    // 识别出错：若还在录音就彻底收尾；已有部分结果则保留，别把用户说的吞掉
-                    if self.recording { self.teardown(cancelTask: false) }
-                }
-            }
-        }
-        recording = true
-        hint = "松开结束，上滑取消"
-    }
-
-    /// 松手：结束录音、保留最终文字（不自动发送）。
-    func finish() {
-        if !recording { stopRequested = true; return }   // 还没真正开始（权限未回），标记待停
-        finishInternal()
-    }
-
-    /// 上滑取消：丢弃这段识别，还原到录音前的输入。
-    func cancel() {
-        stopRequested = true
-        if recording {
-            task?.cancel()
-            transcript = baseText
-            finishInternal(cancelled: true)
-        }
-        hint = ""
-    }
-
-    /// 停止引擎 + 摘 tap + endAudio + 会话失活；`task` 交给自然收尾或取消。
-    private func finishInternal(cancelled: Bool = false) {
-        teardownEngineOnly()
-        recording = false
-        hint = ""
-        if cancelled {
-            task?.cancel()
-            task = nil
-            request = nil
-        }
-        // 非取消：等 recognitionTask 的 isFinal 回调里再彻底置 nil（见下）
-    }
-
-    /// 只停录音链路，不动 task/request 的收尾（开始前 & 结束时都用）。
-    private func teardownEngineOnly() {
-        if engine.isRunning { engine.stop() }
-        if tapInstalled {
-            engine.inputNode.removeTap(onBus: 0)
-            tapInstalled = false
-        }
-        request?.endAudio()
-        do {
-            try AVAudioSession.sharedInstance()
-                .setActive(false, options: .notifyOthersOnDeactivation)
-        } catch { /* 忽略：失活失败不影响下次 */ }
-    }
-
-    /// 彻底清理。`cancelTask=false` 用于「isFinal 回调里」——不要在识别任务自己的
-    /// 回调栈里 cancel 自己（只是置 nil 让它自然结束即可）。
-    private func teardown(cancelTask: Bool = true) {
-        teardownEngineOnly()
-        if cancelTask { task?.cancel() }
-        task = nil
-        request = nil
-        tapInstalled = false
-        recording = false
-        hint = ""
-    }
-}
-
 // MARK: - 气泡进场动效（2026-12-03 起；2026-12-08 改成「整条弹出」）
 
 /// SSE 增量缓冲。
@@ -2117,4 +2509,48 @@ private struct PressScaleButtonStyle: ButtonStyle {
             .animation(.spring(response: 0.22, dampingFraction: 0.7),
                        value: configuration.isPressed)
     }
+}
+
+// MARK: - 「一起听」邀请 → 播放页（2026-12-14）
+
+/// 从邀请卡点进播放页的转场外壳。
+///
+/// 用户口径是「**淡入**切到播放器页」，但 `fullScreenCover` 的转场是系统写死的上滑 ——
+/// 所以这里只做一件事：内容 0.26s 渐显（上滑过程中画面淡进来，收尾是干净的整屏）。
+/// 减弱动态效果时直接到位，不做多余的淡入。
+private struct TogetherPlayerCover: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+
+    var body: some View {
+        // 播放页本身仍然是工程里**唯一**那一个（`MusicView` = `MusicPlayerView`，含一起听）
+        MusicView()
+            .opacity(appeared || reduceMotion ? 1 : 0)
+            .onAppear {
+                if reduceMotion { appeared = true; return }
+                withAnimation(.easeOut(duration: 0.26)) { appeared = true }
+            }
+    }
+}
+
+// MARK: - 语音草稿（2026-12-14）
+
+/// 「转不出文字」时的手动输入确认页数据。
+///
+/// 三种来源都落在这里：后端 ASR 没上线 / 系统识别失败 / 用户说的太轻。
+/// `url` 是录音文件的绝对路径（还没决定发原声还是发文字，所以文件先留着）；
+/// 发文字或取消时由 `ChatView.sendVoiceDraft` / `cancelVoiceDraft` 删掉，不留孤儿文件。
+private struct VoiceDraft: Identifiable {
+    enum Mode: String {
+        /// 发原声：消息里是语音条，AI 收到转写文字
+        case voice
+        /// 发文字：只发文字，音频文件转写完即删
+        case text
+    }
+
+    let id = UUID()
+    var url: URL
+    var duration: Double
+    var mode: Mode
+    var text: String
 }
