@@ -33,7 +33,10 @@ final class BackgroundKeepAlive: ObservableObject {
     ///
     /// 由 `MusicPlayer.activateSession()` 在真正接管时置 true，之后不再复位：
     /// 类别已经是音乐设的 `.playback`，保活照样能在后台跑，只是不再抢所有权。
-    static var musicOwnsSession = false
+    /// `nonisolated(unsafe)`：只被 `MusicView`（主线程）写一次，别处只读，
+    /// 但 `VoiceAudioSession.endRecording()` 是 nonisolated 静态函数，
+    /// 走 main-actor 隔离会让 Release 编译直接报错（run 214 就是这么挂的）。
+    nonisolated(unsafe) static var musicOwnsSession = false
 
     private var player: AVAudioPlayer?
     private var playing = false
