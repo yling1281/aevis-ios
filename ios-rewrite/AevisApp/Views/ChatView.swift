@@ -116,6 +116,12 @@ struct ChatView: View {
     @State private var showRecall = false
     @State private var recallMsg = ""
     @AppStorage("aevisBubbleCompact") private var bubbleCompact = false
+    /// 气泡形状（2026-12-14 用户：「它这个气泡调节也可以做」）。
+    /// 存的是**圆角半径**本身，不是档位索引 —— 渲染处直接 `CGFloat(bubbleRadiusStored)`，
+    /// 老用户没这个键时默认 20 = 原来的 `AEGlass.bubbleRadius`，视觉零变化。
+    @AppStorage("aevisBubbleRadius") private var bubbleRadiusStored = 20
+    /// 「+」面板里的「气泡」→ 独立玻璃设置面板
+    @State private var showBubbleSheet = false
     @AppStorage("aevisAutoTranslate") private var autoTranslate = false
 
     // MARK: - 语音消息（2026-12-14 整块重做）
@@ -171,6 +177,15 @@ struct ChatView: View {
 
     /// 三档字号（与安卓 msgSize 一致；行高 = ×1.45）
     private var fontSize: CGFloat { AE.chatFont(msgSize) }
+
+    /// 气泡圆角（2026-12-14 起可调）。
+    ///
+    /// `AEGlass.bubbleRadius` 是全局常量（20），别的地方还在用，**不改它**；
+    /// 这里只在聊天页把「用户选的档位」翻译成同一个量：
+    /// 24 柔和 / 20 标准（= 常量原值）/ 12 方正，其他任何值（脏数据）一律回落 20。
+    private var bubbleRadius: CGFloat {
+        bubbleRadiusStored == 24 || bubbleRadiusStored == 12 ? CGFloat(bubbleRadiusStored) : 20
+    }
 
     /// 2.70：实时从 PersonaStore 取当前角色 —— 角色设置在别的页面改了名字/头像/人设，
     /// 回到聊天页要立刻反映（而不是拿着导航时捕获的旧 Persona）。
@@ -477,7 +492,7 @@ struct ChatView: View {
         // 聊天页白膜压得轻：背景图看得清，文字靠气泡承载
         .appBackgroundIntensity(AEGlass.veilChat)
         // 2026-12-14：**不再有系统导航栏** —— 标题/返回/菜单全在自绘 `topBar` 里
-        // （参考图：左边两行磨砂胶囊，右边两个圆形玻璃按钮）。
+        // （参考图：左边两行磨砂胶囊，右边一颗圆形玻璃按钮 —— 狗头那颗已按用户要求删掉）。
         // 原来这里的 `.navigationTitle` + `.navigationBarTitleDisplayMode(.inline)` 已删，
         // 顶栏排在安全区内，所以不会被灵动岛/状态栏压住。
         .hidesCapsuleDock()
@@ -494,7 +509,7 @@ struct ChatView: View {
         // 用户口径：三点直接跳角色设置整页，不要在聊天页再套一层半屏菜单。
         // 清空会话 / 置顶 / 重命名 / 导出这些仍在「聊天列表左滑」里（ChatListView 用的同一个
         // ConvMenuSheet），聊天内只保留「角色设置」这一条主路径。
-        // 现在入口是 topBar 右侧第二颗圆形玻璃按钮（三横线）。
+        // 现在入口是 topBar 右侧那颗圆形玻璃按钮（三横线）。
         .sheet(isPresented: Binding(
             get: { shareURL != nil },
             set: { if !$0 { shareURL = nil } }
@@ -549,9 +564,10 @@ struct ChatView: View {
                     fillOpacity: 0.94,
                     darkFillOpacity: 0.94)
                 .padding(.horizontal, 16)
-                // 2026-12-14：顶栏改自绘后占 64pt（上 2 + 胶囊 56 + 下 6），
+                // 2026-12-14：顶栏改自绘后占 54pt（上 3 + 胶囊 46 + 下 5；胶囊原为 56/64），
                 // 浮条原本的 56 是给系统导航栏留的，会正好压在胶囊上 → 让到顶栏下面。
-                .padding(.top, 68)
+                // 胶囊收小后这条跟着 68 → 58（仍是「顶栏 + 4pt 呼吸」），不然会在胶囊下方空一大块。
+                .padding(.top, 58)
             }
         }
         .overlay(alignment: .bottom) {
@@ -571,6 +587,8 @@ struct ChatView: View {
         // 「+」面板：2026-12-12 用户明确不要全屏（「你那个更多直接全屏了，聊天页背景还只在那里面显示」），
         // 改回半屏玻璃 sheet —— 底下的聊天页和背景图仍然看得见。
         .sheet(isPresented: $showPlusPanel) { plusPanel }
+        // 「+」面板 →「气泡」：独立的半屏玻璃面板（形状 / 密度 / 字号三项都真的落到渲染处）
+        .sheet(isPresented: $showBubbleSheet) { bubbleSettingsSheet }
         // 语音没转出文字 → 手动输入确认页（转不出来时宁可让用户补一句，也不发一条空语音）
         .sheet(item: $voiceDraft) { draft in
             voiceDraftSheet(draft)
@@ -729,14 +747,17 @@ struct ChatView: View {
     // MARK: - 顶栏（2026-12-14 按用户参考图自绘）
     //
     // 参考图口径（用户原话）：「人家的上面和下面，左边的是表情包按钮（快捷）」。
-    // 上面 = 左边一颗**两行磨砂玻璃胶囊**（‹ 角色名 / 角色状态），右边**两个圆形玻璃按钮**；
+    // 上面 = 左边一颗**两行磨砂玻璃胶囊**（‹ 角色名 / 角色状态），右边**一颗圆形玻璃按钮**；
     // 系统导航栏整条藏掉（见 body 上的 `.toolbar(.hidden, for: .navigationBar)`），
     // 顶栏排在真实安全区内 —— 与刚上线的 `ToolsView.topBar` 同一套做法。
     //
-    // 三个按钮的分工（别串了）：
+    // 两个按钮的分工（别串了）：
     //   · 左胶囊（整颗可点）→ dismiss()，回会话列表；
-    //   · 右① 狗头/猫头 → 表情包页（`plusTab = 1`），和输入框左边那颗是同一个入口；
-    //   · 右② 三横线 → 角色设置整页（`showSettings`），原三点菜单的位置。
+    //   · 右① 三横线 → 角色设置整页（`showSettings`），原三点菜单的位置。
+    //
+    // 2026-12-14（用户原话「聊天框上面的那个狗头就不要了」）：原来右边是**两颗**
+    // 圆形玻璃按钮（狗头 + 三横线），狗头那颗已删掉 —— 表情包入口仍然在
+    // 输入栏左边的猫头、「+」面板的「表情包」块里，没有少能力，只是顶栏不再重复摆一个。
     private var topBar: some View {
         HStack(spacing: 8) {
             // 主标题沿用原有优先级：本地备注名优先，没备注才用角色本名。
@@ -751,16 +772,6 @@ struct ChatView: View {
 
             Spacer(minLength: 0)
 
-            // 表情包快捷键（猫头/狗头 = 我们自己的品牌 mascot）
-            ChatTopCircleButton(action: {
-                plusTip = ""
-                plusTab = 1
-                showPlusPanel = true
-            }) {
-                AevisMascotMark(pose: .front, size: 22)
-            }
-            .accessibilityLabel("表情包")
-
             // 菜单 → 角色设置整页（原 `.ellipsis.circle` 的行为原样保留）
             ChatTopCircleButton(action: { showSettings = true }) {
                 Image(systemName: "line.3.horizontal")
@@ -769,9 +780,10 @@ struct ChatView: View {
             }
             .accessibilityLabel("角色设置")
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 2)
-        .padding(.bottom, 6)
+        // 2026-12-14：胶囊从 56 收到 46、右边少一颗按钮，上下留白跟着收一点。
+        .padding(.horizontal, 14)
+        .padding(.top, 3)
+        .padding(.bottom, 5)
     }
 
     // MARK: - 滚到底（2026-12-12：修「发完消息没到最底」）
@@ -948,6 +960,18 @@ struct ChatView: View {
                     plusTile(icon: "paintbrush", label: "聊天背景")
                 }
                 .buttonStyle(.plain)
+
+                // 气泡设置（2026-12-14 用户：「加号，那个就是聊天气泡也要在那的」）：
+                // 和「聊天背景」同一套「先收面板再开下一个」的做法，避免 sheet 套 sheet。
+                Button {
+                    showPlusPanel = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                        showBubbleSheet = true
+                    }
+                } label: {
+                    plusTile(icon: "bubble.left.and.bubble.right", label: "气泡")
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 14)
 
@@ -991,6 +1015,156 @@ struct ChatView: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+    }
+
+    // MARK: - 「气泡」设置面板（2026-12-14）
+    //
+    // 用户原话：「你最好是分开来，和那个玻璃也要做一下，它这个气泡调节也可以做」——
+    // 所以不塞进「更多」网格里就地展开，而是**独立**一块半屏玻璃面板（430pt），
+    // 材质/清底/圆钮完全照 `plusPanel` 抄（`GlassBackdrop()` + `sheetClearBackground()`），
+    // 不另造一套玻璃。三项全部是真设置，分别落在：
+    //   · 形状 → `bubbleRadiusStored`（渲染处 `bubbleRadius`，本文件气泡 4 处圆角）
+    //   · 密度 → `bubbleCompact`（渲染处内边距 9/6 ↔ 12/9）
+    //   · 字号 → `msgSize`（渲染处 `fontSize` = `AE.chatFont`）
+    // 顶部那条预览用的就是同一套 圆角 / 内边距 / 字号，改哪个都能当场看见。
+
+    @ViewBuilder
+    private var bubbleSettingsSheet: some View {
+        ZStack {
+            GlassBackdrop()
+            VStack(spacing: 0) {
+                bubbleHeader
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        bubblePreview
+                        bubbleSection("气泡形状", options: ["柔和", "标准", "方正"],
+                                      index: bubbleRadiusIndex)
+                        bubbleSection("气泡密度", options: ["紧凑", "标准"],
+                                      index: bubbleCompactIndex)
+                        bubbleSection("字号", options: ["小", "标准", "大"],
+                                      index: $msgSize)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
+                }
+            }
+        }
+        .presentationDetents([.height(430)])
+        .presentationDragIndicator(.visible)
+        // 同 `plusPanel`：`.presentationBackground(.clear)` 是 16.4+，只能走兼容包装
+        .sheetClearBackground()
+    }
+
+    /// 顶部一行：左「气泡」+ 右侧玻璃「×」（形态照 `plusHeader`）。
+    private var bubbleHeader: some View {
+        HStack(spacing: 8) {
+            Text("气泡")
+                .font(.ae(size: 17, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Spacer(minLength: 0)
+            Button { showBubbleSheet = false } label: {
+                Image(systemName: "xmark")
+                    .font(.ae(size: 14, weight: .bold))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 34, height: 34)
+                    .glassSurface(in: Circle(), tint: AE.accent, fillOpacity: 0.12,
+                                  glassTint: AE.accent, interactive: true)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+    }
+
+    /// 实时预览：一条对方发来的假消息，圆角 / 内边距 / 字号与聊天页**同一套表达式**。
+    private var bubblePreview: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text("今天几点回来？")
+                .font(.ae(size: fontSize))
+                .lineSpacing(fontSize * 0.45)
+                .padding(.horizontal, bubbleCompact ? 9 : 12)
+                .padding(.vertical, bubbleCompact ? 6 : 9)
+                .background(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
+                    .fill(bubbleFill(mine: false)))
+                .clipShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+                .animation(.spring(response: 0.28, dampingFraction: 0.85), value: bubbleRadiusStored)
+                .animation(.spring(response: 0.28, dampingFraction: 0.85), value: bubbleCompact)
+                .animation(.easeInOut(duration: 0.2), value: msgSize)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 14)
+        // 预览底板：一层玻璃卡（浅 0.06），让半透气泡有东西可透，不悬空。
+        .glassSurface(cornerRadius: 18, tint: AE.accent, fillOpacity: 0.06,
+                      darkFillOpacity: 0.10)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("气泡预览：今天几点回来？")
+    }
+
+    /// 一块设置：13pt 灰标题 + 一排玻璃胶囊选项。
+    private func bubbleSection(_ title: String, options: [String], index: Binding<Int>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.ae(size: 13))
+                .foregroundStyle(AE.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            bubbleOptionRow(options, index: index)
+        }
+    }
+
+    /// 选项胶囊（`SettingsSegment` 的形态）：玻璃槽 + 白色滑块，滑块是指示器所以保持实色。
+    private func bubbleOptionRow(_ options: [String], index: Binding<Int>) -> some View {
+        HStack(spacing: 0) {
+            ForEach(options.indices, id: \.self) { i in
+                let on = index.wrappedValue == i
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        index.wrappedValue = i
+                    }
+                } label: {
+                    Text(options[i])
+                        .font(.ae(size: 13.5, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? AE.textPrimary : AE.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(Color.adaptive(dark: Color.hex(0x3C4256), light: .white))
+                                    .shadow(color: Color.black.opacity(0.07), radius: 3, y: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .glassSurface(cornerRadius: 12, tint: AE.accent, fillOpacity: 0.16,
+                      darkFillOpacity: 0.22)
+    }
+
+    /// 圆角三档 → 写回**半径本身**（24 / 20 / 12），脏数据在 `bubbleRadius` 里兜 20。
+    /// 显式写 `Binding<Int>` + get 用单表达式：多语句闭包容易触发
+    /// 「unable to infer complex closure return type」，这里不留这个坑。
+    private var bubbleRadiusIndex: Binding<Int> {
+        Binding<Int>(
+            get: { bubbleRadiusStored == 24 ? 0 : (bubbleRadiusStored == 12 ? 2 : 1) },
+            set: { i in bubbleRadiusStored = i == 0 ? 24 : (i == 2 ? 12 : 20) }
+        )
+    }
+
+    /// 密度两档 ↔ 现有 `bubbleCompact`（0 = 紧凑 9/6，1 = 标准 12/9）。
+    private var bubbleCompactIndex: Binding<Int> {
+        Binding<Int>(
+            get: { bubbleCompact ? 0 : 1 },
+            set: { i in bubbleCompact = (i == 0) }
+        )
     }
 
     /// 表情包页：仍是广场数据（先硬缓存后服务端），点一下直接发到聊天里。
@@ -1411,8 +1585,8 @@ struct ChatView: View {
                 }
             }
             .frame(width: 120, height: 120)
-            .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
-            .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
+            .clipShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
                 .fill(bubbleFill(mine: mine)))
             .modifier(BubblePressFeedback())
             .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
@@ -1426,9 +1600,9 @@ struct ChatView: View {
                 // 气泡（2026-11-25 二次校准，按用户参考图定妆）：
                 // 底 white.opacity(0.70)（暗色 0.62 深灰），圆角 20 连续圆角，**无描边**。
                 // 参考图的气泡上没有高光框 —— 之前那圈白描边撤掉了（`AEGlass.strokeOpacity` 统一控制）。
-                .background(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous)
+                .background(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
                     .fill(bubbleFill(mine: mine)))
-                .clipShape(RoundedRectangle(cornerRadius: AEGlass.bubbleRadius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
                 .modifier(BubblePressFeedback())
                 .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
         }

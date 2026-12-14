@@ -772,8 +772,8 @@ struct AEBackPill: View {
 // - 前景 `AE.textPrimary` / 副标题 `AE.textSecondary`，按压 `AEPressScaleStyle`。
 //
 // 与单行版的差异只有三处（参考图口径）：
-// - 高度 38 → **56**（塞得下两行 + 上下各约 9pt 呼吸）；
-// - 主标题 15 medium → **17 semibold**；副标题 **12**、单行截断；
+// - 高度 38 → **46**（2026-12-14 收小：56 在顶栏里偏高、显得笨；两行行距同时压到 0）；
+// - 主标题 15 medium → **15.5 semibold**；副标题 **11**、单行截断；
 // - 副标题左缩进 = 箭头占位宽 + 箭头文字间距，正好对齐主标题的文字左边缘。
 //
 // `subtitle` 为空只出单行（不占那一行、不留空白），调用方不需要自己判断。
@@ -790,14 +790,17 @@ struct AEBackPillTwoLine: View {
 
     private var isDark: Bool { scheme == .dark }
 
-    /// 文字最长宽度：屏宽 46%（聊天页右边还要放两个 40pt 圆形按钮 + 左右 16pt 边距，
-    /// 320pt 的 SE 上也塞得下：胶囊 191 + 按钮区 120 = 311 < 320）。
-    private var maxTextWidth: CGFloat { UIScreen.main.bounds.width * 0.46 }
+    /// 文字最长宽度：屏宽 55%。
+    /// 2026-12-14：顶栏右侧从**两颗**按钮减到一颗（狗头已删），横向多出 48pt，
+    /// 0.46 → 0.55 —— 名字能多显示两三个字，320pt 的 SE 上也仍然塞得下
+    /// （胶囊约 0.55×320 + 箭头/边距 ≈ 204，按钮区 40 + 左右 28 < 320）。
+    private var maxTextWidth: CGFloat { UIScreen.main.bounds.width * 0.55 }
 
     /// 箭头占位宽度 / 箭头与文字间距 —— 副标题的缩进直接由这两个数算，
     /// 不靠字面量猜，改了这里两行永远对齐。
-    private static let arrowBox: CGFloat = 11
-    private static let arrowGap: CGFloat = 5
+    /// 2026-12-14：字形 19 → 17、占位 11 → 10、间距 5 → 4（胶囊随之从 56 收到 46）。
+    private static let arrowBox: CGFloat = 10
+    private static let arrowGap: CGFloat = 4
 
     /// `trim` 后为空就不出这一行（不编默认文案，宁可只剩名字）。
     private var shownSubtitle: String {
@@ -806,24 +809,26 @@ struct AEBackPillTwoLine: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Self.arrowGap) {
-                    // 同 `AEBackPill`：自绘 chevronLeft，size 19（画布边长；字形实际 4.4×7.9pt）。
-                    // 11pt 占位框**必须保留**：副标题的缩进靠 `arrowBox + arrowGap` 算，
-                    // 字形在框内居中溢出（不裁切），文字起排位置和以前一样，不会被顶开。
+                    // 同 `AEBackPill`：自绘 chevronLeft，size 17（画布边长；字形实际 3.9×7.1pt）。
+                    // 10pt 占位框**必须保留**：副标题的缩进靠 `arrowBox + arrowGap` 算，
+                    // 字形在框内居中溢出（不裁切），文字起排位置不会被顶开。
                     // 2026-12-14：与 `AEBackPill` 同步把线宽收到 1.6pt（用户：太粗）。
-                    AEIcon(name: .chevronLeft, size: 19, lineWidth: 1.6)
-                        .frame(width: Self.arrowBox, alignment: .center)
+                    // 高度锁 15 = 主标题那一行的高度 → 箭头在 46 高的胶囊里随 HStack 垂直居中，
+                    // 不用 offset 硬怼（offset 换个字号/机型就歪）。
+                    AEIcon(name: .chevronLeft, size: 17, lineWidth: 1.6)
+                        .frame(width: Self.arrowBox, height: 15, alignment: .center)
                     Text(title)
-                        .font(.ae(size: 17, weight: .semibold))
+                        .font(.ae(size: 15.5, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        // 只封顶、不撑满：短名字保持紧凑，长名字吃到 46% 屏宽再截断。
+                        // 只封顶、不撑满：短名字保持紧凑，长名字吃到 55% 屏宽再截断。
                         .frame(maxWidth: maxTextWidth, alignment: .leading)
                 }
                 if !shownSubtitle.isEmpty {
                     Text(shownSubtitle)
-                        .font(.ae(size: 12))
+                        .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -835,7 +840,7 @@ struct AEBackPillTwoLine: View {
             .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(AE.textPrimary)
             .padding(.horizontal, 14)
-            .frame(height: 56)
+            .frame(height: 46)
             .background {
                 ZStack {
                     Capsule().fill(.ultraThinMaterial)                      // 最底：真模糊

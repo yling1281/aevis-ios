@@ -15,7 +15,7 @@ import AuthenticationServices
 /// 数据：`/v1/me`（昵称 / 头像 / 脱敏邮箱 / membership.days_left）。
 /// 取不到一律显示占位（「Aevis 用户」「—」），不空着。
 ///
-/// 入口：`SettingsView` 顶部品牌卡点击（sheet 呈现，自带「完成」关闭）。
+/// 入口：`SettingsView` 顶部品牌卡点击（整页覆盖呈现，左上角磨砂胶囊 `AEBackPill` 关闭）。
 struct AccountCenterView: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
@@ -102,23 +102,31 @@ struct AccountCenterView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
-                .padding(.bottom, 40)
+                // 2026-12-14：底边留白 40 → 56。这页是整层覆盖（没有底部 Dock 兜底），
+                // 最后一行「退出登录」在 40 时会压到 home indicator 上。
+                .padding(.bottom, 56)
             }
             .background(Color.clear)
             // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
             .appBackground()
             .navigationTitle("账号中心")
             .navigationBarTitleDisplayMode(.inline)
+            // 2026-12-14：与全站二级页统一 —— 藏掉整条系统导航栏，左上角自绘磨砂返回胶囊。
+            // 动作复用本页原有的 `close()`（原右上角「完成」就是它）：外层注入了 `onClose`
+            // （设置页整页覆盖呈现）就交回外层，否则走系统模态 `dismiss()`，行为与「完成」一致。
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    AEBackPill(title: "账号中心") { close() }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 3)
+                .padding(.bottom, 5)
+            }
+            .toolbar(.hidden, for: .navigationBar)
             // 系统边缘右滑返回（2026-12-14）：本页自己是一条 NavigationStack，sub 页（个人资料 /
             // 绑定邮箱 / 修改密码）都是 push 进来的 —— 宿主挂在 stack 内部才拿得到 navigationController。
 .onAppear { AEPopGestureGate.install() }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { close() }
-                        .font(.ae(size: 15, weight: .medium))
-                        .foregroundStyle(AE.accent)
-                }
-            }
             .task {
                 await load()
                 await loadIdentities()

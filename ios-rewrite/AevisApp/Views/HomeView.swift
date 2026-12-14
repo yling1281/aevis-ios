@@ -56,8 +56,8 @@ struct HomeView: View {
     /// 真实用量（2026-11-24）：本周额度百分比 + 墨点余额 / 可聊条数。
     /// 取不到就是 nil，卡片显示「—」—— **不写死 92%、不按 /35 估算**。
     @State private var quota: APIClient.QuotaState? = nil
-    /// 用量条上小狗徽章的滑动进度（0 = 最左，= leftPct 时到位）。进页面时从 0 滑过去。
-    @State private var mascotProgress: CGFloat = 0
+    // 2026-12-14：`mascotProgress`（进度条上小狗徽章的滑动进度）随蓝色条 + 滑动徽章一起去掉了，
+    // 现在圆环弧长直接由 `quota.leftPct` 决定，没有额外的动画中间态。
     @State private var points: APIClient.PointsHome? = nil
 
     /// 问候区（2026-11-24）：昵称 / 头像来自 `/v1/me`，天气来自 wttr.in（定位优先，南昌兜底）。
@@ -376,13 +376,22 @@ struct HomeView: View {
     // 天气图标并入 `WeatherText.symbol(_:)`（展示层统一归一化后再取图标），
     // 这里不再单独维护一份映射表，避免两处映射不一致。
 
-    // MARK: - 用量额度卡
+    // MARK: - 用量额度卡（2026-12-14 换成我们自己的设计语言）
     //
-    // 2026-11-25 按用户参考图重排内部结构（形态照图，不含首页 IA 改动）：
-    // 头部「17pt semibold 标题 + chevron」与「两枚 34pt 黄色胶囊」同一行 →
-    // 52pt heavy 大数字（% 18pt 基线对齐）+ 右侧「已用 N%」13pt →
-    // 9pt 进度条（轨道 #E6E6E8，填充 #BFD9F5→#7EA8DC，圆头）+ 26pt 白底猫脸徽章（上下各溢出 8pt，
-    // 这是整张卡的辨识点）→ 底部 13pt 灰字「还有 N 条 / M月D日 HH:MM 重置」。
+    // 用户原话：「主页那个用量额度界面改一下，改成我们自己的，太模拟别人也不好。」
+    // 旧版是照竞品截图 1:1 抄的 —— 52pt heavy 大数字 / 两枚黄色胶囊（用量提升、按次计费）/
+    // 9pt 蓝色渐变条（#BFD9F5→#7EA8DC）/ 挂在条头会从左滑过来的 26pt 白底猫脸徽章。
+    // 辨识度是够，但一眼就是别人家的界面，所以整块重排（数据、折叠、无障碍、材质入口全不动）。
+    //
+    // 现在的结构（自上而下，只用「墨」+ 磨砂玻璃 + 自绘线条图标，不写死任何数字）：
+    //   ① 头部一行：「本周用量」13pt、字距 +0.5（usageGray，点一下折叠）｜
+    //      右侧「详情 ›」玻璃小胶囊（`AE.accent` 薄染，仅 member 开关开时出现，点它进套餐页）
+    //   ② 主体：96pt 圆环 —— 轨道 usageTrack，进度弧是 accentDeep→accentLift 的**墨色角向渐变**
+    //      （线宽 10、圆头、从 -90° 即 12 点起画）；环心 22pt 剩余百分比 + 10.5pt「剩余」；
+    //      环右三行：已用 N% ／ 本周额度（复用 `remainingMessagesLine`）／ 重置时间（可能没有）
+    //   ③ 底部 4pt 细条：同一组墨色的线性渐变，**不挂任何徽章**
+    //   ④ Divider(0.35) + 墨点行（`balanceRow`，独立单位，不参与本周额度）
+    // 折叠态只留 ① + ③（一条 4pt 细条），比展开态矮一截。
     // 材质一律走 `usageCardGlass()`，别在这里手写。
 
     /// 参考图主文字色（近黑，不用纯黑）
@@ -400,127 +409,48 @@ struct HomeView: View {
         Color.adaptive(dark: Color.hex(0x3A3A3E), light: Color.hex(0xE6E6E8))
     }
 
-    /// 进度条填充：参考图 #BFD9F5 → #7EA8DC
-    ///
-    /// 2026-12-12 暗色修复：这组固定浅蓝在深色卡上是「一条发光的荧光条」
-    /// （最暗端 vs 轨道 #3A3A3E 仍有 4.59:1）。深色降一档到 #8FB4E0 → #5C86BC
-    /// （暗端 vs 轨道 3.03:1，仍 ≥3 能看清，但不抢眼）；浅色一字未改。
-    private var usageFill: LinearGradient {
-        LinearGradient(
-            colors: [Color.adaptive(dark: Color.hex(0x8FB4E0), light: Color.hex(0xBFD9F5)),
-                     Color.adaptive(dark: Color.hex(0x5C86BC), light: Color.hex(0x7EA8DC))],
-            startPoint: .leading, endPoint: .trailing
-        )
+    /// 环 / 细条用同一组墨色（2026-12-14 取代旧的浅蓝 #BFD9F5→#7EA8DC）：
+    /// 浅色走品牌 token `accentDeep #2F3A56 → accentLift #4A5676`（深墨 → 中墨）；
+    /// 深色整体提亮（#5E6C88 → #93A1BF）—— 深墨在深卡上会直接沉进背景看不见，
+    /// 但又不能再回到「发光荧光条」，所以暗端压得比旧蓝更暗一档。
+    private var usageSweep: [Color] {
+        [Color.adaptive(dark: Color.hex(0x5E6C88), light: AE.accentDeep),
+         Color.adaptive(dark: Color.hex(0x93A1BF), light: AE.accentLift)]
     }
 
-    /// 用户要求的「已用 N%」：只显示服务端 quota 的真实百分比，不写死。
+    /// 圆环进度弧：角向渐变（配合 `.rotationEffect(-90°)` 让 0 点在 12 点）。
+    private var usageRingFill: AngularGradient {
+        AngularGradient(gradient: Gradient(colors: usageSweep),
+                        center: .center,
+                        startAngle: .degrees(0),
+                        endAngle: .degrees(360))
+    }
+
+    /// 底部 4pt 细条：同一组墨色的线性版本（左深右亮）。
+    private var usageBarFill: LinearGradient {
+        LinearGradient(gradient: Gradient(colors: usageSweep),
+                       startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// 用量卡：只用服务端 quota 的真实值（剩余百分比 / 已用百分比 / token 当量 / 重置时间），
+    /// 拿不到就显示「—」，不写死任何数字。
     private var usageCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // 行 1：标题 + chevron ｜ 右侧两枚黄色胶囊
-            HStack(spacing: 8) {
-                Button { withAnimation(.easeInOut(duration: 0.18)) { usageExpanded.toggle() } } label: {
-                    HStack(spacing: 5) {
-                        Text("用量额度")
-                            .font(.ae(size: 17, weight: .semibold))
-                            .foregroundStyle(usageInk)
-                        Image(systemName: usageExpanded ? "chevron.up" : "chevron.down")
-                            .font(.ae(size: 12, weight: .semibold))
-                            .foregroundStyle(usageGray)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(usageExpanded ? "收起用量额度" : "展开用量额度")
-
-                Spacer(minLength: 4)
-
-                // 会员 / 商城入口按服务端开关开放；关掉时这两枚胶囊直接不出现。
-                if AevisHosts.featureEnabled("member") {
-                    Button { onBuyQuota?() } label: {
-                        quotaCapsule("用量提升", symbol: "crown.fill", showNew: false)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if AevisHosts.featureEnabled("shop") {
-                    Button { onPerUse?() } label: {
-                        quotaCapsule("按次计费", symbol: nil, showNew: true)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            usageCardHeader
 
             if usageExpanded {
-                // 行 2：52pt heavy 大数字 + 18pt 百分比（基线对齐）｜ 右侧「已用 N%」
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if let q = quota {
-                        AnimatedNumber(
-                            value: q.leftPct,
-                            font: .system(size: 52, weight: .heavy, design: .rounded),
-                            color: usageInk
-                        )
-                        Text("%")
-                            .font(.ae(size: 18, weight: .semibold, design: .rounded))
-                            .foregroundStyle(usageInk)
-                        Spacer(minLength: 8)
-                        Text("已用 \(q.percent)%")
-                            .font(.ae(size: 13))
-                            .foregroundStyle(usageGray)
-                            .monospacedDigit()
-                    } else {
-                        Text("—")
-                            .font(.ae(size: 52, weight: .heavy, design: .rounded))
-                            .foregroundStyle(usageInk)
-                        Spacer(minLength: 8)
-                        Text("已用 —")
-                            .font(.ae(size: 13))
-                            .foregroundStyle(usageGray)
-                    }
+                HStack(alignment: .center, spacing: 18) {
+                    usageRing
+                    usageFacts
+                    Spacer(minLength: 0)
                 }
-
-                // 行 3：9pt 进度条（圆头）+ 头部白色猫脸徽章
-                // 徽章 26pt、轨道 9pt → 上下各溢出 8.5pt，正是参考图那个「顶出来」的效果。
-                // 2026-11-26 用户要求：进页面时小狗要从最左边滑到当前用量位置，不是静态出现的。
-                GeometryReader { geo in
-                    let width = max(geo.size.width, 1)
-                    let target = CGFloat(min(max(quota?.leftPct ?? 0, 0), 100))
-                    let animated = width * mascotProgress / 100
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(usageTrack)
-                            .frame(height: 9)
-                        if quota != nil {
-                            Capsule()
-                                .fill(usageFill)
-                                .frame(width: max(animated, 9), height: 9)
-                            mascotBadge(hasQuota: quota?.hasQuota ?? true)
-                                // 徽章中心压在填充头部；两端各夹一次，避免溢出卡片内边距
-                                .offset(x: min(max(animated - 13, 0), width - 26))
-                        }
-                    }
-                    .frame(maxHeight: .infinity)
-                    .onAppear { slideMascot(to: target) }
-                    // 最低支持 iOS 16：不能用 iOS 17 的 `onChange(of:initial:_:)` 双参签名，
-                    // 走单参旧签名（Xcode 16 会提示 deprecated，但仍是 iOS16 唯一可用写法）。
-                    .onChange(of: target) { newValue in slideMascot(to: newValue) }
-                }
-                .frame(height: 26)
-
-                // 行 4：底部 13pt 灰字，左右两端
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(remainingMessagesLine)
-                        .font(.ae(size: 13))
-                        .foregroundStyle(usageGray)
-                    Spacer(minLength: 6)
-                    if let reset = resetTimeLine {
-                        Text(reset)
-                            .font(.ae(size: 13))
-                            .foregroundStyle(usageGray)
-                            .lineLimit(1)
-                    }
-                }
-
+                usageThinBar
                 Divider().opacity(0.35)
                 // 墨点是独立单位，单独一行，不参与本周额度计算
                 balanceRow
+            } else {
+                // 折叠态：只有标题行 + 一条 4pt 细条，不显示圆环
+                usageThinBar
             }
         }
         .padding(16)
@@ -529,72 +459,142 @@ struct HomeView: View {
         .usageCardGlass()
     }
 
-    /// 进度条头部的白底猫脸徽章（26pt 白片 + 极淡阴影，猫脸 18pt）。
-    /// 参考图里它上下各溢出 8pt，是这张卡最容易被认出来的特征 —— 别省。
-    private func mascotBadge(hasQuota: Bool) -> some View {
-        ZStack {
-            Circle()
-                // 2026-12-12 暗色修复：纯白圆片在深卡上 **16.25:1** —— 深色里是一个亮点。
-                // 深色换成和卡面同族的 #2A2D36（1.28，只比卡面亮一档），浅色仍是纯白。
-                .fill(Color.adaptive(dark: Color.hex(0x2A2D36), light: .white))
-                .frame(width: 26, height: 26)
-                .shadow(color: Color.black.opacity(0.06), radius: 4, x: 0, y: 1)
-            AevisMascotMark(pose: hasQuota ? .front : .sleep, size: 18)
+    /// ① 头部一行：「本周用量」（13pt、+0.5 字距、usageGray）+ 折叠箭头 ｜ 右侧「详情 ›」。
+    /// 「详情」只在会员开关打开时出现 —— 关掉时这一侧留空，不留死按钮。
+    private var usageCardHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { usageExpanded.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Text("本周用量")
+                        .font(.ae(size: 13, weight: .semibold))
+                        .tracking(0.5)
+                        .foregroundStyle(usageGray)
+                    AEIcon(name: .chevronDown, size: 11, lineWidth: 2.2)
+                        .rotationEffect(.degrees(usageExpanded ? 180 : 0))
+                        .foregroundStyle(usageGray)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(usageExpanded ? "收起用量额度" : "展开用量额度")
+
+            Spacer(minLength: 4)
+
+            // 只在「会员开关开 + 真有回调」时出现：MainTabView 注入的 `onBuyQuota` 受 shop 开关控制，
+            // 两个开关不同步时不要留一个点了没反应的胶囊。
+            if AevisHosts.featureEnabled("member"), onBuyQuota != nil {
+                Button { onBuyQuota?() } label: { usageDetailChip }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("查看用量套餐")
+            }        }
+    }
+
+    /// 「详情 ›」小胶囊：品牌墨色薄染的玻璃（**不是**原来那块黄底），高 26。
+    /// 箭头复用自绘 `AEIcon.chevronLeft` 转 180° —— 图标库只有左/下两个 chevron，
+    /// 为一个箭头去加图形不值得，也不混 SF Symbol 破坏笔画统一。
+    private var usageDetailChip: some View {
+        HStack(spacing: 3) {
+            Text("详情")
+                .font(.ae(size: 11.5, weight: .medium))
+                .tracking(0.3)
+            AEIcon(name: .chevronLeft, size: 9, lineWidth: 2.2)
+                .rotationEffect(.degrees(180))
         }
+        .foregroundStyle(AE.accent)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .glassSurface(in: Capsule(),
+                      tint: AE.accent,
+                      fillOpacity: 0.10,
+                      darkFillOpacity: 0.16,
+                      glassTint: AE.accent,
+                      interactive: true)
+        .contentShape(Capsule())
+    }
+
+    /// ② 96pt 圆环：轨道 + 墨色进度弧，环心是「剩余百分比」。
+    private var usageRing: some View {
+        let pct = CGFloat(min(max(quota?.leftPct ?? 0, 0), 100))
+        return ZStack {
+            Circle()
+                .stroke(usageTrack, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+            if pct > 0 {
+                Circle()
+                    .trim(from: 0, to: pct / 100)
+                    .stroke(usageRingFill, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    // trim 默认从 3 点起画，转 -90° 让它从 12 点（顶部）顺时针走
+                    .rotationEffect(.degrees(-90))
+            }
+            VStack(spacing: 1) {
+                if let q = quota {
+                    AnimatedNumber(
+                        value: q.leftPct,
+                        font: .system(size: 22, weight: .semibold, design: .rounded),
+                        color: usageInk
+                    )
+                } else {
+                    Text("—")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(usageInk)
+                }
+                Text("剩余")
+                    .font(.ae(size: 10.5))
+                    .foregroundStyle(usageGray)
+            }
+        }
+        // 圆环外径 96pt：线宽 10 是**以路径为中线**画的，两侧各溢出 5pt，
+        // 所以路径直径取 86 再补 5pt 内边距 —— 否则它会顶进右边那 18pt 的间距里。
+        .frame(width: 86, height: 86)
+        .padding(5)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(quota.map { "本周额度剩余 \($0.leftPct)%" } ?? "本周额度暂时取不到")
+    }
+
+    /// 环右侧三行：已用百分比 / 本周额度（token 当量整句，直接用 `remainingMessagesLine`）/
+    /// 重置时间（`resetTimeLine` 为 nil 时整行不出现）。
+    private var usageFacts: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(quota.map { "已用 \($0.percent)%" } ?? "已用 —")
+                .font(.ae(size: 13))
+                .foregroundStyle(usageGray)
+                .monospacedDigit()
+            Text(remainingMessagesLine)
+                .font(.ae(size: 13))
+                .foregroundStyle(usageInk)
+                .fixedSize(horizontal: false, vertical: true)
+            if let reset = resetTimeLine {
+                Text(reset)
+                    .font(.ae(size: 12))
+                    .foregroundStyle(usageGray)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    /// ③ 底部 4pt 细条：轨道 + 墨色线性渐变填充，宽度按剩余百分比；不挂任何徽章。
+    private var usageThinBar: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let pct = CGFloat(min(max(quota?.leftPct ?? 0, 0), 100))
+            ZStack(alignment: .leading) {
+                Capsule().fill(usageTrack)
+                if quota != nil && pct > 0 {
+                    Capsule()
+                        .fill(usageBarFill)
+                        .frame(width: max(width * pct / 100, 4))
+                }
+            }
+        }
+        .frame(height: 4)
         .accessibilityHidden(true)
     }
 
-    /// 让小狗徽章从最左边滑到当前用量位置（2026-11-26 用户要求有动效，不要静态出现）。
-    /// 减弱动效时直接到位。
-    private func slideMascot(to pct: CGFloat) {
-        if UIAccessibility.isReduceMotionEnabled {
-            mascotProgress = pct
-            return
-        }
-        withAnimation(.spring(response: 1.05, dampingFraction: 0.78).delay(0.12)) {
-            mascotProgress = pct
-        }
-    }
-
-    /// 黄底胶囊（2.8 按用户反馈缩小）：底 `#F5DC96` @0.85，高 26pt（原 34），
-    /// 12pt 文字（原 14）、12pt 图标、横向留白 9pt（原 12）。「按次计费」保留 NEW 红标。
-    private func quotaCapsule(_ text: String, symbol: String?, showNew: Bool) -> some View {
-        HStack(spacing: 4) {
-            if let symbol {
-                Image(systemName: symbol).font(.ae(size: 12, weight: .semibold))
-            }
-            Text(text)
-                .font(.ae(size: 12, weight: .medium))
-            if showNew {
-                Text("NEW")
-                    .font(.ae(size: 7, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 3).padding(.vertical, 1)
-                    .background(Color.hex(0xE5484D), in: Capsule())
-            }
-        }
-        // 2026-12-12 暗色修复：黄底 + accentDeep 字是浅色口径。深色下这块黄 @0.85 合成 #D5C086，
-        // 比深卡亮 **9.04:1** —— 深色界面里两块刺眼亮斑。深色换成暗琥珀底 + 亮金字
-        // （#F0D48A on #3E3722 = 8.16:1，胶囊 vs 卡面只差 1.37，是「面」不是「灯」）。浅色一字未改。
-        .foregroundStyle(Color.adaptive(dark: Color.hex(0xF0D48A), light: AE.accentDeep))
-        .padding(.horizontal, 9)
-        .frame(height: 26)
-        // 2026-12-13（液态玻璃补全）：这两枚黄色胶囊（用量提升 / 按次计费）原来是
-        // 一块实色黄（浅 #F5DC96@0.85 / 深 #3E3722）—— 卡片里最扎眼的扁平块。
-        // 改成玻璃胶囊：**底色完全沿用原值**（`fillOpacity` 0.85 / 深 1.0 保住原来的明暗与
-        // 「黄色灯」的分量感，2026-12-12 的暗色对比度结论 #F0D48A on #3E3722 = 8.16:1 不变），
-        // iOS 26 上再叠一层同色 `glassTint` 让系统玻璃跟着染色。高 26 / 圆角胶囊没动。
-        .glassSurface(
-            in: Capsule(),
-            tint: Color.adaptive(dark: Color.hex(0x3E3722),
-                                 light: Color.hex(0xF5DC96)),
-            fillOpacity: 0.85,
-            darkFillOpacity: 1.0,
-            glassTint: Color.adaptive(dark: Color.hex(0xF0D48A),
-                                      light: Color.hex(0xF5DC96)),
-            interactive: true)
-        .contentShape(Capsule())
-    }
+    // 2026-12-14 删掉的三个函数（换成上面「自己的」设计后没人用了，不留死代码）：
+    //   `mascotBadge(hasQuota:)` —— 挂在进度条头的 26pt 白底猫脸徽章（竞品特征）
+    //   `slideMascot(to:)`       —— 徽章从左滑到当前用量的弹簧动效
+    //   `quotaCapsule(_:symbol:showNew:)` —— 「用量提升」/「按次计费」两枚黄胶囊（含 NEW 红标）
 
     /// 剩余额度文案（2026-11-27 用户：「额度是百分比，按 token 来，和模型」）。
     ///
