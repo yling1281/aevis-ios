@@ -981,6 +981,9 @@ struct SettingsView: View {
     }
 
     /// 导出：生成归档 JSON 并交给系统分享面板。
+    ///
+    /// 2026-12-14：只写本机（`Documents/exports/`）—— 服务端 `/v1/chat/share` 已 410 下线，
+    /// 这里不产生也不展示任何 http 分享链接。
     private func exportChats() {
         if let url = LocalStore.exportChatArchive() {
             shareURL = url
@@ -1727,7 +1730,7 @@ struct SettingsAboutView: View {
             let ver = AppGate.appVersion
             let q = ver.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ver
             do {
-                let json = try await APIClient.request("/v1/app/update?platform=ios&version=" + q)
+                let json = try await APIClient.request("/v1/app/update?platform=ios&version=" + q + "&channel=beta", token: Session.shared.token)
                 let payload = (json["data"] as? [String: Any]) ?? json
                 guard AppUpdateCenter.boolValue(payload["update"]) else {
                     updateState = .upToDate(ver)

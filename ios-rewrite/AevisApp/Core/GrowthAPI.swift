@@ -330,15 +330,19 @@ enum GrowthAPI {
 
     // MARK: - POST /v1/growth/invite/bind
 
-    static func bindInvite(code: String) async -> InviteResult {
+    static func bindInvite(code: String, token: String? = nil) async -> InviteResult {
         // 用户可能粘贴 `AEVIS-K7X9M2`（带前缀 / 空格 / 零宽字符）：先归一成后端的原始码再提交。
         let trimmed = normalizedPromoCode(code)
         guard !trimmed.isEmpty else {
             return InviteResult(message: "请先填写邀请码")
         }
+        // 2026-12-14 修：`/v1/growth/invite/bind` 只认 `Authorization: Bearer`，
+        // 以前没传 token → 服务端恒回 401「请先登录」→ 注册填了推广码也绑不上。
+        let auth = token ?? Session.shared.token
         do {
             let json = try await APIClient.request(
-                "/v1/growth/invite/bind", method: "POST", body: ["code": trimmed])
+                "/v1/growth/invite/bind", method: "POST", body: ["code": trimmed],
+                token: auth)
             let d = data(json)
             return InviteResult(
                 ok: (d["ok"] as? Bool) ?? false,

@@ -994,27 +994,35 @@ struct ForgotPasswordPage: View {
     }
 }
 
-// MARK: - 注册（右滑二级页：用户名 + 邮箱 + 密码 + 邀请码 + 获取验证码）
+// MARK: - 注册第 1 步（右滑二级页：用户名 + 邮箱 + 密码 + 邀请码 + 协议勾选 → 验证码页）
 
-/// 注册页：从登录页 **push** 进来的二级页（不是 sheet / fullScreenCover）。
+/// 注册第 1 步：从登录页 **push** 进来的二级页（不是 sheet / fullScreenCover）。
 ///
 /// 版式：`‹ 登录` + 居中「创建账号」+ 副标题「我们会向你的邮箱发送验证码」
-/// + 卡片（用户名 2–32 / 邮箱 / 密码 ≥8（带眼睛）/ 邀请码（选填））
+/// + 卡片（用户名 2–32 / 邮箱 / 密码 ≥8（带眼睛）/ 邀请码（选填）/ 协议勾选）
 /// + 卡片底部宽按钮「获取验证码」+ 卡片外「已有账号? 登录」。
 ///
 /// 2026-12-13（用户要求）：
 /// - **只认邮箱**：原来的短信号码一栏整条换掉，placeholder / 键盘 / 校验全按邮箱；
 ///   后端也只有邮箱验证码通道（`POST /v1/auth/email/code`），没有短信通道；
-/// - **协议勾选整段砍掉**：不再有「已阅读并同意《用户隐私保护协议》」的复选框与拦截，
-///   注释里的协议正文页 `PrivacyPolicyPage` 保留（别处可能复用），只是**不再有入口**。
+/// - 当时协议勾选被整段砍掉 —— 2026-12-14 用户（零砚）要求重新统一协议，见下。
+///
+/// 2026-12-14（零砚要求，拆成两步）：
+/// - **协议勾选回来了**：卡片底部「我已阅读并同意《用户协议》和《隐私政策》」，默认不勾；
+///   未勾选时主按钮置灰，点它只标红提示去勾（绝不替用户默认同意）；
+///   点《用户协议》/《隐私政策》用 sheet 打开现有的 `AgreementWebView`（与设置页 / 账号中心同一份内容）；
+/// - **验证码改为独立二级页** `RegisterCodePage`（再 push 一层）：本页只负责填资料 + 发码，
+///   发码成功（或服务端回冷却中）后进验证码页；验证码页展示收件邮箱、6 位验证码输入、
+///   重发倒计时 60s，点「验证并完成注册」才真正调 `POST /v1/auth/register`。
 ///
 /// 真实链路（**不编接口**）：
 /// - 验证码只走 `POST /v1/auth/email/code`（`purpose: "register"`）；
-/// - 注册走 `POST /v1/auth/register`（服务端字段是 email / password / code）；
-/// - 邀请码后端**没有** register 字段，改用现有的 `POST /v1/growth/invite/bind {code}`
-///   在注册成功后立刻绑定（字段名就是后端已有的 `code`）。
+/// - 注册走 `POST /v1/auth/register`（服务端字段是 email / password / code，成功直接回 token）；
+/// - 邀请码（推广码）随注册一起提交：`promo_code`（2026-12-14 后端三节点上线），
+///   注册成功即绑定并发奖，返回 `promoApplied / promoMessage / promoPoints / newcomerGift`；
+///   非法码只提示「推广码无效」，注册与登录不受影响。
+///   若服务端是旧版（没回 `promoApplied`），退回 `POST /v1/growth/invite/bind {code}` 补绑。
 struct RegisterPage: View {
-    @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
 
     @State private var username = ""
@@ -1022,56 +1030,56 @@ struct RegisterPage: View {
     @State private var account = ""
     @State private var password = ""
     @State private var invite = ""
-    @State private var code = ""
     @State private var showPassword = false
-    /// 验证码已发出 → 卡片里出现验证码行、按钮变成「完成注册」
-    @State private var sent = false
+    /// 协议勾选：默认不勾，必须用户自己点
+    @State private var agreed = false
+    /// 未勾协议就点了主按钮 → 把协议行标红提示（不替用户同意）
+    @State private var agreementWarn = false
+    /// 正在查看的协议（sheet 打开现有 `AgreementWebView`）
+    @State private var doc: AgreementContentStore.Name? = nil
+    /// 是否已进入验证码二级页
+    @State private var showCodePage = false
+    /// 最近一次发过码的邮箱 + 冷却截止时刻：同一邮箱冷却内再点主按钮直接进验证码页，不重复发码
+    @State private var codeSentTo = ""
+    @State private var codeSentUntil: Date? = nil
     @State private var busy = false
-    @State private var resendLeft = 0
-    @State private var resendUntil: Date? = nil
     @State private var tip = ""
     @FocusState private var focused: Field?
 
-    enum Field: Hashable { case username, account, password, invite, code }
+    enum Field: Hashable { case username, account, password, invite }
 
     private var accountText: String { account.trimmingCharacters(in: .whitespaces) }
+    private var inviteText: String { invite.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var usernameOK: Bool { (2...32).contains(username.trimmingCharacters(in: .whitespaces).count) }
     private var passwordOK: Bool { password.count >= 8 }
     /// 只认邮箱：有「@」才算填对（后端注册接口也只收 email）
     private var accountIsEmail: Bool { accountText.contains("@") }
 
-    /// 表单没成形 / 冷却中 → 「获取验证码」禁用
-    private var canSend: Bool {
-        usernameOK && passwordOK && accountIsEmail && !busy && resendLeft == 0
+    /// 表单成形 → 主按钮可点（未勾协议也能点，点了只提示去勾，不替用户同意）
+    private var formReady: Bool {
+        usernameOK && passwordOK && accountIsEmail && !busy
     }
 
-    private var canRegister: Bool { sent && code.count == 6 && !busy }
+    /// 视觉上的「可提交」= 表单成形 **且** 已勾选协议
+    private var canSubmit: Bool { formReady && agreed }
 
-    private var sendTitle: String {
+    /// 同一邮箱刚发过码且还在 60s 冷却内 → 主按钮文案改成「输入验证码」，点了直接进二级页
+    private var inCooldown: Bool {
+        guard codeSentTo == accountText, let until = codeSentUntil else { return false }
+        return until > Date()
+    }
+
+    private var primaryTitle: String {
         if busy { return "发送中" }
-        if resendLeft > 0 { return "重新发送 \(resendLeft)s" }
-        // 首屏按钮是「获取验证码」；已经发过一次之后同位置改成「重新发送」
-        return sent ? "重新发送" : "获取验证码"
+        return inCooldown ? "输入验证码" : "获取验证码"
     }
 
     private var isGoodTip: Bool { tip.contains("已发送") || tip.contains("已绑定") }
 
-    @MainActor
-    private func startResendCountdown() {
-        let until = Date().addingTimeInterval(60)
-        resendUntil = until
-        resendLeft = 60
-        Task { @MainActor in
-            while true {
-                let left = max(0, Int(until.timeIntervalSinceNow.rounded(.up)))
-                resendLeft = left
-                if left <= 0 {
-                    resendUntil = nil
-                    return
-                }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
-        }
+    /// 记下发码邮箱与冷却截止时刻。本页不跑秒级倒计时 —— 进二级页后由 `RegisterCodePage` 自己跑。
+    private func markCodeSent(until: Date) {
+        codeSentTo = accountText
+        codeSentUntil = until
     }
 
     var body: some View {
@@ -1113,6 +1121,19 @@ struct RegisterPage: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
+        // 协议正文（sheet 打开，与设置页 / 账号中心同一个 `AgreementWebView`，内容来自云端协议库）
+        .sheet(item: $doc) { n in
+            AgreementWebView(name: n)
+        }
+        // 第 2 步：验证码独立二级页（push，从右往左滑入；不是内嵌、不是弹窗）
+        .navigationDestination(isPresented: $showCodePage) {
+            RegisterCodePage(
+                email: accountText,
+                password: password,
+                invite: inviteText,
+                cooldownUntil: codeSentUntil ?? Date().addingTimeInterval(60)
+            )
+        }
     }
 
     private var backBar: some View {
@@ -1121,6 +1142,64 @@ struct RegisterPage: View {
             AEBackPill(title: "登录") { dismiss() }
             Spacer(minLength: 0)
         }
+    }
+
+    /// 协议勾选行（2026-12-14 回归）：默认不勾；未勾点主按钮只标红提示，绝不替用户默认同意。
+    /// 两份协议点开的是现有 `AgreementWebView`（与设置页 / 账号中心同一份云端内容）。
+    private var agreementRow: some View {
+        let warn = agreementWarn && !agreed
+        return HStack(alignment: .top, spacing: 8) {
+            Button {
+                agreed.toggle()
+                if agreed {
+                    agreementWarn = false
+                    if tip.contains("用户协议") { tip = "" }
+                }
+            } label: {
+                Image(systemName: agreed ? "checkmark.circle.fill" : "circle")
+                    .font(.ae(size: 17, weight: .medium))
+                    .foregroundStyle(agreed ? LK.accent
+                                     : (warn ? LK.bad : AE.textSecondary.opacity(0.7)))
+                    .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(agreed ? "已同意用户协议和隐私政策" : "同意用户协议和隐私政策")
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 0) {
+                    Text("我已阅读并同意")
+                        .foregroundStyle(warn ? LK.bad : AE.textSecondary)
+                    Button { doc = .terms } label: {
+                        Text("《用户协议》")
+                            .foregroundStyle(LK.accent)
+                            .underline()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("查看用户协议")
+                    Text("和")
+                        .foregroundStyle(warn ? LK.bad : AE.textSecondary)
+                    Button { doc = .privacy } label: {
+                        Text("《隐私政策》")
+                            .foregroundStyle(LK.accent)
+                            .underline()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("查看隐私政策")
+                }
+                .font(.ae(size: 12.5))
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+
+                if warn {
+                    Text("请先勾选同意后再继续")
+                        .font(.ae(size: 11.5))
+                        .foregroundStyle(LK.bad)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
     }
 
     private var formCard: some View {
@@ -1179,41 +1258,10 @@ struct RegisterPage: View {
                     .autocorrectionDisabled()
                     .focused($focused, equals: .invite)
             }
-            // 验证码行：点过「获取验证码」之后才出现（截图初始态没有这一行）
-            if sent {
-                HStack(spacing: 8) {
-                    inputBar(symbol: "number") {
-                        TextField("6 位验证码", text: $code)
-                            .font(.ae(size: 16))
-                            .monospacedDigit()
-                            .foregroundStyle(AE.brandInk)
-                            .keyboardType(.numberPad)
-                            .textContentType(.oneTimeCode)
-                            .focused($focused, equals: .code)
-                    }
-                    // 没收到码可以原地重发（60s 冷却与服务端口径一致）
-                    Button {
-                        Task { await requestCode() }
-                    } label: {
-                        Text(sendTitle)
-                            .font(.ae(size: 12.5, weight: .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .foregroundStyle(resendLeft > 0 ? AE.textSecondary : AE.brandInk)
-                            .frame(width: 94, height: 50)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(resendLeft > 0 ? Color.clear : LK.well.opacity(0.88))
-                            )
-                    }
-                    .disabled(resendLeft > 0 || busy)
-                    .buttonStyle(AevisPressStyle(scale: 0.97))
-                }
-            }
-            // 2026-12-13：协议勾选整段删除（用户要求「用户协议那些直接砍了」），
-            // 这里不再有复选框 / 协议入口，也不会因为没勾选而拦「获取验证码」。
+            // 5) 协议勾选（2026-12-14 回归；验证码输入已拆到二级页 `RegisterCodePage`，本页不再内嵌验证码行）
+            agreementRow
             if !tip.isEmpty { tipRow }
-            // 卡片底部宽按钮
+            // 卡片底部宽按钮：获取验证码 / 输入验证码
             primaryButton
                 .padding(.top, 2)
         }
@@ -1266,13 +1314,15 @@ struct RegisterPage: View {
     }
 
     private var primaryButton: some View {
-        let enabled = sent ? canRegister : canSend
+        let enabled = canSubmit
         return Button {
-            if sent {
-                Task { await submit() }
-            } else {
-                Task { await requestCode() }
+            // 未勾协议：不替用户同意，只标红提示去勾（按钮此时是置灰的，但仍可点出提示）
+            if !agreed {
+                agreementWarn = true
+                tip = "请先阅读并同意《用户协议》和《隐私政策》"
+                return
             }
+            Task { await requestCode() }
         } label: {
             HStack(spacing: 8) {
                 if busy {
@@ -1280,7 +1330,7 @@ struct RegisterPage: View {
                         .scaleEffect(0.85)
                         .tint(enabled ? Color.white : AE.textSecondary)
                 }
-                Text(sent ? "完成注册" : sendTitle)
+                Text(primaryTitle)
                     .font(.ae(size: 16, weight: .semibold))
             }
             .foregroundStyle(enabled ? Color.white : AE.textSecondary)
@@ -1289,75 +1339,446 @@ struct RegisterPage: View {
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(enabled ? LK.accent : AE.accentSoft)
+                    // 禁用态补淡描边（同登录按钮）：叠在玻璃卡 / 亮背景上仍看得出是个按钮
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(enabled ? Color.clear : AE.textSecondary.opacity(0.30), lineWidth: 1)
+                    )
             )
         }
-        // 表单未成形 → 禁用（邮箱 / 用户名 / 密码没填对时按钮变浅灰）
-        .disabled(!enabled)
+        // 表单未成形（用户名 / 邮箱 / 密码没填对）或发送中 → 真禁用；
+        // 表单成形但没勾协议 → 仍可点，点了只提示去勾（置灰由 `enabled = canSubmit` 控制）
+        .disabled(!formReady)
         .buttonStyle(AevisPressStyle(scale: 0.99))
+        .accessibilityLabel(primaryTitle)
     }
 
     // MARK: - 行为
 
+    /// 第 1 步：校验资料 + 协议 → 发注册验证码 → 进验证码二级页。
     private func requestCode() async {
         tip = ""
         guard usernameOK else {
             tip = "用户名需要 2–32 个字符"
+            focused = .username
             return
         }
         guard accountIsEmail else {
             tip = accountText.isEmpty ? "请填写邮箱" : "邮箱格式不对（需要包含 @）"
+            focused = .account
             return
         }
         guard passwordOK else {
             tip = "密码太短，至少 8 位"
+            focused = .password
+            return
+        }
+        guard agreed else {
+            agreementWarn = true
+            tip = "请先阅读并同意《用户协议》和《隐私政策》"
+            return
+        }
+        agreementWarn = false
+        // 同一邮箱 60s 冷却内刚发过：不重复请求，直接进验证码页
+        if let until = codeSentUntil, codeSentTo == accountText, until > Date() {
+            showCodePage = true
             return
         }
         busy = true
         defer { busy = false }
         do {
             try await APIClient.sendEmailCode(email: accountText, purpose: "register")
-            sent = true
-            tip = "验证码已发送到 \(accountText)"
-            await startResendCountdown()
+            markCodeSent(until: Date().addingTimeInterval(60))
+            showCodePage = true
         } catch {
-            tip = friendly(error)
             let msg = error.localizedDescription
+            // 服务端已在冷却中（例如刚在验证码登录 / 找回密码页给同一邮箱发过）：
+            // 该邮箱确实刚收到过验证码，照样进验证码页，倒计时从 60s 起算。
             if msg.contains("频繁") || msg.contains("60") {
-                await startResendCountdown()
+                markCodeSent(until: Date().addingTimeInterval(60))
+                showCodePage = true
+            } else {
+                tip = friendly(error)
             }
         }
     }
 
-    private func submit() async {
-        tip = ""
-        guard accountIsEmail else {
-            tip = "注册需要邮箱：这一栏请填写邮箱"
+    private func friendly(_ e: Error) -> String {
+        let m = e.localizedDescription
+        if m.contains("验证码") { return "验证码不正确" }
+        if m.isEmpty { return "操作失败，请稍后再试" }
+        return m
+    }
+}
+
+// MARK: - 注册第 2 步：输入邮箱验证码（独立二级页）
+
+/// 注册第 2 步：从 `RegisterPage` **push** 进来的独立二级页（不是内嵌、不是 sheet）。
+///
+/// 版式（自上而下）：`‹ 创建账号` 返回胶囊 → 信封圆标 → 大字「输入验证码」→
+/// 「验证码已发送至你的邮箱」→ 收件邮箱卡（完整显示原邮箱，**不打码**）→
+/// 玻璃卡（6 位验证码大字输入框 + 「没收到验证码？重新发送」60s 倒计时）→
+/// 宽按钮「验证并完成注册」→ 页脚小字说明。
+///
+/// 真实链路（**不编接口**，后端 `aevis_auth` 是「邮箱 + 密码 + 邮箱验证码」两步注册）：
+/// - 重发：`POST /v1/auth/email/code {email, purpose: "register", device_id}` → 60s 冷却；
+/// - 注册：`POST /v1/auth/register {email, password, code, promo_code?}` → 服务端校验验证码后建号并回 token；
+/// - 登录态：`session.applyLogin(token:email:)` 先 `/v1/me` 验 token 再落盘，成功后根视图自动切主页，
+///   顶部轻提示「注册成功」；落盘失败如实提示，不假装进主页。
+struct RegisterCodePage: View {
+    @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
+
+    /// 收件邮箱（第 1 步填的，验证码就发到这儿；原样完整显示，不打码）
+    private let email: String
+    /// 第 1 步填的密码 / 邀请码（推广码）：验证码通过后连同 `code` 一起提交给注册接口
+    private let password: String
+    private let invite: String
+    /// 进入本页时已经生效的冷却截止时刻（第 1 步发码成功后带进来）
+    private let cooldownUntil: Date
+
+    @State private var code = ""
+    @State private var busy = false
+    /// 重发单独一个 busy：不把「验证并完成注册」按钮一起按住
+    @State private var sending = false
+    @State private var resendLeft = 0
+    @State private var resendUntil: Date? = nil
+    @State private var tip = ""
+    @FocusState private var codeFocused: Bool
+
+    init(email: String, password: String, invite: String, cooldownUntil: Date) {
+        self.email = email
+        self.password = password
+        self.invite = invite
+        self.cooldownUntil = cooldownUntil
+    }
+
+    private var canSubmit: Bool { code.count == 6 && !busy }
+
+    private var resendTitle: String {
+        if sending { return "发送中…" }
+        if resendLeft > 0 { return "重新发送（\(resendLeft)s）" }
+        return "重新发送"
+    }
+
+    private var resendLocked: Bool { sending || resendLeft > 0 }
+
+    /// 只有「验证码已发送 / 已重新发送」算好提示（绿勾）；其余一律按错误提示（红叹号）展示，
+    /// 包括「注册成功但自动登录校验失败」——账号建好了但没进主页，不能给绿色对勾。
+    private var isGoodTip: Bool { tip.contains("已发送") }
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    backBar
+                    envelopeBadge
+                        .padding(.top, 10)
+                    Text("输入验证码")
+                        .font(.ae(size: 26, weight: .semibold))
+                        .foregroundStyle(AE.brandInk)
+                        .padding(.top, 12)
+                    Text("验证码已发送至你的邮箱")
+                        .font(.ae(size: 13))
+                        .foregroundStyle(AE.textSecondary)
+                        .padding(.top, 8)
+                    emailCard
+                        .padding(.top, 14)
+                    formCard
+                        .padding(.top, 14)
+                    Text("验证码 60 秒内只能发送一次；没收到请检查垃圾邮件箱，或稍后重新发送。")
+                        .font(.ae(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 16)
+
+                    Text("验证码来自「Aevis 小零工作室」（aevisapp@163.com，回信地址 aevis@lingyan.cyou）。收件箱里没有请到垃圾邮件里找；仍收不到，发邮件给客服 aevis-feedback@lingyan.cyou。")
+                        .font(.ae(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 6)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 36)
+                .frame(maxWidth: 460)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .onAppear {
+            // 第 1 步发码成功时已开始计时；这里接上同一截止时刻，倒计时不重头算
+            startCountdown(until: cooldownUntil)
+        }
+        .task {
+            // 等 push 转场落定再聚焦验证码框，键盘才会稳定弹出
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            codeFocused = true
+        }
+    }
+
+    private var backBar: some View {
+        HStack {
+            AEBackPill(title: "创建账号") { dismiss() }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// 顶部信封圆标：与登录页狗头圆盘同一套「奶油圆底 + 玻璃外圈」，不新增图片资源
+    private var envelopeBadge: some View {
+        ZStack {
+            Circle()
+                .fill(AE.brandCream)
+                .frame(width: 64, height: 64)
+                .glassSurface(
+                    in: Circle(),
+                    material: .ultraThinMaterial,
+                    tint: AE.brandCream,
+                    fillOpacity: 0.85,
+                    darkFillOpacity: 0.85,
+                    strokeOpacity: 0.18
+                )
+            Image(systemName: "envelope.open")
+                .font(.ae(size: 24, weight: .medium))
+                .foregroundStyle(AE.brandInk)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// 收件邮箱卡：直接放出原邮箱（不打码），一眼确认验证码发到哪了
+    private var emailCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "envelope")
+                .font(.ae(size: 15, weight: .medium))
+                .foregroundStyle(AE.textSecondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("收件邮箱")
+                    .font(.ae(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                Text(email)
+                    .font(.ae(size: 16, weight: .semibold))
+                    .foregroundStyle(AE.brandInk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .minimumScaleFactor(0.7)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(
+            cornerRadius: 16,
+            material: .ultraThinMaterial,
+            tintOpacity: 0.14,
+            strokeOpacity: 0.22
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("收件邮箱 \(email)")
+    }
+
+    private var formCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // 6 位验证码：大号等宽数字输入框，只收数字、最多 6 位
+            HStack(spacing: 10) {
+                Image(systemName: "number")
+                    .font(.ae(size: 15))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(width: 20)
+                TextField("6 位验证码", text: $code)
+                    .font(.ae(size: 22, weight: .semibold))
+                    .monospacedDigit()
+                    .kerning(5)
+                    .foregroundStyle(AE.brandInk)
+                    .keyboardType(.numberPad)
+                    .textContentType(.oneTimeCode)
+                    .focused($codeFocused)
+                    .onChange(of: code) { newValue in
+                        let digits = String(newValue.filter { $0.isNumber }.prefix(6))
+                        if digits != code { code = digits }
+                    }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 56)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LK.well.opacity(0.88))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(codeFocused ? LK.focusLine : Color.clear, lineWidth: 1)
+            )
+
+            // 重发：60s 冷却（与服务端口径一致），倒计时中按钮文案带剩余秒数并禁用
+            HStack(spacing: 6) {
+                Text("没收到验证码？")
+                    .font(.ae(size: 12.5))
+                    .foregroundStyle(AE.textSecondary)
+                Spacer(minLength: 0)
+                Button {
+                    guard !resendLocked else { return }
+                    Task { await resend() }
+                } label: {
+                    Text(resendTitle)
+                        .font(.ae(size: 12.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(resendLocked ? AE.textSecondary : LK.accent)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(resendLocked)
+                .accessibilityLabel("重新发送验证码")
+            }
+
+            if !tip.isEmpty { tipRow }
+            primaryButton
+                .padding(.top, 2)
+        }
+        .padding(16)
+        .glassCard(
+            cornerRadius: 24,
+            material: .ultraThinMaterial,
+            tintOpacity: 0.14,
+            strokeOpacity: 0.22
+        )
+    }
+
+    private var tipRow: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: isGoodTip ? "checkmark.circle" : "exclamationmark.circle")
+                .font(.ae(size: 13, weight: .medium))
+            Text(tip)
+                .font(.ae(size: 12.5))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(isGoodTip ? LK.ok : LK.bad)
+    }
+
+    private var primaryButton: some View {
+        let enabled = canSubmit
+        return Button {
+            Task { await submit() }
+        } label: {
+            HStack(spacing: 8) {
+                if busy {
+                    ProgressView()
+                        .scaleEffect(0.85)
+                        .tint(enabled ? Color.white : AE.textSecondary)
+                }
+                Text(busy ? "正在注册…" : "验证并完成注册")
+                    .font(.ae(size: 16, weight: .semibold))
+            }
+            .foregroundStyle(enabled ? Color.white : AE.textSecondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(enabled ? LK.accent : AE.accentSoft)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(enabled ? Color.clear : AE.textSecondary.opacity(0.30), lineWidth: 1)
+                    )
+            )
+        }
+        // 验证码凑满 6 位才可点；注册中禁用防连点重复建号
+        .disabled(!enabled)
+        .buttonStyle(AevisPressStyle(scale: 0.99))
+    }
+
+    // MARK: - 行为
+
+    /// 60 秒重发冷却。保存绝对到期时刻，每秒用它**重算**剩余秒数：
+    /// 切后台 Task 被挂起，回来后 `timeIntervalSinceNow` 已反映真实流逝时间（同登录页）。
+    private func startCountdown(until: Date) {
+        resendUntil = until
+        let first = max(0, Int(until.timeIntervalSinceNow.rounded(.up)))
+        resendLeft = first
+        guard first > 0 else {
+            resendUntil = nil
             return
         }
-        guard code.count == 6 else {
+        Task { @MainActor in
+            while true {
+                let left = max(0, Int(until.timeIntervalSinceNow.rounded(.up)))
+                resendLeft = left
+                if left <= 0 {
+                    resendUntil = nil
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    /// 重发注册验证码：`POST /v1/auth/email/code`（`purpose: "register"`），成功后重新起算 60s 冷却。
+    private func resend() async {
+        guard !resendLocked else { return }
+        tip = ""
+        sending = true
+        defer { sending = false }
+        do {
+            try await APIClient.sendEmailCode(email: email, purpose: "register")
+            tip = "验证码已重新发送到 \(email)"
+            startCountdown(until: Date().addingTimeInterval(60))
+        } catch {
+            tip = friendly(error)
+            let msg = error.localizedDescription
+            if msg.contains("频繁") || msg.contains("60") {
+                startCountdown(until: Date().addingTimeInterval(60))
+            }
+        }
+    }
+
+    /// 提交注册：`POST /v1/auth/register {email, password, code, promo_code?}`。
+    /// 成功 → `applyLogin` 验 token 落登录态 → 根视图自动切主页 + 顶部提示「注册成功」。
+    private func submit() async {
+        tip = ""
+        let pin = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard pin.count == 6 else {
             tip = "验证码必须是 6 位数字"
             return
         }
         busy = true
         do {
             let r = try await APIClient.register(
-                email: accountText, password: password, code: code)
-            let ok = await session.applyLogin(token: r.token, email: accountText)
+                email: email, password: password, code: pin, promoCode: invite)
+            let ok = await session.applyLogin(token: r.token, email: email)
             guard ok else {
-                tip = "注册成功但登录校验失败，请用邮箱和密码登录"
+                tip = "注册成功，但自动登录校验失败，请返回用邮箱和密码登录"
                 busy = false
                 return
             }
-            // 邀请码：`/v1/auth/register` 后端没有 invite 字段，用现有的 invite/bind 立刻绑定
-            let codeText = invite.trimmingCharacters(in: .whitespaces)
-            if !codeText.isEmpty {
-                let bound = await GrowthAPI.bindInvite(code: codeText)
-                AppGate.shared.toast = bound.ok
-                    ? "邀请码已绑定"
-                    : "邀请码未绑定：\(bound.message)"
+            // 推广码（选填）：优先用注册接口直接返回的结果；旧版后端不认 promo_code 时退回绑定接口补绑
+            var successToast = "注册成功"
+            if !invite.isEmpty {
+                if let applied = r.promoApplied {
+                    if applied {
+                        successToast = r.promoMessage.isEmpty
+                            ? "注册成功，推广码已生效"
+                            : "注册成功 · \(r.promoMessage)"
+                    } else {
+                        let why = r.promoMessage.isEmpty ? "推广码无效" : r.promoMessage
+                        successToast = "注册成功，但推广码未生效：\(why)"
+                    }
+                } else {
+                    let bound = await GrowthAPI.bindInvite(code: invite, token: r.token)
+                    if bound.ok {
+                        successToast = "注册成功，推广码已生效"
+                    } else {
+                        let why = bound.message.isEmpty ? "请稍后在「邀请」里补填" : bound.message
+                        successToast = "注册成功，但推广码未生效：\(why)"
+                    }
+                }
             }
             busy = false
             dismiss()
+            // applyLogin 已把登录态落盘 → 根视图切主页；顶部轻提示明确告诉用户「注册成功」
+            AppGate.shared.toast = successToast
         } catch {
             tip = friendly(error)
             busy = false
@@ -1366,8 +1787,9 @@ struct RegisterPage: View {
 
     private func friendly(_ e: Error) -> String {
         let m = e.localizedDescription
-        if m.contains("验证码") { return "验证码不正确" }
         if m.isEmpty { return "操作失败，请稍后再试" }
+        // 服务端对验证码错误 / 过期 / 已使用给的就是人话（经 `APIError.userFacingMessage` 收口），
+        // 原样展示比统一改写成「验证码不正确」更准确
         return m
     }
 }

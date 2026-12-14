@@ -114,7 +114,8 @@ struct CharacterSettingsView: View {
     @State private var timeAware = true
 
     /// 这个角色的回复风格（2026-12-05：风格属于人设，不属于全局）。
-    private var styleKey: String { "aevisStyle_\(persona.id)" }
+    /// 2026-12-14：读写统一走 `APIClient.outputStyle(forPersonaID:)` / `setOutputStyle(_:forPersonaID:)`
+    /// （key 仍是 `aevisStyle_<id>`，不再在这里另拼一份，避免读写口径漂移）。
     @State private var outputStyle: String = "chat"
 
     private var modelKey: String { "aevisModel_\(persona.id)" }
@@ -239,7 +240,8 @@ struct CharacterSettingsView: View {
             showProfileEdit = startInProfileEdit
             localAvatarImage = LocalAvatarStore.image(personaID: persona.id)
             selectedModelID = UserDefaults.standard.string(forKey: modelKey) ?? ""
-            outputStyle = UserDefaults.standard.string(forKey: styleKey) ?? "chat"
+            // 与聊天页同一口径读取（含老键 chatOutputStyle 兜底），不再自己拼 key。
+            outputStyle = APIClient.outputStyle(forPersonaID: persona.id)
             if let t = UserDefaults.standard.object(forKey: tempKey) as? Double {
                 temperature = t
             } else {
@@ -677,10 +679,10 @@ struct CharacterSettingsView: View {
                         Text("聊天模式")
                             .font(.ae(size: 11.5, weight: .semibold))
                             .foregroundStyle(AE.textSecondary)
-                        modeOption(title: "普通", hint: "像发消息一样，一条条回",
+                        modeOption(title: "普通", hint: "像微信一样，一条条消息弹出来（不逐字）",
                                    value: "chat",
                                    icon: "bubble.left.and.bubble.right")
-                        modeOption(title: "内心 OS", hint: "带上 TA 的心里话，整段流式输出",
+                        modeOption(title: "内心 OS", hint: "带上 TA 的心里话和动作，逐字显示",
                                    value: "narrative",
                                    icon: "brain")
 
@@ -770,7 +772,9 @@ struct CharacterSettingsView: View {
         let on = outputStyle == value
         return Button {
             outputStyle = value
-            UserDefaults.standard.set(value, forKey: styleKey)
+            // 2026-12-14：统一走 APIClient 唯一写入口（规整取值 + 落 UserDefaults + 广播通知），
+            // 聊天页收到通知立刻按新模式刷新，不用退出重进。
+            APIClient.setOutputStyle(value, forPersonaID: persona.id)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon)
@@ -1318,7 +1322,11 @@ struct CharacterSettingsView: View {
 
 // MARK: - 记忆中心（2026-12-11 按竞品截图重做结构）
 
-/// 数据只有一个来源：`GET /v1/context/premise`（当前版前提摘要）。
+/// 数据来源：**本机优先**（`MemoryLocalStore`，`Documents/u-<账号>/aevis-memory.json`），
+/// 服务端 `GET /v1/context/premise` 只在「服务端确实还有正文」时补位。
+///
+/// 2026-12-14 零砚：「记忆整理接口只是给它算力……只是存本地。」
+/// 所以整理结果由客户端落盘，服务端不存正文也不会让这页变空。
 ///
 /// 后端 `summary` 是按段拼出来的真实文本，形如：
 ///   第12版 · [11-25~12-06] 内容；内容
@@ -1326,7 +1334,7 @@ struct CharacterSettingsView: View {
 /// 所以「分块」= 按行切段，日期取段头 `[...]`（后端切段时写入的真实日期，
 /// 跨天合并会写成 `11-25~12-06`）。**后端没有**段标签（关系与称呼 / 正在进行的事 /
 /// 重要事件 / 近况与情绪）与每段条数，这两项就不画 —— 不拿假文案凑成竞品那张图。
-/// 将来 `/v1/context/premise` 真的下发 `sections[]` 时，标签胶囊与每段条数会自动出现。
+/// 将来 `sections[]` 真的下发（现在也可能是本机落盘的那份）时，标签胶囊与每段条数会自动出现。
 struct MemoryCenterView: View {
     @EnvironmentObject private var session: Session
     /// 记忆按账号存（后端 `/v1/context/*` 以 uid 隔离），人设 id 只用于日志与后续按人设扩展。
@@ -1551,12 +1559,29 @@ struct MemoryCenterView: View {
             errorText = "登录后才能查看记忆中心"
             return
         }
+        // 1) 本机那份先上屏：正文只存本机，断网 / 服务端只回空壳时这页也不能白。
+        if let cached = MemoryLocalStore.current(),
+           !cached.ctxString("summary").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            apply(cached, key: nil)
+            loading = false
+        }
         do {
             let json = try await APIClient.contextPremise(token: token)
-            apply(json, key: nil)
+            let d = (json["data"] as? [String: Any]) ?? json
+            // 服务端只出算力（空壳 / local_only）：不算错误，继续用本机那份。
+            guard !MemoryLocalStore.isLocalOnly(d) else {
+                errorText = ""
+                loading = false
+                return
+            }
+            // 服务端确实有正文：比本机新（或本机一版都没有）才采纳，并顺手落本机。
+            if premise.summary.isEmpty || MemoryPremise.parse(d).version > premise.version {
+                apply(MemoryLocalStore.promote(d, source: "server") ?? d, key: nil)
+            }
             errorText = ""
         } catch {
-            errorText = friendly(error, action: "读取前情提要")
+            // 本机已有内容时，拉取失败只当「离线」，不再糊一屏红字。
+            errorText = premise.summary.isEmpty ? friendly(error, action: "读取前情提要") : ""
         }
         loading = false
     }
@@ -1572,27 +1597,30 @@ struct MemoryCenterView: View {
         errorText = ""
         do {
             let json = try await APIClient.contextCompress(token: token)
-            apply(json, key: "premise")
+            let d = (json["data"] as? [String: Any]) ?? json
+            let raw = (d["premise"] as? [String: Any]) ?? d
+            // 结果落本机（服务端只出算力）；promote 会把上一版推进历史，撤销才有东西可回。
+            if let saved = MemoryLocalStore.promote(raw, source: "compress") {
+                apply(saved, key: nil)
+            } else if !MemoryLocalStore.isLocalOnly(raw) {
+                errorText = "这次没有拿到新的整理结果"
+            }
         } catch {
             errorText = friendly(error, action: "整理")
         }
         compressBusy = false
     }
 
+    /// 撤销上一版：**纯本地回滚**，不发请求（服务端已不存正文）。
     @MainActor
     private func undoNow() async {
         guard !compressBusy, !undoBusy else { return }
-        guard let token = session.token else {
-            errorText = "登录后才能撤销"
-            return
-        }
         undoBusy = true
         errorText = ""
-        do {
-            let json = try await APIClient.contextPremiseUndo(token: token)
-            apply(json, key: "current")
-        } catch {
-            errorText = friendly(error, action: "撤销上一版")
+        if let prev = MemoryLocalStore.undo() {
+            apply(prev, key: nil)
+        } else {
+            errorText = "本机没有可以撤销的上一版"
         }
         undoBusy = false
     }

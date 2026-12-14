@@ -7,8 +7,9 @@ import UIKit
 ///   GET  /v1/proactive/pending  Bearer → `{ok:1, items:[{id, persona_id, text, at}]}`
 ///   POST /v1/proactive/ack      Bearer `{ids:[...]}` → `{ok:1}`
 ///
-/// 前台立即拉一次 + 每 60 秒一次；开了「后台保持在线」时后台降到每 300 秒一次，
-/// 关掉则进后台 stop()。拉到新消息 → 本地通知 + 未读 +1 → 立刻 ack。
+/// 前台立即拉一次 + 每 60 秒一次；开了「后台保持在线」时后台每 20 秒一次
+/// （静音保活让进程持续存活，这个定时器在后台照常触发），关掉则进后台 stop()。
+/// 拉到新消息 → 本地通知 + 未读 +1 → 立刻 ack。
 @MainActor
 final class ProactiveCenter: ObservableObject {
     static let shared = ProactiveCenter()
@@ -18,13 +19,19 @@ final class ProactiveCenter: ObservableObject {
     private var backgroundMode = false
     /// 已处理过的最大消息 id（服务端自增 id），避免同一个 id 重复通知。
     private let lastSeenKey = "aevisLastSeenProactiveID"
+    /// 服务端「有未读」指令（bootstrap 2 秒一次）的去重/限频状态（2026-12-14）。
+    private var lastHintAt: TimeInterval = 0
+    private var lastHintLatest = 0
 
     /// 主动消息已写进本地会话时广播；userInfo["pid"] = 角色 id。
     /// ChatView 监听它，正开着这个会话就把新消息接进列表（否则要退出重进才看得到）。
     static let arrived = Notification.Name("aevisProactiveArrived")
 
     static let foregroundInterval: TimeInterval = 60
-    static let backgroundInterval: TimeInterval = 300
+    /// 后台轮询间隔（2026-12-14：300 秒 → 20 秒）。
+    /// 静音保活让 App 在后台保持运行，定时器才能真正跑起来；20 秒足够「及时提醒」，
+    /// 一次 pending 请求很小，耗电/流量可控。超过 20 秒没回包时 `polling` 会挡住重入。
+    static let backgroundInterval: TimeInterval = 20
 
     /// 进前台 / 后台调用；`background` 决定轮询间隔，重复调用幂等。
     func start(background: Bool = false) {
@@ -53,6 +60,28 @@ final class ProactiveCenter: ObservableObject {
         NSLog("[Proactive] 轮询间隔 \(Int(interval))s（\(backgroundMode ? "后台" : "前台")）")
     }
 
+    /// 服务端下发「有主动消息」指令（随 2 秒一次的 `/v1/app/bootstrap` 带回来的
+    /// `proactive:{unread, latest}`，见 `AppBootstrap.fetchOnce`）。
+    ///
+    /// - 有新 id：立刻 `poll()` 去拉 `/v1/proactive/pending`（最多 3 秒触发一次）；
+    /// - 还是那批未读（比如刚才网络失败没 ack 成功）：每 15 秒重试一次；
+    /// - unread == 0：清掉去重状态，等下一条。
+    /// 这样用户在聊天页/别的页面时，新主动消息 2~4 秒内就能进来弹通知，不用等 60 秒定时器。
+    func onHint(unread: Int, latest: Int) {
+        if unread <= 0 {
+            lastHintLatest = 0
+            return
+        }
+        guard latest > 0 else { return }
+        let now = Date().timeIntervalSince1970
+        let isNew = latest != lastHintLatest
+        if now - lastHintAt < 3 { return }
+        if !isNew && now - lastHintAt < 15 { return }
+        lastHintAt = now
+        lastHintLatest = latest
+        Task { await poll() }
+    }
+
     func poll() async {
         guard !polling else { return }
         guard let token = Session.shared.token, !token.isEmpty else { return }
@@ -65,7 +94,12 @@ final class ProactiveCenter: ObservableObject {
 
             let lastSeen = UserDefaults.standard.integer(forKey: lastSeenKey)
             let fresh = items.filter { $0.id > lastSeen }.sorted { $0.id < $1.id }
-            guard !fresh.isEmpty else { return }
+            if fresh.isEmpty {
+                // 本地已经处理过（lastSeen 已更新）但服务端还没收到 ack —— 补一次 ack，
+                // 否则服务端 unread 永远 >0、bootstrap 每 2 秒都在提示。
+                try? await APIClient.proactiveAck(ids: items.map(\.id), token: token)
+                return
+            }
 
             let personas = LocalStore.loadPersonas()
             // 先累计未读，再把最终总角标挂到每条通知上。
@@ -120,10 +154,11 @@ final class ProactiveCenter: ObservableObject {
             if let maxID = fresh.last?.id {
                 UserDefaults.standard.set(maxID, forKey: lastSeenKey)
             }
-            try? await APIClient.proactiveAck(ids: fresh.map(\.id), token: token)
+            // ack 所有拉到的未读（含 id <= lastSeen 的陈旧行），把服务端 unread 清零
+            try? await APIClient.proactiveAck(ids: items.map(\.id), token: token)
             NSLog("[Proactive] 收到 \(fresh.count) 条主动消息，已通知并 ack")
         } catch {
-            // 网络抖动不打断：60 秒后下一轮自己重试。
+            // 网络抖动不打断：下一轮定时器（前台 60 秒 / 后台 20 秒）自己重试。
             NSLog("[Proactive] pending 失败：\(error.localizedDescription)")
         }
     }

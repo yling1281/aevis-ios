@@ -17,7 +17,7 @@ final class AgreementStore: ObservableObject {
     static let shared = AgreementStore()
 
     /// 当前生效的协议版本。**改了协议正文就 +1。**
-    static let currentVersion = "1.0"
+    static let currentVersion = "1.1"
 
     /// UserDefaults 的键。带 `aevis.` 前缀，避免和别的库撞名。
     private static let acceptedVersionKey = "aevis.agreement.acceptedVersion"

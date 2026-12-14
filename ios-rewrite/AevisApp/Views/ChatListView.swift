@@ -37,8 +37,14 @@ struct ChatListView: View {
     /// 重命名备注。
     @State private var renameTarget: Persona?
     @State private var renameText = ""
-    /// 导出：生成文件后弹系统分享。
+    /// 导出：先写成本机归档文件（`Documents/exports/aevis-chat-*.zip`），再弹系统面板让用户自己决定放哪。
+    ///
+    /// 2026-12-14：服务端 `POST /v1/chat/share`、`GET /v1/chat/share/<code>`、`/s/<code>`
+    /// 一律 410 `{localOnly:true, retired:true}` —— **分享链接已下线，不再生成任何 http 链接**。
+    /// 所以这里的 URL 只指向刚写好的本机文件，绝不是分享短链；别再往回加 share 接口。
     @State private var shareURL: URL?
+    /// 最近一次导出的文件名（关掉系统面板后回一句「已保存到本机」）。
+    @State private var lastExportName = ""
     @State private var showImporter = false
     /// 新建人设（2.70：纯本地创建入口，广场改为下载导入目录，所以这里给一个明显入口）。
     @State private var showCreatePersona = false
@@ -257,7 +263,15 @@ struct ChatListView: View {
         }
         .sheet(isPresented: Binding(
             get: { shareURL != nil },
-            set: { if !$0 { shareURL = nil } }
+            set: { newValue in
+                guard !newValue else { return }
+                shareURL = nil
+                // 文件早就写进本机了（导出成功那一刻），这里只是告知用户放哪、并说明没有分享链接。
+                if !lastExportName.isEmpty {
+                    actionToast = "已保存到本机：exports/\(lastExportName)（分享链接已下线）"
+                    lastExportName = ""
+                }
+            }
         )) {
             if let url = shareURL { ActivityView(items: [url]) }
         }
@@ -311,6 +325,9 @@ struct ChatListView: View {
     }
 
     /// 导出：打包（含图片，几十 MB 都可能）放到后台线程，别把列表卡死。
+    ///
+    /// **只写本机**：`LocalStore.exportChatArchive()` 落在 `Documents/exports/`，
+    /// 不调任何上传 / 分享接口（服务端 share 已 410 下线）。
     private func exportChats() {
         actionToast = "正在打包（含图片）…"
         Task {
@@ -319,6 +336,7 @@ struct ChatListView: View {
             }.value
             await MainActor.run {
                 if let url {
+                    lastExportName = url.lastPathComponent
                     shareURL = url
                     actionToast = ""
                 } else {
@@ -545,6 +563,14 @@ struct ConvMenuSheet: View {
                         .disabled(!hasMessages)
                         .opacity(hasMessages ? 1 : 0.4)
                 }
+                // 2026-12-14：服务端分享接口已 410 下线 —— 把这件事写在按钮下面，
+                // 用户就不会再找「分享链接 / 复制链接」，也知道导出只是一份本机文件。
+                Text("分享链接已下线：导出只把归档写进本机（Documents/exports/），不生成任何 http 链接。")
+                    .font(.ae(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
                 group {
                     item("trash", "删除会话", danger: true) { fire(onDelete) }
                 }

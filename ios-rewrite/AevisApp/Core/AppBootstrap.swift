@@ -241,11 +241,14 @@ final class AppBootstrap: ObservableObject {
         let version = AppGate.appVersion
         let build = AppGate.appBuild
         let ver = version.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? version
-        var path = "/v1/app/bootstrap?platform=ios&version=\(ver)&build=\(build)"
+        var path = "/v1/app/bootstrap?platform=ios&version=\(ver)&build=\(build)&channel=beta"
         if let last = snapshot?.v, !last.isEmpty { path += "&v=\(last)" }
 
+        // 2026-12-14：带上登录态（匿名也能拉，只是服务端不会附带 proactive 指令）
+        let bearer = Session.shared.token ?? ""
         for line in APIClient.bootstrapLines {
-            guard let r = await APIClient.rawGet(path, line: line, timeout: Self.requestTimeout),
+            guard let r = await APIClient.rawGet(path, line: line, timeout: Self.requestTimeout,
+                                                 bearer: bearer),
                   (200..<400).contains(r.status),
                   let obj = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any]
             else { continue }
@@ -255,6 +258,11 @@ final class AppBootstrap: ObservableObject {
                 continue
             }
             let data = AppJSON.unwrap(obj)
+
+            // 2026-12-14：服务端「有主动消息未读」指令 —— 每次 bootstrap（含 changed:false）
+            // 都可能带 `proactive:{unread, latest, items}`；不进快照/指纹，只用来触发
+            // ProactiveCenter 立刻去拉 /v1/proactive/pending（不用等 60 秒轮询）。
+            Self.consumeProactiveHint(data["proactive"])
 
             // 没变化：服务端只回 {v, changed:false}。**不要**拿它覆盖快照，
             // 否则维护 / 开关会被这份「只有两个字段」的响应打回默认值。
@@ -284,6 +292,14 @@ final class AppBootstrap: ObservableObject {
     }
 
     // MARK: - 解析 / 落盘
+
+    /// 消费 `/v1/app/bootstrap` 里的 `proactive` 指令（只在内存里转发，不落盘不参与指纹）。
+    private static func consumeProactiveHint(_ any: Any?) {
+        guard let d = any as? [String: Any] else { return }
+        let unread = intValue(d["unread"]) ?? 0
+        let latest = intValue(d["latest"]) ?? 0
+        ProactiveCenter.shared.onHint(unread: unread, latest: latest)
+    }
 
     /// 把一份 payload 解成快照。返回 nil = 不像 `/v1/app/bootstrap` 的响应（宁可当失败）。
     ///

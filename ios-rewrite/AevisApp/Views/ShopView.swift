@@ -75,12 +75,16 @@ struct ShopView: View {
     }
     @State private var showChannelPicker = false
     @State private var activePay: ActivePay? = nil
-    @State private var showWeChatQR = false
+    /// 2026-12-14 20:03 用户新口径：支付页 = **全屏内置 H5 收银台**（玻璃，`PayCashierView`）。
+    /// 原来那个半屏 SwiftUI 面板 `showWeChatQR` 已由它取代（`PayQRView.swift` 文件保留，但本页不再引用）。
+    @State private var showPayCashier = false
 
     // 静默查单（2026-12-14 用户：「那现在查单的话就不用弹那个弹窗了」）
     //
-    // 下单成功后**不再** `showWeChatQR = true` 弹半屏收银台面板，改成：
-    //   · 页面顶部一条轻量浮条（`PayWatchPill`）说明「正在确认到账…」；
+    // 下单成功后不再弹半屏收银台面板（现在统一进全屏内置 H5 收银台 `showPayCashier`，
+    // 查单由页面自己每 3 秒轮询 `/state` + 回前台补查）；没有离开 App 的路径时，
+    // 本页仍保留顶部浮条（`PayWatchPill`）这套兜底：
+    //   · 页面顶部一条轻量浮条，说明「正在确认到账…」；
     //   · 前台每 4 秒查一次、最多 75 次（≈5 分钟），`scenePhase == .active` 立刻补查；
     //   · 查到 → 走的还是原来 `payReturn.confirm` 那条成功卡路由（`successTick`）。
     // `payWatchSeq` 是 `.task(id:)` 的触发器：换一个值就取消旧轮询、起新的一轮。
@@ -135,9 +139,9 @@ struct ShopView: View {
 
             // 静默查单浮条（2026-12-14）：就一行轻量胶囊 + 小转圈，落在安全区内、
             // 返回胶囊**下面**（不压返回键），也不占 presenter —— 只有用户点
-            // 「看不到了？」才打开原来那个半屏面板当兜底。
+            // 「看不到了？」才把全屏收银台重新拉起来（兜底）。
             if payWatching {
-                PayWatchPill(note: payWatchNote) { showWeChatQR = true }
+                PayWatchPill(note: payWatchNote) { showPayCashier = true }
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
 
@@ -199,7 +203,8 @@ struct ShopView: View {
         .aeSwipeBack { close() }
         .task { await load() }
         .sheet(isPresented: $showChannelPicker) { channelPicker }
-        .sheet(isPresented: $showWeChatQR) { weChatQRSheet }
+        // 2026-12-14 20:03：全屏内置 H5 收银台（玻璃），取代原来的半屏 SwiftUI 面板
+        .fullScreenCover(isPresented: $showPayCashier) { payCashierCover }
         .sheet(isPresented: $showSuccess) { successSheet }
         // 回跳确认到账 → 复用本页已有的成功卡（不新开第二个 sheet，
         // 同一个视图上挂两个 `.sheet` 会互相顶掉，只弹得出来一个）。
@@ -209,7 +214,18 @@ struct ShopView: View {
             successResult = APIClient.PayVerifyResult(
                 paid: true, amount: info.amount, unit: info.unit)
             payReturn.success = nil      // 消费掉，避免根视图那一层也来抢
-            withAnimation { showSuccess = true }
+            withAnimation {
+                // 已到账：静默查单浮条一起收起来（支付宝回前台那条路由 PayReturnCenter 认的）
+                payWatching = false
+                payWatchNote = ""
+            }
+            if showPayCashier {
+                // 全屏收银台还开着（回前台时 PayReturnCenter 先认到了）：先收全屏，再弹成功卡，
+                // 否则「收全屏 + 弹 sheet」同一帧打架，成功卡会被吞掉。
+                showCashierThenSuccess()
+            } else {
+                withAnimation { showSuccess = true }
+            }
             Task { await load() }
         }
         // 等待弹窗：商城是整页覆盖（会盖住根视图那一层），必须自己挂一份。
@@ -841,33 +857,61 @@ struct ShopView: View {
                     : pkg.amountYuan
             } else { return }
             guard !order.directOpenURL.isEmpty else { showTip("支付链接为空，请稍后重试"); return }
-            // 2026-12-14 用户：「那现在查单的话就不用弹那个弹窗了」——
-            // 下单成功后**不再** `showWeChatQR = true` 弹半屏收银台面板。现在的顺序：
-            //   ① 订单先挂到本页（静默查单 / 成功卡 / 兜底面板都要用 `activePay`）；
-            //   ② 照旧把付款页交给系统（支付宝 H5 由支付宝 App 接管、微信走聚合短链）；
-            //   ③ 打开成功就进静默查单（顶部浮条），打不开才亮原面板当兜底。
-            // 注意通道一律以服务端 `order.payChannel` 为准（`directOpenURL` 内部已按它取链接）。
+            // 2026-12-14 19:51 用户新口径（覆盖 12-10「所有渠道不在 App 内画码」）：
+            // 「支付在 App 里面完成，就不跳转到浏览器了。微信的话就是截图扫码。」
+            // 2026-12-14 20:03 用户再次改口径（覆盖 19:51 的纯 SwiftUI 面板）：
+            // 「界面全屏、玻璃也要带上，二维码中间 / 从下往上；内置 H5 模板，拿接口对接服务器」。
+            // 现在两个渠道走**同一个入口**：全屏内置 H5 收银台 `PayCashierView`。
+            //   · 微信：H5 里选微信 → 拉 `/pay?type=wxpay` → 页内画码（从下往上滑出的玻璃抽屉），
+            //     截图后到微信「扫一扫 → 相册」识别；不会跳浏览器。
+            //   · 支付宝：H5 里选支付宝 → `/v1/shop/alipay/create` → 原生桥 `alipays://` 直接
+            //     唤起支付宝 App；唤不起来才退回 App 内二维码。两种情况都不开 Safari。
+            //   · 查单：H5 每 3 秒轮询 `/state`（回前台立刻补查），到账 postMessage 通知原生。
+            // 通道以服务端 `order.payChannel` 为准（只用于给 H5 选默认渠道 / 文案）。
             activePay = ActivePay(order: order, title: title, channel: channel.rawValue,
                                   isQuota: isQuota, priceYuan: priceYuan)
-            // 不弹「正在确认到账」等待弹窗：先把可能残留的等待态撤掉，只记一笔未完成订单
-            // （回前台时 `PayReturnCenter` 会静默对一次账，付了就弹成功卡，没付不打断）。
+            // 不弹「正在确认到账」等待弹窗：先撤掉可能残留的等待态，只记一笔未完成订单
             payReturn.cancelWaiting()
             payReturn.rememberPending(order.orderID, owner: "shop")
-            APIClient.openDirectPayLink(order.directOpenURL,
-                                        onOpened: { beginSilentWatch() },
-                                        onFail: { msg in
-                showTip(msg)
-                showWeChatQR = true      // 跳不出去：亮面板（里面有「打开付款页 / 复制链接」）
-            })
+            showPayCashier = true
         } catch {
             showTip("下单失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - 全屏 H5 收银台的回调
+
+    /// H5 收到 `/state` 已付 → 关全屏 → 稍等转场收完 → 弹成功卡。
+    /// 成功卡的金额/单位由 `PayCashierView` 用服务端 `/state` 换算好传进来。
+    @MainActor
+    private func cashierPaid(_ result: APIClient.PayVerifyResult) {
+        successResult = result
+        showCashierThenSuccess()
+        Task { await load() }
+        // 清掉未完成订单：等成功卡弹出来之后再让 PayReturnCenter 对一次账（它成功会清 pending，
+        // 否则下次冷启动 `checkPendingIfNeeded` 会对着这笔已付的单再弹一张成功卡）。
+        let oid = activePay?.order.orderID ?? ""
+        if !oid.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                Task { @MainActor in await payReturn.confirm(oid) }
+            }
+        }
+    }
+
+    /// 先收全屏收银台，转场结束后再弹成功卡（同一个视图上 fullScreenCover + sheet 同帧会打架）。
+    private func showCashierThenSuccess() {
+        payWatching = false
+        payWatchNote = ""
+        if showPayCashier { showPayCashier = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            withAnimation { showSuccess = true }
         }
     }
 
     // MARK: - 静默查单（不开面板）
 
     /// 开始一轮静默查单：亮浮条 + 换 `payWatchSeq` 触发 `.task(id:)`。
-    /// 必须在主线程调用（`openDirectPayLink` / 按钮动作本来就在主线程）。
+    /// 必须在主线程调用（`openAlipayApp` 回调 / 按钮动作本来就在主线程）。
     @MainActor
     private func beginSilentWatch() {
         payWatchNote = ""
@@ -958,7 +1002,12 @@ struct ShopView: View {
 
     @MainActor
     private func onPaid(_ result: APIClient.PayVerifyResult) {
-        showWeChatQR = false
+        // 兼容旧入口（静默查单兜底 / 回跳成功）：全屏收银台若还开着，先收它再弹成功卡。
+        if showPayCashier {
+            successResult = result
+            showCashierThenSuccess()
+            return
+        }
         successResult = result
         showSuccess = true
     }
@@ -1018,22 +1067,31 @@ struct ShopView: View {
     // 渠道行已收敛到 `Views/BrandMarks.swift` 的 `PayChannelRow`（商城与会员页共用同一套
     // 官方品牌标识），这里不再保留本地实现，避免两页样式越改越不一样。
 
-    private var weChatQRSheet: some View {
-        PayQRView(
-            payment: activePay?.order.directOpenURL ?? "",
-            title: "扫码支付 · " + (activePay?.title ?? ""),
+    /// 全屏内置 H5 收银台（2026-12-14 20:03 用户口径：全屏 + 玻璃 + 内置 H5 模板）。
+    /// 参数全部来自上一步的下单返回（`activePay`）与登录态；金额/查单以服务端 /state 为准。
+    private var payCashierCover: some View {
+        PayCashierView(
+            orderID: activePay?.order.orderID ?? "",
+            token: session.token ?? "",
+            // 默认渠道：服务端真实通道是 alipay 就落支付宝，其余（wxpay / epay）落微信
+            payType: activePay?.resolvedChannel == "alipay" ? "alipay" : "wxpay",
             channel: activePay?.resolvedChannel ?? "wxpay",
-            aggregated: activePay?.order.hasAggregateLink ?? false
-        ) {
-            try await verifyActivePay()
-        } onPaid: { result in
-            onPaid(result)
-        }
-        .environmentObject(session)
-        .presentationDetents([.fraction(0.78)])
-        .glassSheetBackground()
-        // 支付半屏不许下滑关闭（PayQRView 内部也有一次，双保险）
-        .interactiveDismissDisabled()
+            amountYuan: activePay?.priceYuan ?? "",
+            itemTitle: activePay?.title ?? "",
+            userName: Self.cashierUserName(session.email),
+            userEmail: session.email,
+            // 出码失败 / 复制链接的兜底：下单返回的聚合短链（没有就是收银台地址）
+            fallbackLink: activePay?.order.qrContent ?? "",
+            onPaid: { result in cashierPaid(result) },
+            onClose: { showPayCashier = false }
+        )
+    }
+
+    /// 收银台「用户名」一行：登录态里只有邮箱，就取 @ 前面那段；空就交给 H5 显示「—」。
+    static func cashierUserName(_ email: String) -> String {
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let at = e.firstIndex(of: "@"), at != e.startIndex else { return "" }
+        return String(e[..<at])
     }
 
     private var successSheet: some View {

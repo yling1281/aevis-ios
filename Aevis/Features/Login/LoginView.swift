@@ -286,7 +286,25 @@ struct LoginView: View {
                              oneTimeCode: true)
                 }
             }
+            // 验证码二级页：把「去哪儿找邮件」直接写在输入框下面，
+            // 不然用户收不到码只会一直点「重新发送」。
+            if (tab == .code && codeSent) || (tab == .register && invited) {
+                codeHint
+            }
         }
+    }
+
+    /// 验证码邮件提示：163 发信容易被判垃圾邮件，写明真实发件人和客服邮箱。
+    private var codeHint: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("验证码来自「Aevis 小零工作室」（aevisapp@163.com，回信地址 aevis@lingyan.cyou）。")
+            Text("收件箱里没看到？请到垃圾邮件里找一下。")
+            Text("仍收不到，发邮件给客服：aevis-feedback@lingyan.cyou")
+        }
+        .font(.aevis(11.5))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 2)
     }
 
     /// 大圆角输入框（抖音同款）。`secret` 用 SecureField，`oneTimeCode` 打开一次性验证码键盘。

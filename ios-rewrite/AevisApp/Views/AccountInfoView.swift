@@ -681,8 +681,8 @@ struct ThirdPartyAccountsPage: View {
 /// - 人设 → `PersonaStore.all()`（`Documents/aevis-personas.json`）
 /// - 媒体文件 → `Documents/aevis-imgcache/`（聊天图片 / 表情 / 远程头像缓存）+ `Documents/AevisProfileImages/`（形象图）
 /// - 消息 → `LocalStore.exportAll()`（`Documents/convs.json`，按会话数行数）
-/// - 记忆文件 → **本机没有**：记忆（前情提要 / 记忆块）在服务端 `/v1/context/*`，
-///   `MemoryCenterView` 每次都是现拉；所以如实返回 nil。
+/// - 记忆文件 → `Documents/u-<账号>/aevis-memory.json`（`MemoryLocalStore`：整理结果只存本机，
+///   服务端只出算力）；还没整理过 → nil，页面显示「—」+ 原因。
 enum LocalUsageStats {
 
     /// 一张本机文件（媒体列表用）
@@ -763,13 +763,22 @@ enum LocalUsageStats {
 
     // MARK: 记忆
 
-    /// 记忆文件（本机）：**没有**。记忆在服务端，客户端不落盘，所以这里恒为 nil，
-    /// 页面上显示「—」+ 原因。将来如果本机开始缓存记忆，就在这里返回真实列表即可。
-    static func memoryFiles() -> [FileItem]? { nil }
+    /// 记忆文件（本机）：`Documents/u-<账号>/aevis-memory.json`（`MemoryLocalStore` 落盘）。
+    ///
+    /// 2026-12-14 零砚：「记忆整理接口只是给它算力……只是存本地。」
+    /// → 服务端不再存记忆正文，本机这份就是唯一一份，所以这里**真读文件**；
+    /// 还没整理过 / 文件被清 → nil（页面继续显示「—」+ 原因）。
+    static func memoryFiles() -> [FileItem]? {
+        let url = AccountScope.file(MemoryLocalStore.fileName)
+        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular else { return nil }
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        return [FileItem(dir: "记忆", name: url.lastPathComponent, bytes: size)]
+    }
 
     /// 记忆这一项的原因说明（页面上直接展示，避免用户以为是 bug）
     static var memoryNote: String {
-        "记忆存在服务端（记忆中心 = /v1/context），本机不落记忆文件"
+        "记忆整理结果只保存在本机（Documents/u-<账号>/aevis-memory.json），服务端只出算力、不留正文，也不会上传云端"
     }
 
     // MARK: 格式化
@@ -843,7 +852,8 @@ struct LocalStorageUsageCard: View {
                 divider
                 row(.messages, value: "\(LocalUsageStats.totalMessages) 条 · \(convs.count) 个会话")
                 divider
-                row(.memory, value: "—")
+                row(.memory, value: LocalUsageStats.memoryFiles()
+                    .map { "\($0.count) 个 · \(LocalUsageStats.bytesText($0))" } ?? "—")
                 divider
                 Text("记忆文件：\(LocalUsageStats.memoryNote)。")
                     .font(.ae(size: 11))
@@ -968,7 +978,10 @@ struct StorageDetailView: View {
             let total = convs.reduce(0) { $0 + $1.msgs }
             return "本机共 \(convs.count) 个会话、\(total) 条消息（存在 Documents/convs.json）"
         case .memory:
-            return "本机没有记忆文件"
+            if let memo = LocalUsageStats.memoryFiles(), let f = memo.first {
+                return "本机有 1 个记忆文件、\(LocalUsageStats.bytesText(memo))（存在 Documents/u-<账号>/\(f.name)）"
+            }
+            return "本机还没有记忆文件（在「角色设置 → 记忆中心」整理过才会有）"
         }
     }
 
@@ -1073,10 +1086,10 @@ struct StorageDetailView: View {
 
         case .memory:
             VStack(alignment: .leading, spacing: 8) {
-                Text("记忆文件：本机没有")
+                Text("记忆文件：" + (LocalUsageStats.memoryFiles() == nil ? "还没有整理过" : "在本机"))
                     .font(.ae(size: 14.5, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
-                Text(LocalUsageStats.memoryNote + "。所以这一项显示「—」而不是 0。想看记忆内容请进「角色设置 → 记忆中心」。")
+                Text(LocalUsageStats.memoryNote + "。想看记忆内容请进「角色设置 → 记忆中心」。")
                     .font(.ae(size: 12.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

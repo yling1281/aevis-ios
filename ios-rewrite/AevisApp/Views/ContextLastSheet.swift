@@ -68,6 +68,238 @@ struct ContextPremiseData: Identifiable {
     }
 }
 
+// MARK: - 记忆整理结果：只存本机（2026-12-14）
+//
+// 零砚原话：「记忆整理接口的话，只是说给它算力知道吧？……还是存本地知道吧？只是存本地。」
+// 所以 `/v1/context/premise/rebuild`、`/v1/context/compress` 只当**算力**用：
+// 服务端读聊天 → 出摘要 → 按量扣墨点 → 正文回给客户端，**正文不进服务器库、也不进云备份**。
+//
+// 存储位置沿用现有本地存储命名（`AccountScope`，换账号天然隔离，互不可见）：
+//   `Documents/u-<账号短标识>/aevis-memory.json`
+// 结构（按「账号 / 角色」分桶，空 personaID 落 `_account`）：
+//   { "schema": 1, "updatedAt": 1765…,
+//     "buckets": { "_account": { "current": {版本字段}, "history": [ {版本字段}, … ] } } }
+//   · `current` = 现在用的那一版；`history` = 上一版在前（「撤销上一版」纯本地回滚）。
+//   · 版本字段只留界面要用的：version / versionLabel / summary / msgCount / segments /
+//     chars / dateFrom / dateTo / dateRange / createdAt / sections / source / savedAt。
+//     `costPoints` / `pointsLeft` 是一次性回报，不落盘。
+//
+// 三条口径：
+// 1. 读永远同步、不抛；写失败只 NSLog（和 `LocalStore` / `HardCache` 一致）。
+// 2. **不参与云备份**：`CloudBackup.pushConvsThrowing` 只整包推 `LocalStore.exportAll()` 的会话，
+//    本文件不在任何上传清单里 —— 记忆正文不出本机。以后加同步时也别把它塞进 backup payload。
+// 3. 服务端仍可能返回旧形状（version/summary），也可能只回 `local_only:true` 或空壳：
+//    两种都照常解析，空壳不覆盖本机那份，不报错。
+enum MemoryLocalStore {
+    /// 文件名（账号目录内）。
+    static let fileName = "aevis-memory.json"
+    /// 落盘结构版本：字段语义变了 +1，旧文件按空处理（记忆是算力买来的结果，不做迁移脚本）。
+    static let schema = 1
+    /// 最多留几版历史：一次整理一版，12 版足够回退，也不至于把文件撑大。
+    static let maxHistory = 12
+    /// 「账号级」桶名（没有 personaID 时）。
+    static let accountBucket = "_account"
+
+    /// 留在本机的字段白名单（服务端多给的计费回报一律丢弃）。
+    private static let fields = [
+        "version", "versionLabel", "summary", "msgCount", "segments", "chars",
+        "dateFrom", "dateTo", "dateRange", "createdAt", "sections"
+    ]
+
+    /// 文件读写同一把锁：整理回调可能从后台 task 落盘，页面同时在读。
+    private static let ioLock = NSLock()
+
+    private static var url: URL {
+        // 首次访问前把老账号数据搬进新目录（幂等）；`file()` 保证目录已存在。
+        AccountScope.migrateIfNeeded()
+        return AccountScope.file(fileName)
+    }
+
+    /// 桶名：有角色按角色，没有就账号级。
+    static func bucket(_ persona: String) -> String {
+        let p = persona.trimmingCharacters(in: .whitespacesAndNewlines)
+        return p.isEmpty ? accountBucket : p
+    }
+
+    // MARK: 读
+
+    /// 当前版（没整理过 → nil）。
+    static func current(persona: String = "") -> [String: Any]? {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        let all = readAll()
+        let b = bucketDict(all, persona)
+        return b["current"] as? [String: Any]
+    }
+
+    /// 历史版本，最新在前（不含 current）。
+    static func history(persona: String = "") -> [[String: Any]] {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        let all = readAll()
+        let b = bucketDict(all, persona)
+        return (b["history"] as? [[String: Any]]) ?? []
+    }
+
+    /// 能不能撤销（本机有上一版）。
+    static func canUndo(persona: String = "") -> Bool {
+        !history(persona: persona).isEmpty
+    }
+
+    // MARK: 写
+
+    /// 把一次整理结果落本机：覆盖 `current`，**原 current 推进 `history`**（供「撤销上一版」）。
+    ///
+    /// 没有任何可用正文（空壳 / `local_only` 且不带 summary）时返回 nil —— 绝不写空版本，
+    /// 否则页面会被一份空白的「第 N 版」盖掉。
+    ///
+    /// - Parameters:
+    ///   - raw: 服务端返回的摘要字典（已剥掉 `data` / `premise` 外壳）。
+    ///   - source: `rebuild` / `compress` / `server`，只用于排查。
+    @discardableResult
+    static func promote(_ raw: [String: Any], source: String, persona: String = "") -> [String: Any]? {
+        var snap = snapshot(raw)
+        guard !snap.ctxString("summary").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || snap.ctxInt("version") > 0 else { return nil }
+
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        var all = readAll()
+        var buckets = (all["buckets"] as? [String: Any]) ?? [:]
+        let key = bucket(persona)
+        var b = (buckets[key] as? [String: Any]) ?? [:]
+        let cur = b["current"] as? [String: Any]
+        var hist = (b["history"] as? [[String: Any]]) ?? []
+
+        // 版本号：服务端给了就用；只回正文（算力形态）就在本机自增一版，
+        // 保证「第 N 版」单调、撤销能对上号。
+        //
+        // 2026-12-14 补：服务端不再落库后 `version` 恒等于 `MAX+1`（连着整理几次都是同一个号），
+        // 所以「同号但正文不同」也算撞号 → 本机自增，不然历史里会堆一串同名版本。
+        let sameNo = cur?.ctxInt("version") == snap.ctxInt("version")
+        let sameText = cur?.ctxString("summary") == snap.ctxString("summary")
+        let collided = sameNo && !sameText
+        if snap.ctxInt("version") <= 0 || collided {
+            let curV = cur?.ctxInt("version") ?? 0
+            let topV = hist.first?.ctxInt("version") ?? 0
+            let v = max(curV, topV) + 1
+            snap["version"] = v
+            snap["versionLabel"] = "第\(v)版"
+            // 正文首行自带「第N版 · 」前缀 → 本机改号后一起换掉，
+            // 免得卡片标题写「第14版」而正文第一行还写「第13版」。
+            let text = snap.ctxString("summary")
+            if text.hasPrefix("第"), let r = text.range(of: "版 · ") {
+                snap["summary"] = "第\(v)版 · " + String(text[r.upperBound...])
+            }
+        }
+        snap["source"] = source
+        snap["savedAt"] = Date().timeIntervalSince1970
+
+        if let cur, !(cur.ctxInt("version") == snap.ctxInt("version")
+                      && cur.ctxString("summary") == snap.ctxString("summary")) {
+            // 和 current 一模一样（同一版重试 / 重复落盘）就不进历史，免得「撤销」撤出个复制品。
+            hist.insert(cur, at: 0)
+        }
+        // 同一版重复落盘（重试 / 换设备后首次拉取）只留一份，别把历史刷成噪声。
+        var seen = Set<Int>()
+        hist = hist.filter { row in
+            let v = row.ctxInt("version")
+            guard v > 0 else { return true }
+            return seen.insert(v).inserted
+        }
+        if hist.count > maxHistory { hist = Array(hist.prefix(maxHistory)) }
+
+        b["current"] = snap
+        b["history"] = hist
+        buckets[key] = b
+        all["buckets"] = buckets
+        writeAll(all)
+        return snap
+    }
+
+    /// 撤销上一版：**纯本地**回滚，不请求服务端。
+    ///
+    /// 把 `history` 头部恢复成 `current`，原 current 压到 history **末尾**
+    /// （不丢：继续点就是一路往回退，退到底会提示「没有可撤销的上一版」）。
+    /// - Returns: 回滚后的当前版；没有历史 → nil。
+    @discardableResult
+    static func undo(persona: String = "") -> [String: Any]? {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        var all = readAll()
+        var buckets = (all["buckets"] as? [String: Any]) ?? [:]
+        let key = bucket(persona)
+        var b = (buckets[key] as? [String: Any]) ?? [:]
+        var hist = (b["history"] as? [[String: Any]]) ?? []
+        guard !hist.isEmpty else { return nil }
+
+        let prev = hist.removeFirst()
+        if let cur = b["current"] as? [String: Any] { hist.append(cur) }
+        if hist.count > maxHistory { hist = Array(hist.prefix(maxHistory)) }
+
+        b["current"] = prev
+        b["history"] = hist
+        buckets[key] = b
+        all["buckets"] = buckets
+        writeAll(all)
+        return prev
+    }
+
+    /// 服务端这次只给了算力、没存正文（`local_only` / 空壳）：**不算失败**，
+    /// 页面继续显示本机那份，别弹错误。
+    static func isLocalOnly(_ raw: [String: Any]) -> Bool {
+        if raw.ctxBool("local_only") || raw.ctxBool("localOnly") { return true }
+        return raw.ctxString("summary").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 只有白名单字段的一份快照（顺带把 `sections` 这种嵌套数组按原样带走）。
+    private static func snapshot(_ raw: [String: Any]) -> [String: Any] {
+        var d: [String: Any] = [:]
+        for key in fields {
+            guard let v = raw[key], !(v is NSNull) else { continue }
+            d[key] = v
+        }
+        return d
+    }
+
+    // MARK: 磁盘
+
+    private static func readAll() -> [String: Any] {
+        guard let data = try? Data(contentsOf: url),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return ["schema": schema]
+        }
+        // 结构版本不对：不当数据用（也不删文件，留给排查）。
+        if let v = obj["schema"] as? NSNumber, v.intValue != schema {
+            NSLog("[MemoryLocalStore] schema \(v.intValue) != \(schema), ignore")
+            return ["schema": schema]
+        }
+        return obj
+    }
+
+    private static func bucketDict(_ all: [String: Any], _ persona: String) -> [String: Any] {
+        guard let buckets = all["buckets"] as? [String: Any],
+              let b = buckets[bucket(persona)] as? [String: Any] else { return [:] }
+        return b
+    }
+
+    private static func writeAll(_ root: [String: Any]) {
+        var out = root
+        out["schema"] = schema
+        out["updatedAt"] = Date().timeIntervalSince1970
+        guard JSONSerialization.isValidJSONObject(out),
+              let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) else {
+            NSLog("[MemoryLocalStore] encode failed, skip write")
+            return
+        }
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            NSLog("[MemoryLocalStore] write failed: \(error.localizedDescription)")
+        }
+    }
+}
+
 struct ContextLastItem: Identifiable {
     var id: String { key }
     let key: String
@@ -328,7 +560,10 @@ struct ContextLastSheet: View {
 // MARK: - 记忆索引（版本历史）
 //
 // 「记忆索引」在设置页与「这次带了什么」里各出现一次，共用同一个视图。
-// 数据来自 `/v1/context/premise/history`，空列表显示占位，不造假版本。
+//
+// 2026-12-14：正文只存本机，所以索引**先读本机**（`MemoryLocalStore`：current + history）；
+// 本机一版都没有时才回退到 `/v1/context/premise/history`（老服务端 / 迁移期）。
+// 空列表显示占位，不造假版本。
 struct ContextIndexSheet: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
@@ -405,6 +640,25 @@ struct ContextIndexSheet: View {
     }
 
     private func load() async {
+        // 1) 本机：current 打「使用中」，history 按新旧排（最新在前）。
+        let localCurrent = MemoryLocalStore.current()
+        let localHistory = MemoryLocalStore.history()
+        if localCurrent != nil || !localHistory.isEmpty {
+            var rows: [ContextPremiseData] = []
+            if let localCurrent {
+                var p = ContextPremiseData.parse(localCurrent)
+                p.isCurrent = true
+                rows.append(p)
+            }
+            for row in localHistory {
+                var p = ContextPremiseData.parse(row)
+                p.isCurrent = false
+                rows.append(p)
+            }
+            await MainActor.run { items = rows; tip = "" }
+            return
+        }
+        // 2) 本机一版都没有 → 老服务端还有历史就看一眼（只读，不落本机）。
         do {
             let json = try await APIClient.contextPremiseHistory(token: session.token)
             let d = (json["data"] as? [String: Any]) ?? json

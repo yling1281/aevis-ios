@@ -160,6 +160,10 @@ extension Notification.Name {
     /// `Session` 订阅后统一清登录态并把用户送回登录页（附真实原因）。
     /// 走通知而不是直接调 `Session`：网络层不依赖会话层，谁先初始化都不会踩空。
     static let aevisAccountStatusBlocked = Notification.Name("aevis.accountStatusBlocked")
+    /// 2026-12-14：某个角色的「聊天模式」（普通 / 内心 OS）变了。
+    /// 由 `APIClient.setOutputStyle` 在写 UserDefaults 后广播（object = personaID）；
+    /// 聊天页订阅后立刻刷新 `chatStyle`，不用退出重进才生效。
+    static let aevisChatStyleChanged = Notification.Name("aevis.chatStyleChanged")
 }
 
 struct APIClient {
@@ -948,7 +952,16 @@ struct APIClient {
 
     // MARK: - 账号
 
-    struct LoginResult { let token: String; let uid: String }
+    struct LoginResult {
+        let token: String
+        let uid: String
+        /// 注册时带的推广码结果（2026-12-14）：
+        /// `promoApplied == nil` = 服务端没返回该字段（旧版后端）；false = 未生效，原因见 promoMessage。
+        var promoApplied: Bool? = nil
+        var promoMessage: String = ""
+        var promoPoints: Int = 0
+        var newcomerGift: Int = 0
+    }
 
     static func login(email: String, password: String) async throws -> LoginResult {
         let json = try await request(
@@ -1266,15 +1279,35 @@ struct APIClient {
     /// 发一轮对话（骨架阶段用非流式；流式留给下一版接 SSE）。
     /// 输出风格（2026-12-05）：**按人设存**，键 `aevisStyle_<persona.id>`；
     /// 没设过就回落到全局默认 `chatOutputStyle`，再回落 `chat`。
-    /// chat = 微信短句，narrative = 括号叙事。
+    /// chat = 普通（微信短句，整条气泡逐条弹出），narrative = 内心 OS（括号叙事，逐字显示）。
     static func outputStyle(for persona: ChatPersona?) -> String {
+        outputStyle(forPersonaID: persona?.id)
+    }
+
+    /// 同一个口径的字符串入口（角色设置页只知道 `persona.id`，不拼整个 ChatPersona）。
+    static func outputStyle(forPersonaID personaID: String?) -> String {
         let d = UserDefaults.standard
-        if let pid = persona?.id, !pid.isEmpty,
+        if let pid = personaID, !pid.isEmpty,
            let v = d.string(forKey: "aevisStyle_\(pid)"), !v.isEmpty {
             return v == "narrative" ? "narrative" : "chat"
         }
         let v = d.string(forKey: "chatOutputStyle") ?? "chat"
         return (v == "narrative") ? "narrative" : "chat"
+    }
+
+    /// 写某个角色的聊天模式（唯一写入口）：规整取值 → 落 UserDefaults → 广播通知。
+    /// 聊天页收到 `aevisChatStyleChanged` 立刻刷新，切回普通后气泡拆行 / 非逐字马上生效。
+    static func setOutputStyle(_ value: String, forPersonaID personaID: String) {
+        let v = (value == "narrative") ? "narrative" : "chat"
+        UserDefaults.standard.set(v, forKey: "aevisStyle_\(personaID)")
+        NotificationCenter.default.post(name: .aevisChatStyleChanged,
+                                        object: personaID,
+                                        userInfo: ["style": v])
+    }
+
+    /// 某个角色当前是否为「内心 OS」模式（= 逐字打字机；普通对话不逐字）。
+    static func isNarrativeStyle(for persona: ChatPersona?) -> Bool {
+        outputStyle(for: persona) == "narrative"
     }
 
     /// 一轮非流式回复的解析结果（2026-12-14）。
@@ -2027,6 +2060,43 @@ struct APIClient {
         }
     }
 
+    /// 支付宝通道：**直接唤起支付宝 App** 打开 H5 收银台（不经过 Safari）。
+    ///
+    /// 2026-12-14 19:51 用户新口径：「支付在 APP 里面完成，就不跳转到浏览器了」。
+    /// 做法：把 https 收银台包成支付宝内置浏览器的标准入口
+    /// `alipays://platformapi/startapp?appId=20000067&url=<RFC3986 编码后的 url>`。
+    ///
+    /// 为什么不用 `canOpenURL` 预判：iOS 9 起它要 `LSApplicationQueriesSchemes` 白名单，
+    /// 没写就恒返回 false。这里直接 `open`，用系统回调的 `ok` 判断有没有 App 接住：
+    /// 没装支付宝 / 被拦 → 回调 false → 调用方退回 App 内二维码面板。
+    /// - Parameters:
+    ///   - onOpened: 支付宝 App 接住之后回调（主线程）。
+    ///   - onFail: 唤起失败回调（主线程，参数是一句人话）。
+    @MainActor
+    static func openAlipayApp(_ link: String,
+                              onOpened: @escaping () -> Void,
+                              onFail: @escaping (String) -> Void) {
+        let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("http") else {
+            onFail("支付宝支付链接无效")
+            return
+        }
+        // URL 作为 query 参数值要塞进 url= 里：只保留 RFC3986 unreserved 字符，
+        // `?` `&` `=` `:` `/` 全部百分号编码（用 .urlQueryAllowed 会漏掉 & 和 =，参数会被截断）。
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        guard let enc = trimmed.addingPercentEncoding(withAllowedCharacters: allowed),
+              let u = URL(string: "alipays://platformapi/startapp?appId=20000067&url=\(enc)") else {
+            onFail("支付宝支付链接无效")
+            return
+        }
+        UIApplication.shared.open(u, options: [:]) { ok in
+            DispatchQueue.main.async {
+                if ok { onOpened() } else { onFail("没能唤起支付宝，已改用 App 内扫码") }
+            }
+        }
+    }
+
     /// 查单结果：paid 表示已到账；amount 是到账墨点数或天数；unit 是展示单位。
     struct PayVerifyResult {
         let paid: Bool
@@ -2178,6 +2248,38 @@ struct APIClient {
         )
     }
 
+    /// 收银台出码结果：`GET /v1/shop/paylink/<单号>/pay?type=wxpay|alipay`（免登录）。
+    /// `qrcode` 就是**可以直接画成二维码**的内容（微信 sjt 时是 liteapp 短链）；
+    /// `scheme` 少数通道给 `weixin://…`，只在没有 qrcode 时才用。
+    struct PaylinkCode {
+        let ok: Bool
+        let msg: String
+        let qrcode: String
+        let scheme: String
+        let amount: String       // 形如 "19.90"：服务端金额，客户端不自己算
+        let channel: String      // 服务端真实出码通道
+        let via: String          // sjt / epay / payadmin
+    }
+
+    /// 2026-12-14 19:51 用户新口径：微信「App 内出码、截图扫码」。
+    /// 和网页收银台走**同一个**出码接口（订单号即凭证，不需要 token）。
+    static func paylinkPay(orderID: String, type: String) async throws -> PaylinkCode {
+        let enc = orderID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? orderID
+        let t = type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alipay"
+            ? "alipay" : "wxpay"
+        let json = try await request("/v1/shop/paylink/\(enc)/pay?type=\(t)")
+        let d = (json["data"] as? [String: Any]) ?? json
+        return PaylinkCode(
+            ok: (d["ok"] as? Bool) ?? false,
+            msg: (d["msg"] as? String) ?? "",
+            qrcode: (d["qrcode"] as? String) ?? "",
+            scheme: (d["scheme"] as? String) ?? "",
+            amount: (d["amount"] as? String) ?? "",
+            channel: (d["channel"] as? String) ?? "",
+            via: (d["via"] as? String) ?? ""
+        )
+    }
+
     /// 会员剩余天数（从 /v1/me 容错解析 membership.days_left；读不到返回 nil，界面显示占位）。
     static func membershipDays(token: String) async throws -> Int? {
         let json = try await cacheAndFetch(
@@ -2247,16 +2349,29 @@ struct APIClient {
         return LoginResult(token: token, uid: json["uid"] as? String ?? "")
     }
 
-    /// 注册。
-    static func register(email: String, password: String, code: String) async throws -> LoginResult {
+    /// 注册。`promoCode` 选填：随注册请求一起提交（服务端字段 `promo_code`），
+    /// 注册成功即绑定并发奖；非法/重复只回 `promoApplied=false` + `promoMessage`，绝不影响注册。
+    static func register(email: String, password: String, code: String,
+                         promoCode: String = "") async throws -> LoginResult {
+        var payload: [String: Any] = ["email": email, "password": password, "code": code]
+        let promo = promoCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !promo.isEmpty { payload["promo_code"] = promo }
         let json = try await request(
-            "/v1/auth/register", method: "POST",
-            body: ["email": email, "password": password, "code": code]
+            "/v1/auth/register", method: "POST", body: payload
         )
         guard let token = json["token"] as? String, !token.isEmpty else {
             throw APIError.decode((json["msg"] as? String) ?? "没有 token")
         }
-        return LoginResult(token: token, uid: json["uid"] as? String ?? "")
+        // request() 已把 data 里的键补到顶层；promoApplied 缺席 = 旧版后端没这功能（nil）。
+        let applied: Bool? = (json["promoApplied"] as? Bool)
+        return LoginResult(
+            token: token,
+            uid: json["uid"] as? String ?? "",
+            promoApplied: applied,
+            promoMessage: (json["promoMessage"] as? String) ?? "",
+            promoPoints: (json["promoPoints"] as? NSNumber)?.intValue ?? 0,
+            newcomerGift: (json["newcomerGift"] as? NSNumber)?.intValue ?? 0
+        )
     }
 
     // MARK: - 忘记密码 / 修改密码（2026-12-09）
@@ -3054,7 +3169,8 @@ struct APIClient {
         return (item["enabled"] as? NSNumber)?.intValue == 1
     }
 
-    /// `POST /v1/proactive/pref`：只改开关。后端对没带的字段用默认值（30 分钟 / 每天 5 条）。
+    /// `POST /v1/proactive/pref`：只改开关。后端对没带的字段用默认值（2026-12-14 起
+    /// 60 分钟一档 + 0~30 分钟抖动 / 每天 14 条 / 静默 23-7 点；老默认 30/5 服务端自动升级）。
     static func saveProactivePref(token: String, personaID: String, enabled: Bool) async throws {
         _ = try await request("/v1/proactive/pref", method: "POST",
                               body: ["persona_id": personaID, "enabled": enabled ? 1 : 0],
@@ -3132,13 +3248,19 @@ struct APIClient {
     /// 给 `AevisHosts` 拉 `/v1/app/config` 和测 `/v1/ping` 用 —— 那个时刻线路表本身还没定，
     /// 走 `request` 会 `lines` → `allAccountLines` → 又回来拉配置，成环。
     /// 返回 `(data, httpStatus)`；连接失败/超时返回 nil（与「返回了 4xx/5xx」区分开）。
+    /// `bearer`：可选登录态。`/v1/app/bootstrap` 带上它，服务端才会在 2 秒一次的
+    /// 引导快照里附带 `proactive`（主动消息未读指令，2026-12-14）。匿名请求不带。
     static func rawGet(_ path: String, line: Line,
-                       timeout: TimeInterval = 4) async -> (data: Data, status: Int)? {
+                       timeout: TimeInterval = 4,
+                       bearer: String? = nil) async -> (data: Data, status: Int)? {
         guard !line.base.isEmpty, let url = URL(string: line.base + path) else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.timeoutInterval = timeout
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let bearer, !bearer.isEmpty {
+            req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
         req.cachePolicy = .reloadIgnoringLocalCacheData
         do {
             let (data, resp) = try await makeSession(for: line).data(for: req)
@@ -3387,6 +3509,14 @@ struct APIClient {
 // 全部走 `request()` 的自动线路回落；token 省略时取 Session 当前登录态。
 // 响应还是那套 ok() 信封：request() 已把 data 的键补到顶层，这里原样返回 json，
 // 由 View 层的解析器兼容 `json["data"]` 与顶层两种形状。
+//
+// 2026-12-14 零砚：「记忆整理接口只是给它算力……只是存本地。」
+// → 本层只负责**取算力结果**：`contextPremiseRebuild` / `contextCompress` 返回的摘要正文
+//   由调用方落 `MemoryLocalStore`（本机，账号/角色隔离），客户端不上传、不备份这段正文；
+//   服务端也可能只回 `local_only:true` 或空壳，调用方按「保持本机那份」处理，不算失败。
+//   `contextPremiseUndo` 保留只为兼容老服务端（新服务端已返回 200 空操作 + `localOnly`），
+//   App 内「撤销上一版」早已改纯本地回滚。
+//   整理类接口必须带**每次新生成**的 `requestId`（见各方法注释），否则会被幂等挡下。
 extension APIClient {
     private static func ctxToken(_ token: String?) -> String? {
         token ?? Session.shared.token
@@ -3408,9 +3538,17 @@ extension APIClient {
         try await request("/v1/context/premise", token: ctxToken(token))
     }
 
-    static func contextPremiseRebuild(token: String? = nil) async throws -> [String: Any] {
+    /// 重建一版前提提要（服务端**只出算力**：扣墨点 + 调 AI，正文由客户端落 `MemoryLocalStore`）。
+    ///
+    /// `requestId` 每次动作必须**新生成**（默认参数在每次调用时求值 → 一个 `UUID()`）：
+    /// 服务端拿它做幂等 ref，同一个 id 再来一次既不调 AI 也不再扣费，直接回 409
+    /// `{duplicate:true}`「这次整理已经处理过」。所以只有「同一次动作的重试」才复用同一个 id。
+    static func contextPremiseRebuild(token: String? = nil, requestId: String = "") async throws -> [String: Any] {
+        // 空串 = 这一次动作新生成一个 id（默认走这条：每点一次「重建」都是一次新的算力消费）；
+        // 只有「同一次动作的原样重试」才把上次的 id 传回来复用。
         try await request("/v1/context/premise/rebuild", method: "POST",
-                          body: [:], token: ctxToken(token))
+                          body: ["requestId": requestId.isEmpty ? UUID().uuidString : requestId],
+                          token: ctxToken(token))
     }
 
     static func contextPremiseHistory(token: String? = nil) async throws -> [String: Any] {
@@ -3422,9 +3560,12 @@ extension APIClient {
                           body: [:], token: ctxToken(token))
     }
 
-    static func contextCompress(token: String? = nil) async throws -> [String: Any] {
+    /// 立即压缩（同样只出算力）：`requestId` 语义与 `contextPremiseRebuild` 一致。
+    static func contextCompress(token: String? = nil, requestId: String = "") async throws -> [String: Any] {
+        // requestId 语义与 `contextPremiseRebuild` 完全一致：空串 → 每次新的 UUID。
         try await request("/v1/context/compress", method: "POST",
-                          body: [:], token: ctxToken(token))
+                          body: ["requestId": requestId.isEmpty ? UUID().uuidString : requestId],
+                          token: ctxToken(token))
     }
 
     static func contextLast(token: String? = nil) async throws -> [String: Any] {

@@ -115,7 +115,7 @@ struct MeView: View {
             .background(
                 LinearGradient(colors: [V2.accent, V2.accent.opacity(0.62)],
                                startPoint: .leading, endPoint: .trailing),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                in: RoundedRectangle(cornerRadius: AevisRadius.tile, style: .continuous)
             )
             .contentShape(Rectangle())
             .onTapGesture { showPoints = true }
@@ -163,7 +163,7 @@ struct MeView: View {
         .padding(.vertical, 18)
         .padding(.horizontal, 6)
         .background(Color(.secondarySystemBackground),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: AevisRadius.row, style: .continuous))
     }
 
     /// 社交：联系人 / 朋友圈 / 情侣空间 / 网易云音乐。
@@ -207,7 +207,7 @@ struct MeView: View {
         .padding(.vertical, 18)
         .padding(.horizontal, 6)
         .background(Color(.secondarySystemBackground),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: AevisRadius.row, style: .continuous))
     }
 
     var body: some View {
@@ -368,7 +368,7 @@ struct MeView: View {
                         .opacity(account.isSignedIn ? 1 : 0.5)
                         .disabled(!account.isSignedIn)
 
-                        Text("Aevis · 个人开发者在做的小东西")
+                        Text("Aevis · 小零工作室出品")
                             .font(.aevis(V2.micro))
                             .foregroundStyle(V2.dim(0.28))
                             .padding(.top, 4)

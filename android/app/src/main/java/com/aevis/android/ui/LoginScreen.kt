@@ -3,6 +3,7 @@ package com.aevis.android.ui
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,6 +84,8 @@ fun LoginScreen(onDone: () -> Unit) {
 
     // 注册
     var invited by remember { mutableStateOf(false) }
+    /// 推广码（选填，2026-12-14）：随注册请求提交 `promo_code`，注册成功即绑定并发奖
+    var promo by remember { mutableStateOf("") }
 
     var agreed by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
@@ -248,7 +251,7 @@ fun LoginScreen(onDone: () -> Unit) {
                         if (codeSent) Api.loginWithCode(email, code) else Api.sendLoginCode(email)
                     Mode.Password -> Api.loginPassword(account, pwd)
                     Mode.Register ->
-                        if (invited) Api.register(email, pwd, code) else Api.sendRegisterCode(email)
+                        if (invited) Api.register(email, pwd, code, promo) else Api.sendRegisterCode(email)
                 }
             }
             working = false
@@ -257,6 +260,26 @@ fun LoginScreen(onDone: () -> Unit) {
                     // 发码成功：留在本页，把验证码输入框亮出来
                     if (mode == Mode.Code) codeSent = true else invited = true
                 } else {
+                    // 推广码结果：按服务端 promoApplied / promoMessage 给准确提示，不笼统说「失败」
+                    if (mode == Mode.Register && promo.isNotBlank()) {
+                        val applied = r.promoApplied
+                        val msg = if (applied != null) {
+                            if (applied) r.promoMessage.ifEmpty { "推广码已生效" }
+                            else "注册成功，但推广码未生效：" + r.promoMessage.ifEmpty { "推广码无效" }
+                        } else {
+                            // 旧版后端没回 promoApplied：登录态已落盘，补绑一次
+                            val b = withContext(Dispatchers.IO) {
+                                runCatching { Api.bindInvite(promo) }.getOrNull()
+                            }
+                            when {
+                                b == null -> "注册成功，但推广码未生效：网络异常，请稍后在「邀请」里补填"
+                                b.ok -> "推广码已生效"
+                                else -> "注册成功，但推广码未生效：" +
+                                    b.message.ifEmpty { "请稍后在「邀请」里补填" }
+                            }
+                        }
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    }
                     onDone()
                 }
             } else {
@@ -329,6 +352,9 @@ fun LoginScreen(onDone: () -> Unit) {
                 Spacer(Modifier.height(14.dp))
                 BigField(R.drawable.ic_login_lock, "密码：至少 8 位，含字母和数字", pwd,
                     { pwd = it }, secret = true, imeDone = !invited)
+                Spacer(Modifier.height(14.dp))
+                BigField(R.drawable.ic_login_hash, "推广码（选填）", promo, { promo = it },
+                    imeDone = !invited)
                 if (invited) {
                     Spacer(Modifier.height(14.dp))
                     BigField(R.drawable.ic_login_hash, "邮箱里那 6 位数字", code, { code = it },
@@ -359,6 +385,7 @@ fun LoginScreen(onDone: () -> Unit) {
                 modifier = Modifier.tapable(enabled = !working) {
                     mode = if (mode == Mode.Register) Mode.Code else Mode.Register
                     invited = false
+                    promo = ""
                 }
             )
         }

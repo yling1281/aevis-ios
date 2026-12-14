@@ -321,12 +321,18 @@ struct AevisApp: App {
                 // 门禁本身只依赖 bootstrap 线路，不吃 `/v1/app/config`，所以不会成环。
                 await gate.bootstrap()
                 guard gate.allowed else { return }
+                // 主动消息「冷启动第一拉」（2026-12-14）：**必须在公告 / 更新 / 协议热更之前**发出去。
+                // 下面这几条都是网络请求（`NoticeCenter.check` 还要拉正文），串在一起可能压掉好几秒；
+                // `ProactiveCenter.start()` 在更下面，等它拉完用户的「未读红点 + 通知」早被拖后了。
+                // 没 token 时 `poll()` 自己会空跑，登录成功那条 `onChange(session.token)` 会补一刀。
+                Task { await ProactiveCenter.shared.poll() }
                 // 重要公告（2026-12-12）：过了门禁才起 —— 公告层是根视图 overlay，
                 // 门禁没放行时不能盖在 `GateBlockerView` 上面。
                 // 先挂配置变化监听，再立刻查一次 `/v1/app/notice`（正文为空绝不弹）。
                 NoticeCenter.shared.start()
                 await NoticeCenter.shared.check(force: true)
-                // 主动消息：前台每 60 秒拉一次 pending；进后台由 scenePhase 停掉。
+                // 主动消息：前台每 60 秒拉一次 pending；进后台且开了「后台保持在线」时
+                // 由下方 scenePhase 改成每 20 秒一次（静音保活期间定时器照常跑）。
                 ProactiveCenter.shared.start()
                 // 深链路由表（2026-12-13）：`GET /v1/app/routes`，免登录、失败不阻塞任何启动流程。
                 // 单独起 Task 是为了不把后面的更新检查 / 协议热更串在这条请求后面。
@@ -349,6 +355,9 @@ struct AevisApp: App {
             .onChange(of: session.token) { token in
                 guard !isDemo, let token, !token.isEmpty else { return }
                 SilentPrefetch.afterLogin()
+                // 2026-12-14：登录成功立刻向服务端拉一次主动消息（冷启动时 ProactiveCenter.start
+                // 可能因为还没 token 而空跑；这里补一刀，不用等 60 秒定时器）。
+                Task { await ProactiveCenter.shared.poll() }
                 // 登录成功 = 深链的「已就绪」条件补上最后一条：登录前收到的 `aevis://chat?persona=…`
                 // / `aevis://shop` 在这里一次性放行（路由内部自己判 ready，不 ready 就继续挂着）。
                 DeepLinkRouter.shared.flushPending()
@@ -393,7 +402,7 @@ struct AevisApp: App {
                     // BGTask 兜底：即使静音音频被系统杀掉，也能隔一段时间被唤醒一次。
                     BackgroundRefresh.schedule()
                     if BackgroundKeepAlive.isEnabled {
-                        // 用户开了「后台保持在线」：播静音 + 后台降频到 5 分钟。
+                        // 用户开了「后台保持在线」：循环播近静音音频保活 + 每 20 秒拉一次主动消息。
                         BackgroundKeepAlive.shared.start()
                         ProactiveCenter.shared.start(background: true)
                     } else {

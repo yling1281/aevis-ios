@@ -324,10 +324,10 @@ final class AppGate: ObservableObject {
         lastRefresh = Date()
 
         let ver = Self.appVersion.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? Self.appVersion
-        let path = "/v1/app/gate?platform=ios&version=\(ver)&build=\(Self.appBuild)"
+        let path = "/v1/app/gate?platform=ios&version=\(ver)&build=\(Self.appBuild)&channel=beta"
 
         do {
-            let json = try await APIClient.request(path)
+            let json = try await APIClient.request(path, token: Session.shared.token)
             NetState.setOnline(true)
             let payload = AppJSON.unwrap(json)
 

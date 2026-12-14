@@ -77,12 +77,12 @@ final class AppUpdateCenter: ObservableObject {
 
         let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
         let path = updatePath + "?platform=ios&version=" + (ver.addingPercentEncoding(
-            withAllowedCharacters: .urlQueryAllowed) ?? ver)
+            withAllowedCharacters: .urlQueryAllowed) ?? ver) + "&channel=beta"
 
         do {
             // APIClient.request 内部已有「逐条线路回落 + 每线 pinning + 业务码解包」，
             // data 的键也会补到顶层，所以下面两种读法都成立。
-            let json = try await APIClient.request(path)
+            let json = try await APIClient.request(path, token: Session.shared.token)
             let payload = (json["data"] as? [String: Any]) ?? json
             lastCheck = Date()
 

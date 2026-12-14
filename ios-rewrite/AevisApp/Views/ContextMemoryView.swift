@@ -8,6 +8,11 @@ import SwiftUI
 ///
 /// 所有值来自 `/v1/context/config` 与 `/v1/context/premise`，改动即刻 POST 保存；
 /// 本地只保留输入框的草稿字符串，不缓存一份会和服务器打架的配置。
+///
+/// 2026-12-14 零砚：「记忆整理接口……只是说给它算力……只是存本地。」
+/// → 前提摘要的**正文只存本机**（`MemoryLocalStore`，账号 + 角色隔离），
+///   服务端只做算力（AI 读聊天 + 扣墨点）；页面优先读本机那份，
+///   服务端返回空壳 / `local_only` 时不报错、也不拿空壳盖掉本机结果。
 struct ContextMemoryView: View {
     @EnvironmentObject private var session: Session
     /// 自绘返回胶囊要用：本页藏掉了系统导航栏，返回只能自己发。
@@ -157,6 +162,9 @@ struct ContextMemoryView: View {
                     hint(premise.msgCount > 0
                          ? "整理会用 AI 阅读最近 \(premise.msgCount) 条聊天，按实际用量扣墨点，花了多少会显示在下面。"
                          : "整理会用 AI 阅读最近的聊天记录，按实际用量扣墨点，花了多少会显示在下面。")
+                    // 2026-12-14：正文只在本机 —— 这件事同样要讲清楚，
+                    // 用户要知道换机 / 卸载会丢，而不是以为「云端还留着一份」。
+                    hint("整理结果只保存在这台手机（按账号分开放），服务端只出算力、不留正文，也不会同步到云端；换机或卸载 App 后需要重新整理。")
 
                     if !billLine.isEmpty {
                         Text(billLine)
@@ -351,6 +359,12 @@ struct ContextMemoryView: View {
     // MARK: - 数据
 
     private func load() async {
+        // 1) 本机那份先上屏：正文只在本机，服务端随时可能只回空壳。
+        //    这一步不联网、不阻塞，进页面第一帧就能看到上次整理的结果。
+        let cached = MemoryLocalStore.current()
+        if let cached, !cached.ctxString("summary").isEmpty {
+            await MainActor.run { premise = ContextPremiseData.parse(cached) }
+        }
         do {
             let json = try await APIClient.contextConfig(token: session.token)
             let d = (json["data"] as? [String: Any]) ?? json
@@ -359,12 +373,23 @@ struct ContextMemoryView: View {
             let eff = ContextConfigData.parse(d["effective"] as? [String: Any])
             let p = ContextPremiseData.parse(d["premise"] as? [String: Any])
             let pj = try? await APIClient.contextPremise(token: session.token)
-            let premiseData = pj.map { ContextPremiseData.parse(($0["data"] as? [String: Any]) ?? $0) } ?? p
+            let serverRaw = pj.map { ($0["data"] as? [String: Any]) ?? $0 }
+            // 2) 服务端真有正文（老服务端 / 迁移期 / 别的设备）才认：版本比本机新才采纳，
+            //    免得把本机刚整理的那版盖回旧的；空壳 / local_only 一律忽略，不报错。
+            var shown = cached.map { ContextPremiseData.parse($0) } ?? p
+            if let serverRaw, !MemoryLocalStore.isLocalOnly(serverRaw) {
+                let sp = ContextPremiseData.parse(serverRaw)
+                if shown.summary.isEmpty || sp.version > shown.version {
+                    if let saved = MemoryLocalStore.promote(serverRaw, source: "server") {
+                        shown = ContextPremiseData.parse(saved)
+                    }
+                }
+            }
             await MainActor.run {
                 globalCfg = g
                 cfg = eff
                 cfg.followGlobal = u.followGlobal || eff.followGlobal
-                premise = premiseData
+                premise = shown
                 numbers = draftNumbers(cfg)
             }
         } catch {
@@ -400,11 +425,24 @@ struct ContextMemoryView: View {
     private func rebuild() async {
         await MainActor.run { busy = true; billLine = "" }
         do {
+            // requestId 由 APIClient 的默认参数**每次调用生成新的 UUID**（服务端按它做幂等去重）；
+            // 只有「同一次动作的原样重试」才该复用同一个 id，所以这里不缓存。
             let json = try await APIClient.contextPremiseRebuild(token: session.token)
             let bill = MemoryBilling.parse(json)
+            let raw = (json["data"] as? [String: Any]) ?? json
+            // 结果落本机（服务端只出算力）：promote 会把上一版推进历史，供「撤销上一版」。
+            let saved = MemoryLocalStore.promote(raw, source: "rebuild")
+            let localOnly = MemoryLocalStore.isLocalOnly(raw)
             await MainActor.run {
-                premise = ContextPremiseData.parse((json["data"] as? [String: Any]) ?? json)
-                tip = "已重建 \(premise.versionLabel)"
+                if let saved {
+                    premise = ContextPremiseData.parse(saved)
+                    tip = "已重建 \(premise.versionLabel)（已存本机）"
+                } else if localOnly {
+                    // 服务端只出算力、这次没带回正文：继续用本机那份，不报错、不显示空版本。
+                    tip = "服务端只提供算力，这次没带回摘要；继续用本机那一版"
+                } else {
+                    tip = "这次没有拿到新的整理结果"
+                }
                 billLine = bill?.line ?? ""
                 busy = false
             }
@@ -418,12 +456,23 @@ struct ContextMemoryView: View {
     private func compress() async {
         await MainActor.run { busy = true; billLine = "" }
         do {
+            // 同上：每次点「立即压缩」都是新的 requestId（新的一次算力消费）。
             let json = try await APIClient.contextCompress(token: session.token)
             let d = (json["data"] as? [String: Any]) ?? json
             let bill = MemoryBilling.parse(json)
+            // 压缩的正文在 `data.premise` 里；老服务端也可能直接摊在 `data` 上。
+            let raw = (d["premise"] as? [String: Any]) ?? d
+            let saved = MemoryLocalStore.promote(raw, source: "compress")
+            let localOnly = MemoryLocalStore.isLocalOnly(raw)
             await MainActor.run {
-                premise = ContextPremiseData.parse(d["premise"] as? [String: Any])
-                tip = "已压缩并刷新统计"
+                if let saved {
+                    premise = ContextPremiseData.parse(saved)
+                    tip = "已压缩 \(premise.versionLabel)（已存本机）"
+                } else if localOnly {
+                    tip = "服务端只提供算力，这次没带回摘要；继续用本机那一版"
+                } else {
+                    tip = "这次没有拿到新的整理结果"
+                }
                 billLine = bill?.line ?? ""
                 busy = false
             }
@@ -432,18 +481,22 @@ struct ContextMemoryView: View {
         }
     }
 
+    /// 撤销上一版：**纯本地回滚**，一次网络请求都不发（服务端已经不存正文了）。
     private func undo() async {
         await MainActor.run { busy = true }
-        do {
-            let json = try await APIClient.contextPremiseUndo(token: session.token)
-            let d = (json["data"] as? [String: Any]) ?? json
+        if let prev = MemoryLocalStore.undo() {
+            let p = ContextPremiseData.parse(prev)
             await MainActor.run {
-                premise = ContextPremiseData.parse(d["current"] as? [String: Any])
-                tip = "已撤销上一版，现在用 \(premise.versionLabel)"
+                premise = p
+                billLine = ""
+                tip = "已撤销上一版，现在用 \(p.versionLabel)（本机）"
                 busy = false
             }
-        } catch {
-            await MainActor.run { tip = "撤销失败：\(error.localizedDescription)"; busy = false }
+        } else {
+            await MainActor.run {
+                tip = "本机没有可以撤销的上一版"
+                busy = false
+            }
         }
     }
 }
@@ -637,22 +690,27 @@ struct ContextGlobalEditView: View {
 // MARK: - 整理计费回报（墨点）
 //
 // 「记忆中心整理要拿墨点去搞」：`/v1/context/premise/rebuild`、`/v1/context/compress`
-// 成功时后端会在返回体里带 `costPoints`（这次花了多少）/ `pointsLeft`（还剩多少）。
-// 字段名以驼峰为准，同时兼容下划线与 `billing` 子对象；一个都读不到就返回 nil，
-// 界面只显示原有成功文案 —— **绝不自己编数字**。
+// 成功时后端会在返回体里带 `costPoints`（这次花了多少）/ `pointsLeft`（还剩多少）；
+// 有的版本写成 `cost` / `left`，压缩还把两个数摊在 `data` 顶层与 `data.premise` 里。
+// 这里把所有已知别名都收一遍，一个都读不到就返回 nil —— **绝不自己编数字**。
 private struct MemoryBilling {
     var cost: Int?
     var left: Int?
 
     static func parse(_ json: [String: Any]) -> MemoryBilling? {
         let data = (json["data"] as? [String: Any]) ?? json
+        let premise = (data["premise"] as? [String: Any]) ?? [:]
         let nested = (data["billing"] as? [String: Any])
             ?? (json["billing"] as? [String: Any])
             ?? [:]
-        let cost = intValue(["costPoints", "cost_points"], data)
-            ?? intValue(["costPoints", "cost_points"], nested)
-        let left = intValue(["pointsLeft", "points_left", "balance"], data)
-            ?? intValue(["pointsLeft", "points_left", "balance"], nested)
+        let costKeys = ["costPoints", "cost_points", "cost"]
+        let leftKeys = ["pointsLeft", "points_left", "balance", "left"]
+        let cost = intValue(costKeys, data)
+            ?? intValue(costKeys, premise)
+            ?? intValue(costKeys, nested)
+        let left = intValue(leftKeys, data)
+            ?? intValue(leftKeys, premise)
+            ?? intValue(leftKeys, nested)
         if cost == nil && left == nil { return nil }
         return MemoryBilling(cost: cost, left: left)
     }
