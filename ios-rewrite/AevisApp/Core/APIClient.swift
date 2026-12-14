@@ -2060,11 +2060,17 @@ struct APIClient {
         }
     }
 
-    /// 支付宝通道：**直接唤起支付宝 App** 打开 H5 收银台（不经过 Safari）。
+    /// 支付宝通道：**直接唤起支付宝 App** 打开 H5 收银台（不经过 Safari）。正常流程走这里。
     ///
     /// 2026-12-14 19:51 用户新口径：「支付在 APP 里面完成，就不跳转到浏览器了」。
-    /// 做法：把 https 收银台包成支付宝内置浏览器的标准入口
-    /// `alipays://platformapi/startapp?appId=20000067&url=<RFC3986 编码后的 url>`。
+    /// 做法：把 https 收银台包成支付宝内置浏览器（H5 容器）的官方入口
+    /// `alipays://platformapi/startapp?appId=20000067&url=<RFC3986 编码后的 url>&fromAppUrlScheme=aevis`。
+    /// `fromAppUrlScheme` 是支付宝文档里的官方参数，值必须是 App 已注册的 URL scheme；
+    /// 我们 Info.plist 里是 `aevis`（大小写固定）。付完支付宝会按它把 App 拉回前台，
+    /// 到账仍靠服务端 notify + 收银台本页 `/state` 轮询确认。
+    ///
+    /// 注意：`appId=20000000` 不是 APP 支付入口（会打开已停服的「天猫同城购」服务窗），
+    /// 正常不再走 `openAlipayNativeOrder`，那个方法只作 pay_url 缺失时的兜底保留。
     ///
     /// 为什么不用 `canOpenURL` 预判：iOS 9 起它要 `LSApplicationQueriesSchemes` 白名单，
     /// 没写就恒返回 false。这里直接 `open`，用系统回调的 `ok` 判断有没有 App 接住：
@@ -2086,7 +2092,7 @@ struct APIClient {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         guard let enc = trimmed.addingPercentEncoding(withAllowedCharacters: allowed),
-              let u = URL(string: "alipays://platformapi/startapp?appId=20000067&url=\(enc)") else {
+              let u = URL(string: "alipays://platformapi/startapp?appId=20000067&url=\(enc)&fromAppUrlScheme=aevis") else {
             onFail("支付宝支付链接无效")
             return
         }
@@ -2100,14 +2106,16 @@ struct APIClient {
     /// 支付宝 **APP 支付**（alipay.trade.app.pay）原生唤起：服务端 native 模式返回的
     /// `order_str` 是一整串已签名订单参数，内含 `&` `=` 等字符。
     ///
-    /// 标准唤起：
+    /// ⚠️ **仅作兜底保留（pay_url 缺失时才走到）**：
     ///   `alipays://platformapi/startapp?appId=20000000&appSeq=<毫秒时间戳>&orderStr=<RFC3986 编码>`
+    /// 这条不是支付宝官方 APP 支付入口：`appId=20000000` 会打开已停服的「天猫同城购」服务窗
+    /// （用户看到「很抱歉，您访问的应用天猫同城购已停止服务」）。正常流程走 `openAlipayApp`
+    /// 的 `appId=20000067&fromAppUrlScheme=aevis` H5 容器。
     /// order_str 作为 query 值必须整体编码：只留 alphanumerics + `-._~`（RFC3986 unreserved），
     /// 用 `.urlQueryAllowed` 会漏掉 `&` `=`，参数会被截断（与 openAlipayApp 同一套编码口径）。
     ///
-    /// 与 `openAlipayApp`（appId=20000067 打开支付宝内置浏览器 H5，付完落在 RETURN_URL 网页）不同：
-    /// APP 支付**不支持 return_url，也不靠它回跳**。付完到账走服务端异步 notify，
-    /// 客户端靠收银台已有的 `/v1/shop/paylink/<oid>/state` 轮询 + 回前台补查确认。
+    /// 付完到账仍走服务端异步 notify，客户端靠收银台已有的
+    /// `/v1/shop/paylink/<oid>/state` 轮询 + 回前台补查确认（不依赖 return_url 回跳）。
     ///
     /// 不用 `canOpenURL` 预判（没 LSApplicationQueriesSchemes 白名单恒 false）；直接 `open`，
     /// `alipays://` 没接住再试 `alipay://` 备选，全失败才回调 onFail 让 H5 退二维码。
@@ -2334,6 +2342,30 @@ struct APIClient {
             channel: (d["channel"] as? String) ?? "",
             via: (d["via"] as? String) ?? ""
         )
+    }
+
+    /// 支付宝下单：`POST /v1/shop/alipay/create`（H5 收银台同款接口，返回 data 里的 ok/msg/pay_url/...）。
+    struct AlipayCreate {
+        let ok: Bool
+        let msg: String
+        let payUrl: String
+        let orderStr: String
+        let fallback: String
+        let mobileUrl: String
+    }
+
+    static func alipayCreate(orderID: String, token: String) async throws -> AlipayCreate {
+        let json = try await request(
+            "/v1/shop/alipay/create", method: "POST",
+            body: ["order_id": orderID, "pc": false], token: token)
+        let d = (json["data"] as? [String: Any]) ?? json
+        return AlipayCreate(
+            ok: (d["ok"] as? Bool) ?? false,
+            msg: (d["msg"] as? String) ?? "",
+            payUrl: (d["pay_url"] as? String) ?? "",
+            orderStr: (d["order_str"] as? String) ?? "",
+            fallback: (d["fallback"] as? String) ?? "",
+            mobileUrl: (d["mobile_url"] as? String) ?? "")
     }
 
     /// 会员剩余天数（从 /v1/me 容错解析 membership.days_left；读不到返回 nil，界面显示占位）。

@@ -1,94 +1,39 @@
 import SwiftUI
-import WebKit
+import UIKit
 
-// MARK: - 内置 H5 收银台（全屏 + 玻璃）
+// MARK: - 收银台（原生 SwiftUI 版）
 //
-// 2026-12-14 20:03 用户口径（覆盖同一天 19:51 的纯 SwiftUI 二维码面板）：
-//   「这个的话你就让它界面全屏，然后那些玻璃啥的也要带上；二维码中间出来，也可以从下往上，
-//     自己选；出二维码，支付宝就直接跳转。」
-//   「其实就是内置 H5，H5 的那个模板源码塞里面，然后拿接口对接服务器，去找服务器去要东西。」
+// 2026-12-15 用户口径（覆盖 12-14 的内置 H5 模板）：
+//   「是因为他的按钮好难看……不要那些虚的了，你直接拿苹果原生的那个小组件去搞」
+// 所以这里**不再用 WKWebView + 离线 H5 模板**，整页用 SwiftUI 原生组件（List / Section /
+// LabeledContent / Button(.borderedProminent) / sheet / alert）重做；视觉交给系统组件，
+// 不自己写按钮样式。
 //
-// 所以这里**不是原生页面**，而是把后端 `_cashier_page` 那套 H5 收银台离线化后塞进 App bundle
-// （`Resources/pay_cashier.html`，单文件内联 CSS/JS/二维码库），再用全屏 WKWebView 加载：
-//
-//   AppBackground()（原生背景透出来 → 页面里的玻璃卡片才有东西可透）
-//   ├─ topBar：原生玻璃工具条（左「关闭」/ 中「收银台 + 订单尾号」/ 右「刷新」）
-//   └─ WKWebView（透明）→ pay_cashier.html
-//
-// 分工：
-//   · 配置（订单号 / token / 渠道 / 金额 / 商品名 / 邮箱 / 兜底链接 / 公网 apiBase）
-//     在 `documentStart` 由 `WKUserScript` 注入成 `window.__AEVIS_PAY__`；
-//   · 数据全部由 H5 用 JS fetch 去服务器要：
-//       GET  {apiBase}/v1/shop/paylink/<oid>/pay?type=wxpay|alipay   → 出码（qrcode / scheme）
-//       GET  {apiBase}/v1/shop/paylink/<oid>/state                   → 查单（3 秒轮询 / 回前台补查）
-//       POST {apiBase}/v1/shop/alipay/create {order_id, pc:false}    → 支付宝 pay_url
-//     万一同源 fetch 被 CORS 拦（理论上不会：baseURL 就是公网入口，同源），H5 会自动改走
-//     `aevisPay.fetch` 原生桥，由本文件用 URLSession 代发并回填；
-//   · 支付宝：native 模式 H5 调 `aevisPay.openAlipayNative`（orderStr 原样传，不在 H5 拼 URL）
-//     → `APIClient.openAlipayNativeOrder` 用 alipays:// appId=20000000 拉起 APP 支付；
-//     无 order_str（降级 wap）才走 `aevisPay.openAlipay` → `APIClient.openAlipayApp`（内置浏览器 H5）。
-//     唤起失败回调 `window.__aevisAlipayResult(false,msg)`，H5 自己退回 App 内二维码抽屉 + 复制链接兜底；
-//   · 到账：APP 支付不靠 return_url 回跳，走服务端 notify + 本页 /state 轮询（回前台 onForeground 补查）。
-//     H5 收到 `/state` 的 paid 后 `postMessage({action:'paid'})` → 这里换算成
-//     `APIClient.PayVerifyResult` 交给宿主（关闭全屏 + 弹成功卡）。
+// 数据仍是同一套接口（订单号即凭证，免登录）：
+//   · 查单：GET  /v1/shop/paylink/<oid>/state        → 3 秒轮询 + 回前台立即补查
+//   · 出码：GET  /v1/shop/paylink/<oid>/pay?type=wxpay|alipay → 客户端用 CIQRCodeGenerator 画
+//   · 支付宝下单：POST /v1/shop/alipay/create {order_id, pc:false}
+//     → 优先 `pay_url` 走 `APIClient.openAlipayApp`
+//       （alipays://platformapi/startapp?appId=20000067&url=<编码>&fromAppUrlScheme=aevis，
+//        支付宝 H5 容器，付完把 App 拉回前台）；
+//       唤起失败退回 App 内支付宝二维码；`order_str` 仅在无 pay_url 时兜底。
+//   · 到账：/state 返回 paid → 换算 PayVerifyResult → onPaid（宿主关页 + 弹成功卡）。
 //
 // iOS 16 兼容：不用双参 onChange / scrollTargetBehavior / ContentUnavailableView。
 
-/// 原生桥 / 资源 / 公网入口的常量与小工具。
-enum PayCashierBridge {
-    /// JS → Swift 的消息通道名（H5 里 `window.webkit.messageHandlers.aevisPay`）。
-    static let handler = "aevisPay"
-    /// bundle 里的离线收银台模板（Resources/pay_cashier.html）。
-    static let resourceName = "pay_cashier"
-    static let resourceExt = "html"
-    /// 公网反代入口：`https://aevis.lingyan.cyou/prod-api/aevis` 代理到后端全部 `/v1/*`
-    /// （paylink 短链、收银台网页都在这条域名下，公开证书、有正常 TLS）。
-    ///
-    /// 为什么不用 `APIClient.activeLine.base`（`api.lingyan.cyou`）：那台是自签证书，
-    /// 只认 `APIClient.PinDelegate`，WKWebView 走系统校验会直接白屏；
-    /// 而且 H5 的 fetch 需要和页面 baseURL **同源**才不会被 CORS 拦。
-    static let apiBase = "https://aevis.lingyan.cyou/prod-api/aevis"
-
-    /// 把 Swift 字符串转成合法的 JS 字符串字面量（JSON 编码，去掉外层方括号）。
-    static func jsString(_ s: String) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: [s], options: []),
-              let arr = String(data: data, encoding: .utf8), arr.count >= 2 else { return "\"\"" }
-        return String(arr.dropFirst().dropLast())
-    }
-
-    /// 生成 documentStart 注入脚本：`window.__AEVIS_PAY__ = {...}`（数据全是服务端下单返回 + 登录态）。
-    static func configJS(_ conf: [String: Any]) -> String {
-        let data = (try? JSONSerialization.data(withJSONObject: conf, options: [])) ?? Data("{}".utf8)
-        let json = String(data: data, encoding: .utf8) ?? "{}"
-        return "window.__AEVIS_PAY__ = \(json);"
-    }
-}
-
-/// 让 SwiftUI 这层能对 WKWebView 下指令（回前台补查、刷新）。参照 `NeteaseWebProbe` 的写法。
-@MainActor
-final class PayCashierProbe: ObservableObject {
-    weak var web: WKWebView?
-
-    func eval(_ js: String) {
-        web?.evaluateJavaScript(js, completionHandler: nil)
-    }
-}
-
 @MainActor
 struct PayCashierView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var probe = PayCashierProbe()
 
     /// 订单号（`/v1/shop/paylink/<单号>/pay|state` 用；订单号本身就是凭证）
     let orderID: String
-    /// 当前登录 token（支付宝 `/v1/shop/alipay/create` 会带 Bearer；不带也能降级）
+    /// 当前登录 token（支付宝 `/v1/shop/alipay/create` 会带 Bearer）
     let token: String
     /// 传给 `/pay?type=`：`"wxpay"`（微信 / 易支付）或 `"alipay"`
     let payType: String
     /// 服务端真实通道（只用于日志 / 文案判断）
     let channel: String
-    /// 下单接口返回的实付金额（`/state` 的 amount 回来之前先用它占位，之后以服务端为准）
+    /// 下单接口返回的实付金额（`/state` 的 amount 回来之前先用它占位）
     let amountYuan: String
     /// 商品标题（「充值 100 墨点」「开通 AEVIS 会员 · 30 天」…）
     let itemTitle: String
@@ -101,383 +46,512 @@ struct PayCashierView: View {
     /// 用户点「关闭」：宿主把全屏收起来（未支付也能回到下单页）
     let onClose: () -> Void
 
+    /// H5 里 `picked = DEFAULT` 的同口径：服务端真实通道是 alipay 就落支付宝，否则微信。
+    @State private var selected: PayBrand
+    /// 「付款前请阅读」单号内只弹一次
+    @State private var noticeDone = false
+    @State private var busy = false
+    @State private var paidFired = false
+
+    /// 同时只展示一个 sheet（notice / qr），避免多个 `.sheet` 在同一层互相顶掉。
+    private enum CashierSheet: String, Identifiable {
+        case notice, qr
+        var id: String { rawValue }
+    }
+    @State private var sheet: CashierSheet?
+
+    @State private var qrTitle = "扫码支付"
+    @State private var qrContent = ""
+    @State private var qrTip = ""
+
+    @State private var errorText = ""
+    @State private var showError = false
+    @State private var hintText: String?
+
+    init(orderID: String, token: String, payType: String, channel: String,
+         amountYuan: String, itemTitle: String, userName: String, userEmail: String,
+         fallbackLink: String,
+         onPaid: @escaping (APIClient.PayVerifyResult) -> Void,
+         onClose: @escaping () -> Void) {
+        self.orderID = orderID
+        self.token = token
+        self.payType = payType
+        self.channel = channel
+        self.amountYuan = amountYuan
+        self.itemTitle = itemTitle
+        self.userName = userName
+        self.userEmail = userEmail
+        self.fallbackLink = fallbackLink
+        self.onPaid = onPaid
+        self.onClose = onClose
+        let isAli = payType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alipay"
+        _selected = State(initialValue: isAli ? .alipay : .wechat)
+    }
+
     var body: some View {
-        ZStack {
-            // 原生背景透出来：H5 里的玻璃卡片（rgba 白 + backdrop-filter）叠在它上面
-            AppBackground().ignoresSafeArea()
-
-            VStack(spacing: 4) {
-                topBar
-                PayCashierWeb(conf: conf, probe: probe, onPaid: onPaid, onClose: onClose)
+        NavigationStack {
+            List {
+                amountSection
+                infoSection
+                methodSection
+                paySection
             }
-            .padding(.top, 2)
-        }
-        // 回前台立刻补查一次：从支付宝 / 微信切回来那几秒最容易「已付但还没认」
-        .onChange(of: scenePhase) { phase in
-            guard phase == .active else { return }
-            probe.eval("window.__aevisOnForeground && window.__aevisOnForeground()")
-        }
-        .onDisappear { probe.web = nil }
-    }
-
-    /// 注入给 H5 的配置（全部是服务端下单返回值 / 登录态，客户端不编订单数据）。
-    private var conf: [String: Any] {
-        [
-            "apiBase": PayCashierBridge.apiBase,
-            "token": token,
-            "orderId": orderID,
-            "payType": payType,
-            "channel": channel,
-            "amountYuan": amountYuan,
-            "itemTitle": itemTitle,
-            "userName": userName,
-            "userEmail": userEmail,
-            "fallbackLink": fallbackLink,
-            "pointsName": HotConfig.pointsName()
-        ]
-    }
-
-    // MARK: - 顶部玻璃工具条
-
-    private var topBar: some View {
-        ZStack {
-            VStack(spacing: 1) {
-                Text("收银台")
-                    .font(.ae(size: 15.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(AE.textPrimary)
-                if !orderID.isEmpty {
-                    Text("订单尾号 \(String(orderID.suffix(8)))")
-                        .font(.ae(size: 10.5, weight: .medium))
-                        .foregroundStyle(AE.textSecondary)
+            .listStyle(.insetGrouped)
+            .navigationTitle("收银台")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { onClose() }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("刷新") { Task { await check() } }
+                }
+            }
+            .alert("提示", isPresented: $showError) {
+                if !fallbackLink.isEmpty {
+                    Button("复制支付链接") { UIPasteboard.general.string = fallbackLink }
+                }
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(errorText)
+            }
+            .sheet(item: $sheet) { which in
+                sheetContent(which)
+            }
+            .onChange(of: scenePhase) { phase in
+                guard phase == .active else { return }
+                Task { await check() }
+            }
+            .task { await pollLoop() }
+        }
+        .tint(AE.accent)
+    }
+
+    // MARK: - Sections
+
+    private var amountText: String {
+        let a = amountYuan.trimmingCharacters(in: .whitespacesAndNewlines)
+        return a.isEmpty ? "—" : a
+    }
+
+    private var amountSection: some View {
+        Section {
+            VStack(spacing: 6) {
+                Text("待支付总额")
+                    .font(.subheadline)
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text("¥")
+                        .font(.title2.weight(.semibold))
+                    Text(amountText)
+                        .font(.system(size: 46, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(Color(uiColor: .label))
+
+                if !itemTitle.isEmpty {
+                    Text(itemTitle)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AE.accent)
+                }
+
+                Label("安全支付", systemImage: "checkmark.shield.fill")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.green)
+                    .padding(.top, 2)
             }
             .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+        }
+    }
 
-            HStack {
-                Button { closeTapped() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "xmark")
-                            .font(.ae(size: 11.5, weight: .bold))
-                        Text("关闭")
-                            .font(.ae(size: 13.5, weight: .semibold))
-                    }
-                    .foregroundStyle(AE.textPrimary)
-                    .padding(.horizontal, 13)
-                    .frame(height: 36)
-                    .glassSurface(in: Capsule(), material: .thin,
-                                  fillOpacity: 0.16, strokeOpacity: 0.24)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("关闭收银台")
-
-                Spacer(minLength: 0)
-
-                Button { reload() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.ae(size: 11.5, weight: .bold))
-                        Text("刷新")
-                            .font(.ae(size: 13.5, weight: .semibold))
-                    }
-                    .foregroundStyle(AE.accent)
-                    .padding(.horizontal, 13)
-                    .frame(height: 36)
-                    .glassSurface(in: Capsule(), material: .thin, tint: AE.accent,
-                                  fillOpacity: 0.12, strokeOpacity: 0.24)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("刷新收银台")
+    private var infoSection: some View {
+        Section("订单信息") {
+            LabeledContent("用户名", value: userName.isEmpty ? "—" : userName)
+            LabeledContent("邮箱", value: userEmail.isEmpty ? "—" : userEmail)
+            LabeledContent("购买项目", value: itemTitle.isEmpty ? "—" : itemTitle)
+            LabeledContent("订单号") {
+                Text(orderID.isEmpty ? "—" : orderID)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 2)
     }
 
-    private func closeTapped() {
-        onClose()
+    private var methodSection: some View {
+        Section {
+            methodRow(.wechat, note: "App 内出码 · 截图扫码 / 另一台手机扫")
+            methodRow(.alipay, note: "直接唤起支付宝 App 付款，付完自动回来")
+        } header: {
+            Text("支付方式")
+        } footer: {
+            Text("虚拟商品一经充值/开通即视为使用，不支持退款；付款前会再确认一次。")
+        }
     }
 
-    private func reload() {
-        // 优先让页面自己重置（保留注入的配置、不重载整页 → 不闪）；没有该函数再 reload 整页
-        probe.web?.evaluateJavaScript("typeof window.__aevisReload === 'function' ? (window.__aevisReload(), true) : false") { res, _ in
-            let handled = (res as? Bool) ?? false
-            if !handled {
-                Task { @MainActor in probe.web?.reload() }
+    private func methodRow(_ brand: PayBrand, note: String) -> some View {
+        Button {
+            guard !busy else { return }
+            selected = brand
+        } label: {
+            HStack(spacing: 12) {
+                PayBrandMark(brand: brand, size: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(brand.title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Color(uiColor: .label))
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(Color(uiColor: .secondaryLabel))
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: selected.rawValue == brand.rawValue ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(selected.rawValue == brand.rawValue ? AE.accent : Color(uiColor: .tertiaryLabel))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var paySection: some View {
+        Section {
+            Button {
+                continueTapped()
+            } label: {
+                HStack(spacing: 8) {
+                    if busy { ProgressView().tint(.white) }
+                    Text(busy ? "处理中…" : "继续支付")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(busy || paidFired || orderID.isEmpty)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+
+            if let hint = hintText, !hint.isEmpty {
+                Text(hint)
+                    .font(.footnote)
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    // MARK: - Sheets
+
+    @ViewBuilder
+    private func sheetContent(_ which: CashierSheet) -> some View {
+        switch which {
+        case .notice:
+            CashierNoticeSheet(itemTitle: itemTitle,
+                               onCancel: { sheet = nil },
+                               onConfirm: {
+                                   sheet = nil
+                                   noticeDone = true
+                                   proceed()
+                               })
+        case .qr:
+            CashierQRSheet(title: qrTitle, content: qrContent, tip: qrTip,
+                           onDone: {
+                               Task { await check(manual: true) }
+                           },
+                           onClose: { sheet = nil })
+        }
+    }
+
+    // MARK: - Actions
+
+    private func continueTapped() {
+        guard !busy, !paidFired else { return }
+        if noticeDone { proceed() } else { sheet = .notice }
+    }
+
+    private func proceed() {
+        if selected == .alipay { goAlipay() } else { openWechat() }
+    }
+
+    private func fail(_ msg: String) {
+        errorText = msg.isEmpty ? "操作失败，请重试" : msg
+        showError = true
+    }
+
+    private func openWechat() {
+        guard !busy else { return }
+        busy = true
+        hintText = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let r = try await APIClient.paylinkPay(orderID: orderID, type: "wxpay")
+                guard r.ok else {
+                    fail(r.msg.isEmpty ? "暂时无法生成付款码，请稍后重试" : r.msg)
+                    return
+                }
+                let content = r.qrcode.trimmingCharacters(in: .whitespacesAndNewlines)
+                if content.lowercased().hasPrefix("weixin:") {
+                    if let u = URL(string: content) { UIApplication.shared.open(u) }
+                    qrTitle = "微信扫码支付"
+                    qrContent = ""
+                    qrTip = "已在微信里为你打开付款页，付完回到这里会自动确认到账"
+                    sheet = .qr
+                    return
+                }
+                if !content.isEmpty {
+                    qrTitle = "微信扫码支付"
+                    qrContent = content
+                    qrTip = "截图后到微信「扫一扫 → 相册」识别，或用另一台手机扫这个码"
+                    sheet = .qr
+                    return
+                }
+                let sch = r.scheme.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !sch.isEmpty, let u = URL(string: sch) {
+                    UIApplication.shared.open(u)
+                    hintText = "已在微信里为你打开付款页，付完回到这里会自动确认到账"
+                    return
+                }
+                fail("付款码为空，请重试")
+            } catch {
+                fail("网络错误，请重试")
+            }
+        }
+    }
+
+    private func goAlipay() {
+        guard !busy else { return }
+        busy = true
+        hintText = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let r = try await APIClient.alipayCreate(orderID: orderID, token: token)
+                guard r.ok else {
+                    fail(r.msg.isEmpty ? "支付宝通道暂不可用，可改用微信支付" : r.msg)
+                    return
+                }
+                // 手机端额度用完 → 电脑端额度出码
+                if r.fallback == "alipay_qr", !r.payUrl.isEmpty {
+                    qrTitle = "支付宝扫码支付"
+                    qrContent = r.payUrl
+                    qrTip = r.msg.isEmpty ? "支付宝今日额度已用完，请扫码付款" : r.msg
+                    sheet = .qr
+                    return
+                }
+                if r.fallback == "copy_to_mobile", !r.mobileUrl.isEmpty {
+                    UIPasteboard.general.string = r.mobileUrl
+                    fail(r.msg.isEmpty ? "请复制链接到手机打开（链接已复制）" : r.msg)
+                    return
+                }
+                if !r.payUrl.isEmpty {
+                    if await openAlipay(r.payUrl) {
+                        hintText = "已打开支付宝，完成付款后切回 App 会自动确认到账"
+                        return
+                    }
+                } else if !r.orderStr.isEmpty {
+                    if await openAlipayNative(r.orderStr) {
+                        hintText = "已打开支付宝，完成付款后切回 App 会自动确认到账"
+                        return
+                    }
+                }
+                await fallbackAlipay(msg: "没能唤起支付宝，已改用扫码")
+            } catch {
+                fail("网络错误，请重试")
+            }
+        }
+    }
+
+    /// 唤起支付宝失败时的兜底：拿支付宝渠道的码在 App 内画出来。
+    private func fallbackAlipay(msg: String) async {
+        if let r = try? await APIClient.paylinkPay(orderID: orderID, type: "alipay"), r.ok {
+            let content = r.qrcode.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !content.isEmpty {
+                qrTitle = "支付宝扫码支付"
+                qrContent = content
+                qrTip = msg
+                sheet = .qr
+                return
+            }
+            let sch = r.scheme.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sch.isEmpty, let u = URL(string: sch) {
+                UIApplication.shared.open(u)
+                return
+            }
+        }
+        fail(msg)
+    }
+
+    private func openAlipay(_ payUrl: String) async -> Bool {
+        await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            APIClient.openAlipayApp(payUrl,
+                                    onOpened: { cont.resume(returning: true) },
+                                    onFail: { _ in cont.resume(returning: false) })
+        }
+    }
+
+    private func openAlipayNative(_ orderStr: String) async -> Bool {
+        await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            APIClient.openAlipayNativeOrder(orderStr,
+                                            onOpened: { cont.resume(returning: true) },
+                                            onFail: { _ in cont.resume(returning: false) })
+        }
+    }
+
+    // MARK: - 查单 / 轮询
+
+    private func pollLoop() async {
+        while !Task.isCancelled && !paidFired {
+            await check()
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+        }
+    }
+
+    private func check(manual: Bool = false) async {
+        guard !paidFired, !orderID.isEmpty else { return }
+        if let st = try? await APIClient.paylinkState(orderID: orderID), st.paid {
+            paidFired = true
+            sheet = nil
+            let info = PayReturnInfo(orderID: orderID, state: st)
+            onPaid(APIClient.PayVerifyResult(paid: true, amount: info.amount, unit: info.unit))
+        } else if manual {
+            hintText = "还没查到到账；付完会自动确认，也可以稍等几秒"
+        }
+    }
+}
+
+// MARK: - 付款前请阅读（原生 sheet）
+
+private struct CashierNoticeSheet: View {
+    let itemTitle: String
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    @State private var left = 5
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("付款前请阅读")
+                .font(.title3.weight(.semibold))
+
+            Text("您正在购买「\(itemTitle.isEmpty ? "虚拟商品" : itemTitle)」。虚拟商品一经充值 / 开通即视为使用，不支持退款，请确认无误后支付。")
+                .font(.subheadline)
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(left > 0 ? "请阅读 \(left) 秒" : "已阅读，请确认")
+                .font(.footnote)
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 12) {
+                Button("取消", action: onCancel)
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity)
+                    .tint(Color(uiColor: .secondaryLabel))
+
+                Button(left > 0 ? "请先阅读（\(left)s）" : "我已阅读，继续支付") {
+                    if left <= 0 { onConfirm() }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .frame(maxWidth: .infinity)
+                .disabled(left > 0)
+            }
+        }
+        .padding(20)
+        .presentationDetents([.height(300)])
+        .presentationDragIndicator(.visible)
+        .task {
+            while left > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { break }
+                left -= 1
             }
         }
     }
 }
 
-// MARK: - WKWebView 封装
+// MARK: - 二维码（原生 sheet）
 
-@MainActor
-struct PayCashierWeb: UIViewRepresentable {
-    let conf: [String: Any]
-    let probe: PayCashierProbe
-    let onPaid: (APIClient.PayVerifyResult) -> Void
+private struct CashierQRSheet: View {
+    let title: String
+    let content: String
+    let tip: String
+    let onDone: () -> Void
     let onClose: () -> Void
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(orderID: (conf["orderId"] as? String) ?? "",
-                    probe: probe, onPaid: onPaid, onClose: onClose)
-    }
+    @State private var left = 300
+    @State private var image: UIImage?
 
-    func makeUIView(context: Context) -> WKWebView {
-        let cfg = WKWebViewConfiguration()
-        let ucc = cfg.userContentController
-        // 1) JS → 原生：aevisPay（paid / openAlipay / openUrl / copy / fetch / close）
-        ucc.add(context.coordinator, name: PayCashierBridge.handler)
-        // 2) 原生 → JS：配置注入（documentStart，H5 脚本执行前就有）
-        let script = WKUserScript(source: PayCashierBridge.configJS(conf),
-                                  injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        ucc.addUserScript(script)
-        cfg.allowsInlineMediaPlayback = true
-        cfg.mediaTypesRequiringUserActionForPlayback = []
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text(title)
+                    .font(.headline)
+                Spacer(minLength: 0)
+                Button("关闭", action: onClose)
+                    .font(.subheadline)
+            }
 
-        let v = WKWebView(frame: .zero, configuration: cfg)
-        v.navigationDelegate = context.coordinator
-        // 透明底：让 SwiftUI 的 AppBackground 从 H5 底下透出来（玻璃卡片才有氛围）
-        v.isOpaque = false
-        v.backgroundColor = .clear
-        v.scrollView.backgroundColor = .clear
-        v.scrollView.contentInsetAdjustmentBehavior = .never
-        v.scrollView.keyboardDismissMode = .onDrag
-        v.allowsBackForwardNavigationGestures = false
-        v.allowsLinkPreview = false
-        context.coordinator.webView = v
-        probe.web = v
-        load(into: v)
-        return v
-    }
+            if let image {
+                Image(uiImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 220, height: 220)
+                    .padding(10)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else if content.isEmpty {
+                Image(systemName: "arrow.up.right.circle.fill")
+                    .font(.system(size: 64))
+                    .foregroundStyle(.green)
+                    .frame(width: 220, height: 220)
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemFill))
+                    .frame(width: 220, height: 220)
+                    .overlay { ProgressView() }
+            }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {
-        context.coordinator.onPaid = onPaid
-        context.coordinator.onClose = onClose
-    }
+            Text(tip.isEmpty ? "请使用微信扫一扫支付" : tip)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Color(uiColor: .secondaryLabel))
+                .fixedSize(horizontal: false, vertical: true)
 
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        uiView.stopLoading()
-        uiView.navigationDelegate = nil
-        uiView.configuration.userContentController.removeScriptMessageHandler(forName: PayCashierBridge.handler)
-        uiView.configuration.userContentController.removeAllUserScripts()
-    }
+            Text(String(format: "%02d:%02d 后二维码失效", left / 60, left % 60))
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(left <= 60 ? Color.red : Color(uiColor: .secondaryLabel))
 
-    /// 从 bundle 读离线模板，用公网入口做 baseURL（同源 → H5 的 fetch 不被 CORS 拦）。
-    private func load(into webView: WKWebView) {
-        let base = URL(string: PayCashierBridge.apiBase + "/")
-        guard let url = Bundle.main.url(forResource: PayCashierBridge.resourceName,
-                                        withExtension: PayCashierBridge.resourceExt),
-              let html = try? String(contentsOf: url, encoding: .utf8) else {
-            let fallback = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-                + "<body style=\"font:15px -apple-system;padding:40px 24px;text-align:center;color:#1B2233\">"
-                + "<p>收银台资源缺失，请关闭后重试。</p></body>"
-            webView.loadHTMLString(fallback, baseURL: base)
-            return
+            Button("我已完成支付", action: onDone)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .frame(maxWidth: .infinity)
         }
-        webView.loadHTMLString(html, baseURL: base)
-    }
-
-    // MARK: - Coordinator（JS 桥 + 导航拦截）
-    //
-    // 注意：这里**不**给 Coordinator 标 `@MainActor` —— WKNavigationDelegate / WKScriptMessageHandler
-    // 的协议方法在不同 SDK 上可能被标成 @MainActor、也可能不是；按 `NeteaseWebLoginView` 的既有写法，
-    // 保持普通 NSObject，只在真正要碰 UI / @MainActor API 的地方用 `Task { @MainActor in … }` 跳回去，
-    // 这样两套 SDK 都能编过。
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        let orderID: String
-        let probe: PayCashierProbe
-        var onPaid: (APIClient.PayVerifyResult) -> Void
-        var onClose: () -> Void
-        weak var webView: WKWebView?
-        /// 到账只认一次（H5 的轮询 / 手动「我已完成支付」可能各触发一次）。
-        private var paidFired = false
-
-        init(orderID: String, probe: PayCashierProbe,
-             onPaid: @escaping (APIClient.PayVerifyResult) -> Void,
-             onClose: @escaping () -> Void) {
-            self.orderID = orderID
-            self.probe = probe
-            self.onPaid = onPaid
-            self.onClose = onClose
-        }
-
-        /// 主线程上下发 JS（WKWebView 的 evaluateJavaScript 必须在主线程）。
-        @MainActor
-        private func eval(_ js: String) {
-            webView?.evaluateJavaScript(js, completionHandler: nil)
-        }
-
-        // MARK: JS → 原生
-
-        func userContentController(_ userContentController: WKUserContentController,
-                                   didReceive message: WKScriptMessage) {
-            guard message.name == PayCashierBridge.handler,
-                  let body = message.body as? [String: Any],
-                  let action = body["action"] as? String else { return }
-            Task { @MainActor [weak self] in
-                self?.handle(action: action, body: body)
+        .padding(20)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            if !content.isEmpty {
+                image = PayQRCodeRenderer.make(content, side: 220)
             }
         }
-
-        @MainActor
-        private func handle(action: String, body: [String: Any]) {
-            switch action {
-            case "paid":
-                handlePaid(body)
-            case "openAlipay":
-                openAlipay((body["url"] as? String) ?? "")
-            case "openAlipayNative":
-                openAlipayNative((body["orderStr"] as? String) ?? "")
-            case "openUrl":
-                openExternalScheme((body["url"] as? String) ?? "")
-            case "copy":
-                let text = (body["text"] as? String) ?? ""
-                if !text.isEmpty { UIPasteboard.general.string = text }
-            case "fetch":
-                nativeFetch(body)
-            case "close":
-                onClose()
-            default:
-                break
+        .task {
+            while left > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { break }
+                left -= 1
             }
         }
-
-        /// 支付宝：用 `alipays://platformapi/startapp?appId=20000067&url=<编码后的收银台>` 直接唤起 App。
-        /// 唤起成功 / 失败都回调 H5（失败时 H5 自己退到 App 内二维码抽屉）。
-        @MainActor
-        private func openAlipay(_ link: String) {
-            APIClient.openAlipayApp(link, onOpened: { [weak self] in
-                self?.eval("window.__aevisAlipayResult && window.__aevisAlipayResult(true, '')")
-            }, onFail: { [weak self] msg in
-                self?.eval("window.__aevisAlipayResult && window.__aevisAlipayResult(false, \(PayCashierBridge.jsString(msg)))")
-            })
-        }
-
-        /// 支付宝原生 APP 支付（alipay.trade.app.pay）：H5 把服务端下发的 order_str 原样
-        /// 经 bridge 传过来（内含 `&` `=`，绝不在 H5 拼 URL），这里交给 APIClient 做 RFC3986
-        /// 编码后塞进 `alipays://platformapi/startapp?orderStr=` 拉起支付宝。
-        /// 付完**不靠 return_url 回跳**：到账走服务端 notify + 本页 /state 轮询确认，
-        /// 唤起成功回调 `__aevisAlipayResult(true)` 会触发 poll(true) 开始轮询。
-        @MainActor
-        private func openAlipayNative(_ orderStr: String) {
-            guard !orderStr.isEmpty else {
-                eval("window.__aevisAlipayResult && window.__aevisAlipayResult(false, '支付宝订单串为空')")
-                return
-            }
-            APIClient.openAlipayNativeOrder(orderStr, onOpened: { [weak self] in
-                self?.eval("window.__aevisAlipayResult && window.__aevisAlipayResult(true, '')")
-            }, onFail: { [weak self] msg in
-                self?.eval("window.__aevisAlipayResult && window.__aevisAlipayResult(false, \(PayCashierBridge.jsString(msg)))")
-            })
-        }
-
-        /// H5 给了非 http(s) scheme（weixin:// 等，少数通道只回 scheme 时）：交给系统拉起。
-        @MainActor
-        private func openExternalScheme(_ raw: String) {
-            let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !s.isEmpty, let u = URL(string: s), let scheme = u.scheme?.lowercased(),
-                  scheme != "http", scheme != "https" else { return }
-            UIApplication.shared.open(u, options: [:], completionHandler: nil)
-        }
-
-        /// 原生代发（CORS / 离线 fetch 的兜底）：代发完把结果回填给 H5 的 `__aevisFetchDone`。
-        @MainActor
-        private func nativeFetch(_ body: [String: Any]) {
-            guard let id = body["id"] as? String,
-                  let urlStr = body["url"] as? String,
-                  let url = URL(string: urlStr),
-                  let scheme = url.scheme?.lowercased(),
-                  scheme == "https" || scheme == "http" else { return }
-            let method = ((body["method"] as? String) ?? "GET").uppercased()
-            let headers = (body["headers"] as? [String: Any]) ?? [:]
-            let payload = (body["body"] as? String) ?? ""
-            var req = URLRequest(url: url)
-            req.httpMethod = method
-            req.timeoutInterval = 15
-            for (k, v) in headers {
-                if let s = v as? String { req.setValue(s, forHTTPHeaderField: k) }
-            }
-            if method != "GET" { req.httpBody = payload.data(using: .utf8) }
-            URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
-                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                let idJS = PayCashierBridge.jsString(id)
-                let textJS = PayCashierBridge.jsString(text)
-                Task { @MainActor in
-                    self?.eval("window.__aevisFetchDone && window.__aevisFetchDone(\(idJS), \(status), \(textJS))")
-                }
-            }.resume()
-        }
-
-        /// H5 收到 `/state` 的 `paid` 后通知到账。到账明细以服务端 `/state` 为准（再查一次拿到完整字段），
-        /// 查不到才用 H5 带过来的字段兜底（同样是服务端返回值）。
-        @MainActor
-        private func handlePaid(_ body: [String: Any]) {
-            guard !paidFired else { return }
-            paidFired = true
-            let oid = orderID
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                var result: APIClient.PayVerifyResult? = nil
-                if !oid.isEmpty, let st = try? await APIClient.paylinkState(orderID: oid), st.paid {
-                    let info = PayReturnInfo(orderID: oid, state: st)
-                    result = APIClient.PayVerifyResult(paid: true, amount: info.amount, unit: info.unit)
-                }
-                if result == nil { result = Self.result(fromPage: body) }
-                if let result { self.onPaid(result) }
-            }
-        }
-
-        /// 页面兜底字段（`/state` 的 `kind / uses / points / days`）→ 成功卡要的 `PayVerifyResult`。
-        /// 换算口径与 `PayReturnInfo` 完全一致（额度包按 token 讲，不冒充墨点）。
-        private static func result(fromPage body: [String: Any]) -> APIClient.PayVerifyResult {
-            let kind = (body["kind"] as? String) ?? "member"
-            func int(_ key: String) -> Int { (body[key] as? NSNumber)?.intValue ?? 0 }
-            switch kind {
-            case "uses":
-                return APIClient.PayVerifyResult(paid: true, amount: int("uses"), unit: "次")
-            case "points":
-                return APIClient.PayVerifyResult(paid: true, amount: int("points"), unit: HotConfig.pointsName())
-            case "quota":
-                let wan = Int((Double(int("points") * 4500) / 10000.0).rounded())
-                return APIClient.PayVerifyResult(paid: true, amount: wan, unit: "万 token 额度")
-            default:
-                return APIClient.PayVerifyResult(paid: true, amount: int("days"), unit: "天会员")
-            }
-        }
-
-        // MARK: 导航拦截
-
-        /// 只放行 http(s) / about / data / blob（页面本身）；
-        /// `aevis://` 走 `PayReturnCenter` 既有处理；`alipays://` / `weixin://` 等交给系统拉起 App。
-        func webView(_ webView: WKWebView,
-                     decidePolicyFor navigationAction: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let url = navigationAction.request.url,
-                  let scheme = url.scheme?.lowercased(), !scheme.isEmpty else {
-                decisionHandler(.allow)
-                return
-            }
-            if scheme == "aevis" {
-                decisionHandler(.cancel)
-                // `PayReturnCenter` 是 @MainActor 单例：跳主线程走既有回跳处理
-                Task { @MainActor in PayReturnCenter.shared.handle(url) }
-                return
-            }
-            if scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob" {
-                decisionHandler(.allow)
-                return
-            }
-            // alipays:// / alipay:// / weixin:// / weixinpay:// …：别让 WebView 去加载（会报错空白）
-            decisionHandler(.cancel)
-            Task { @MainActor in
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {}
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {}
     }
 }
