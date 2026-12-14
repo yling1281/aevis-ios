@@ -2289,7 +2289,7 @@ struct ChatView: View {
         if next == .send {
             let dx = p.x - voiceHoldStart.x
             let dy = p.y - voiceHoldStart.y   // 全局坐标向上为负
-            if dy < -50 && abs(dy) > abs(dx) {
+            if dy < -50 && Swift.abs(dy) > Swift.abs(dx) {
                 next = .toText               // 上滑转文字（纵向为主，优先于左右判定）
             } else if dx < -50 {
                 next = .cancel
