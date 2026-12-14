@@ -19,7 +19,7 @@ permissions:
 jobs:
   build:
     name: Build rewrite ipa
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     defaults:
       run:
@@ -300,7 +300,7 @@ jobs:
           git push -f origin ci-log || true
   screenshots:
     name: Screenshots (simulator, -demo)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     defaults:
       run:
