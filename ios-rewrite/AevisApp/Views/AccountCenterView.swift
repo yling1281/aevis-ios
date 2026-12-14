@@ -111,7 +111,7 @@ struct AccountCenterView: View {
             .navigationBarTitleDisplayMode(.inline)
             // 系统边缘右滑返回（2026-12-14）：本页自己是一条 NavigationStack，sub 页（个人资料 /
             // 绑定邮箱 / 修改密码）都是 push 进来的 —— 宿主挂在 stack 内部才拿得到 navigationController。
-            .background(AEPopGestureRevive().frame(width: 1, height: 1).allowsHitTesting(false))
+.onAppear { AEPopGestureGate.install() }
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { close() }

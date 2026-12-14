@@ -205,73 +205,79 @@ extension View {
     }
 }
 
-// MARK: - 系统边缘右滑返回复活（2026-12-14）
+// MARK: - 系统边缘右滑返回复活（2026-12-14 / 2.112 重写）
 //
-// 背景：全站二级页改成自绘磨砂返回胶囊后，每页都调了 `navigationBarBackButtonHidden(true)`。
-// 副作用是系统的 `interactivePopGestureRecognizer` 跟着失效，用户只能点胶囊返回，边缘右滑没反应。
+// 背景：全站二级页改成自绘磨砂返回胶囊后，每页都调了 `navigationBarBackButtonHidden(true)`，
+// 副作用是系统的 `interactivePopGestureRecognizer` 跟着失效，边缘右滑没反应。
 //
-// 为什么**不**复用上面的 `aeSwipeBack`（上一轮实测确认，别推翻）：
-// 1. **双 pop** —— 它是 `.simultaneousGesture` 挂的全屏 DragGesture，吞不掉系统识别器，
-//    右滑会同时触发自定义退场和系统 pop → 连退两页 / 卡半路；
-// 2. **横向分页误触** —— 广场详情的 hero 是横向 TabView，全屏手势一横拖就退页；
-// 3. **露底板** —— `offset` 只移动本页内容，push 场景下 NavigationStack 宿主底板不动，
-//    滑动过程会露一条底。
+// 2.110 的第一版用 `UIViewControllerRepresentable` 塞进 `.background()` 来拿 nav，
+// **线上必崩**（2.111 一打开就闪退）：崩溃栈是
+// `_assertionFailure` ← `UIViewControllerRepresentable._makeView` ← `_BackgroundModifier._makeView`，
+// 断言帧上就是 `AEPopGestureRevive`。SwiftUI 在构建 background 层时不吃这种 representable。
+// 所以这一版**彻底不用 representable**：改成纯 `NSObject` 门控，由页面 `.onAppear` 调
+// `AEPopGestureGate.install()`，从窗口里找到当前可见的 UINavigationController 装 delegate。
 //
-// 所以这里改成「复活系统识别器」，交给 UIKit 自己跟手（底板、转场、橡皮筋全都是系统的）。
+// 为什么不复用上面的 `aeSwipeBack`（上一轮实测确认，别推翻）：
+// 1. 双 pop —— 它是 `.simultaneousGesture` 挂的全屏 DragGesture，吞不掉系统识别器；
+// 2. 横向分页误触 —— 广场详情 hero 是横向 TabView，全屏手势一横拖就退页；
+// 3. 露底板 —— offset 只移动本页内容，push 场景宿主底板不动，滑动过程露一条底。
+//
 // 关键点是**换门控 delegate**，而不是老写法 `delegate = nil`：
 // 设 nil 的经典 bug 是根页右滑也会触发栈底 pop → 界面卡死不响应。
-final class AEPopGestureRevive: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController { _Host() }
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+final class AEPopGestureGate: NSObject, UIGestureRecognizerDelegate {
+    static let shared = AEPopGestureGate()
 
-    /// 零尺寸宿主：唯一作用是拿到所在 `NavigationStack` 的 UINavigationController。
-    ///
-    /// 必须挂在 `NavigationStack { }` **内部**：靠在 responder / parent 链上找
-    /// `navigationController`，挂在 stack 外面找不到，等于没挂。
-    private final class _Host: UIViewController, UIGestureRecognizerDelegate {
-        /// 兜底重排只做一次（见 `install`），避免拿不到 nav 时无限下一帧重试。
-        private var didRetry = false
+    /// 单例持弱引用，delegate 不悬空（识别器本身对 delegate 是弱引用）。
+    private weak var nav: UINavigationController?
 
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            install()
+    /// SwiftUI 侧唯一入口：页面 `.onAppear` 里调一次即可，重复调无副作用。
+    static func install() {
+        shared.installCurrent()
+    }
+
+    private func installCurrent() {
+        // 一键退回开关（不用发版）：UserDefaults 里把 aevisSystemPopGesture 置 false，
+        // 系统手势会被关掉，只剩自绘胶囊可点。只在安装时判断，不做逐手势开销。
+        let on = (UserDefaults.standard.object(forKey: "aevisSystemPopGesture") as? Bool) ?? true
+        guard let host = AEPopGestureGate.visibleTop() else { return }
+        guard let n = (host as? UINavigationController) ?? host.navigationController else { return }
+        nav = n
+        if let g = n.interactivePopGestureRecognizer {
+            g.delegate = self
+            g.isEnabled = on
         }
+    }
 
-        /// 转场回来（比如 pop 回到根页）再装一次：`didMove` 时宿主可能还没进栈。
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            install()
-        }
+    /// 当前可见页面的宿主 VC：顺着 presented / tab 选中 / nav 可见页 / 子控制器往下走。
+    private static func visibleTop() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        guard let scene = scene else { return nil }
+        let win = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first
+        return top(from: win?.rootViewController)
+    }
 
-        private func hostNav() -> UINavigationController? {
-            navigationController ?? parent?.navigationController
+    private static func top(from vc: UIViewController?) -> UIViewController? {
+        guard let vc = vc else { return nil }
+        if let p = vc.presentedViewController { return top(from: p) }
+        if let t = vc as? UITabBarController, let sel = t.selectedViewController { return top(from: sel) }
+        if let n = vc as? UINavigationController { return top(from: n.visibleViewController) ?? n }
+        // SwiftUI 的 NavigationStack 宿主是子控制器，倒序取才是视觉最上层那条。
+        for c in vc.children.reversed() {
+            if let r = top(from: c) { return r }
         }
+        return vc
+    }
 
-        private func install() {
-            guard let nav = hostNav() else {
-                // 宿主刚创建、还没接进 VC 层级：下一帧补一次就够，不要写成定时轮询。
-                guard !didRetry else { return }
-                didRetry = true
-                DispatchQueue.main.async { [weak self] in self?.install() }
-                return
-            }
-            // 一键退回开关（不用发版）：`UserDefaults` 里把 `aevisSystemPopGesture` 置 false，
-            // 系统手势会被关掉，只剩自绘胶囊可点。**只在安装时判断**，不做逐手势开销。
-            let on = (UserDefaults.standard.object(forKey: "aevisSystemPopGesture") as? Bool) ?? true
-            nav.interactivePopGestureRecognizer?.delegate = self
-            nav.interactivePopGestureRecognizer?.isEnabled = on
-        }
+    /// 关键：栈里只剩一层时必须返回 false。
+    /// 设成 `delegate = nil` 的经典 bug 是根页右滑触发栈底 pop → 界面卡死不响应。
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard let n = nav else { return false }
+        return n.viewControllers.count > 1
+    }
 
-        /// ⚠️ 关键：栈里只剩一层时必须返回 false。
-        /// 设成 `delegate = nil` 的经典 bug 是**根页**右滑触发栈底 pop → 界面卡死不响应。
-        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let nav = hostNav() else { return false }
-            return nav.viewControllers.count > 1
-        }
-
-        /// 别抢走 scrollView / 横滑分页的手势：只在贴左边 20pt 起手时认。
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            touch.location(in: g.view).x <= 20
-        }
+    /// 别抢走 scrollView / 横滑分页的手势：只在贴左边 20pt 起手时认。
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touch.location(in: g.view).x <= 20
     }
 }

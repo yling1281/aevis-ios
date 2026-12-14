@@ -83,7 +83,7 @@ struct AevisApp: App {
             // 边缘右滑返回靠 `AEPopGestureRevive` 复活系统识别器 —— 宿主必须挂在这条 stack 内部。
             NavigationStack {
                 LoginView()
-                    .background(AEPopGestureRevive().frame(width: 1, height: 1).allowsHitTesting(false))
+.onAppear { AEPopGestureGate.install() }
             }
         } else {
             MainTabView()
