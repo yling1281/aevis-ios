@@ -449,7 +449,11 @@ struct MemberView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 2)
-            .padding(.bottom, 20)
+            // 2026-12-14 用户实测（线上 2.114）：「下面的安全区你也没有给我留」——
+            // 贴底支付栏是 `safeAreaInset(edge: .bottom)`，本身不占滚动内容的空间，
+            // 滚到底时最后一张「选中档位摘要」会被那条 69pt 的渐变栏压住半行。
+            // 这里把底部内边距从 20 抬到 48：既让最后一张卡抬出付款栏，也给 Home 指示条留白。
+            .padding(.bottom, 48)
         }
     }
 

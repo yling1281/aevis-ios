@@ -21,8 +21,10 @@ import UniformTypeIdentifiers
 /// 整页透明（`Color.clear`），背景由全局 `AppBackground` 透上来。
 struct SettingsView: View {
     @EnvironmentObject private var session: Session
-    // 2026-12-14：设置二级页改成自绘顶栏（`AEBackPill`，与全站一致、箭头更细）后，
-    // 返回由这里调 dismiss()（NavigationStack push 的页会被弹出）。
+    // 2026-12-14：**留作整页关闭用**，当前没有任何调用点 —— 别再用它做二级页返回。
+    // 原因：`SettingsView` 本身就是 `NavigationStack` 的根，它身上的 `dismiss` 指向「设置这一层」
+    // 的呈现上下文，压根没有可 pop 的页面；二级页（账号与安全 / 存储配置 / 通知与推送 …）的
+    // 返回一律由 `AESettingsPushedChrome` 自己的 `@Environment(\.dismiss)` 负责。
     @Environment(\.dismiss) private var dismiss
 
     /// 只为了「货币名热更新 → 重绘」：`HotConfig.texts()` 是同步读快照，需要订阅源才刷新。
@@ -118,7 +120,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 10)
                 // 原生 TabView 已把底栏安全区让出来，这里只留一点呼吸感
-                .padding(.bottom, 40)
+                .padding(.bottom, 56)
             }
             // 铺 AppBackground：ScrollView 自身透明，卡片都是玻璃材质，背景能透上来
             .background(Color.clear)
@@ -195,6 +197,10 @@ struct SettingsView: View {
                     withAnimation(AEMotion.pageAnimation) { showAbout = false }
                 })
             }
+            // 2026-12-14：这条 `NavigationStack` 里没有 `navigationDestination`（关于页是整页覆盖，
+            // 不是 push），系统导航栏只会多出一条空顶栏/一颗孤立返回键 → 整条藏掉，
+            // 顶栏交给 `SettingsAboutView` 自己的 `AEBackPill`（全页只有一套）。
+            .toolbar(.hidden, for: .navigationBar)
             .environmentObject(session)
             .hidesCapsuleDock()
             .transition(AEMotion.pageTransition)
@@ -659,24 +665,27 @@ struct SettingsView: View {
             .padding(.top, 10)
             // 2026-12-14：底部多留一段安全区（用户：「可以再往下滑，留点安全区」）——
             // 滚到最底时最后一行不会贴死在 Dock / 屏幕底边上，单手也点得到。
-            .padding(.bottom, 28)
+            .padding(.bottom, 48)
         }
-        // 2026-12-14：顶栏改成自绘磨砂返回胶囊（与聊天页/工具页同一颗 `AEBackPill`），
-        // 系统导航栏整条藏掉 —— 用户口径「左上角那个箭头太粗了」，系统返回键厚得压不住，
-        // 统一成自绘 1.6pt 线宽的那颗。列表往上滑时内容从胶囊底下穿过去（无蒙版）。
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                AEBackPill(title: sec.title) { dismiss() }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 2)
-            .padding(.bottom, 6)
-        }
+        // 2026-12-14：「通知与推送」里的 Bark 输入框是这五个二级页里唯一的 `TextField`。
+        // 键盘弹起时整页会被顶上去，用户说「消息推送这个返回到也是怪怪的」——
+        // 根因是键盘没收就点顶栏胶囊，这一页被顶在半空里往回弹。
+        // `.scrollDismissesKeyboard(.interactively)`（iOS 16+，工程 target 16.0）让手指往下拖列表时
+        // 键盘就跟着收，返回前不会再留一块键盘占位。对没有输入框的另外四页是完全空操作。
+        .scrollDismissesKeyboard(.interactively)
         .background(Color.clear)
         // 2026-12-12：push 进来的设置二级页同样要自己垫一张背景
         .appBackground()
-        .toolbar(.hidden, for: .navigationBar)
+        // 2026-12-14 修「左上角返回点不了」：
+        // 原来这里直接 `.toolbar(.hidden)` + `AEBackPill { dismiss() }`，但这个 `dismiss`
+        // 是 **SettingsView 自己**的环境值（它是 `NavigationStack` 的根，没有可 dismiss 的层级）
+        // → 点下去毫无反应。现在整页交给 `AESettingsPushedChrome` 包一层：那颗胶囊的 dismiss
+        // 属于「真正被 push 出来的这一页」，点了才会 pop。
+        // 必须挂在 ScrollView 链的**最外层**（`.appBackground()` 之后、`.hidesCapsuleDock()` 之前）——
+        // 挂到 VStack 上只会内缩内容区，顶栏不跟着这条 `NavigationStack` 走，dismiss 又会指回根。
+        // 这里**不允许**再出现任何裸 `dismiss()` 调用（全文件只剩 `AESettingsPushedChrome` 与
+        // `SettingsAboutView.close()` 两处合法调用点）。
+        .modifier(AESettingsPushedChrome(title: sec.title))
         // 2026-12-07：进设置二级页要收起底部 Dock，不能让它浮在列表上
         .hidesCapsuleDock()
     }
@@ -1163,10 +1172,52 @@ private struct SettingsSegment: View {
 }
 
 
+/// 设置二级页的顶栏 + 系统导航栏隐藏（2026-12-14 修「返回点不了」）。
+///
+/// 为什么必须是 `ViewModifier` 而不是在 `SettingsView` 里直接写 `AEBackPill { dismiss() }`：
+/// `SettingsView` 自己是 `NavigationStack` 的根，它身上的 `@Environment(\.dismiss)` 指向的是
+/// 「设置这一层」的呈现上下文，**没有可 pop 的页面** —— 点下去毫无反应，用户看到的就是
+/// 「左上角返回返回不了」。`ViewModifier` 的 `@Environment` 是从**被修饰的那个视图**
+/// （也就是真正被 push 出来的二级页）解析的，这里的 `dismiss()` 才是「弹出本页」。
+private struct AESettingsPushedChrome: ViewModifier {
+    /// 胶囊里的标题（就是这一页的名字）。
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            // 顶栏不占布局行：起手时内容从胶囊下方开始，往上滑时从胶囊底下穿过去（无蒙版）。
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                    AEBackPill(title: title) { dismiss() }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
+            }
+            // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
+            // 边缘右滑返回由 `AEPopGestureGate` 保着（见 `Views/Motion.swift`）。
+            .toolbar(.hidden, for: .navigationBar)
+            // 底部安全区保险（2026-12-14 用户：「下面的安全区你也没有给我留」）：
+            // 五个二级页（账号与安全 / 存储配置 / 通知与推送 / 外观与显示 / 记录）共用这一层。
+            // 各页自己已经留了 48pt 的滚动余量，这里再垫 8pt **真实安全区**——
+            // 即使某页内容很短、根本不滚动（撑不满一屏），最后一行也不会贴死在 home indicator 上。
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: 8)
+            }
+    }
+}
+
 /// 公众号绑定状态（2026-12-06）。
 /// 数据来自网关 `GET /v1/mp/bind/status`（带 App 登录态），只读展示 + 去绑定指引。
 struct MPBindView: View {
     @EnvironmentObject private var session: Session
+    /// 2026-12-14：本页是从 `.security` / `.records` 两个分区**再 push 一层**进来的，
+    /// 而父页 `sectionDetail` 已经 `.toolbar(.hidden, for: .navigationBar)`（见 `AESettingsPushedChrome`）——
+    /// 整条栈的系统导航栏都是藏着的，所以它既没有系统返回键、也没有自绘胶囊：进得去、退不出来。
+    /// 这里的 `dismiss` 属于「被 push 出来的这一页」，点了才是 pop。
+    @Environment(\.dismiss) private var dismiss
     @State private var bound = false
     @State private var loading = true
     @State private var failed = false
@@ -1224,10 +1275,25 @@ struct MPBindView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 8)
-            .padding(.bottom, 30)
+            // 2026-12-14：30 → 48。30pt 比 home 指示条（34pt）还窄，滚到底最后一行是压着的。
+            .padding(.bottom, 48)
         }
         // 整页透明：背景由 AppBackground 提供
         .background(Color.clear)
+        // 顶栏和五个分区页同一套：自绘 `AEBackPill` 胶囊 + 系统导航栏整条藏掉（全页只有一套）。
+        // 不会和父页的胶囊叠成两条：父页（`sectionDetail`）被 push 出去后就整页离屏了，
+        // 同一时刻屏上只有本页这一条 inset 顶栏。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "公众号绑定") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        // 栏已藏，这两行留着只为「万一以后改成 sheet 呈现」时有个标题，屏幕上一行都不显示。
         .navigationTitle("公众号绑定")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()
@@ -1302,6 +1368,11 @@ struct SettingsAboutView: View {
     }
 
     @State private var updateState: UpdateState = .idle
+
+    /// 退出登录的淡出（2026-12-14 用户：「关于那里……就是退出的那个动效也是那个没有去改的」）。
+    /// 原来是 `session.signOut()` 硬切：点下去整页瞬间消失，看起来像 App 崩了。
+    /// 现在先把「其他」卡淡到 0.2、停 0.22s 再真正登出，`Session` 本身一行没动。
+    @State private var signingOut = false
 
     private let dangerRed = Color.hex(0xE5484D)
 
@@ -1414,44 +1485,66 @@ struct SettingsAboutView: View {
 
                 card("其他", accent: accent, tint: cfg?.cardTint) {
                     Button {
-                        session.signOut()
-                        close()
+                        guard !signingOut else { return }
+                        // 先淡出再登出：0.22s 的 easeInOut，正好和 `AEMotion.pageAnimation` 的
+                        // 时长同一档，视觉上像「这一页自己退场」而不是被硬切掉。
+                        withAnimation(.easeInOut(duration: 0.22)) { signingOut = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                            session.signOut()
+                            close()
+                        }
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "power")
                                 .font(.ae(size: 14, weight: .semibold))
                                 .foregroundStyle(dangerRed)
                                 .frame(width: 24)
-                            Text("退出登录")
+                            Text(signingOut ? "正在退出…" : "退出登录")
                                 .font(.ae(size: 14))
                                 .foregroundStyle(dangerRed)
                             Spacer(minLength: 8)
+                            if signingOut {
+                                ProgressView().scaleEffect(0.7)
+                            }
                         }
                         .padding(.horizontal, 14)
                         .frame(height: 46)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(signingOut)
+                    // 淡出挂在这一行身上（连同红字、图标一起退），避免「图标先没了、字还在」。
+                    .opacity(signingOut ? 0.2 : 1)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
-            .padding(.bottom, 40)
+            // 2026-12-14：40 → 48，和设置二级页同一口径（最后一张「其他」卡不贴 home indicator）。
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         .appBackground()
         .hidesCapsuleDock()
-        .navigationTitle("关于")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button { close() } label: {
-                    Image(systemName: "xmark")
-                        .font(.ae(size: 14, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                }
-                .accessibilityLabel("关闭")
+        // 2026-12-14 修「关于打不开 / 退不出去 / 两套顶栏」：
+        // 本页是被 `SettingsView` 用同层 ZStack 整页盖出来的，外面那条 `NavigationStack` 里
+        // **没有任何 push 层级** → 系统返回键根本不存在，原来只剩导航栏左上角一颗小小的 `×`
+        // （`ToolbarItem(.navigationBarLeading)`），和最外层 top bar 还是两套东西。
+        // 现在：系统导航栏整条藏掉，改用全站统一的 `AEBackPill` 玻璃胶囊（点击面积大、
+        // 和账号与安全 / 存储配置 / 通知与推送完全一套），全页只有这一条顶栏。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "关于") { close() }
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        // 底部安全区保险：这一页不长，iPhone SE 上也就两屏多一点，
+        // 垫 8pt 是为了「最后一张卡滚到底不沾 home indicator」。
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: 8)
         }
         .task {
             if let d = try? await APIClient.membershipDays(token: session.token ?? "") {

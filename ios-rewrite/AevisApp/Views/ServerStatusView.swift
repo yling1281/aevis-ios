@@ -34,6 +34,9 @@ import Foundation
 /// （直连这条带自签证书 pinning，自己新建 URLSession 会 SSL 失败）。
 struct ServerStatusView: View {
     @EnvironmentObject private var session: Session
+    /// 自绘返回胶囊用。必须解析自**本页**（被 push 出来的那个视图），
+    /// 拿上一层的 `dismiss` 只会 pop 上一层，点了没反应。
+    @Environment(\.dismiss) private var dismiss
 
     /// 自动选择（按回落顺序切）。用户点了具体线路就置 false。
     @AppStorage("apiAutoLine") private var autoLine = true
@@ -207,32 +210,24 @@ struct ServerStatusView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
-            .padding(.bottom, 40)
+            // 底部安全区：最后一行要能滚到 home indicator 之上（原来 40 会被吞掉一截）。
+            .padding(.bottom, 48)
         }
         .background(Color.clear)   // 整页透明：背景由 AppBackground 提供
         // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
+        // 2026-12-14：和设置里其它二级页同一套顶栏 —— 自绘磨砂返回胶囊 + 刷新，
+        // 不再靠系统导航栏（用户实测「有页面但退不出去」，就当成了没做）。
+        .safeAreaInset(edge: .top, spacing: 0) { topBar }
         .hidesCapsuleDock()
         .navigationTitle("服务器状态")
         .navigationBarTitleDisplayMode(.inline)
         // 从设置 tab push 进来时收起底部原生 TabBar（系统不会自动收，由目的页声明）；
         // 返回设置页会自动恢复。与 ChatView 同一写法。
         .toolbar(.hidden, for: .tabBar)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    Task { await refreshAll(forceModels: true) }
-                } label: {
-                    if probing || modelsLoading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.ae(size: 14, weight: .semibold))
-                    }
-                }
-                .disabled(probing || modelsLoading)
-            }
-        }
+        // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
+        // 边缘右滑返回由 `AEPopGestureGate` 保着（SettingsView 的 NavigationStack 根上装的）。
+        .toolbar(.hidden, for: .navigationBar)
         .task { await refreshAll() }
         // 周期测速 / 登录页半窗改线后，顶部卡与「使用中」标记立即跟上（UserDefaults 本身不触发重绘）。
         .onReceive(NotificationCenter.default.publisher(for: APIClient.lineDidChange)) { _ in
@@ -243,6 +238,32 @@ struct ServerStatusView: View {
         .sheet(item: $detailModel) { m in
             ModelDetailSheet(model: m, coverageEnd: probeCoverageEnd)
         }
+    }
+
+    // MARK: - 自绘顶栏
+
+    /// 顶栏不占布局行（`safeAreaInset`），起手时内容从胶囊下方开始，往上滑时从胶囊底下穿过去。
+    /// 右边那颗刷新是**从系统导航栏搬过来的**：导航栏藏掉后若不搬，手动刷新入口就没了
+    /// （这一页的状态只在进页 / 点刷新 / 换线路时拉一次，没有刷新就只能退出重进）。
+    @ViewBuilder
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            AEBackPill(title: "服务器状态") { dismiss() }
+            Spacer(minLength: 0)
+            if probing || modelsLoading {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 40, height: 40)
+                    .background(.ultraThinMaterial, in: Circle())
+            } else {
+                AEGlassCircleButton(systemName: "arrow.clockwise") {
+                    Task { await refreshAll(forceModels: true) }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 
     // MARK: - 顶部：当前状态

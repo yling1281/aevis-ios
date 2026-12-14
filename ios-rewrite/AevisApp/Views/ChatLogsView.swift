@@ -14,6 +14,8 @@ import SwiftUI
 /// `est=1` = token 是历史估算值、不可信 → 显示「—」而不是 0（既定规则，别改）。
 struct ChatLogsView: View {
     @EnvironmentObject private var session: Session
+    /// 自绘返回胶囊要用：本页藏掉了系统导航栏，返回只能自己发。
+    @Environment(\.dismiss) private var dismiss
 
     @State private var items: [GrowthAPI.ChatLogEntry] = []
     @State private var nextCursor: String? = nil
@@ -42,11 +44,25 @@ struct ChatLogsView: View {
                 }
             }
             .padding(16)
-            .padding(.bottom, 30)
+            // 底部安全区：最后一行要能滚到 home indicator 之上（30 会被吞掉一截）。
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
+        // 2026-12-14：和设置里其它二级页同一套顶栏 —— 自绘磨砂返回胶囊。
+        // 父页已经把导航栏藏了，这里再靠系统返回键就是「进得去、退不出来」。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "对话历史") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
+        .toolbar(.hidden, for: .navigationBar)
         .navigationTitle("对话历史")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()

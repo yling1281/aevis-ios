@@ -5,6 +5,9 @@ import UIKit
 /// 四个接口都是 team-lead 给定契约，未上线时**只显示「暂无数据」**，
 /// 群链接每次进页面从 `/v1/growth/config` 热拉并落硬缓存，绝不写死 URL。
 struct GrowthView: View {
+    /// 自绘返回胶囊要用：本页藏掉了系统导航栏，返回只能自己发。
+    @Environment(\.dismiss) private var dismiss
+
     @State private var config: GrowthAPI.GrowthConfig? = nil
     @State private var activities: [GrowthAPI.GrowthActivity] = []
     @State private var inviteCode = ""
@@ -29,11 +32,25 @@ struct GrowthView: View {
                 }
             }
             .padding(18)
-            .padding(.bottom, 30)
+            // 底部安全区：最后一行要能滚到 home indicator 之上（30 会被吞掉一截）。
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
+        // 2026-12-14：和设置里其它二级页同一套顶栏 —— 自绘磨砂返回胶囊。
+        // 父页已经把导航栏藏了，这里再靠系统返回键就是「进得去、退不出来」。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "创作者与活动") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
+        .toolbar(.hidden, for: .navigationBar)
         .navigationTitle("创作者与活动")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()

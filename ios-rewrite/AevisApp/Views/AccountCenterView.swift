@@ -918,6 +918,21 @@ struct ProfileEditView: View {
         .navigationBarTitleDisplayMode(.inline)
         // 2026-12-12：从设置页 push 进来时要收起底部 Dock（首页/账号中心打开时无副作用）
         .hidesCapsuleDock()
+        // 2026-12-14 用户实测（线上 2.114）：「个人资料是没有做的」——
+        // 原因是本页靠**系统导航栏**的返回键，而设置页其它二级页全是自绘磨砂胶囊，
+        // 观感上就被当成「没做」。这里统一成同一套：自绘 `AEBackPill` + 藏掉整条系统导航栏。
+        // 三个入口（设置「个人资料」/ 设置顶部用户卡 / 首页问候区头像）都是 push，
+        // 胶囊 → `dismiss()` 就是回上一页。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "个人资料") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        .toolbar(.hidden, for: .navigationBar)
         // 底部悬浮「保存」：不随内容滚走，也不铺整条实底（只一条很淡的渐隐）
         .safeAreaInset(edge: .bottom, spacing: 0) { saveBar }
         .onAppear {

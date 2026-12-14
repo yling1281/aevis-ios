@@ -26,6 +26,9 @@ import AuthenticationServices
 ///   所以**禁用**并标「暂未开放」，不做假的成功。
 struct AccountInfoView: View {
     @EnvironmentObject private var session: Session
+    /// 自绘返回胶囊用。必须解析自**本页**（被 push 出来的那个视图），
+    /// 拿上一层的 `dismiss` 只会 pop 上一层，点了没反应。
+    @Environment(\.dismiss) private var dismiss
 
     /// `/v1/me` 解析结果
     @State private var nickname = ""
@@ -73,11 +76,26 @@ struct AccountInfoView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
-            .padding(.bottom, 40)
+            // 底部安全区：最后一行要能滚到 home indicator 之上（40 会被吞掉一截）。
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         // push 进来的二级页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
+        // 2026-12-14：和设置里其它二级页同一套顶栏 —— 自绘磨砂返回胶囊，
+        // 不再靠系统导航栏的返回键（用户实测「有页面但退不出去」，就当成了没做）。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "账号信息") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
+        // 边缘右滑返回由 `AEPopGestureGate` 保着（SettingsView 的 NavigationStack 根上装的）。
+        .toolbar(.hidden, for: .navigationBar)
         .navigationTitle("账号信息")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()
@@ -376,6 +394,8 @@ enum AccountMask {
 struct ThirdPartyAccountsPage: View {
     @EnvironmentObject private var session: Session
     @ObservedObject private var bindCenter = IdentityBindCenter.shared
+    /// 自绘返回胶囊（同 `AccountInfoView`：必须本页解析，见那边的注释）。
+    @Environment(\.dismiss) private var dismiss
 
     @State private var platforms: [APIClient.IdentityPlatform] = []
     @State private var loading = false
@@ -440,10 +460,21 @@ struct ThirdPartyAccountsPage: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
-            .padding(.bottom, 40)
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         .appBackground()
+        // 2026-12-14：从「账号信息」再往里点进来的这一页同样换成自绘返回胶囊。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "第三方账号") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        .toolbar(.hidden, for: .navigationBar)
         .navigationTitle("第三方账号")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()
@@ -877,6 +908,8 @@ struct LocalStorageUsageCard: View {
 /// 本机占用 → 具体列表（人设 / 媒体文件 / 会话条数 / 记忆说明）
 struct StorageDetailView: View {
     let kind: LocalStorageKind
+    /// 自绘返回胶囊（同 `AccountInfoView`）。
+    @Environment(\.dismiss) private var dismiss
 
     @State private var personas: [Persona] = []
     @State private var files: [LocalUsageStats.FileItem] = []
@@ -890,10 +923,21 @@ struct StorageDetailView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
-            .padding(.bottom, 40)
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         .appBackground()
+        // 2026-12-14：同一套自绘顶栏（这一页也是 push 进来的二级页）。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: kind.title) { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        .toolbar(.hidden, for: .navigationBar)
         .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()

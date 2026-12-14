@@ -10,6 +10,8 @@ import SwiftUI
 /// 本地只保留输入框的草稿字符串，不缓存一份会和服务器打架的配置。
 struct ContextMemoryView: View {
     @EnvironmentObject private var session: Session
+    /// 自绘返回胶囊要用：本页藏掉了系统导航栏，返回只能自己发。
+    @Environment(\.dismiss) private var dismiss
 
     @State private var cfg = ContextConfigData()
     @State private var globalCfg = ContextConfigData()
@@ -184,11 +186,25 @@ struct ContextMemoryView: View {
                 }
             }
             .padding(18)
-            .padding(.bottom, 36)
+            // 底部安全区：最后一行要能滚到 home indicator 之上（36 会被吞掉一截）。
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
+        // 2026-12-14：和设置里其它二级页同一套顶栏 —— 自绘磨砂返回胶囊。
+        // 父页已经把导航栏藏了，这里再靠系统返回键就是「进得去、退不出来」。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "上下文与记忆") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
+        .toolbar(.hidden, for: .navigationBar)
         .navigationTitle("上下文与记忆")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()
@@ -435,6 +451,8 @@ struct ContextMemoryView: View {
 /// 「编辑全局设置」二级页：同一个配置字段集，但 POST 的 scope=global。
 struct ContextGlobalEditView: View {
     @EnvironmentObject private var session: Session
+    /// 自绘返回胶囊要用：本页藏掉了系统导航栏，返回只能自己发。
+    @Environment(\.dismiss) private var dismiss
     @Binding var config: ContextConfigData
 
     @State private var tip = ""
@@ -483,11 +501,25 @@ struct ContextGlobalEditView: View {
                 }
             }
             .padding(18)
-            .padding(.bottom, 36)
+            // 底部安全区：最后一行要能滚到 home indicator 之上（36 会被吞掉一截）。
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
+        // 2026-12-14：父页（上下文与记忆）已藏系统导航栏，这一层同样要自绘胶囊，
+        // 否则就是「进得去、退不出来」。标题沿用本页 `navigationTitle` 的文案。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "编辑全局设置") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
+        .toolbar(.hidden, for: .navigationBar)
         .navigationTitle("编辑全局设置")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()

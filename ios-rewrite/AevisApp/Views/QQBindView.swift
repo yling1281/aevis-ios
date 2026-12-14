@@ -39,6 +39,8 @@ import UIKit
 /// 用户明确砍掉的能力（画图 / 语音回复 / 资源库 / 动态 / 发红包 / 送礼物）这里不出现。
 struct QQBindView: View {
     @EnvironmentObject private var session: Session
+    /// 自绘返回胶囊要用：本页藏掉了系统导航栏，返回只能自己发。
+    @Environment(\.dismiss) private var dismiss
 
     // MARK: - 服务端状态
 
@@ -154,11 +156,25 @@ struct QQBindView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)
-            .padding(.bottom, 40)
+            // 底部安全区：最后一行要能滚到 home indicator 之上（40 会被吞掉一截）。
+            .padding(.bottom, 48)
         }
         .background(Color.clear)
         // 2026-12-12：push 页要自己垫一张背景（系统宿主底色会挡住根层那张）
         .appBackground()
+        // 2026-12-14：和设置里其它二级页同一套顶栏 —— 自绘磨砂返回胶囊。
+        // 父页（设置）已经把导航栏藏了，这里再靠系统返回键就是「进得去、退不出来」。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                AEBackPill(title: "QQ 接入") { dismiss() }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
+            .padding(.bottom, 6)
+        }
+        // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
+        .toolbar(.hidden, for: .navigationBar)
         .navigationTitle("QQ 接入")
         .navigationBarTitleDisplayMode(.inline)
         .hidesCapsuleDock()
