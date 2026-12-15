@@ -68,6 +68,15 @@ struct PayCashierView: View {
     @State private var showError = false
     @State private var hintText: String?
 
+    /// 账号资料兜底（2026-12-15 用户：「用户名、邮箱好像都没有」）。
+    ///
+    /// 收银台原来直接用宿主传进来的 `userName` / `userEmail`，这两个值来自
+    /// `Session.email`；QQ / 微信这类第三方登录根本不写 email，于是整行显示「—」。
+    /// 这里在页面出现时补拉一次 `/v1/me`（邮箱 / 手机 / 昵称任取其一），
+    /// 拉到就填、拉不到保持宿主传的值 —— 不阻塞、不报错。
+    @State private var accountName = ""
+    @State private var accountEmail = ""
+
     init(orderID: String, token: String, payType: String, channel: String,
          amountYuan: String, itemTitle: String, userName: String, userEmail: String,
          fallbackLink: String,
@@ -168,8 +177,8 @@ struct PayCashierView: View {
 
     private var infoSection: some View {
         Section("订单信息") {
-            LabeledContent("用户名", value: userName.isEmpty ? "—" : userName)
-            LabeledContent("邮箱", value: userEmail.isEmpty ? "—" : userEmail)
+            LabeledContent("用户名", value: displayName.isEmpty ? "—" : displayName)
+            LabeledContent("邮箱", value: displayEmail.isEmpty ? "—" : displayEmail)
             LabeledContent("购买项目", value: itemTitle.isEmpty ? "—" : itemTitle)
             LabeledContent("订单号") {
                 Text(orderID.isEmpty ? "—" : orderID)
@@ -178,6 +187,42 @@ struct PayCashierView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
+        }
+        .task { await loadAccountIfNeeded() }
+    }
+
+    // MARK: - 账号资料（第三方登录兜底）
+
+    private var displayName: String {
+        let a = userName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return a.isEmpty ? accountName : a
+    }
+
+    private var displayEmail: String {
+        let a = userEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        return a.isEmpty ? accountEmail : a
+    }
+
+    /// 宿主没给到用户名 / 邮箱（典型：QQ、微信登录）时，补拉 `/v1/me`。
+    /// 任何失败都静默 —— 收银台不能因为资料拉不到就报错或卡住。
+    private func loadAccountIfNeeded() async {
+        let hasName = !userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasMail = !userEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !(hasName && hasMail), !token.isEmpty else { return }
+        guard let d = try? await APIClient.me(token: token) else { return }
+        let sub = (d["account"] as? [String: Any]) ?? (d["user"] as? [String: Any]) ?? [:]
+        func pick(_ keys: [String]) -> String {
+            for k in keys {
+                if let v = d[k] as? String, !v.isEmpty { return v }
+                if let v = sub[k] as? String, !v.isEmpty { return v }
+            }
+            return ""
+        }
+        let mail = pick(["email", "phone", "mobile"])
+        let nick = pick(["nickname", "displayName", "name", "account"])
+        await MainActor.run {
+            if accountEmail.isEmpty { accountEmail = mail }
+            if accountName.isEmpty { accountName = nick.isEmpty ? mail : nick }
         }
     }
 
@@ -427,27 +472,34 @@ struct PayCashierView: View {
 }
 
 // MARK: - 付款前请阅读（原生 sheet）
+//
+// 2026-12-15 用户：「这个按钮可以重做一下，或者我们直接不要这个按钮了，直接让他支付过去。
+// 但是用户协议那里要写好，说明不支持退款，退款的话也只支持退剩余按量的。」
+// → 去掉强制 3 秒计时（原来要等 5 秒才能点，纯折磨），改成一次正常确认：
+//    取消 / 同意并支付。退款口径写在正文里，同时同步到用户协议。
 
 private struct CashierNoticeSheet: View {
     let itemTitle: String
     let onCancel: () -> Void
     let onConfirm: () -> Void
 
-    @State private var left = 5
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("付款前请阅读")
+            Text("付款前请确认")
                 .font(.title3.weight(.semibold))
 
-            Text("您正在购买「\(itemTitle.isEmpty ? "虚拟商品" : itemTitle)」。虚拟商品一经充值 / 开通即视为使用，不支持退款，请确认无误后支付。")
+            Text("您正在购买「\(itemTitle.isEmpty ? "虚拟商品" : itemTitle)」。")
                 .font(.subheadline)
                 .foregroundStyle(Color(uiColor: .secondaryLabel))
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(left > 0 ? "请阅读 \(left) 秒" : "已阅读，请确认")
-                .font(.footnote)
-                .foregroundStyle(Color(uiColor: .secondaryLabel))
+            VStack(alignment: .leading, spacing: 6) {
+                bullet("虚拟商品一经充值 / 开通即视为已使用，**不支持无理由退款**。")
+                bullet("充错、重复支付等情形，仅退**未使用的剩余按量**部分。")
+                bullet("如需申请，请在「帮助与反馈」提交订单号。")
+            }
+            .font(.footnote)
+            .foregroundStyle(Color(uiColor: .secondaryLabel))
 
             Spacer(minLength: 0)
 
@@ -458,24 +510,22 @@ private struct CashierNoticeSheet: View {
                     .frame(maxWidth: .infinity)
                     .tint(Color(uiColor: .secondaryLabel))
 
-                Button(left > 0 ? "请先阅读（\(left)s）" : "我已阅读，继续支付") {
-                    if left <= 0 { onConfirm() }
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .frame(maxWidth: .infinity)
-                .disabled(left > 0)
+                Button("同意并支付") { onConfirm() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .frame(maxWidth: .infinity)
             }
         }
         .padding(20)
-        .presentationDetents([.height(300)])
+        .presentationDetents([.height(320)])
         .presentationDragIndicator(.visible)
-        .task {
-            while left > 0 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if Task.isCancelled { break }
-                left -= 1
-            }
+    }
+
+    private func bullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("·")
+            Text(.init(text))
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -508,9 +558,21 @@ private struct CashierQRSheet: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 220, height: 220)
-                    .padding(10)
+                    .padding(12)
                     .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    // 2026-12-15：码面留白卡片内部保持纯白（扫得动），外面套一层玻璃托，
+                    // 让这块牌子看起来是「浮在磨砂玻璃上」，而不是一张灰扑扑的贴纸。
+                    .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
+                            )
+                    )
             } else if content.isEmpty {
                 Image(systemName: "arrow.up.right.circle.fill")
                     .font(.system(size: 64))
@@ -533,10 +595,14 @@ private struct CashierQRSheet: View {
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(left <= 60 ? Color.red : Color(uiColor: .secondaryLabel))
 
-            Button("我已完成支付", action: onDone)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .frame(maxWidth: .infinity)
+            Button(action: onDone) {
+                Text(left <= 0 ? "二维码已失效，刷新" : "我已完成支付")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
         }
         .padding(20)
         .presentationDetents([.medium, .large])
