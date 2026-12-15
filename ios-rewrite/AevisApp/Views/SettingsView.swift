@@ -347,7 +347,14 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             hairline
-            Button { showAbout = true } label: {
+            Button {
+                // 2026-12-15 修「有新版本时点关于闪退」：
+                // 更新弹窗（根视图 .sheet + UpdateWebView）和「关于」（同一层 ZStack 整页覆盖）
+                // 是两套呈现机制，同时在场上时 SwiftUI 会在渲染层打断言。
+                // 关于页自己就有「检查更新」入口，所以这里先让更新弹窗退场再开关于页。
+                AppUpdateCenter.shared.dismissed = true
+                showAbout = true
+            } label: {
                 rowLabel(icon: "info.circle", title: "关于", value: versionBuildText)
             }
             .buttonStyle(.plain)
@@ -1667,7 +1674,9 @@ struct SettingsAboutView: View {
         case .upToDate(let v):
             return "已是最新 \(v)，服务端没有更高版本。"
         case .available(let v):
-            return "发现新版本 \(v)，已为你打开更新面板。"
+            // 2026-12-15：不再「已为你打开更新面板」——关于页盖在最上层时不再弹更新弹窗
+            //（那正是闪退的根因），改为引导用户点上面的「下载最新安装包」。
+            return "发现新版本 \(v)，可点上方「下载最新安装包」安装。"
         case .failed(let reason):
             return "检查失败：\(reason)"
         }
@@ -1737,7 +1746,11 @@ struct SettingsAboutView: View {
                     return
                 }
                 let latest = (payload["latest"] as? String) ?? ""
-                AppUpdateCenter.shared.dismissed = false
+                // 2026-12-15：这里**不再**把 dismissed 置回 false。
+                // 之前是「拿到新版本就让根视图的更新弹窗接管」，可是关于页此刻正整页盖在上面，
+                // 两层呈现同时在场 → SwiftUI 断言崩溃（用户报的「有新版本时点关于闪退」）。
+                // 现在只更新 latest（供本页文案/下载按钮用），弹窗留到用户退出关于页后由根视图自己弹。
+                AppUpdateCenter.shared.dismissed = true
                 AppUpdateCenter.shared.latest = AppUpdateCenter.UpdateInfo(
                     current: (payload["current"] as? String) ?? ver,
                     latest: latest.isEmpty ? ver : latest,
