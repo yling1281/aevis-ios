@@ -178,6 +178,11 @@
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
         </receiver>
+        <!-- 2026-12-15：气泡自绘预览页入口（新增，不改变现有界面与启动流程） -->
+        <activity
+            android:name=".ui.bubble.BubbleDemoActivity"
+            android:exported="true"
+            android:label="气泡预览" />
 
 </application>
 </manifest>

@@ -2,6 +2,8 @@ package com.aevis.android.ui.bubble
 
 import android.graphics.Bitmap
 import android.graphics.Color as AColor
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -182,4 +184,15 @@ private fun demoBaseBitmap(): Bitmap {
     )
     c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
     return bmp
+}
+
+/**
+ * 直达预览页的入口 Activity（2026-12-15 新增）。
+ * 只用于真机查看气泡渲染效果，不接入现有任何界面，也不改变 App 启动流程。
+ */
+class BubbleDemoActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { BubbleDemoScreen() }
+    }
 }
