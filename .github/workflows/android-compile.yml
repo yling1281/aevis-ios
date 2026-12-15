@@ -1,0 +1,42 @@
+name: Android Compile Check
+
+# 2026-12-15：新增的**只编译不打包**流程，用于验证 Kotlin 代码能否编译。
+# 独立于 android.yml（那条需要 ANDROID_KEYSTORE_B64 才能签名，secret 缺失时会在
+# “Restore keystore” 直接失败，编译根本没跑）。
+# 本流程不产出可安装包，只回答一个问题：代码能不能编译。
+on:
+  push:
+    branches: [ rewrite ]
+    paths:
+      - 'android/app/src/main/**'
+      - '.github/workflows/android-compile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Kotlin compile (debug)
+        run: ./gradlew :app:compileDebugKotlin --no-daemon --stacktrace
+
+      - name: Report result
+        if: always()
+        run: echo "compile finished with status ${{ job.status }}"
