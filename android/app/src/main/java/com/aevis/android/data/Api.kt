@@ -21,7 +21,16 @@ import java.net.URL
 import java.net.URLEncoder
 
 /** 一次登录/注册调用的结果。`code` 是业务码（4113 注销 / 4114 封禁 / 4115 冻结）。 */
-data class AuthResult(val ok: Boolean, val msg: String = "", val code: Int = 0)
+data class AuthResult(
+    val ok: Boolean,
+    val msg: String = "",
+    val code: Int = 0,
+    /** 注册带推广码时服务端返回的结果；null = 旧版后端没有 promoApplied 字段。 */
+    val promoApplied: Boolean? = null,
+    val promoMessage: String = "",
+    val promoPoints: Int = 0,
+    val newcomerGift: Int = 0
+)
 
 /**
  * 后端就一套：和 iOS / 网页版 / 小程序同一个（直连 / 北京反代 → 4-4）。
@@ -245,8 +254,11 @@ object Api {
         val order = LinkedHashSet<String>(4)
         runCatching { order.add(baseUrl()) }
         order.addAll(bootstrapOrder())
+        // 2026-12-14：带上登录态 —— 服务端据此在 2 秒一次的 bootstrap 里附带
+        // proactive（主动消息未读指令）；未登录时 token() 为 null，行为与之前一致。
+        val tk = token()
         for (host in order) {
-            val r = callOnce(host, "GET", q, null, null, poll = true)
+            val r = callOnce(host, "GET", q, null, tk, poll = true)
             if (r.first in 200..299) return r.second.optJSONObject("data")
         }
         return null
@@ -325,11 +337,17 @@ object Api {
     fun sendRegisterCode(email: String): AuthResult =
         simple("/v1/auth/email/code", JSONObject().put("email", norm(email)))
 
-    /** 注册第 2 步。邮箱 + 密码 + 验证码。 */
-    fun register(email: String, password: String, code: String): AuthResult =
-        auth("/v1/auth/register",
-             JSONObject().put("email", norm(email)).put("password", password)
-                 .put("code", code.trim()), email)
+    /**
+     * 注册第 2 步。邮箱 + 密码 + 验证码；`promoCode` 选填（推广码，服务端字段 `promo_code`）。
+     * 合法码：注册成功即绑定并发奖；非法码：注册仍成功，返回 promoApplied=false + promoMessage。
+     */
+    fun register(email: String, password: String, code: String, promoCode: String = ""): AuthResult {
+        val body = JSONObject().put("email", norm(email)).put("password", password)
+            .put("code", code.trim())
+        val promo = promoCode.trim()
+        if (promo.isNotEmpty()) body.put("promo_code", promo)
+        return auth("/v1/auth/register", body, email)
+    }
 
     /**
      * QQ 一键登录：拿授权地址。用法跟 iOS 一样 —— 丢给**系统浏览器**打开，
@@ -1141,14 +1159,18 @@ object Api {
     //   POST /v1/proactive/ack     {ids:[…]}
     // 失败一律**静默**（返回空/false），由下一次轮询自然重试，不弹错、不重试风暴。
 
-    /** 开/关某个角色的主动唤醒。默认参数就是产品定的 30 分钟 / 每天 5 条 / 23-8 免打扰。*/
+    /**
+     * 开/关某个角色的主动唤醒。
+     * 2026-12-14 新默认：60 分钟一档 + 0~30 分钟抖动 / 每天 14 条 / 23-7 点免打扰
+     * （用户口径「每天十几次」；老默认 30/5 服务端也会自动升级成这套）。
+     */
     fun proactivePref(
         enabled: Boolean,
         pid: String,
-        minIntervalMin: Int = 30,
-        dailyMax: Int = 5,
+        minIntervalMin: Int = 60,
+        dailyMax: Int = 14,
         quietStart: Int = 23,
-        quietEnd: Int = 8
+        quietEnd: Int = 7
     ): Boolean {
         val b = JSONObject().put("enabled", enabled)
         if (enabled) {
@@ -1647,13 +1669,14 @@ object Api {
     // 策略：**本地永远权威**。上行只在「本地有数据」时推，下行只在「本地一条会话都没有」时恢复
     // —— 否则换台手机一登录，云上的旧记录会把新聊的盖掉。
 
-    /** 把本地所有会话打包成 `{ pid: [msg...] }`。*/
+    /** 把本地**本账号**的会话打包成 `{ pid: [msg...] }`。*/
     fun packConvs(): JSONObject {
         val out = JSONObject()
         prefs().all.forEach { (k, v) ->
-            if (!k.startsWith("conv_") || v !is String || v.isBlank()) return@forEach
+            if (v !is String || v.isBlank()) return@forEach
+            val pid = pidOfConvKey(k) ?: return@forEach
             runCatching {
-                out.put(k.removePrefix("conv_"), org.json.JSONArray(v))
+                out.put(pid, org.json.JSONArray(v))
             }
         }
         return out
@@ -1875,11 +1898,12 @@ object Api {
         return BackupMeta(count, bytes, at)
     }
 
-    /** 本地最后一条聊天记录的时间（没有任何会话时返回 0）。*/
+    /** 本账号最后一条聊天记录的时间（没有任何会话时返回 0）。*/
     fun lastLocalChatAt(): Long {
         var max = 0L
+        val suffix = "#" + com.aevis.android.core.AccountScope.key(appCtx)
         prefs().all.forEach { (k, v) ->
-            if (!k.startsWith("conv_at_")) return@forEach
+            if (!k.startsWith("conv_at_") || !k.endsWith(suffix)) return@forEach
             val t = (v as? Long) ?: return@forEach
             if (t > max) max = t
         }
@@ -2020,7 +2044,10 @@ object Api {
      */
     fun backupPull(force: Boolean = false): Int {
         lastRestoreError = ""
-        if (!force && prefs().all.keys.any { it.startsWith("conv_") }) return 0
+        // 2026-12-13：「本地已经有记录就不覆盖」这条守卫必须只数**本账号**的会话 ——
+        // 键尾带账号后缀之后，A 的记录在盘上也会被 startsWith("conv_") 数进来，
+        // 那样 B 登录就永远恢复不了自己的云端备份。
+        if (!force && allConvPids().isNotEmpty()) return 0
         val (code, json) = get("/v1/chat/backup", token())
         if (code !in 200..299) {
             lastRestoreError = "网络异常（HTTP $code）"
@@ -2083,9 +2110,12 @@ object Api {
                 if (!m.has("role") || !m.has("content")) return -1
             }
         }
-        // 校验通过 → 覆盖写
+        // 校验通过 → 覆盖写（2026-12-13：只清**本账号**那批，别的账号的会话不许被删）
         val ed = prefs().edit()
-        prefs().all.keys.filter { it.startsWith("conv_") }.forEach { ed.remove(it) }
+        val scopeSuffix = "#" + com.aevis.android.core.AccountScope.key(appCtx)
+        prefs().all.keys
+            .filter { it.startsWith("conv") && it.endsWith(scopeSuffix) }
+            .forEach { ed.remove(it) }
         var n = 0
         val it2 = convs.keys()
         while (it2.hasNext()) {
@@ -3746,17 +3776,31 @@ object Api {
 
     /** 会话记录（本地存，`pid` 是人设 id）。*/
     /**
-     * 枚举**所有有消息的 pid**（2026-11-17，P0 诊断 + 孤儿救济用）。
-     * 会话存在 prefs 的 `conv_<pid>` 键里，不是文件 —— 所以这里扫 prefs，不扫目录。
+     * 枚举**本账号所有有消息的 pid**（2026-11-17，P0 诊断 + 孤儿救济用）。
+     * 会话存在 prefs 的 `conv_<pid>#<账号>` 键里，不是文件 —— 所以这里扫 prefs，不扫目录。
+     *
+     * 2026-12-13：键尾带账号短标识（见 [com.aevis.android.core.AccountScope]），
+     * 这里只认本账号的，别的账号的键原样躺在盘上但不出现。
      */
     fun allConvPids(): List<String> = runCatching {
-        prefs().all.keys
-            .filter { it.startsWith("conv_") && !it.startsWith("conv_at_") }
-            .map { it.removePrefix("conv_") }
-            .filter { it.isNotBlank() }
+        prefs().all.keys.mapNotNull { pidOfConvKey(it) }.filter { it.isNotBlank() }
     }.getOrDefault(emptyList())
 
-    private fun convKey(pid: String) = "conv_" + pid
+    /**
+     * `conv_<pid>#<key>` → `pid`；不是本账号的会话键返回 null。
+     *
+     * `conv_at_<pid>#<key>` 也算「以 conv_ 开头」，必须先排掉，不然会被当成 pid。
+     */
+    private fun pidOfConvKey(k: String): String? {
+        val suffix = "#" + com.aevis.android.core.AccountScope.key(appCtx)
+        if (!k.endsWith(suffix)) return null
+        val body = k.removeSuffix(suffix)
+        if (!body.startsWith("conv_") || body.startsWith("conv_at_")) return null
+        return body.removePrefix("conv_").takeIf { it.isNotBlank() }
+    }
+
+    private fun convKey(pid: String) =
+        com.aevis.android.core.AccountScope.pkey(appCtx, "conv_" + pid)
 
     fun loadConv(pid: String): List<Msg> {
         val raw = prefs().getString(convKey(pid), "") ?: return emptyList()
@@ -3817,7 +3861,8 @@ object Api {
         }
     }
 
-    private fun convAtKey(pid: String) = "conv_at_" + pid
+    private fun convAtKey(pid: String) =
+        com.aevis.android.core.AccountScope.pkey(appCtx, "conv_at_" + pid)
 
     /**
      * 悬浮窗写会话时 +1（2026-12-05，1.1.118）。
@@ -3850,10 +3895,11 @@ object Api {
     //   · 备份恢复时跳过它，绝不复活
     // 用户再跟这个角色说话（saveConv）就自动清标记 —— 会话回来了是用户自己要的。
 
-    private const val DEL_KEY = "conv_deleted"
+    // 2026-12-13：删除标记也按账号分 —— A 删过的会话，B 登录后照样能聊。
+    private fun delKey() = com.aevis.android.core.AccountScope.pkey(appCtx, "conv_deleted")
 
     fun deletedConvPids(): List<String> = runCatching {
-        val raw = prefs().getString(DEL_KEY, "") ?: return emptyList()
+        val raw = prefs().getString(delKey(), "") ?: return emptyList()
         if (raw.isBlank()) return emptyList()
         val arr = org.json.JSONArray(raw)
         (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
@@ -3865,7 +3911,7 @@ object Api {
         cur.add(pid)
         val arr = org.json.JSONArray()
         cur.forEach { arr.put(it) }
-        prefs().edit().putString(DEL_KEY, arr.toString()).apply()
+        prefs().edit().putString(delKey(), arr.toString()).apply()
     }
 
     private fun unmarkConvDeleted(pid: String) {
@@ -3873,7 +3919,7 @@ object Api {
         if (cur.isEmpty() || !cur.contains(pid)) return
         val arr = org.json.JSONArray()
         cur.filterNot { it == pid }.forEach { arr.put(it) }
-        prefs().edit().putString(DEL_KEY, arr.toString()).apply()
+        prefs().edit().putString(delKey(), arr.toString()).apply()
     }
 
     /** 这个会话是不是被用户删过（删过且没再说话 → 列表不显示）。*/
@@ -4050,7 +4096,22 @@ object Api {
         }
         save(tok, data.optString("email").ifEmpty { email.trim() },
              data.optString("uid").ifEmpty { json.optString("uid") })
-        return AuthResult(true)
+        // 2026-12-14：注册带推广码时把服务端结果带出去（data 或顶层）
+        val hasPromo = data.has("promoApplied") || json.has("promoApplied")
+        val promoApplied: Boolean? = if (hasPromo) {
+            if (data.has("promoApplied")) data.optBoolean("promoApplied", false)
+            else json.optBoolean("promoApplied", false)
+        } else null
+        val promoMsg = data.optString("promoMessage").ifEmpty { json.optString("promoMessage") }
+        return AuthResult(
+            ok = true,
+            msg = promoMsg,
+            code = 0,
+            promoApplied = promoApplied,
+            promoMessage = promoMsg,
+            promoPoints = if (data.has("promoPoints")) data.optInt("promoPoints", 0) else json.optInt("promoPoints", 0),
+            newcomerGift = if (data.has("newcomerGift")) data.optInt("newcomerGift", 0) else json.optInt("newcomerGift", 0)
+        )
     }
 
     private fun prefs(c: Context = appCtx) =
@@ -4517,10 +4578,16 @@ object Api {
         // 每条候选一个线程，各自打 `/v1/ping`（走 Http 的探测客户端，4s/6s 超时）。
         // 输的那条不"取消" —— 它把连接建起来正好留给业务请求复用，不算浪费。
         val hit = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        // 2026-12-14：竞速时顺手记下每条的负载标记（`/v1/ping` 的 `data.busy`），
+        // 竞速结束后要用它判断「最快的这条是不是已经满载」。
+        val busyHit = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
         val threads = pool.map { host ->
             Thread {
                 val r = Http.exec("GET", host + "/v1/ping", probe = true)
-                if (r.code > 0) hit[host] = r.rttMs
+                if (r.code > 0) {
+                    hit[host] = r.rttMs
+                    busyHit[host] = parseBusy(r.body)
+                }
             }.apply { isDaemon = true; start() }
         }
         // 最多等一个探测超时；到点就按已回来的结果判
@@ -4530,7 +4597,27 @@ object Api {
             if (left > 0) runCatching { t.join(left) }
         }
 
-        val winner = hit.minByOrNull { it.value }?.key
+        // 先记下「最快的那条」，再判断要不要按负载覆盖（覆盖只改 winner，不改 fastest，
+        // 日志里两条都留着，现场一看就知道是被分流挤走的还是本来就慢）。
+        val fastest = hit.minByOrNull { it.value }?.key
+        var winner = fastest
+        // 2026-12-14 冷启动也要分负载：返回者**全部** busy 时，光看谁先回来就会把
+        // 同一片网络里的用户全挤到最快那台 —— 分流在冷启动这一层直接失效，
+        // 而且同账号每次重启可能被抖到不同机器。
+        // 这时按均衡键在「ping 通的返回者」里稳定挑一条覆盖首选（顺序走 pool，
+        // 不依赖 map 迭代顺序，保证同样的输入永远同样的落点）。
+        val alive = pool.filter { hit.containsKey(it) }
+        if (fastest != null && alive.isNotEmpty() && alive.all { busyHit[it] == true }) {
+            val pick = alive[balanceIndex(balanceKey(), alive.size)]
+            if (pick != fastest) {
+                android.util.Log.i(
+                    "AevisLine",
+                    "竞速：${alive.size} 条全过 60% → 按均衡键改走 ${labelOf(pick)}" +
+                        "（原最快 ${labelOf(fastest)}）"
+                )
+                winner = pick
+            }
+        }
         if (winner != null) {
             activeHost = winner
             activeAt = System.currentTimeMillis()
@@ -4676,8 +4763,68 @@ object Api {
     /** 从 `/v1/ping` 的响应里读负载标记（读不到就当不忙）。*/
     private fun parseBusy(text: String): Boolean = runCatching {
         val j = JSONObject(text)
-        (j.optJSONObject("data") ?: j).optBoolean("busy", false)
+        val d = j.optJSONObject("data") ?: j
+        // 2026-12-14：`busy` 是服务端算好的结论（loadPct>=60 或 load1/cpus>=1.0），有就照用。
+        // 只回 `loadPct` / `thrPct`（阈值）的时候自己按阈值判 —— 否则「满载」会被当成「空闲」，
+        // 分流逻辑会把用户往已经过 60% 的机器上推。
+        if (d.has("busy")) return@runCatching d.optBoolean("busy", false)
+        val pct = d.optDouble("loadPct", Double.NaN)
+        if (pct.isNaN()) return@runCatching false
+        pct >= d.optDouble("thrPct", 60.0)
     }.getOrDefault(false)
+
+    // ---------------- 按负载分流（2026-12-14）----------------
+    //
+    // 用户口径：「a 服务器负载超过 60 就分流到 b，b 超过 60 就分流到 a，
+    // 两个都到 60 就两边平衡分流」。
+    // 服务端 `/v1/ping` 的 `data.busy` 已经是「这台过 60% 了，别往我这塞人」，
+    // 所以客户端只剩一件事：**全线都 busy 时，得有一个稳定的落点算法**。
+    //
+    // 为什么不能「谁快走谁」：两台都满载时速度差不多，谁先回来纯看抖动，
+    // 同一个用户每次冷启动可能换机器 —— 既看不出「分流」，也让会话/缓存反复冷启。
+    // 所以用账号维度的哈希做落点：同一账号永远落同一条线，不同账号大致对半。
+
+    /** 全线过 60% 时的均衡分流键：同一账号永远落同一条线，不同账号大致对半分。*/
+    private fun balanceHash(key: String): Int {
+        var h = -0x340d631b7bdddcdbL // FNV-1a 64 offset basis
+        for (b in key.toByteArray(Charsets.UTF_8)) {
+            h = h xor (b.toLong() and 0xff)
+            h *= 0x100000001b3L
+        }
+        return (h and Long.MAX_VALUE).toInt()
+    }
+
+    /**
+     * 取均衡键下标。
+     *
+     * 单独包一层是因为 [balanceHash] 只清了 long 的最高位，截成 Int 后**仍可能是负数**
+     * （低 32 位的 bit31 没清），直接拿去 `%` 当数组下标会越界。这里再清一次符号位，
+     * 顺便兜住 `size <= 0`。
+     */
+    private fun balanceIndex(key: String, size: Int): Int =
+        if (size <= 0) 0 else (balanceHash(key) and Int.MAX_VALUE) % size
+
+    /**
+     * 分流键：**已登录优先用 uid**（账号维度，换设备也一致），
+     * 没有 uid 退 email，再退 token 的稳定前段（不落库、不外发，只在本机算哈希）。
+     *
+     * 未登录时不现场随机 —— 随机数每次都不同，等于「每次冷启动重新分班」。
+     * 改为**只生成一次并持久化**的 `anonBalanceKey`，同机同人始终落同一条线。
+     */
+    private fun balanceKey(): String = runCatching {
+        val sp = prefs()
+        val u = sp.getString("uid", "").orEmpty().trim()
+        if (u.isNotEmpty()) return@runCatching "u:" + u
+        val m = sp.getString("email", "").orEmpty().trim()
+        if (m.isNotEmpty()) return@runCatching "e:" + m
+        val t = sp.getString("token", "").orEmpty().trim()
+        if (t.isNotEmpty()) return@runCatching "t:" + t.take(24)
+        val saved = sp.getString("anonBalanceKey", "").orEmpty()
+        if (saved.isNotEmpty()) return@runCatching "a:" + saved
+        val made = java.util.UUID.randomUUID().toString()
+        sp.edit().putString("anonBalanceKey", made).apply()
+        "a:$made"
+    }.getOrDefault("a:device")
 
     /**
      * 网络层异常归类。OkHttp 把原因塞在 message 里，这里按关键字分三档 ——
@@ -4725,7 +4872,38 @@ object Api {
             val ok = results.filter {
                 it.second.fail == PingFail.NONE && it.second.ms > 0 && !it.second.busy
             }
-            if (ok.isEmpty()) return@Thread
+            // 2026-12-14 全线过 60%：**不再原地不动**，改按均衡键落一条。
+            // `busy=true` 的服务端语义是「这台满载，别塞人」；全线都满载说明没有「空线」可挑，
+            // 这时如果直接 return，等于所有用户都钉在各自当前线上，负载永远平不下来。
+            // 落点用账号均衡键（见 [balanceKey]）：同账号每次算出来都是同一条，
+            // 不会在两条线之间来回跳；不同账号自然对半分。
+            if (ok.isEmpty()) {
+                // 只用「探测通」的候选（ms>0 且没有网络层失败）—— 满载不等于连不上，
+                // 真连不上（fail != NONE）的线不能因为哈希落到它就把用户切过去。
+                val alive = results.filter { it.second.fail == PingFail.NONE && it.second.ms > 0 }
+                if (alive.isEmpty()) return@Thread
+                val key = balanceKey()
+                val idx = balanceIndex(key, alive.size)
+                val curHost = activeHost ?: baseUrl()
+                val pick = alive[idx]
+                if (pick.first.host == curHost) {
+                    android.util.Log.i(
+                        "AutoLine",
+                        "$reason: all-busy，均衡键落点就是当前线 ${labelOf(curHost)}，保持"
+                    )
+                    return@Thread
+                }
+                if (pinnedLine != 0) return@Thread       // 再校验一次：期间用户手动选了线
+                activeHost = pick.first.host
+                activeAt = System.currentTimeMillis()
+                lineFailStreak = 0
+                android.util.Log.i(
+                    "AutoLine",
+                    "$reason: all-busy → 按均衡键切到 ${labelOf(pick.first.host)}" +
+                        "（${alive.size} 条全忙，落点 #$idx）"
+                )
+                return@Thread
+            }
             val best = ok.minByOrNull { it.second.ms } ?: return@Thread
             val cur = activeHost ?: baseUrl()
             val curMs = results.firstOrNull { it.first.host == cur }?.second?.ms
@@ -4942,21 +5120,30 @@ object Api {
     // 之前每次进「我」页都要等 /v1/me 回来才有名字头像，
     // 网慢的时候先闪一下邮箱首字母。现在落盘，冷启动直接有。
 
+    /**
+     * 资料缓存按账号分（2026-12-13）。
+     *
+     * 以前存在 `aevis` 的 `me_name` / `me_avatar` / `me_mem` 三个裸键里，B 登录后
+     * 首页第一帧会先闪出 A 的昵称和头像，等 `/v1/me` 回来才纠正。
+     */
     fun cachedMe(): MeInfo? {
-        val sp = prefs()
-        val n = sp.getString("me_name", "").orEmpty()
-        val a = sp.getString("me_avatar", "").orEmpty()
+        val n = scoped("me_name")
+        val a = scoped("me_avatar")
         if (n.isEmpty() && a.isEmpty()) return null
-        return MeInfo(n, a, email(), uid(), sp.getString("me_mem", "").orEmpty())
+        return MeInfo(n, a, email(), uid(), scoped("me_mem"))
     }
 
     fun saveMe(m: MeInfo) {
         prefs().edit()
-            .putString("me_name", m.nickname)
-            .putString("me_avatar", m.avatar)
-            .putString("me_mem", m.membership)
+            .putString(scoped("me_name"), m.nickname)
+            .putString(scoped("me_avatar"), m.avatar)
+            .putString(scoped("me_mem"), m.membership)
             .apply()
     }
+
+    /** `aevis` 里按账号分键的读（键 = `<base>#<账号短标识>`，见 AccountScope）。*/
+    private fun scoped(base: String): String =
+        prefs().getString(com.aevis.android.core.AccountScope.pkey(appCtx, base), "").orEmpty()
 
     fun token(): String? = prefs().getString("token", null)
     fun email(): String = prefs().getString("email", "") ?: ""
@@ -4964,23 +5151,41 @@ object Api {
     fun signedIn(): Boolean = !token().isNullOrEmpty()
 
     fun save(token: String, email: String, uid: String) {
+        // 换账号了没有？换之前先算旧 key —— 换完要把别的账号的登录态（网易云 cookie 罐）清掉，
+        // 同一账号 token 刷新则不清（否则每次重登都要重新扫码）。
+        val before = runCatching { com.aevis.android.core.AccountScope.key(appCtx) }.getOrDefault("")
         prefs().edit().putString("token", token).putString("email", email)
             .putString("uid", uid).apply()
+        val after = runCatching { com.aevis.android.core.AccountScope.key(appCtx) }.getOrDefault("")
         // 2026-12-11：登录成功是**唯一**能拿到 token 的时刻 —— 让静默预拉补一次
         // 「我的上传 / 我的表情包」（异步、不阻塞登录，失败无感）。
         runCatching { com.aevis.android.core.SilentSync.afterLogin() }
+        // 2026-12-14：登录成功立刻敲一次主动消息拉取（主界面循环 1 秒内看到 seq 变化 →
+        // 拉 /v1/proactive/pending 写本地会话+未读/横幅），不用等下一次 3 分钟兜底。
+        runCatching { com.aevis.android.core.ProactiveHint.requestRefresh() }
+        // 2026-12-13：账号真的变了 → 补迁移 + 通知各页重读（聊天列表 / 人设 / 音乐 / 网易云）。
+        if (before != after) {
+            runCatching {
+                com.aevis.android.core.AccountScope.notifyChanged(
+                    appCtx, purgeNeteaseCookies = before.isNotEmpty() && before != "anon"
+                )
+            }
+        }
     }
 
     /**
-     * 退出登录（2026-11-16 改）。
+     * 退出登录（2026-11-16 改，2026-12-13 再改）。
      *
-     * **先推云备份再清本地** —— 不做这一步，用户一退出登录本地 `conv_*` 就被清空，
-     * 聊天记录永久没了（以前就是这样）。推失败也照样退，不能把用户卡在登录态。
-     * 「账号隔离」= 服务端按账号一行存 + 本地退出即清空。
+     * **先推云备份**（推失败也照样退，不能把用户卡在登录态），
+     * 但**不再 `prefs().clear()`**：聊天记录 / 人设 / 群 / 日记现在都带账号后缀存在本机，
+     * 清空等于把 A 的本地记录整份删掉 —— A 再登回来就只剩云端那份了。
+     * 现在只掉「会话身份」三个键，数据留着，B 登录读的是 B 自己的那份（见 AccountScope）。
      */
     fun signOut() {
         if (token() != null) runCatching { backupPush() }
-        prefs().edit().clear().apply()
+        prefs().edit().remove("token").remove("email").remove("uid").apply()
+        // 账号变了 → 通知各页重读 + 清网易云 cookie 罐（否则 B 打开网易云网页直接是 A 的号）
+        runCatching { com.aevis.android.core.AccountScope.notifyChanged(appCtx) }
     }
 
     // ---------------- 小程序配对码登录（2026-12-10）----------------
