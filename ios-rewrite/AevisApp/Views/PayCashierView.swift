@@ -100,21 +100,35 @@ struct PayCashierView: View {
     var body: some View {
         NavigationStack {
             List {
-                amountSection
-                infoSection
-                methodSection
+                // 背景图透上来之后，分组卡片自己撑一层磨砂玻璃，否则白底一撤、文字直接压在照片上。
+                amountSection.listRowBackground(.ultraThinMaterial)
+                infoSection.listRowBackground(.ultraThinMaterial)
+                methodSection.listRowBackground(.ultraThinMaterial)
                 paySection
             }
             .listStyle(.insetGrouped)
+            // 2026-12-15（用户）：「原本这个主题不是有背景吗？可以自定义背景吗？」
+            // 收银台原来吃的是 List 的默认不透明底，把全局背景图整片盖掉了。
+            // 现在：隐藏 List 底色 + 垫一份 `AppBackground`（跟主页/聊天页同一张图、同一个 blur/dim），
+            // 分组的卡片靠 `.background(.ultraThinMaterial)` 自己撑起来。
+            .scrollContentBackground(.hidden)
+            .appBackground()
             .navigationTitle("收银台")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { onClose() }
+            // 2026-12-15（用户）：「关闭键我们说是要单独做的，像其他那个一样单独做」
+            // 系统导航栏两个文字按钮已去掉，改成全站统一的玻璃胶囊 + 玻璃圆钮（与「关于」同一套）。
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 10) {
+                    AEBackPill(title: "收银台") { onClose() }
+                    Spacer(minLength: 0)
+                    AEGlassCircleButton(systemName: "arrow.clockwise") {
+                        Task { await check() }
+                    }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("刷新") { Task { await check() } }
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
             }
             .alert("提示", isPresented: $showError) {
                 if !fallbackLink.isEmpty {
@@ -276,10 +290,14 @@ struct PayCashierView: View {
                 .frame(maxWidth: .infinity, minHeight: 34)
             }
             .buttonStyle(.borderedProminent)
+            // 2026-12-15（用户）：「继续支付那个按钮也可以变圆一点吗？」
+            .buttonBorderShape(.capsule)
             .controlSize(.large)
             .disabled(busy || paidFired || orderID.isEmpty)
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            // 2026-12-15（用户）：「继续支付按钮和支付方式那里其实都挺挤的，可以分开一点做」
+            // 上边距 6 → 24，和上面「支付方式」卡片拉开距离。
+            .listRowInsets(EdgeInsets(top: 24, leading: 0, bottom: 6, trailing: 0))
 
             if let hint = hintText, !hint.isEmpty {
                 Text(hint)
@@ -506,18 +524,22 @@ private struct CashierNoticeSheet: View {
             HStack(spacing: 12) {
                 Button("取消", action: onCancel)
                     .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
                     .controlSize(.large)
                     .frame(maxWidth: .infinity)
                     .tint(Color(uiColor: .secondaryLabel))
 
                 Button("同意并支付") { onConfirm() }
                     .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
                     .controlSize(.large)
                     .frame(maxWidth: .infinity)
             }
         }
-        .padding(20)
-        .presentationDetents([.height(320)])
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 20)
+        .presentationDetents([.height(360)])
         .presentationDragIndicator(.visible)
     }
 
@@ -543,68 +565,75 @@ private struct CashierQRSheet: View {
     @State private var image: UIImage?
 
     var body: some View {
-        VStack(spacing: 14) {
-            HStack {
-                Text(title)
-                    .font(.headline)
-                Spacer(minLength: 0)
-                Button("关闭", action: onClose)
+        // 2026-12-15（用户）：「二维码上面那个似乎有点遮到了，可以做点安全区」
+        // 原因：内容整体高度超过 `.medium` 弹层，标题行被 sheet 顶边和拖拽条压住。
+        // 现在：套一层 ScrollView（不够高就滚，不会被裁），顶部再留 14pt 给拖拽指示条。
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 14) {
+                HStack {
+                    Text(title)
+                        .font(.headline)
+                    Spacer(minLength: 0)
+                    Button("关闭", action: onClose)
+                        .font(.subheadline)
+                }
+
+                if let image {
+                    Image(uiImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 220, height: 220)
+                        .padding(12)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        // 2026-12-15：码面留白卡片内部保持纯白（扫得动），外面套一层玻璃托，
+                        // 让这块牌子看起来是「浮在磨砂玻璃上」，而不是一张灰扑扑的贴纸。
+                        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
+                        .padding(14)
+                        .background(
+                            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                .fill(.ultraThinMaterial)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
+                                )
+                        )
+                } else if content.isEmpty {
+                    Image(systemName: "arrow.up.right.circle.fill")
+                        .font(.system(size: 64))
+                        .foregroundStyle(.green)
+                        .frame(width: 220, height: 220)
+                } else {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color(uiColor: .secondarySystemFill))
+                        .frame(width: 220, height: 220)
+                        .overlay { ProgressView() }
+                }
+
+                Text(tip.isEmpty ? "请使用微信扫一扫支付" : tip)
                     .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(String(format: "%02d:%02d 后二维码失效", left / 60, left % 60))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(left <= 60 ? Color.red : Color(uiColor: .secondaryLabel))
+
+                Button(action: onDone) {
+                    Text(left <= 0 ? "二维码已失效，刷新" : "我已完成支付")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
             }
-
-            if let image {
-                Image(uiImage: image)
-                    .interpolation(.none)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 220, height: 220)
-                    .padding(12)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    // 2026-12-15：码面留白卡片内部保持纯白（扫得动），外面套一层玻璃托，
-                    // 让这块牌子看起来是「浮在磨砂玻璃上」，而不是一张灰扑扑的贴纸。
-                    .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
-                    .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .fill(.ultraThinMaterial)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
-                            )
-                    )
-            } else if content.isEmpty {
-                Image(systemName: "arrow.up.right.circle.fill")
-                    .font(.system(size: 64))
-                    .foregroundStyle(.green)
-                    .frame(width: 220, height: 220)
-            } else {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemFill))
-                    .frame(width: 220, height: 220)
-                    .overlay { ProgressView() }
-            }
-
-            Text(tip.isEmpty ? "请使用微信扫一扫支付" : tip)
-                .font(.subheadline)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(Color(uiColor: .secondaryLabel))
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(String(format: "%02d:%02d 后二维码失效", left / 60, left % 60))
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(left <= 60 ? Color.red : Color(uiColor: .secondaryLabel))
-
-            Button(action: onDone) {
-                Text(left <= 0 ? "二维码已失效，刷新" : "我已完成支付")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 34)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 20)
         }
-        .padding(20)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .onAppear {
