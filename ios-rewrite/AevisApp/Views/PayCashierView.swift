@@ -101,9 +101,12 @@ struct PayCashierView: View {
         NavigationStack {
             List {
                 // 背景图透上来之后，分组卡片自己撑一层磨砂玻璃，否则白底一撤、文字直接压在照片上。
-                amountSection.listRowBackground(.ultraThinMaterial)
-                infoSection.listRowBackground(.ultraThinMaterial)
-                methodSection.listRowBackground(.ultraThinMaterial)
+                // ⚠️ `listRowBackground` 只吃 View，直接写 `.ultraThinMaterial` 会
+                // `generic parameter 'V' could not be inferred`（CI run #241 就是这么炸的），
+                // 必须包一层形状。
+                amountSection.listRowBackground(glassRow)
+                infoSection.listRowBackground(glassRow)
+                methodSection.listRowBackground(glassRow)
                 paySection
             }
             .listStyle(.insetGrouped)
@@ -151,6 +154,11 @@ struct PayCashierView: View {
     }
 
     // MARK: - Sections
+
+    /// 分组卡片的玻璃底（`listRowBackground` 需要 View，不能直接给 `.ultraThinMaterial`）。
+    private var glassRow: some View {
+        Rectangle().fill(.ultraThinMaterial)
+    }
 
     private var amountText: String {
         let a = amountYuan.trimmingCharacters(in: .whitespacesAndNewlines)
