@@ -44,10 +44,15 @@ jobs:
           fi
           echo "sdk ready"
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.9'
+
       - name: Kotlin compile (debug)
         run: |
           set +e
-          ./gradlew :app:compileDebugKotlin --no-daemon --stacktrace > /tmp/build.log 2>&1
+          gradle :app:compileDebugKotlin --no-daemon --stacktrace > /tmp/build.log 2>&1
           RC=$?
           echo "gradle exit=$RC"
           # 把编译错误以 annotation 形式抛出来（GitHub 日志正文需要权限，注释可以从 API 读到）
