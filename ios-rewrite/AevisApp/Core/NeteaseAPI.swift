@@ -166,6 +166,13 @@ struct NeteasePlaylist: Identifiable, Equatable {
     var subscribed: Bool = false
     /// 歌单创建者 userId（字符串，接口里是 Int）。只做展示兜底，判定分组仍以 `subscribed` 为准。
     var creatorId: String = ""
+    /// 这个歌单 / 榜单来自哪个音源（2026-12-17 汽水 / 酷狗 / QQ 推荐页）。
+    /// 网易云歌单默认 `.netease`；其它音源的 `id` 是 `MusicDirectParse.stableID(sourceID)` 的负值，
+    /// 点开曲目按 `source` 路由到各自 provider（不串源、不拿网易云数据冒充）。
+    var source: MusicSource = .netease
+    /// 源内字符串 id（汽水 playlist_id / 酷狗 global_collection_id 或 `rank|rankid|ranktype` / QQ disstid 或 `top|topId`）。
+    /// 网易云留空 → 用 `id`（Int64）。
+    var sourceID: String = ""
 
     /// `4.9 万`（网易云自己的写法，超过 1 亿才用「亿」）
     var playCountText: String {
@@ -2114,13 +2121,7 @@ struct MusicTrack: Identifiable, Equatable {
 
     /// FNV-1a 摘要取负值，和网易云 / 本地导入的 id 空间错开。
     private static func numericID(_ text: String) -> Int64 {
-        var hash: UInt64 = 1469598103934665603
-        for byte in text.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 1099511628211
-        }
-        let positive = Int64(hash & 0x7fff_ffff_ffff_ffff)
-        return -max(positive, 1)
+        MusicDirectParse.stableID(text)
     }
 }
 
@@ -2480,6 +2481,59 @@ protocol MusicSourceProvider {
     func loginQRPoll(_ token: String) async throws -> MusicLoginState
     /// 手动粘贴 cookie 的登录方式（只有用户主动粘贴时才调用）
     func submitCookie(_ cookie: String) async throws -> MusicLoginState
+    // 推荐页（2026-12-17）：**必须声明在 protocol 体内**，只在 extension 里给默认实现的话，
+    // 经 `MusicSourceProvider` 存在类型调用会静态分派到默认实现（永远抛「暂不支持」）。
+    func recommendSongs(limit: Int, cursor: String?) async throws -> MusicRecommendSongs
+    func recommendPlaylists(limit: Int) async throws -> [NeteasePlaylist]
+    func hotCharts() async throws -> [NeteasePlaylist]
+    func playlistTracks(id: String) async throws -> [MusicTrack]
+}
+
+/// 直连音源推荐歌曲的一批结果（`nextCursor` 非 nil = 还能「换一批」，目前只有汽水 song-tab 支持）。
+struct MusicRecommendSongs {
+    var songs: [MusicTrack] = []
+    var nextCursor: String? = nil
+}
+
+/// 推荐页榜单曲目的进程内短缓存：
+/// 汽水 `discover` 整包约 1.6MB（榜单曲目已随包带回），点开榜单时直接命中缓存不再重拉；
+/// QQ 热歌榜同时出现在「推荐歌曲」和「排行榜」里，也复用同一份。只存内存，杀进程即清。
+enum MusicRecommendCache {
+    private static let lock = NSLock()
+    private static var store: [String: [MusicTrack]] = [:]
+
+    static func get(_ key: String) -> [MusicTrack]? {
+        lock.lock(); defer { lock.unlock() }
+        return store[key]
+    }
+
+    static func put(_ key: String, _ value: [MusicTrack]) {
+        lock.lock(); defer { lock.unlock() }
+        if store.count >= 40 { store.removeAll() }
+        store[key] = value
+    }
+}
+
+/// 推荐数据（2026-12-17 用户反馈「汽水 / 酷狗 / QQ 推荐页没有」）：
+/// 这三家直连音源各自实现自己的真推荐接口；网易云继续走 `NeteaseAPI` 自己的推荐。
+/// 默认实现抛「暂不支持」，避免哪个 provider 漏实现时静默显示成空列表。
+extension MusicSourceProvider {
+    func recommendSongs(limit: Int, cursor: String?) async throws -> MusicRecommendSongs {
+        throw MusicSourceError.unsupported("\(source.title)暂时没有推荐歌曲")
+    }
+
+    func recommendPlaylists(limit: Int) async throws -> [NeteasePlaylist] {
+        throw MusicSourceError.unsupported("\(source.title)暂时没有推荐歌单")
+    }
+
+    func hotCharts() async throws -> [NeteasePlaylist] {
+        throw MusicSourceError.unsupported("\(source.title)暂时没有排行榜")
+    }
+
+    /// 歌单 / 榜单曲目（`id` = 该歌单的 `sourceID`）
+    func playlistTracks(id: String) async throws -> [MusicTrack] {
+        throw MusicSourceError.unsupported("\(source.title)暂时不支持查看歌单曲目")
+    }
 }
 
 /// 网易云：包现有 `NeteaseAPI`，继续保持客户端直连（登录走现有四入口面板）。
@@ -2797,6 +2851,18 @@ enum MusicDirectParse {
         text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
     }
 
+    /// 源内字符串 id → 稳定负 Int64（FNV-1a 摘要取负，和网易云正数 id 空间错开）。
+    /// 汽水 / 酷狗 / QQ 的歌单、榜单没有 Int64 原生 id，卡片 `Identifiable.id` 与封面缓存键都用它。
+    static func stableID(_ text: String) -> Int64 {
+        var hash: UInt64 = 1469598103934665603
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        let positive = Int64(hash & 0x7fff_ffff_ffff_ffff)
+        return -max(positive, 1)
+    }
+
     static func parseCookie(_ raw: String) -> [String: String] {
         var out: [String: String] = [:]
         for part in raw.components(separatedBy: ";") {
@@ -2855,6 +2921,8 @@ enum MusicDirectParse {
 
 enum MusicCapability: String, CaseIterable {
     case search, lyric, url, login
+    /// 推荐页（推荐歌曲 / 排行榜 / 推荐歌单 / 歌单曲目）：2026-12-17 新增，和搜索 / 播放的路线、熔断互不干扰
+    case recommend
 }
 
 struct MusicRoute: Codable, Equatable {
@@ -3057,6 +3125,18 @@ enum MusicRouteStore {
                 r("qr", "https://api.qishui.com", "/passport/web/get_qrcode/", 10),
                 r("qr-poll", "https://api.qishui.com", "/passport/web/check_qrconnect/", 20, method: "POST"),
                 r("me", "https://api.qishui.com", "/luna/pc/me", 30)
+            ],
+            // 推荐页（匿名可用的 pc_web 接口，2026-12-17 实测）：
+            // song-tab 推荐歌曲（cursor 递增翻页）/ discover/mix 推荐歌单 / discover 榜单 / playlist/detail 歌单曲目
+            .recommend: [
+                r("song-tab", "https://api.qishui.com", "/luna/pc/feed/song-tab", 10, method: "POST",
+                  headers: ["User-Agent": MusicDirectUA.chrome, "Accept": "application/json"]),
+                r("discover-mix", "https://api.qishui.com", "/luna/pc/discover/mix", 20, method: "POST",
+                  headers: ["User-Agent": MusicDirectUA.chrome, "Accept": "application/json"]),
+                r("discover", "https://api.qishui.com", "/luna/pc/discover", 30, method: "POST",
+                  headers: ["User-Agent": MusicDirectUA.chrome, "Accept": "application/json"]),
+                r("playlist-detail", "https://api.qishui.com", "/luna/pc/playlist/detail", 40,
+                  headers: ["User-Agent": MusicDirectUA.chrome, "Accept": "application/json"])
             ]
         ],
         .kugou: [
@@ -3078,6 +3158,20 @@ enum MusicRouteStore {
                 r("me", "https://gateway.kugou.com", "/v3/get_my_info", 30,
                   headers: ["x-router": "usercenter.kugou.com"]),
                 r("vip", "https://kugouvip.kugou.com", "/v1/get_union_vip", 40)
+            ],
+            // 推荐页（2026-12-17 实测）：
+            // 前三条走 gateway（签名参数**去掉 srcappid**，见 `recommendParams`）；
+            // 后两条是 mobiles.kugou.com 免签名 web 接口（榜单列表 / 榜单曲目），用 Chrome UA + Referer。
+            .recommend: [
+                r("special-recommend", "https://gateway.kugou.com", "/v2/special_recommend", 10, method: "POST",
+                  headers: ["x-router": "specialrec.service.kugou.com"]),
+                r("everyday-recommend", "https://gateway.kugou.com", "/everyday_song_recommend", 20, method: "POST",
+                  headers: ["x-router": "everydayrec.service.kugou.com"]),
+                r("playlist-songs", "https://gateway.kugou.com", "/pubsongs/v2/get_other_list_file_nofilt", 30),
+                r("rank-list", "https://mobiles.kugou.com", "/api/v3/rank/list", 40,
+                  headers: ["Referer": "https://m.kugou.com/", "User-Agent": MusicDirectUA.chrome]),
+                r("rank-song", "https://mobiles.kugou.com", "/api/v3/rank/song", 50,
+                  headers: ["Referer": "https://m.kugou.com/", "User-Agent": MusicDirectUA.chrome])
             ]
         ],
         .qq: [
@@ -3101,6 +3195,14 @@ enum MusicRouteStore {
                 r("qr", "https://ssl.ptlogin2.qq.com", "/ptqrshow", 10),
                 r("qr-poll", "https://ssl.ptlogin2.qq.com", "/ptqrlogin", 20),
                 r("graph", "https://graph.qq.com", "/oauth2.0/authorize", 30)
+            ],
+            // 推荐页（匿名 musicu + 歌单详情 fcg，2026-12-17 实测）：
+            // musicu 一条路线承载 GetAll（榜单列表）/ GetDetail（榜单曲目/热歌推荐）/ get_hot_recommend（推荐歌单）
+            .recommend: [
+                r("musicu", "https://u.y.qq.com", "/cgi-bin/musicu.fcg", 10,
+                  headers: ["Referer": "https://y.qq.com/portal/player.html", "User-Agent": MusicDirectUA.chrome]),
+                r("playlist-detail", "https://c.y.qq.com", "/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg", 20,
+                  headers: ["Referer": "https://y.qq.com/", "User-Agent": MusicDirectUA.chrome])
             ]
         ]
     ]
@@ -3284,6 +3386,204 @@ struct QishuiMusicProvider: MusicSourceProvider {
                 }
             }
             return out
+        })
+    }
+
+    // MARK: 推荐（2026-12-17：song-tab 推荐歌曲 / discover/mix 推荐歌单 / discover 榜单 / playlist/detail 歌单曲目）
+
+    /// pc_web 匿名固定 query（aid / device_platform / channel 三个参数缺一不可）
+    private static let recommendQuery = "aid=386088&device_platform=web&channel=pc_web"
+
+    /// 汽水封面对象 `{uri, urls[], template_prefix}` → 可访问的 https 封面地址：
+    /// `urls[0] + uri + "~" + template_prefix + "-resize:300:300.image"`（实测能出图）。
+    static func coverURL(_ raw: Any?) -> String {
+        guard let dict = raw as? [String: Any] else { return "" }
+        let uri = MusicDirectParse.string(dict["uri"])
+        let urls = dict["urls"] as? [String] ?? []
+        let prefix = MusicDirectParse.string(dict["template_prefix"])
+        guard let base = urls.first, !base.isEmpty, !uri.isEmpty else { return "" }
+        let sep = base.hasSuffix("/") ? "" : "/"
+        let joined = base + sep + uri
+        guard !prefix.isEmpty else { return MusicDirectParse.https(joined) }
+        let template = prefix.hasPrefix("tplv-") ? prefix : "tplv-\(prefix)"
+        return MusicDirectParse.https(joined + "~" + template + "-resize:300:300.image")
+    }
+
+    private static func parseTrack(_ track: [String: Any]) -> MusicTrack? {
+        let id = MusicDirectParse.string(track["id"])
+        let name = MusicDirectParse.string(track["name"])
+        let artists = (track["artists"] as? [[String: Any]] ?? []).compactMap { row -> String? in
+            let n = MusicDirectParse.string(row["name"])
+            return n.isEmpty ? nil : n
+        }
+        let album = track["album"] as? [String: Any] ?? [:]
+        var duration = Int64(MusicDirectParse.int(track["duration"]))
+        if duration == 0 { duration = Int64(MusicDirectParse.int(track["duration_ms"])) }
+        return MusicDirectParse.track(id: id, name: name, artists: artists,
+                                      album: MusicDirectParse.string(album["name"]),
+                                      cover: coverURL(album["url_cover"]),
+                                      durationMs: duration, source: .soda)
+    }
+
+    /// 从几种嵌套形态里抠出 track：`entity.track_wrapper.track` / `ranked_track.track` / 直接 track 字典
+    private static func track(in wrapper: Any?) -> MusicTrack? {
+        guard let dict = wrapper as? [String: Any] else { return nil }
+        if let tw = dict["track_wrapper"] as? [String: Any], let t = tw["track"] as? [String: Any] {
+            return parseTrack(t)
+        }
+        if let t = dict["track"] as? [String: Any] { return parseTrack(t) }
+        if dict["id"] != nil, dict["name"] != nil { return parseTrack(dict) }
+        return nil
+    }
+
+    private static func rankedTracks(_ raw: Any?) -> [MusicTrack] {
+        let resources = raw as? [[String: Any]] ?? []
+        return resources.compactMap { res -> MusicTrack? in
+            guard let entity = res["entity"] as? [String: Any],
+                  let ranked = entity["ranked_track"] as? [String: Any] else { return nil }
+            return track(in: ranked)
+        }
+    }
+
+    private static func checkStatus(_ json: [String: Any], fallback: String) throws {
+        let code = MusicDirectParse.int(json["status_code"])
+        if code != 0 {
+            let info = json["status_info"] as? [String: Any]
+            let msg = MusicDirectParse.string(info?["status_msg"])
+            throw MusicDirectError.business(msg.isEmpty ? "\(fallback)（\(code)）" : msg)
+        }
+    }
+
+    private static func jsonBody(_ object: [String: Any], fallback: String) throws -> Data {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else {
+            throw MusicDirectError.business("\(fallback)请求参数编码失败")
+        }
+        return data
+    }
+
+    /// 推荐歌曲：POST /luna/pc/feed/song-tab，body `{"cursor":"1","count":10}`（cursor 递增 = 换一批）
+    func recommendSongs(limit: Int, cursor: String?) async throws -> MusicRecommendSongs {
+        let client = MusicDirectClient(source: .soda, capability: .recommend)
+        let cur = (cursor ?? "").isEmpty ? "1" : (cursor ?? "1")
+        let count = max(limit, 1)
+        let body = try Self.jsonBody(["cursor": cur, "count": count], fallback: "汽水推荐歌曲")
+        return try await client.run(build: { route in
+            guard route.path.contains("/feed/song-tab") else { return nil }
+            return MusicDirectClient.request(route: route, pathWithQuery: route.path + "?" + Self.recommendQuery,
+                                             method: "POST",
+                                             headers: ["Content-Type": "application/json; charset=utf-8"],
+                                             body: body)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            try Self.checkStatus(json, fallback: "汽水推荐歌曲失败")
+            let items = json["items"] as? [[String: Any]] ?? []
+            let tracks = items.compactMap { item -> MusicTrack? in
+                Self.track(in: item["entity"])
+            }
+            // 上游不回 cursor 字段：按实测「cursor 1/2/3/4 各出一批」递增
+            let hasMore = json["has_more"] == nil ? true : MusicDirectParse.bool(json["has_more"])
+            let next: String? = (hasMore && !tracks.isEmpty) ? String((Int(cur) ?? 1) + 1) : nil
+            return MusicRecommendSongs(songs: tracks, nextCursor: next)
+        })
+    }
+
+    /// 推荐歌单：POST /luna/pc/discover/mix，body `{"count":N}`（每次内容随机 = 换一批）
+    func recommendPlaylists(limit: Int) async throws -> [NeteasePlaylist] {
+        let client = MusicDirectClient(source: .soda, capability: .recommend)
+        let count = min(max(limit, 1), 30)
+        let body = try Self.jsonBody(["count": count], fallback: "汽水推荐歌单")
+        return try await client.run(build: { route in
+            guard route.path.contains("/discover/mix") else { return nil }
+            return MusicDirectClient.request(route: route, pathWithQuery: route.path + "?" + Self.recommendQuery,
+                                             method: "POST",
+                                             headers: ["Content-Type": "application/json; charset=utf-8"],
+                                             body: body)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            try Self.checkStatus(json, fallback: "汽水推荐歌单失败")
+            let blocks = json["inner_block"] as? [[String: Any]] ?? []
+            var out: [NeteasePlaylist] = []
+            for block in blocks {
+                let resources = block["resources"] as? [[String: Any]] ?? []
+                for res in resources {
+                    guard let entity = res["entity"] as? [String: Any],
+                          let pl = entity["playlist"] as? [String: Any] else { continue }
+                    let sid = MusicDirectParse.string(pl["id"])
+                    let name = MusicDirectParse.string(pl["title"])
+                    guard !sid.isEmpty, !name.isEmpty else { continue }
+                    let cover = Self.coverURL(pl["url_cover"])
+                    out.append(NeteasePlaylist(id: MusicDirectParse.stableID("soda|pl|\(sid)"),
+                                               name: name,
+                                               cover: cover.isEmpty ? nil : URL(string: cover),
+                                               trackCount: MusicDirectParse.int(pl["count_tracks"]),
+                                               playCount: 0,
+                                               source: .soda,
+                                               sourceID: sid))
+                }
+            }
+            return Array(out.prefix(count))
+        })
+    }
+
+    /// 排行榜：POST /luna/pc/discover，只取 `discover_top_song_list` 块（热歌榜 / 新歌榜 / 欧美榜）。
+    /// 整包约 1.6MB，但榜单曲目随包带回 → 存进 `MusicRecommendCache`，点开榜单直接看曲目不用重拉。
+    func hotCharts() async throws -> [NeteasePlaylist] {
+        let client = MusicDirectClient(source: .soda, capability: .recommend)
+        let body = Data("{}".utf8)
+        return try await client.run(build: { route in
+            guard route.path.hasSuffix("/luna/pc/discover") else { return nil }
+            return MusicDirectClient.request(route: route, pathWithQuery: route.path + "?" + Self.recommendQuery,
+                                             method: "POST",
+                                             headers: ["Content-Type": "application/json; charset=utf-8"],
+                                             body: body)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            try Self.checkStatus(json, fallback: "汽水排行榜失败")
+            let blocks = json["blocks"] as? [[String: Any]] ?? []
+            var out: [NeteasePlaylist] = []
+            for block in blocks where MusicDirectParse.string(block["type"]) == "discover_top_song_list" {
+                let rows = block["inner_block"] as? [[String: Any]] ?? []
+                for row in rows {
+                    let title = MusicDirectParse.string(row["title"])
+                    guard !title.isEmpty else { continue }
+                    let tracks = Self.rankedTracks(row["resources"])
+                    let sid = "chart|\(title)"
+                    MusicRecommendCache.put("soda|\(sid)", tracks)
+                    let cover = tracks.first?.cover
+                    out.append(NeteasePlaylist(id: MusicDirectParse.stableID("soda|\(sid)"),
+                                               name: title,
+                                               cover: cover,
+                                               trackCount: tracks.count,
+                                               playCount: 0,
+                                               source: .soda,
+                                               sourceID: sid))
+                }
+            }
+            return out
+        })
+    }
+
+    /// 歌单 / 榜单曲目：`chart|标题` 走缓存（冷启动直接进榜单时重拉一次 discover 再取）；
+    /// 普通歌单 GET /luna/pc/playlist/detail?playlist_id=<id>&aid=386088...
+    func playlistTracks(id: String) async throws -> [MusicTrack] {
+        if id.hasPrefix("chart|") {
+            if let cached = MusicRecommendCache.get("soda|\(id)") { return cached }
+            _ = try await hotCharts()
+            if let cached = MusicRecommendCache.get("soda|\(id)") { return cached }
+            throw MusicDirectError.business("汽水榜单已更新，回推荐页重新点开")
+        }
+        let client = MusicDirectClient(source: .soda, capability: .recommend)
+        return try await client.run(build: { route in
+            guard route.path.contains("/playlist/detail") else { return nil }
+            let path = route.path + "?playlist_id=\(MusicDirectParse.query(id))&" + Self.recommendQuery
+            return MusicDirectClient.request(route: route, pathWithQuery: path)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            try Self.checkStatus(json, fallback: "汽水歌单曲目失败")
+            let rows = json["media_resources"] as? [[String: Any]] ?? []
+            return rows.compactMap { row -> MusicTrack? in
+                Self.track(in: row["entity"])
+            }
         })
     }
 
@@ -3728,6 +4028,259 @@ struct KugouMusicProvider: MusicSourceProvider {
         })
     }
 
+    // MARK: 推荐 / 榜单（2026-12-17）
+    //
+    // ⚠️ 签名坑：`commonParams` 带了 `srcappid=2919`，但新推荐接口（special_recommend / everyday_song_recommend /
+    // pubsongs）签名参数里**绝不能带 srcappid** —— 去掉后签名才过（实测）。所以这里单独用 `recommendParams`，
+    // 不动已跑通的搜索 / 播放那套 `commonParams`。
+
+    /// 酷狗图片地址：http→https，`{size}` → 400
+    static func kugouImage(_ raw: String, size: Int = 400) -> String {
+        guard !raw.isEmpty else { return "" }
+        return MusicDirectParse.https(raw).replacingOccurrences(of: "{size}", with: "\(size)")
+    }
+
+    /// 推荐接口签名参数：common 去掉 srcappid（clienttime 与 body / key 用同一个秒）
+    private func recommendParams(clienttime: Int) -> [String: String] {
+        let device = Self.device()
+        return [
+            "dfid": device.dfid, "mid": device.mid, "uuid": "-",
+            "appid": Self.appid, "clientver": Self.clientver, "clienttime": "\(clienttime)"
+        ]
+    }
+
+    private static func jsonBody(_ object: [String: Any]) throws -> (data: Data, text: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: object),
+              let text = String(data: data, encoding: .utf8) else {
+            throw MusicDirectError.business("酷狗请求参数编码失败")
+        }
+        return (data, text)
+    }
+
+    /// 酷狗统一判错：成功 status=1 且 errcode=0；失败把上游原话抛给界面
+    private static func checkKugou(_ json: [String: Any], fallback: String) throws {
+        let status = MusicDirectParse.int(json["status"])
+        let errcode = MusicDirectParse.int(json["errcode"])
+        if status != 1 || errcode != 0 {
+            let raw = MusicDirectParse.string(json["error"])
+            let msg = raw.isEmpty ? MusicDirectParse.string(json["errmsg"]) : raw
+            let code = errcode != 0 ? errcode : status
+            throw MusicDirectError.business(msg.isEmpty ? "\(fallback)（\(code)）" : msg)
+        }
+    }
+
+    /// 推荐歌单：POST /v2/special_recommend（x-router: specialrec.service.kugou.com）
+    func recommendPlaylists(limit: Int) async throws -> [NeteasePlaylist] {
+        let client = MusicDirectClient(source: .kugou, capability: .recommend)
+        let device = Self.device()
+        let now = Int(Date().timeIntervalSince1970)
+        let body: [String: Any] = [
+            "appid": Self.appid, "mid": device.mid, "clientver": Self.clientver,
+            "platform": "android", "clienttime": "\(now)", "userid": 0, "module_id": 1,
+            "page": 1, "pagesize": 30, "key": Self.signParamsKey("\(now)"),
+            "special_recommend": ["withtag": 1, "withsong": 1, "sort": 1, "ugc": 1,
+                                  "is_selected": 0, "withrecommend": 1, "area_code": 1, "categoryid": 0],
+            "req_multi": 1, "retrun_min": 5, "return_special_falg": 1
+        ]
+        let encoded = try Self.jsonBody(body)
+        let count = max(limit, 1)
+        return try await client.run(build: { route in
+            guard route.path.contains("special_recommend") else { return nil }
+            var params = self.recommendParams(clienttime: now)
+            params["signature"] = Self.signAndroid(params, body: encoded.text)
+            let path = route.path + "?" + Self.queryString(params)
+            var h = self.headers(route: route, signed: true, cookie: "", router: nil, userid: "")
+            h["Content-Type"] = "application/json;charset=utf-8"
+            return MusicDirectClient.request(route: route, pathWithQuery: path, method: "POST",
+                                             headers: h, body: encoded.data)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            try Self.checkKugou(json, fallback: "酷狗推荐歌单失败")
+            let rows = (json["data"] as? [String: Any])?["special_list"] as? [[String: Any]] ?? []
+            var out: [NeteasePlaylist] = []
+            for row in rows {
+                let name = MusicDirectParse.string(row["specialname"])
+                let gid = MusicDirectParse.string(row["global_collection_id"])
+                let sid = gid.isEmpty ? MusicDirectParse.string(row["specialid"]) : gid
+                guard !name.isEmpty, !sid.isEmpty else { continue }
+                let cover = Self.kugouImage(MusicDirectParse.string(row["imgurl"]))
+                out.append(NeteasePlaylist(id: MusicDirectParse.stableID("kugou|pl|\(sid)"),
+                                           name: name,
+                                           cover: cover.isEmpty ? nil : URL(string: cover),
+                                           trackCount: MusicDirectParse.int(row["percount"]),
+                                           playCount: MusicDirectParse.int(row["play_count"]),
+                                           source: .kugou,
+                                           sourceID: sid))
+            }
+            return Array(out.prefix(count))
+        })
+    }
+
+    /// 推荐歌曲：POST /everyday_song_recommend（x-router: everydayrec.service.kugou.com），body `{"platform":"android","userid":"0"}`
+    func recommendSongs(limit: Int, cursor: String?) async throws -> MusicRecommendSongs {
+        let client = MusicDirectClient(source: .kugou, capability: .recommend)
+        let now = Int(Date().timeIntervalSince1970)
+        let encoded = try Self.jsonBody(["platform": "android", "userid": "0"])
+        let count = max(limit, 1)
+        let songs = try await client.run(build: { route in
+            guard route.path.contains("everyday_song_recommend") else { return nil }
+            var params = self.recommendParams(clienttime: now)
+            params["signature"] = Self.signAndroid(params, body: encoded.text)
+            let path = route.path + "?" + Self.queryString(params)
+            var h = self.headers(route: route, signed: true, cookie: "", router: nil, userid: "")
+            h["Content-Type"] = "application/json;charset=utf-8"
+            return MusicDirectClient.request(route: route, pathWithQuery: path, method: "POST",
+                                             headers: h, body: encoded.data)
+        }, parse: { data, _ -> [MusicTrack] in
+            let json = try MusicDirectParse.object(data)
+            try Self.checkKugou(json, fallback: "酷狗推荐歌曲失败")
+            let rows = (json["data"] as? [String: Any])?["song_list"] as? [[String: Any]] ?? []
+            return rows.compactMap { row -> MusicTrack? in
+                let hash = MusicDirectParse.string(row["hash"])
+                var artists = (row["singerinfo"] as? [[String: Any]] ?? []).compactMap { s -> String? in
+                    let n = MusicDirectParse.string(s["name"])
+                    return n.isEmpty ? nil : n
+                }
+                if artists.isEmpty {
+                    let author = MusicDirectParse.string(row["author_name"])
+                    if !author.isEmpty { artists = [author] }
+                }
+                let seconds = Int64(MusicDirectParse.int(row["time_length"]))
+                return MusicDirectParse.track(id: hash,
+                                              name: MusicDirectParse.string(row["songname"]),
+                                              artists: artists,
+                                              album: MusicDirectParse.string(row["album_name"]),
+                                              cover: Self.kugouImage(MusicDirectParse.string(row["sizable_cover"])),
+                                              durationMs: seconds * 1000,
+                                              source: .kugou)
+            }
+        })
+        return MusicRecommendSongs(songs: Array(songs.prefix(count)), nextCursor: nil)
+    }
+
+    /// 榜单列表：GET https://mobiles.kugou.com/api/v3/rank/list?withsong=0&plat=0&parentid=0（免签名）
+    func hotCharts() async throws -> [NeteasePlaylist] {
+        let client = MusicDirectClient(source: .kugou, capability: .recommend)
+        return try await client.run(build: { route in
+            guard route.base.contains("mobiles.kugou.com"), route.path.hasSuffix("/rank/list") else { return nil }
+            let path = route.path + "?withsong=0&plat=0&parentid=0"
+            return MusicDirectClient.request(route: route, pathWithQuery: path)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            try Self.checkKugou(json, fallback: "酷狗排行榜失败")
+            let rows = (json["data"] as? [String: Any])?["info"] as? [[String: Any]] ?? []
+            var out: [NeteasePlaylist] = []
+            for row in rows {
+                let name = MusicDirectParse.string(row["rankname"])
+                let rankid = MusicDirectParse.int(row["rankid"])
+                let ranktype = MusicDirectParse.int(row["ranktype"])
+                guard !name.isEmpty, rankid > 0 else { continue }
+                let sid = "rank|\(rankid)|\(ranktype)"
+                let cover = Self.kugouImage(MusicDirectParse.string(row["imgurl"]))
+                out.append(NeteasePlaylist(id: MusicDirectParse.stableID("kugou|\(sid)"),
+                                           name: name,
+                                           cover: cover.isEmpty ? nil : URL(string: cover),
+                                           trackCount: 0,
+                                           playCount: MusicDirectParse.int(row["play_times"]),
+                                           source: .kugou,
+                                           sourceID: sid))
+            }
+            return Array(out.prefix(12))
+        })
+    }
+
+    /// 歌单 / 榜单曲目：
+    /// - `rank|rankid|ranktype` → mobiles rank/song（免签名）
+    /// - 其它 = `global_collection_id` → gateway pubsongs（签名不带 srcappid）
+    func playlistTracks(id: String) async throws -> [MusicTrack] {
+        if id.hasPrefix("rank|") {
+            let parts = id.components(separatedBy: "|")
+            guard parts.count >= 3, let rankid = Int(parts[1]), let ranktype = Int(parts[2]), rankid > 0 else {
+                throw MusicDirectError.business("酷狗榜单 id 无效")
+            }
+            let client = MusicDirectClient(source: .kugou, capability: .recommend)
+            return try await client.run(build: { route in
+                guard route.base.contains("mobiles.kugou.com"), route.path.hasSuffix("/rank/song") else { return nil }
+                let path = route.path + "?ranktype=\(ranktype)&rankid=\(rankid)&page=1&pagesize=30"
+                return MusicDirectClient.request(route: route, pathWithQuery: path)
+            }, parse: { data, _ in
+                let json = try MusicDirectParse.object(data)
+                try Self.checkKugou(json, fallback: "酷狗榜单曲目失败")
+                let rows = (json["data"] as? [String: Any])?["info"] as? [[String: Any]] ?? []
+                return rows.compactMap { row -> MusicTrack? in
+                    let hash = MusicDirectParse.string(row["hash"])
+                    let filename = MusicDirectParse.string(row["filename"])
+                    var artists = (row["authors"] as? [[String: Any]] ?? []).compactMap { a -> String? in
+                        let n = MusicDirectParse.string(a["author_name"])
+                        return n.isEmpty ? nil : n
+                    }
+                    if artists.isEmpty, let dash = filename.range(of: " - ") {
+                        let head = String(filename[..<dash.lowerBound]).trimmingCharacters(in: .whitespaces)
+                        if !head.isEmpty { artists = [head] }
+                    }
+                    let trans = row["trans_param"] as? [String: Any] ?? [:]
+                    var cover = MusicDirectParse.string(trans["union_cover"])
+                    if cover.isEmpty { cover = MusicDirectParse.string(row["album_sizable_cover"]) }
+                    let seconds = Int64(MusicDirectParse.int(row["duration"]))
+                    return MusicDirectParse.track(id: hash,
+                                                  name: MusicDirectParse.string(row["songname"]),
+                                                  artists: artists,
+                                                  album: "",
+                                                  cover: Self.kugouImage(cover),
+                                                  durationMs: seconds * 1000,
+                                                  source: .kugou)
+                }
+            })
+        }
+        let client = MusicDirectClient(source: .kugou, capability: .recommend)
+        let now = Int(Date().timeIntervalSince1970)
+        return try await client.run(build: { route in
+            guard route.path.contains("get_other_list_file_nofilt") else { return nil }
+            var params = self.recommendParams(clienttime: now)
+            params["area_code"] = "1"
+            params["begin_idx"] = "0"
+            params["plat"] = "1"
+            params["type"] = "1"
+            params["mode"] = "1"
+            params["personal_switch"] = "1"
+            params["extend_fields"] = "abtags,hot_cmt,popularization"
+            params["pagesize"] = "30"
+            params["global_collection_id"] = id
+            params["signature"] = Self.signAndroid(params)
+            let path = route.path + "?" + Self.queryString(params)
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: self.headers(route: route, signed: true, cookie: "", router: nil, userid: ""))
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            try Self.checkKugou(json, fallback: "酷狗歌单曲目失败")
+            let rows = (json["data"] as? [String: Any])?["songs"] as? [[String: Any]] ?? []
+            return rows.compactMap { row -> MusicTrack? in
+                let hash = MusicDirectParse.string(row["hash"])
+                let rawName = MusicDirectParse.string(row["name"])
+                var name = rawName
+                var artists = (row["singerinfo"] as? [[String: Any]] ?? []).compactMap { s -> String? in
+                    let n = MusicDirectParse.string(s["name"])
+                    return n.isEmpty ? nil : n
+                }
+                if artists.isEmpty, let dash = rawName.range(of: " - ") {
+                    let head = String(rawName[..<dash.lowerBound]).trimmingCharacters(in: .whitespaces)
+                    let tail = String(rawName[dash.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    if !head.isEmpty { artists = [head] }
+                    if !tail.isEmpty { name = tail }
+                }
+                let album = (row["albuminfo"] as? [String: Any])?["name"]
+                let ms = Int64(MusicDirectParse.int(row["timelen"]))
+                return MusicDirectParse.track(id: hash,
+                                              name: name,
+                                              artists: artists,
+                                              album: MusicDirectParse.string(album),
+                                              cover: Self.kugouImage(MusicDirectParse.string(row["cover"])),
+                                              durationMs: ms,
+                                              source: .kugou)
+            }
+        })
+    }
+
     // MARK: 歌词（lyrics.kugou.com 两步）
 
     func lyric(id: String) async throws -> String {
@@ -4142,6 +4695,194 @@ struct QQMusicProvider: MusicSourceProvider {
                                               artists: singer.isEmpty ? [] : singer.components(separatedBy: "、"),
                                               album: "", cover: "", durationMs: 0, source: .qq)
             }
+        })
+    }
+
+    // MARK: 推荐 / 榜单（2026-12-17，全匿名）
+    //
+    // musicu（u.y.qq.com，GET ?format=json&data=<紧凑JSON>，Referer y.qq.com/portal/player.html）：
+    //   · musicToplist.ToplistInfoServer / GetAll              → 榜单列表（巅峰榜）
+    //   · musicToplist.ToplistInfoServer / GetDetail {topId}   → 榜单曲目（匿名没有「猜你喜欢」，热歌榜 26 当推荐歌曲）
+    //   · playlist.HotRecommendServer / get_hot_recommend      → 推荐歌单
+    // 歌单曲目：c.y.qq.com fcg_ucc_getcdinfo_byids_cp.fcg?disstid=...
+
+    private func recommendMusicuRequest(_ payload: [String: Any], route: MusicRoute) -> URLRequest? {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let text = String(data: data, encoding: .utf8),
+              let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        let path = route.path + "?format=json&data=\(encoded)"
+        var h: [String: String] = ["User-Agent": MusicDirectUA.chrome,
+                                   "Referer": "https://y.qq.com/portal/player.html"]
+        let cookie = cookieHeader()
+        if !cookie.isEmpty { h["Cookie"] = cookie }
+        return MusicDirectClient.request(route: route, pathWithQuery: path, headers: h)
+    }
+
+    /// musicu 响应统一取 `req_0`：code != 0 把上游原话抛给界面
+    private static func musicuPayload(_ json: [String: Any], fallback: String) throws -> [String: Any] {
+        let req = json["req_0"] as? [String: Any] ?? [:]
+        let code = MusicDirectParse.int(req["code"])
+        if code != 0 {
+            var msg = MusicDirectParse.string(req["msg"])
+            if msg.isEmpty { msg = MusicDirectParse.string(req["tip"]) }
+            if msg.isEmpty { msg = MusicDirectParse.string(req["message"]) }
+            throw MusicDirectError.business(msg.isEmpty ? "\(fallback)（code \(code)）" : msg)
+        }
+        return req["data"] as? [String: Any] ?? [:]
+    }
+
+    /// 同一套字段同时覆盖 GetDetail 的 songInfoList 与歌单详情的 songlist
+    /// （`mid`/`name` vs `songmid`/`songname`），封面统一用 albummid 拼 gtimg。
+    private static func qqTrack(_ row: [String: Any]) -> MusicTrack? {
+        var mid = MusicDirectParse.string(row["songmid"])
+        if mid.isEmpty { mid = MusicDirectParse.string(row["mid"]) }
+        var name = MusicDirectParse.string(row["songname"])
+        if name.isEmpty { name = MusicDirectParse.string(row["name"]) }
+        var artists = (row["singer"] as? [[String: Any]] ?? []).compactMap { s -> String? in
+            let n = MusicDirectParse.string(s["name"])
+            return n.isEmpty ? nil : n
+        }
+        if artists.isEmpty {
+            let one = MusicDirectParse.string(row["singerName"])
+            if !one.isEmpty { artists = [one] }
+        }
+        let album = row["album"] as? [String: Any] ?? [:]
+        var albumName = MusicDirectParse.string(row["albumname"])
+        if albumName.isEmpty { albumName = MusicDirectParse.string(album["name"]) }
+        var albumMid = MusicDirectParse.string(row["albummid"])
+        if albumMid.isEmpty { albumMid = MusicDirectParse.string(album["mid"]) }
+        let cover = albumMid.isEmpty ? "" : "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albumMid).jpg"
+        let interval = Int64(MusicDirectParse.int(row["interval"]))
+        return MusicDirectParse.track(id: mid, name: name, artists: artists, album: albumName,
+                                      cover: cover, durationMs: interval * 1000, source: .qq)
+    }
+
+    /// 榜单曲目（GetDetail）；按 topId 短缓存，热歌榜 26 同时供「推荐歌曲」和「排行榜」复用
+    private func topDetail(topId: Int, num: Int) async throws -> [MusicTrack] {
+        let cacheKey = "qq|top|\(topId)"
+        if let cached = MusicRecommendCache.get(cacheKey) { return cached }
+        let payload: [String: Any] = [
+            "comm": ["ct": 24, "cv": 0],
+            "req_0": ["module": "musicToplist.ToplistInfoServer", "method": "GetDetail",
+                      "param": ["topId": topId, "offset": 0, "num": num]]
+        ]
+        let client = MusicDirectClient(source: .qq, capability: .recommend)
+        let rows = try await client.run(build: { route in
+            guard route.base.contains("u.y.qq.com") else { return nil }
+            return self.recommendMusicuRequest(payload, route: route)
+        }, parse: { data, _ -> [MusicTrack] in
+            let json = try MusicDirectParse.object(data)
+            let detail = try Self.musicuPayload(json, fallback: "QQ音乐榜单曲目失败")
+            let list = detail["songInfoList"] as? [[String: Any]] ?? []
+            return list.compactMap { row -> MusicTrack? in Self.qqTrack(row) }
+        })
+        MusicRecommendCache.put(cacheKey, rows)
+        return rows
+    }
+
+    /// 推荐歌曲：匿名没有「猜你喜欢」→ 用巅峰榜·热歌榜（topId 26）的真榜单数据
+    func recommendSongs(limit: Int, cursor: String?) async throws -> MusicRecommendSongs {
+        let count = max(limit, 1)
+        let rows = try await topDetail(topId: 26, num: max(count, 30))
+        return MusicRecommendSongs(songs: Array(rows.prefix(count)), nextCursor: nil)
+    }
+
+    /// 推荐歌单：musicu playlist.HotRecommendServer / get_hot_recommend
+    func recommendPlaylists(limit: Int) async throws -> [NeteasePlaylist] {
+        let payload: [String: Any] = [
+            "comm": ["ct": 24, "cv": 0],
+            "req_0": ["module": "playlist.HotRecommendServer", "method": "get_hot_recommend",
+                      "param": ["async": 1, "cmd": 2]]
+        ]
+        let client = MusicDirectClient(source: .qq, capability: .recommend)
+        let count = max(limit, 1)
+        return try await client.run(build: { route in
+            guard route.base.contains("u.y.qq.com") else { return nil }
+            return self.recommendMusicuRequest(payload, route: route)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let payloadData = try Self.musicuPayload(json, fallback: "QQ音乐推荐歌单失败")
+            let list = payloadData["v_hot"] as? [[String: Any]] ?? []
+            var out: [NeteasePlaylist] = []
+            for row in list {
+                let sid = MusicDirectParse.string(row["content_id"])
+                let name = MusicDirectParse.string(row["title"])
+                guard !sid.isEmpty, !name.isEmpty else { continue }
+                let cover = MusicDirectParse.https(MusicDirectParse.string(row["cover"]))
+                out.append(NeteasePlaylist(id: MusicDirectParse.stableID("qq|pl|\(sid)"),
+                                           name: name,
+                                           cover: cover.isEmpty ? nil : URL(string: cover),
+                                           trackCount: 0,
+                                           playCount: MusicDirectParse.int(row["listen_num"]),
+                                           source: .qq,
+                                           sourceID: sid))
+            }
+            return Array(out.prefix(count))
+        })
+    }
+
+    /// 排行榜：musicu musicToplist.ToplistInfoServer / GetAll → 只取「巅峰榜」分组
+    func hotCharts() async throws -> [NeteasePlaylist] {
+        let payload: [String: Any] = [
+            "comm": ["ct": 24, "cv": 0],
+            "req_0": ["module": "musicToplist.ToplistInfoServer", "method": "GetAll", "param": [:]]
+        ]
+        let client = MusicDirectClient(source: .qq, capability: .recommend)
+        return try await client.run(build: { route in
+            guard route.base.contains("u.y.qq.com") else { return nil }
+            return self.recommendMusicuRequest(payload, route: route)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let payloadData = try Self.musicuPayload(json, fallback: "QQ音乐排行榜失败")
+            let groups = payloadData["group"] as? [[String: Any]] ?? []
+            var peak: [String: Any] = [:]
+            for group in groups where MusicDirectParse.string(group["groupName"]) == "巅峰榜" {
+                peak = group
+                break
+            }
+            if peak.isEmpty { peak = groups.first ?? [:] }
+            let list = peak["toplist"] as? [[String: Any]] ?? []
+            var out: [NeteasePlaylist] = []
+            for row in list {
+                let topId = MusicDirectParse.int(row["topId"])
+                let name = MusicDirectParse.string(row["title"])
+                guard topId > 0, !name.isEmpty else { continue }
+                let cover = MusicDirectParse.https(MusicDirectParse.string(row["frontPicUrl"]))
+                out.append(NeteasePlaylist(id: MusicDirectParse.stableID("qq|top|\(topId)"),
+                                           name: name,
+                                           cover: cover.isEmpty ? nil : URL(string: cover),
+                                           trackCount: MusicDirectParse.int(row["totalNum"]),
+                                           playCount: MusicDirectParse.int(row["listenNum"]),
+                                           source: .qq,
+                                           sourceID: "top|\(topId)"))
+            }
+            return out
+        })
+    }
+
+    /// 榜单（`top|topId`）→ topDetail；歌单（disstid）→ fcg_ucc_getcdinfo_byids_cp
+    func playlistTracks(id: String) async throws -> [MusicTrack] {
+        if id.hasPrefix("top|") {
+            let topId = Int(id.dropFirst(4)) ?? 0
+            guard topId > 0 else { throw MusicDirectError.business("QQ音乐榜单 id 无效") }
+            return try await topDetail(topId: topId, num: 30)
+        }
+        let client = MusicDirectClient(source: .qq, capability: .recommend)
+        let path = "/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlyplaylist=1&disstid=\(MusicDirectParse.query(id))&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
+        return try await client.run(build: { route in
+            guard route.path.contains("fcg_ucc_getcdinfo_byids_cp") else { return nil }
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: ["User-Agent": MusicDirectUA.chrome, "Referer": "https://y.qq.com/"])
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let code = MusicDirectParse.int(json["code"])
+            if code != 0 {
+                let msg = MusicDirectParse.string(json["msg"])
+                throw MusicDirectError.business(msg.isEmpty ? "QQ音乐歌单曲目失败（code \(code)）" : msg)
+            }
+            let cd = (json["cdlist"] as? [[String: Any]])?.first ?? [:]
+            let list = cd["songlist"] as? [[String: Any]] ?? []
+            return list.compactMap { row -> MusicTrack? in Self.qqTrack(row) }
         })
     }
 
@@ -4563,6 +5304,53 @@ enum MusicSourceRouter {
         return tracks.map { track in
             var song = track.song
             song.source = source
+            return song
+        }
+    }
+
+    // MARK: 推荐（2026-12-17：汽水 / 酷狗 / QQ 各自上游的真推荐数据）
+
+    /// 推荐歌曲：统一打上音源标记再转成播放链路用的 `NeteaseSong`（sourceID 保留源内 id）
+    static func recommendSongs(source: MusicSource, limit: Int = 12, cursor: String? = nil) async throws -> (songs: [NeteaseSong], nextCursor: String?) {
+        let result = try await provider(for: source).recommendSongs(limit: limit, cursor: cursor)
+        let songs = result.songs.map { track in
+            var song = track.song
+            song.source = source
+            return song
+        }
+        return (songs, result.nextCursor)
+    }
+
+    static func recommendPlaylists(source: MusicSource, limit: Int = 12) async throws -> [NeteasePlaylist] {
+        let rows = try await provider(for: source).recommendPlaylists(limit: limit)
+        return rows.map { row in
+            var list = row
+            list.source = source
+            if list.sourceID.isEmpty { list.sourceID = String(list.id) }
+            return list
+        }
+    }
+
+    static func hotCharts(source: MusicSource) async throws -> [NeteasePlaylist] {
+        let rows = try await provider(for: source).hotCharts()
+        return rows.map { row in
+            var list = row
+            list.source = source
+            if list.sourceID.isEmpty { list.sourceID = String(list.id) }
+            return list
+        }
+    }
+
+    /// 歌单 / 榜单曲目：网易云走 `NeteaseAPI.playlistSongs`，其它音源按 `list.source` 走各自 provider。
+    static func playlistTracks(_ list: NeteasePlaylist) async throws -> [NeteaseSong] {
+        if list.source == .netease {
+            return try await NeteaseAPI.playlistSongs(id: list.id)
+        }
+        let key = list.sourceID.isEmpty ? String(list.id) : list.sourceID
+        let tracks = try await provider(for: list.source).playlistTracks(id: key)
+        return tracks.map { track in
+            var song = track.song
+            song.source = list.source
             return song
         }
     }

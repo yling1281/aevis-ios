@@ -1004,6 +1004,21 @@ struct MusicCloudBrowser: View {
     @State private var tracksLoading = false
     @State private var tracksError = ""
 
+    /// 直连音源（汽水 / 酷狗 / QQ）推荐页：三块各自独立 loading / 空 / 失败，一块挂了另外两块照常显示。
+    /// `directHomeSource` = 当前这批数据属于哪个音源；切源后旧数据立刻不再展示（不会把上一家的歌挂在新音源名下）。
+    @State private var directHomeSource: MusicSource?
+    @State private var directSongs: [NeteaseSong] = []
+    @State private var directSongsLoading = true
+    @State private var directSongsError = ""
+    /// 「换一批」游标（目前只有汽水 song-tab 支持；其它两家为 nil → 不显示换一批按钮）
+    @State private var directSongsCursor: String?
+    @State private var directCharts: [NeteasePlaylist] = []
+    @State private var directChartsLoading = true
+    @State private var directChartsError = ""
+    @State private var directPlaylists: [NeteasePlaylist] = []
+    @State private var directPlaylistsLoading = true
+    @State private var directPlaylistsError = ""
+
     /// 搜索词非空时整页切到结果模式
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var searchMode: Bool { !trimmed.isEmpty }
@@ -1039,8 +1054,13 @@ struct MusicCloudBrowser: View {
                     if searchMode {
                         searchBlock
                     } else if currentSource != .netease {
-                        // 非网易云音源：接口还没接入 → 明确占位，不拿网易云的推荐/歌单冒充别的音源
-                        sourcePlaceholderBlock(currentSource)
+                        // 2026-12-17：汽水 / 酷狗 / QQ 也接上了各自上游的真推荐（推荐歌曲 / 排行榜 / 推荐歌单），
+                        // 不再用占位页；数据全来自当前音源自己的接口，不拿网易云冒充。点开歌单 / 榜单复用 `playlistBlock`。
+                        if let opened = opened, opened.source == currentSource {
+                            playlistBlock(opened)
+                        } else {
+                            directSourceHome(currentSource)
+                        }
                     } else if let opened = opened {
                         playlistBlock(opened)
                     } else {
@@ -1083,14 +1103,28 @@ struct MusicCloudBrowser: View {
                 mine = []
             }
         }
-        // 切音源（顶栏按钮 / 搜索音源条 / 占位页都能切）：
-        // 网易云的歌单曲目只属于网易云，切走就收起来；切回网易云再补一次数据；搜索模式下立刻重搜。
+        // 切音源（顶栏按钮 / 搜索音源条都能切）：
+        // 歌单曲目只属于它自己的音源，切走就收起来；切到哪家就重新拉哪家的推荐（网易云 / 汽水 / 酷狗 / QQ 各拉各的）；
+        // 搜索模式下立刻重搜。直连音源的三块状态同步清空，避免旧音源的数据串到新音源标题下。
         .onChange(of: sourceCenter.current) { value in
             opened = nil
             tracks = []
             tracksError = ""
+            directHomeSource = nil
+            directSongs = []
+            directSongsError = ""
+            directSongsCursor = nil
+            directSongsLoading = true
+            directCharts = []
+            directChartsError = ""
+            directChartsLoading = true
+            directPlaylists = []
+            directPlaylistsError = ""
+            directPlaylistsLoading = true
             if value == .netease {
                 Task { await loadNeteaseHome() }
+            } else {
+                Task { await loadDirectHome(value) }
             }
             if searchMode { scheduleSearch(trimmed) }
         }
@@ -1145,8 +1179,12 @@ struct MusicCloudBrowser: View {
             }
         }
         .task {
-            // 只有网易云有推荐 / 排行榜 / 我的音乐；直连音源走搜索，不拿网易云数据冒充。
-            await loadNeteaseHome()
+            // 按当前音源拉推荐：网易云走 NeteaseAPI；汽水 / 酷狗 / QQ 走各自上游的推荐接口（互不冒充）。
+            if currentSource == .netease {
+                await loadNeteaseHome()
+            } else {
+                await loadDirectHome(currentSource)
+            }
             // 拉取三家直连音源的登录态（没登录 / 凭据缺失静默）
             await sourceCenter.refreshRemoteLoginStates()
         }
@@ -1154,7 +1192,7 @@ struct MusicCloudBrowser: View {
 
     /// 网易云首页四路并发（原来只拉歌单，所以整页除了歌单卡片什么都没有）。
     /// 用 async let 而不是串行 await：新歌 / 排行榜 / 我的音乐任何一路挂了，其余照常出来。
-    /// 非网易云音源直接返回（各自有各自的占位页）。
+    /// 非网易云音源直接返回（各自走直连音源推荐页 `loadDirectHome`）。
     @MainActor
     private func loadNeteaseHome() async {
         guard currentSource == .netease else { return }
@@ -1391,68 +1429,161 @@ struct MusicCloudBrowser: View {
         .accessibilityLabel(on ? "多音源同时搜索已开启，点一下关闭" : "多音源同时搜索，点一下开启")
     }
 
-    // MARK: 直连音源首页（没有推荐接口，走搜索入口）
+    // MARK: 直连音源推荐页（汽水 / 酷狗 / QQ，2026-12-17）
 
-    /// QQ音乐 / 酷狗 / 汽水音乐已经通过官方上游接入搜索 / 播放 / 登录，
-    /// 但上游没有推荐歌单 / 排行榜接口 —— 这里说清楚，引导去搜索，不拿网易云数据冒充。
-    private func sourcePlaceholderBlock(_ source: MusicSource) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(source.themeColor.opacity(0.18))
-                    Circle().fill(source.themeColor).frame(width: 12, height: 12)
-                }
-                .frame(width: 38, height: 38)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(source.title) · 已接入直连")
-                        .font(.ae(size: 15, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                    Text("当前音源是\(source.title)。搜索、播放、扫码登录都走官方上游；推荐歌单和排行榜这个音源还没有提供。")
-                        .font(.ae(size: 11.5))
-                        .foregroundStyle(AE.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .glassCard(cornerRadius: 16)
-
-            Text("在上方搜索框直接搜歌即可；打开「多音源」后四个音源一起搜，同一首歌有多个音源时会让你挑一个播放。")
-                .font(.ae(size: 11))
-                .foregroundStyle(AE.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button {
-                    sourceCenter.current = .netease
-                } label: {
-                    Text("切回网易云")
-                        .font(.ae(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AE.accentDeep))
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    showSourcePicker = true
-                } label: {
-                    Text("切换音源")
-                        .font(.ae(size: 13.5, weight: .semibold))
-                        .foregroundStyle(AE.textPrimary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(AE.textSecondary.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-            }
+    /// 非网易云音源（汽水 / 酷狗 / QQ）的推荐页：三块各自独立加载，数据全部来自该音源自己的上游接口，
+    /// 不拿网易云数据冒充、不写死假数据；样式复用网易云那套（newsongCard / playlistCard / playlistBlock）。
+    /// `ready` = 当前这批数据确实属于 `source`（切源时同步清空，不会把上一家的歌挂在新音源名下）。
+    private func directSourceHome(_ source: MusicSource) -> some View {
+        let ready = directHomeSource == source
+        return VStack(alignment: .leading, spacing: 16) {
+            directSongBlock(source, ready: ready)
+            directChartBlock(source, ready: ready)
+            directPlaylistBlock(source, ready: ready)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
+    }
+
+    /// 推荐页小节标题（和 `sectionTitle` 同一套字号；汽水多一个「换一批」）
+    private func directHeader(_ title: String, note: String, actionTitle: String? = nil, action: (() -> Void)? = nil) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.ae(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Text(note)
+                .font(.ae(size: 10.5))
+                .foregroundStyle(AE.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if let actionTitle, let action {
+                Button(action: action) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.ae(size: 9.5, weight: .semibold))
+                        Text(actionTitle)
+                            .font(.ae(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(AE.accent)
+                    .frame(minHeight: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(actionTitle)
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    /// 推荐歌曲：汽水 = song-tab 实时推荐（cursor 递增换一批）；酷狗 = 每日推荐；QQ = 巅峰榜·热歌榜（匿名真数据）
+    @ViewBuilder
+    private func directSongBlock(_ source: MusicSource, ready: Bool) -> some View {
+        let canRefresh = ready && source == .soda && !directSongsLoading && directSongsCursor != nil && directSongsError.isEmpty
+        let refreshAction: (() -> Void)? = canRefresh
+            ? { Task { await loadDirectSongs(source: source, cursor: directSongsCursor) } }
+            : nil
+        // 每家的数据来源不同，标题按真实来源写，不混着叫
+        let title = source == .soda ? "推荐歌曲" : (source == .kugou ? "每日推荐" : "热歌推荐")
+        let note = source == .soda ? "实时推荐 · 点一首直接播"
+            : (source == .kugou ? "酷狗每日推荐 · 点一首直接播" : "QQ音乐热歌榜 · 点一首直接播")
+        VStack(alignment: .leading, spacing: 12) {
+            directHeader(title, note: note,
+                         actionTitle: canRefresh ? "换一批" : nil,
+                         action: refreshAction)
+            if !ready || directSongsLoading {
+                loadingRow
+            } else if !directSongsError.isEmpty {
+                errorLine(directSongsError) { Task { await loadDirectSongs(source: source, cursor: directSongsCursor ?? "1") } }
+            } else if directSongs.isEmpty {
+                emptyLine("\(source.title)这次没给推荐歌曲，点上面搜索试试")
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(directSongs.indices, id: \.self) { index in
+                            Button {
+                                Task { await player.playInQueue(directSongs, startAt: index) }
+                            } label: {
+                                newsongCard(directSongs[index])
+                            }
+                            .buttonStyle(AevisPressStyle(scale: 0.95))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    /// 排行榜：点开 = `openPlaylist(list)` → 复用 `playlistBlock` 看整单曲目（能直接点播）
+    @ViewBuilder
+    private func directChartBlock(_ source: MusicSource, ready: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            directHeader("排行榜", note: "点开看曲目")
+            if !ready || directChartsLoading {
+                loadingRow
+            } else if !directChartsError.isEmpty {
+                errorLine(directChartsError) { Task { await loadDirectCharts(source: source) } }
+            } else if directCharts.isEmpty {
+                emptyLine("\(source.title)这次没给排行榜")
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(directCharts.prefix(8)) { list in
+                            Button {
+                                openPlaylist(list)
+                            } label: {
+                                playlistCard(list)
+                            }
+                            .buttonStyle(AevisPressStyle(scale: 0.95))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    /// 推荐歌单：点开 = `openPlaylist(list)` → 复用 `playlistBlock` 看整单曲目；汽水可「换一批」（mix 每次随机）
+    @ViewBuilder
+    private func directPlaylistBlock(_ source: MusicSource, ready: Bool) -> some View {
+        let canRefresh = ready && source == .soda && !directPlaylistsLoading && directPlaylistsError.isEmpty
+        let refreshAction: (() -> Void)? = canRefresh
+            ? { Task { await loadDirectPlaylists(source: source) } }
+            : nil
+        VStack(alignment: .leading, spacing: 12) {
+            directHeader("推荐歌单", note: "点开看曲目",
+                         actionTitle: canRefresh ? "换一批" : nil,
+                         action: refreshAction)
+            if !ready || directPlaylistsLoading {
+                loadingRow
+            } else if !directPlaylistsError.isEmpty {
+                errorLine(directPlaylistsError) { Task { await loadDirectPlaylists(source: source) } }
+            } else if directPlaylists.isEmpty {
+                emptyLine("\(source.title)这次没给推荐歌单，点上面搜索试试")
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(directPlaylists) { list in
+                            Button {
+                                openPlaylist(list)
+                            } label: {
+                                playlistCard(list)
+                            }
+                            .buttonStyle(AevisPressStyle(scale: 0.95))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+
+    /// 打开歌单 / 榜单曲目：先清空上一单的曲目和错误，再按这个 list 的 source 拉曲目
+    private func openPlaylist(_ list: NeteasePlaylist) {
+        opened = list
+        tracks = []
+        tracksError = ""
+        tracksLoading = true
+        Task { await loadTracks(list) }
     }
 
     // MARK: 我的音乐（我喜欢的 + 我收藏的歌单）
@@ -1528,7 +1659,8 @@ struct MusicCloudBrowser: View {
     }
 
     private func newsongCard(_ song: NeteaseSong) -> some View {
-        let current = player.song?.id == song.id
+        // 同 id 不同音源不是同一首（多音源后 id 空间各自独立）
+        let current = player.song?.id == song.id && player.song?.source == song.source
         return VStack(alignment: .leading, spacing: 6) {
             CoverImage(url: song.cover, size: 108, radius: 16,
                        cacheKey: MusicArtworkCache.songKey(song.id))
@@ -1659,16 +1791,19 @@ struct MusicCloudBrowser: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "play.fill").font(.ae(size: 8, weight: .bold))
-                        Text("\(list.trackCount)")
-                            .font(.ae(size: 10, weight: .semibold))
+                    // 曲目数未知（酷狗推荐歌单 / QQ 推荐歌单上游不回首数）不显示「▶ 0」
+                    if list.trackCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "play.fill").font(.ae(size: 8, weight: .bold))
+                            Text("\(list.trackCount)")
+                                .font(.ae(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.42), in: Capsule())
+                        .padding(7)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.42), in: Capsule())
-                    .padding(7)
                 }
 
             Text(list.name)
@@ -1678,11 +1813,28 @@ struct MusicCloudBrowser: View {
                 .multilineTextAlignment(.leading)
                 .frame(width: 132, alignment: .leading)
 
-            Text("\(list.playCountText) 次播放")
+            Text(playlistCardMeta(list))
                 .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
         }
         .frame(width: 132)
+    }
+
+    /// 卡片副标题：有播放数就显示播放数（网易云口径不变）；没有就显示曲目数；都没有给一句来源名，
+    /// 不显示「0 次播放」这种假数据。
+    private func playlistCardMeta(_ list: NeteasePlaylist) -> String {
+        if list.playCount > 0 { return "\(list.playCountText) 次播放" }
+        if list.trackCount > 0 { return "\(list.trackCount) 首" }
+        return list.source == .netease ? "0 次播放" : "\(list.source.title)歌单"
+    }
+
+    /// 曲目页头部的副标题：只拼上游真实给的数字（曲目数 / 播放数），都没有就落来源名
+    private func playlistMeta(_ list: NeteasePlaylist) -> String {
+        var parts: [String] = []
+        if list.trackCount > 0 { parts.append("\(list.trackCount) 首") }
+        if list.playCount > 0 { parts.append("\(list.playCountText) 次播放") }
+        if parts.isEmpty { return list.source == .netease ? "0 首" : "\(list.source.title)歌单" }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: 歌单曲目
@@ -1701,7 +1853,7 @@ struct MusicCloudBrowser: View {
                     // （字形实际 3.0×5.4pt，旁边是 12pt 文字，不会超出字高）；lineWidth 2.0
                     // 是像素线宽，换算回画布 2.0×24/13 ≈ 3.7 单位，笔画重量对齐胶囊那颗。
                     AEIcon(name: .chevronLeft, size: 13, lineWidth: 2.0)
-                    Text("推荐歌单")
+                    Text(list.source == .netease ? "推荐歌单" : "返回\(list.source.title)推荐")
                         .font(.ae(size: 12, weight: .medium))
                 }
                 .foregroundStyle(AE.accent)
@@ -1718,7 +1870,7 @@ struct MusicCloudBrowser: View {
                         .font(.ae(size: 15.5, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(2)
-                    Text("\(list.trackCount) 首 · \(list.playCountText) 次播放")
+                    Text(playlistMeta(list))
                         .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                 }
@@ -2194,6 +2346,78 @@ struct MusicCloudBrowser: View {
         topsLoading = false
     }
 
+    // MARK: 直连音源推荐页加载（汽水 / 酷狗 / QQ 各自的真推荐接口）
+
+    /// 三路并发：推荐歌曲 / 排行榜 / 推荐歌单。任何一路挂了只记自己的 error，另外两块照常显示。
+    @MainActor
+    private func loadDirectHome(_ source: MusicSource) async {
+        guard source != .netease else { return }
+        directHomeSource = source
+        directSongs = []
+        directSongsError = ""
+        directSongsCursor = nil
+        directSongsLoading = true
+        directCharts = []
+        directChartsError = ""
+        directChartsLoading = true
+        directPlaylists = []
+        directPlaylistsError = ""
+        directPlaylistsLoading = true
+        async let songsJob: Void = loadDirectSongs(source: source, cursor: "1")
+        async let chartsJob: Void = loadDirectCharts(source: source)
+        async let playlistsJob: Void = loadDirectPlaylists(source: source)
+        _ = await (songsJob, chartsJob, playlistsJob)
+    }
+
+    @MainActor
+    private func loadDirectSongs(source: MusicSource, cursor: String?) async {
+        guard source == currentSource, directHomeSource == source else { return }
+        directSongsLoading = true
+        directSongsError = ""
+        do {
+            let result = try await MusicSourceRouter.recommendSongs(source: source, limit: 12, cursor: cursor)
+            guard source == currentSource, directHomeSource == source else { return }
+            directSongs = result.songs
+            directSongsCursor = result.nextCursor
+        } catch {
+            guard source == currentSource, directHomeSource == source else { return }
+            directSongsError = message(error)
+        }
+        directSongsLoading = false
+    }
+
+    @MainActor
+    private func loadDirectCharts(source: MusicSource) async {
+        guard source == currentSource, directHomeSource == source else { return }
+        directChartsLoading = true
+        directChartsError = ""
+        do {
+            let rows = try await MusicSourceRouter.hotCharts(source: source)
+            guard source == currentSource, directHomeSource == source else { return }
+            directCharts = rows
+        } catch {
+            guard source == currentSource, directHomeSource == source else { return }
+            directChartsError = message(error)
+        }
+        directChartsLoading = false
+    }
+
+    @MainActor
+    private func loadDirectPlaylists(source: MusicSource) async {
+        guard source == currentSource, directHomeSource == source else { return }
+        directPlaylistsLoading = true
+        directPlaylistsError = ""
+        do {
+            let rows = try await MusicSourceRouter.recommendPlaylists(source: source, limit: 12)
+            guard source == currentSource, directHomeSource == source else { return }
+            directPlaylists = rows
+        } catch {
+            guard source == currentSource, directHomeSource == source else { return }
+            directPlaylistsError = message(error)
+        }
+        directPlaylistsLoading = false
+    }
+
     /// 「我的音乐」：登录后按 uid 拉自己的歌单（第 1 个是「我喜欢的音乐」）。
     ///
     /// 失败**静默**（`mine` 保持空 → 整块不出现），不弹错也不占位：
@@ -2231,12 +2455,18 @@ struct MusicCloudBrowser: View {
         tracksError = ""
         tracks = []
         do {
-            let rows = try await NeteaseAPI.playlistSongs(id: list.id)
+            // 网易云歌单走现有接口；汽水 / 酷狗 / QQ 的歌单与榜单按 list.source 路由到各自 provider（不串源）
+            let rows: [NeteaseSong]
+            if list.source == .netease {
+                rows = try await NeteaseAPI.playlistSongs(id: list.id)
+            } else {
+                rows = try await MusicSourceRouter.playlistTracks(list)
+            }
             // 用户可能已经退回去看别的歌单了
-            guard opened?.id == list.id else { return }
+            guard opened?.id == list.id, opened?.source == list.source else { return }
             tracks = rows
         } catch {
-            guard opened?.id == list.id else { return }
+            guard opened?.id == list.id, opened?.source == list.source else { return }
             tracksError = message(error)
         }
         tracksLoading = false
@@ -2247,6 +2477,18 @@ struct MusicCloudBrowser: View {
         if let e = error as? APIError, let text = e.errorDescription { return text }
         if let e = error as? MusicSourceError, let text = e.errorDescription { return text }
         if let e = error as? NeteaseError, let text = e.errorDescription { return text }
+        // 真正的传输层失败才说网络；上游业务错误（上面几类）一律原样透传，不糊成「网络错误」
+        if let e = error as? URLError {
+            switch e.code {
+            case .timedOut:
+                return "请求超时，稍后再试"
+            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
+                 .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed:
+                return "没有网络，检查一下连接"
+            default:
+                return "网络请求失败（\(e.code.rawValue)）"
+            }
+        }
         if let text = (error as? LocalizedError)?.errorDescription, !text.isEmpty { return text }
         return currentSource == .netease ? "网易云接口变了，等更新后再试" : "接口好像变了，等更新后再试"
     }
