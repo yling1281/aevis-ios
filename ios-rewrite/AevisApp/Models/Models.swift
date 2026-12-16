@@ -220,7 +220,20 @@ struct Msg: Identifiable, Codable, Equatable {
     var who: String = ""    // 群聊发言人
     var img: String = ""    // 图片地址（本地或服务端相对路径）
     var skip: Bool = false  // 从上下文移除
+    /// 引用的原消息（2026-12-16 长按「引用」重做）。空串 = 没有引用。
+    /// 客户端落盘键 `q`、气泡里渲染成引用条；发给模型时拼进 content（后端无 quote 字段）。
     var quote: String = ""
+    /// 引用元数据（2026-12-16 截图验收）：被引用消息的本地 id / 发送者名 / 类型 / 缩略图。
+    /// 落盘 `qi`/`qn`/`qk`/`qt`；`quoteID` 用于长按「定位到原文位置」。
+    var quoteID: String = ""
+    var quoteSender: String = ""
+    var quoteKind: String = ""      // text / image / music / voice / invite
+    var quoteThumb: String = ""     // 图片或歌卡封面的绝对 URL，空 = 纯文字引用
+    /// 图片本地 OCR 文本（2026-12-16）。空串 = 不是图片 / 没识别到文字。
+    /// 只在本机识别/保存，发给模型时由 `ChatView.modelContent` 展开（后端只认纯文本正文）。
+    var ocr: String = ""
+    /// 译文（2026-12-16 长按「翻译」/ 自动翻译）。空串 = 还没翻译。只本机存，气泡下方显示译文栏。
+    var translation: String = ""
     /// 写入本机的时间（秒级时间戳，2026-12-12 新增）。
     ///
     /// 用途只有一个：角色设置页推算「加好友天数」——取这里**最早**的一条当关系起点。
@@ -273,6 +286,12 @@ struct Msg: Identifiable, Codable, Equatable {
         case img = "i"
         case skip = "x"
         case quote = "q"
+        case quoteID = "qi"
+        case quoteSender = "qn"
+        case quoteKind = "qk"
+        case quoteThumb = "qt"
+        case ocr = "oc"
+        case translation = "tl"
         case ts = "t"
         case music = "mu"
         case invite = "iv"
@@ -297,6 +316,12 @@ struct Msg: Identifiable, Codable, Equatable {
         img = try c.decodeIfPresent(String.self, forKey: .img) ?? ""
         skip = try c.decodeIfPresent(Bool.self, forKey: .skip) ?? false
         quote = try c.decodeIfPresent(String.self, forKey: .quote) ?? ""
+        quoteID = try c.decodeIfPresent(String.self, forKey: .quoteID) ?? ""
+        quoteSender = try c.decodeIfPresent(String.self, forKey: .quoteSender) ?? ""
+        quoteKind = try c.decodeIfPresent(String.self, forKey: .quoteKind) ?? ""
+        quoteThumb = try c.decodeIfPresent(String.self, forKey: .quoteThumb) ?? ""
+        ocr = try c.decodeIfPresent(String.self, forKey: .ocr) ?? ""
+        translation = try c.decodeIfPresent(String.self, forKey: .translation) ?? ""
         ts = try c.decodeIfPresent(Double.self, forKey: .ts) ?? 0
         music = try c.decodeIfPresent(String.self, forKey: .music) ?? ""
         invite = try c.decodeIfPresent(String.self, forKey: .invite) ?? ""
@@ -331,6 +356,13 @@ enum LocalStore {
             m.img = row["i"] as? String ?? ""
             m.skip = (row["x"] as? String) == "1"
             m.quote = row["q"] as? String ?? ""
+            m.quoteID = row["qi"] as? String ?? ""
+            m.quoteSender = row["qn"] as? String ?? ""
+            m.quoteKind = row["qk"] as? String ?? ""
+            m.quoteThumb = row["qt"] as? String ?? ""
+            // 本地 OCR / 译文（2026-12-16）：老行没有 `oc` / `tl`，空串即没有
+            m.ocr = row["oc"] as? String ?? ""
+            m.translation = row["tl"] as? String ?? ""
             // 老文件没有 `t`：按 0 处理（不参与「加好友天数」，等下次写盘补）
             m.ts = (row["t"] as? NSNumber)?.doubleValue
                 ?? (row["t"] as? Double) ?? 0
@@ -356,6 +388,12 @@ enum LocalStore {
             if !m.img.isEmpty { row["i"] = m.img }
             if m.skip { row["x"] = "1" }
             if !m.quote.isEmpty { row["q"] = m.quote }
+            if !m.quoteID.isEmpty { row["qi"] = m.quoteID }
+            if !m.quoteSender.isEmpty { row["qn"] = m.quoteSender }
+            if !m.quoteKind.isEmpty { row["qk"] = m.quoteKind }
+            if !m.quoteThumb.isEmpty { row["qt"] = m.quoteThumb }
+            if !m.ocr.isEmpty { row["oc"] = m.ocr }
+            if !m.translation.isEmpty { row["tl"] = m.translation }
             // 音乐卡片载荷（JSON 串）；普通消息不写这个键，保持老格式干净
             if !m.music.isEmpty { row["mu"] = m.music }
             // 邀请卡载荷（JSON 串）；同样只在是邀请卡时才出现这个键

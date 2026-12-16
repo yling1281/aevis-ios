@@ -4,6 +4,7 @@ import SwiftUI
 // 2026-12-08「+」全屏面板：相册（PhotosPicker）+ 图片压缩（UIImage / UIGraphicsImageRenderer）
 import PhotosUI
 import UIKit
+import Vision   // 2026-12-16：发图片时本地 OCR（VNRecognizeTextRequest），不把图片内容交给第三方识别
 
 /// 聊天（2026-11-17 骨架；2026-11-22 升级为流式 SSE）。
 ///
@@ -31,6 +32,21 @@ struct ChatView: View {
 
     @State private var msgs: [Msg] = []
     @State private var input = ""
+    /// 一条被引用消息的快照（截图验收：发送者 / 摘要 / 类型 / 缩略图 / 原消息 id）。
+    /// 输入栏引用条与消息气泡里的引用块都用同一份；发送时写进 `Msg.quote*` 字段。
+    private struct QuoteRef: Equatable {
+        var sourceID = UUID()
+        var sender: String
+        var kind: String
+        var summary: String
+        var thumb: String
+    }
+    /// 定位原文请求（token 每次新生成，连点同一条也能再次触发滚动）。
+    private struct LocateRequest: Equatable {
+        let token = UUID()
+        let target: UUID
+    }
+
     @State private var sending = false
     @State private var error = ""
     /// 错误分类：决定错误条右侧给什么动作（重新登录 / 去充值 / 重发）。
@@ -82,6 +98,8 @@ struct ChatView: View {
     @State private var photoItem: PhotosPickerItem?
     /// 相册上传中（防止连点、给一行进度）
     @State private var photoBusy = false
+    /// 相册处理阶段文案：识别文字 → 上传图片（进度行直接显示它）
+    @State private var photoStage = "正在上传图片…"
     /// 面板底部提示（上传失败 / 没有表情包等），不弹 alert
     @State private var plusTip = ""
     /// 面板里「聊天背景」→ 主题配置（push，不另开半屏 sheet）
@@ -109,6 +127,8 @@ struct ChatView: View {
     @State private var renameText = ""
     @State private var chatToast = ""
     @State private var shareURL: URL?
+    /// 多选批量「分享」：把所选消息拼成文本后交给系统分享面板。
+    @State private var shareText: String?
 
     // MARK: - AI「想和你一起听」邀请（2026-12-14）
     //
@@ -137,6 +157,18 @@ struct ChatView: View {
     /// 「+」面板里的「气泡」→ 独立玻璃设置面板
     @State private var showBubbleSheet = false
     @AppStorage("aevisAutoTranslate") private var autoTranslate = false
+    // MARK: - 长按菜单真实化（2026-12-16）
+    /// 输入栏上方的「引用条」：长按引用后带出，发送时写进 `Msg.quote*`；nil = 没在引用。
+    @State private var pendingQuote: QuoteRef?
+    /// 正在编辑哪条消息（长按「编辑」）：输入栏上方出编辑条，发送时原位替换而不是追加一条。
+    @State private var editingID: UUID?
+    /// 正在翻译中的消息 id（防连点）。
+    @State private var translatingIDs: Set<UUID> = []
+    /// 用户手动收起的译文（再点「翻译」可切换显示，不必重新请求）。
+    @State private var hiddenTranslations: Set<UUID> = []
+    /// 「定位到原文位置」：滚动请求 + 高亮中的消息 id。
+    @State private var locateRequest: LocateRequest?
+    @State private var highlightID: UUID?
 
     // MARK: - 「+」面板 →「音乐」（2026-12-14）
     /// 在「音乐」页点了某一首歌 → 弹二级菜单（`ChatMusicActionCard`：分享给他 / 试听一下 / 取消）。
@@ -278,12 +310,10 @@ struct ChatView: View {
                                         if let stamp = timeStamps[pair.element.id] {
                                             timeStampBar(stamp)
                                         }
+                                        // 长按气泡菜单（2026-12-16 重做）：挂到 `row` 里**每一颗气泡**上 ——
+                                        // 拆行后的多行回复，按哪一行就复制/引用/翻译哪一行；
+                                        // 歌卡、图片、语音、邀请卡也走同一个菜单（按消息种类裁剪动作）。
                                         row(pair.element, popSlot: msgs.count - 1 - pair.offset)
-                                            // 长按气泡：上排 引用/复制/编辑/翻译/关闭自动翻译，
-                                            // 下排 气泡/记忆/多选/回溯/删除（与截图顺序一致）。
-                                            .contextMenu {
-                                                bubbleActionMenu(for: pair.element)
-                                            }
                                     }
                                     .id(pair.element.id)
                                 }
@@ -352,6 +382,13 @@ struct ChatView: View {
                         guard atBottom, !stickyPaused else { return }
                         DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
                     }
+                    // 长按「定位到原文位置」：滚到被引用消息并高亮（scrollTargetBehavior 是 iOS 17，这里仍用 scrollTo）
+                    .onChange(of: locateRequest) { req in
+                        guard let req else { return }
+                        withAnimation(.easeInOut(duration: 0.26)) {
+                            proxy.scrollTo(req.target, anchor: .center)
+                        }
+                    }
                 }
                 // 首次进入：钉到最后一条的底部，**不带动画**（用户明确不要「直接滑到底」的动效）
                 .onChange(of: msgs.count) { _ in
@@ -419,6 +456,9 @@ struct ChatView: View {
                 if let moment = activeMomentPrompt {
                     momentPill(moment)
                 }
+
+                // 引用条 / 编辑条：长按「引用」「编辑」后钉在输入栏上方，发送时消费掉；× 可取消
+                composerBanners
 
                 // 输入栏（2026-12-14 晚按零砚两张参考图重做为微信式）：
                 //   常态：左圆形键盘/麦克风切换 · 中间宽胶囊「按住 说话」（文字态是输入框）· 右圆形笑脸 + 「+」
@@ -553,6 +593,13 @@ struct ChatView: View {
         )) {
             if let url = shareURL { ActivityView(items: [url]) }
         }
+        // 多选批量「分享」：系统分享面板收纯文本（ActivityView.items 是 [Any]）
+        .sheet(isPresented: Binding(
+            get: { shareText != nil },
+            set: { if !$0 { shareText = nil } }
+        )) {
+            if let text = shareText { ActivityView(items: [text]) }
+        }
         .navigationDestination(isPresented: $showSettings) {
             CharacterSettingsView(persona: persona)
         }
@@ -575,26 +622,26 @@ struct ChatView: View {
         } message: {
             Text("只改本机显示名，不影响角色本身。")
         }
-        // 多选浮条：只在长按「多选」后出现，不占用输入栏空间。
+        // 多选浮条（顶部：取消/计数/全选/完成）：只在长按「多选」后出现，不占用输入栏空间。
         .overlay(alignment: .top) {
             if multiSelect {
                 HStack(spacing: 10) {
-                    Button("完成") {
-                        multiSelect = false
-                        selectedIDs.removeAll()
-                    }
-                    .foregroundStyle(AE.accent)
+                    Button("取消") { exitMultiSelect() }
+                        .foregroundStyle(AE.textSecondary)
+                    Spacer(minLength: 6)
                     Text("已选 \(selectedIDs.count) 条")
                         .font(.ae(size: 12.5))
                         .foregroundStyle(AE.textSecondary)
                     Spacer(minLength: 6)
-                    Button("删除所选") { deleteSelected() }
-                        .foregroundStyle(.red)
+                    Button("全选") { selectedIDs = Set(msgs.map { $0.id }) }
+                        .foregroundStyle(AE.accent)
+                    Button("完成") { exitMultiSelect() }
+                        .foregroundStyle(AE.accent)
                 }
                 .font(.ae(size: 13, weight: .medium))
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 // 2026-12-13：多选浮条原来是「白 0.94 实心胶囊」——浮层却是一块纯色。
-                // 换成玻璃胶囊；膜量沿用 0.94（上面压着红色「删除所选」，必须够实）。
+                // 换成玻璃胶囊；膜量沿用 0.94（上面压着红色删除等动作，必须够实）。
                 .glassSurface(
                     in: Capsule(),
                     tint: Color.adaptive(dark: Color.hex(0x262C3A), light: .white),
@@ -603,9 +650,12 @@ struct ChatView: View {
                 .padding(.horizontal, 16)
                 // 2026-12-14：顶栏改自绘后占 54pt（上 3 + 胶囊 46 + 下 5；胶囊原为 56/64），
                 // 浮条原本的 56 是给系统导航栏留的，会正好压在胶囊上 → 让到顶栏下面。
-                // 胶囊收小后这条跟着 68 → 58（仍是「顶栏 + 4pt 呼吸」），不然会在胶囊下方空一大块。
                 .padding(.top, 58)
             }
+        }
+        // 多选批量动作条（底部：复制 / 收藏 / 分享 / 删除）——截图验收要求的四项都要批量生效。
+        .overlay(alignment: .bottom) {
+            if multiSelect { multiSelectActionBar }
         }
         .overlay(alignment: .bottom) {
             if !chatToast.isEmpty {
@@ -1124,7 +1174,7 @@ struct ChatView: View {
             if photoBusy {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("正在上传图片…").font(.ae(size: 12))
+                    Text(photoStage).font(.ae(size: 12))
                 }
                 .foregroundStyle(AE.textSecondary)
             }
@@ -1405,8 +1455,14 @@ struct ChatView: View {
         .padding(.bottom, 28)
     }
 
-    /// 相册选图 → 压到长边 1080 → 上传 `/v1/media` → 落一条本地图片消息。
-    /// 后端 SSE 只收文本，所以和表情包一样：本地插入并明说，不假装已发给模型。
+    /// 相册选图 → 压到长边 1080 → **本地 Vision OCR 识别文字** → 上传 `/v1/media` → 落一条图片消息。
+    ///
+    /// 2026-12-16（用户：「发图片……本地转 OCR 上传」）：后端 `/v1/llm/chat` 只稳定收纯文本正文，
+    /// 所以图片先在**本机**用苹果 Vision 认出文字（`Self.recognizeText`）：
+    ///   · 图片本身照旧上传 `/v1/media`（气泡要显示这张图，和原来一样）；
+    ///   · 识别到的文字写进 `Msg.ocr`，发给模型时由 `modelContent` 展开成 `[图片] 识别文字`；
+    ///   · 有文字 → 立刻走一轮 `performSend`（`appendText: false`，不重复插文本消息）让 TA 回话；
+    ///   · 识别失败 / 没文字 → **回退原流程**：只落一条图片消息，不拿「[图片]」去打扰模型。
     @MainActor
     private func sendPhoto(_ item: PhotosPickerItem) async {
         defer { photoItem = nil }
@@ -1415,6 +1471,7 @@ struct ChatView: View {
             return
         }
         photoBusy = true
+        photoStage = "正在识别图片文字…"
         defer { photoBusy = false }
         do {
             guard let data = try await item.loadTransferable(type: Data.self),
@@ -1427,18 +1484,65 @@ struct ChatView: View {
                 plusTip = "图片压缩失败，换一张试试"
                 return
             }
+            // 本地 OCR（Vision，后台队列；失败/无文字返回空串，不影响后面的上传）
+            let ocr = await Self.recognizeText(in: small)
+            let recognized = ocr.trimmingCharacters(in: .whitespacesAndNewlines)
+            photoStage = "正在上传图片…"
             let path = try await APIClient.uploadImage(
                 token: token, data: jpg, filename: "chat.jpg")
             var m = Msg(role: "user", content: "[图片]")
             m.img = abs(path)
+            if !recognized.isEmpty { m.ocr = recognized }
             msgs.append(Self.stamped(m))
             LocalStore.save(pid: persona.id, msgs: msgs)
             atBottom = true
             stickyPaused = false
             plusTip = ""
             showPlusPanel = false
+            if recognized.isEmpty {
+                // 回退原流程：没识别到文字就只发图（本地图片消息），不把「[图片]」发给模型
+                chatToast = "图片里没识别到文字，已发送图片"
+            } else {
+                // 正文由 modelContent 展开成 OCR 文字，这一轮不用再插一条用户文本
+                await performSend(text: "", allowLineRetry: true, appendText: false)
+            }
         } catch {
             plusTip = "图片上传失败，请重试"
+        }
+    }
+
+    /// 本地 OCR（2026-12-16）：苹果 Vision `VNRecognizeTextRequest`，识别图片里的文字。
+    ///
+    /// 口径 / 设备差异：
+    /// - `recognitionLevel = .accurate` + `usesLanguageCorrection = true`，语言 `zh-Hans` + `en-US`；
+    /// - 在后台队列（`DispatchQueue.global(qos: .userInitiated)`）跑 `VNImageRequestHandler`，不阻塞主线程；
+    /// - 结果按 `boundingBox.midY` 从大到小排（Vision 坐标原点在左下）后按行拼接；
+    /// - **模拟器**：Vision 文本识别依赖宿主系统 / 语言包，部分模拟器首次会慢或不支持中文，
+    ///   `perform` 抛错时这里直接返回空串，调用方回退「只发图」原流程；真机（A12 及以上）走
+    ///   端上模型，中文/英文正常，1080px 图通常 0.3–1.5s；
+    /// - 识别不到文字同样返回空串，绝不抛错打断发图。
+    private static func recognizeText(in image: UIImage) async -> String {
+        guard let cg = image.cgImage else { return "" }
+        return await withCheckedContinuation { (cont: CheckedContinuation<String, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.recognitionLanguages = ["zh-Hans", "en-US"]
+                request.usesLanguageCorrection = true
+                let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+                do {
+                    try handler.perform([request])
+                    let lines: [String] = (request.results ?? [])
+                        .sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+                        .compactMap { $0.topCandidates(1).first?.string }
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    cont.resume(returning: lines.joined(separator: "\n"))
+                } catch {
+                    // 模拟器语言包缺失 / 识别器不可用等：返回空串走回退
+                    cont.resume(returning: "")
+                }
+            }
         }
     }
 
@@ -1588,6 +1692,9 @@ struct ChatView: View {
         // 2.71：chat 模式下 assistant 的一行一句拆成多个气泡；只改渲染层。
         // narrative 保持整段一个气泡；我的消息、表情包都不拆。
         let lines = bubbleLines(m, mine: mine)
+        // 单气泡文案（我发的是原文；对方走 cleanGlyphs 清不可见字符）
+        let singleText = mine ? m.content : Self.cleanGlyphs(m.content)
+        let bubbleAlign: HorizontalAlignment = mine ? .trailing : .leading
         // 头像与气泡之间 8pt（2026-12-10 按用户要求收窄，原来 10pt 显得两团各说各话）
         HStack(alignment: .top, spacing: 8) {
             if !mine && avatarMode != 2 {
@@ -1598,17 +1705,42 @@ struct ChatView: View {
             }
             if mine { Spacer(minLength: 40) }
 
-            if lines.count > 1 {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { pair in
-                        bubble(m, text: pair.element, mine: mine,
-                               bubbleID: "\(m.id.uuidString)-line-\(pair.offset)",
-                               popSlot: popSlot + pair.offset)
+            // 2026-12-16：气泡 / 引用块 / 译文栏竖排成一组；长按菜单挂在**每一颗气泡**上，
+            // 拆行后的回复按哪一行就复制/引用/翻译哪一行（之前整条消息一个菜单，按行对不上）。
+            VStack(alignment: bubbleAlign, spacing: 5) {
+                if lines.count > 1 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { pair in
+                            bubble(m, text: pair.element, mine: mine,
+                                   bubbleID: "\(m.id.uuidString)-line-\(pair.offset)",
+                                   popSlot: popSlot + pair.offset)
+                                .contextMenu {
+                                    bubbleActionMenu(for: m, text: pair.element)
+                                }
+                        }
                     }
+                } else {
+                    bubble(m, text: singleText, mine: mine,
+                           bubbleID: m.id.uuidString, popSlot: popSlot)
+                        .contextMenu {
+                            bubbleActionMenu(for: m, text: singleText)
+                        }
                 }
-            } else {
-                bubble(m, text: mine ? m.content : Self.cleanGlyphs(m.content), mine: mine,
-                       bubbleID: m.id.uuidString, popSlot: popSlot)
+
+                // 截图验收：被引用的原文以小块贴在消息气泡下方：`昵称: [内容/缩略图]`
+                if !m.quote.isEmpty { quoteCard(for: m) }
+
+                if !m.translation.isEmpty && !hiddenTranslations.contains(m.id) {
+                    translationBar(m.translation)
+                } else if translatingIDs.contains(m.id) {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.small)
+                        Text("翻译中…")
+                            .font(.ae(size: 11))
+                            .foregroundStyle(AE.textSecondary)
+                    }
+                    .padding(.horizontal, 4)
+                }
             }
 
             if !mine { Spacer(minLength: 40) }
@@ -1623,8 +1755,10 @@ struct ChatView: View {
         .padding(.horizontal, 12)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(multiSelect && selectedIDs.contains(m.id)
-                      ? AE.accent.opacity(0.20) : Color.clear)
+                .fill(highlightID == m.id
+                      ? AE.accent.opacity(0.28)
+                      : (multiSelect && selectedIDs.contains(m.id)
+                         ? AE.accent.opacity(0.20) : Color.clear))
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -1634,30 +1768,115 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - 长按气泡菜单（截图：上排 5 个 / 下排 5 个）
+    /// 引用块（截图3）：贴在消息气泡下方的小块，`发送者: [内容/缩略图]`。
+    /// 图片/歌卡引用显示 26pt 缩略图，文字引用显示最多两行摘要。
+    private func quoteCard(for m: Msg) -> some View {
+        HStack(alignment: .center, spacing: 7) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(m.quoteSender.isEmpty ? "引用" : m.quoteSender + "：")
+                    .font(.ae(size: 10.5, weight: .semibold))
+                    .foregroundStyle(AE.accent)
+                    .lineLimit(1)
+                Text(m.quote)
+                    .font(.ae(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            if let url = quoteThumbURL(m) {
+                CachedRemoteImage(url: url, scope: "quote:\(m.id.uuidString)") {
+                    RoundedRectangle(cornerRadius: 5).fill(AE.accentSoft)
+                }
+                .frame(width: 26, height: 26)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+        }
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .frame(maxWidth: 250, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(AE.accentSoft.opacity(0.95)))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(AE.accent.opacity(0.55))
+                .frame(width: 3)
+                .padding(.vertical, 4)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("引用：" + (m.quoteSender.isEmpty ? "" : m.quoteSender + "：") + m.quote)
+    }
+
+    /// 引用块的缩略图 URL：图片/歌卡/一起听引用才有；老数据没有 `qt` 时按文字引用渲染。
+    private func quoteThumbURL(_ m: Msg) -> URL? {
+        guard !m.quoteThumb.isEmpty else { return nil }
+        return URL(string: m.quoteThumb)
+    }
+
+    /// 译文栏（长按「翻译」/ 自动翻译后显示在气泡下方；只本机存，不上云）。
+    private func translationBar(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("译文")
+                .font(.ae(size: 10, weight: .semibold))
+                .foregroundStyle(AE.accent)
+            Text(text)
+                .font(.ae(size: 12.5))
+                .foregroundStyle(AE.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .frame(maxWidth: 260, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(AE.accent.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .stroke(AE.accent.opacity(0.22), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("译文：\(text)")
+    }
+
+    // MARK: - 长按气泡菜单（2026-12-16 截图验收：逐项真功能）
     @ViewBuilder
-    private func bubbleActionMenu(for m: Msg) -> some View {
-        let text = m.content
+    private func bubbleActionMenu(for m: Msg, text: String) -> some View {
+        let source = menuText(for: m, fallback: text)
+        let isPlainText = m.img.isEmpty && m.music.isEmpty && m.invite.isEmpty && !m.isVoice
+        let hasOCR = !m.img.isEmpty && !m.ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canTranslate = isPlainText || m.isVoice || hasOCR
+        let canEdit = isPlainText && !source.isEmpty
+        let canRegenerate = m.role == "assistant" && isPlainText
         VStack(spacing: 6) {
             HStack(spacing: 2) {
-                bubbleMenuButton("quote.bubble", "引用") { quoteMessage(text) }
-                bubbleMenuButton("doc.on.doc", "复制") { copyMessage(text) }
-                bubbleMenuButton("pencil", "编辑") { editMessage(text) }
-                bubbleMenuButton("character.bubble", "翻译") { toggleTranslate() }
-                bubbleMenuButton("translate", "关闭自动翻译") { toggleTranslate(forceOff: true) }
+                bubbleMenuButton("quote.bubble", "引用") { quoteMessage(m, source: source) }
+                bubbleMenuButton("doc.on.doc", "复制") { copyMessage(source) }
+                if canEdit {
+                    bubbleMenuButton("pencil", "编辑") { beginEdit(m) }
+                } else if canRegenerate {
+                    bubbleMenuButton("arrow.clockwise", "重新生成") { regenerateMessage(m) }
+                }
+                if canTranslate {
+                    bubbleMenuButton("character.bubble", translateTitle(for: m)) { translateOrToggle(m) }
+                }
+                if !m.music.isEmpty, let info = MusicCardInfo.decode(m.music) {
+                    // 歌卡也走同一套菜单（原来自带的两项 contextMenu 会把这套顶掉）
+                    bubbleMenuButton("person.2", "邀请一起听") { askListenInvite(info) }
+                }
+                bubbleMenuButton("translate", autoTranslate ? "关闭自动翻译" : "自动翻译") {
+                    toggleAutoTranslate()
+                }
             }
             HStack(spacing: 2) {
-                bubbleMenuButton("bubble.left.and.bubble.right", "气泡") {
-                    bubbleCompact.toggle()
-                    chatToast = bubbleCompact ? "已切换紧凑气泡" : "已恢复标准气泡"
+                bubbleMenuButton("bubble.left.and.bubble.right",
+                                 bubbleCompact ? "气泡·紧凑" : "气泡·标准") {
+                    toggleBubbleStyle()
                 }
-                bubbleMenuButton("brain", "记忆") { markMessage(text) }
-                bubbleMenuButton("checkmark.rectangle.stack", "多选") {
-                    multiSelect = true
-                    selectedIDs = [m.id]
-                }
-                bubbleMenuButton("clock.arrow.circlepath", "回溯") { recallMessage(text) }
+                bubbleMenuButton("brain", "记忆") { markMessage(source) }
+                bubbleMenuButton("checkmark.rectangle.stack", "多选") { enterMultiSelect(m) }
+                bubbleMenuButton("clock.arrow.circlepath", "回溯") { recallMessage(source) }
                 bubbleMenuButton("trash", "删除") { deleteMessage(m) }
+            }
+            if !m.quote.isEmpty {
+                HStack(spacing: 2) {
+                    bubbleMenuButton("location.viewfinder", "定位到原文位置") { locateOriginal(of: m) }
+                }
             }
         }
     }
@@ -1672,36 +1891,302 @@ struct ChatView: View {
                 Text(title)
                     .font(.ae(size: 10))
                     .foregroundStyle(AE.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
             }
             .frame(width: 54, height: 50)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 
-    private func quoteMessage(_ text: String) {
-        let quoted = String(text.prefix(120))
-        input = "> \(quoted)\n" + input
-        chatToast = "已引用"
+    /// 一条消息在当前操作里当「文字」用：图片用本地 OCR（没有就 `[图片]`），
+    /// 歌卡/邀请卡用卡片标题，语音用转写正文，普通消息用被按那一行的文字。
+    private func menuText(for m: Msg, fallback: String) -> String {
+        let ocr = m.ocr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !m.img.isEmpty { return ocr.isEmpty ? "[图片]" : ocr }
+        if !m.music.isEmpty, let info = MusicCardInfo.decode(m.music) {
+            return "[歌曲] " + info.caption
+        }
+        if let invite = ListenInviteInfo.decode(m.invite) {
+            return "[一起听] " + invite.caption
+        }
+        let t = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? m.content.trimmingCharacters(in: .whitespacesAndNewlines) : t
+    }
+
+    // MARK: - 引用
+    /// 长按「引用」：带出输入栏引用条（发送者/摘要/类型/缩略图/原消息 id）。
+    /// 发送时由 `performSend(quote:)` 写进 `Msg.quote*`，并在气泡下方渲染引用块。
+    private func quoteMessage(_ m: Msg, source: String) {
+        let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            chatToast = "这条消息没有可引用的内容"
+            return
+        }
+        let summary = trimmed.count > 160 ? String(trimmed.prefix(160)) + "…" : trimmed
+        let kind: String
+        var thumb = ""
+        if !m.img.isEmpty {
+            kind = "image"
+            thumb = m.img
+        } else if !m.music.isEmpty {
+            kind = "music"
+            thumb = MusicCardInfo.decode(m.music)?.cover ?? ""
+        } else if !m.invite.isEmpty {
+            kind = "invite"
+            thumb = ListenInviteInfo.decode(m.invite)?.coverUrl ?? ""
+        } else if m.isVoice {
+            kind = "voice"
+        } else {
+            kind = "text"
+        }
+        pendingQuote = QuoteRef(sourceID: m.id,
+                                sender: m.role == "user" ? "我" : chatDisplayName,
+                                kind: kind, summary: summary, thumb: thumb)
+        editingID = nil
+        voiceMode = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { inputFocused = true }
+        chatToast = "已引用，输入回复"
+    }
+
+    /// 从一条带引用的历史消息还原 QuoteRef（「重发」时保留引用，不丢元数据）。
+    private static func quoteRef(from m: Msg) -> QuoteRef? {
+        guard !m.quote.isEmpty else { return nil }
+        return QuoteRef(sourceID: UUID(uuidString: m.quoteID) ?? UUID(),
+                        sender: m.quoteSender, kind: m.quoteKind.isEmpty ? "text" : m.quoteKind,
+                        summary: m.quote, thumb: m.quoteThumb)
+    }
+
+    /// 「定位到原文位置」：按 quoteID 精确找；找不到再按摘要匹配。
+    /// 都不在（已删除 / 没加载）就明确提示，绝不静默什么都不做。
+    private func locateOriginal(of m: Msg) {
+        var target: Msg?
+        if let id = UUID(uuidString: m.quoteID) {
+            target = msgs.first { $0.id == id }
+        }
+        if target == nil && !m.quote.isEmpty {
+            target = msgs.first { $0.content.contains(m.quote) || Self.cleanGlyphs($0.content).contains(m.quote) }
+        }
+        guard let hit = target else {
+            chatToast = "原消息不在当前会话（已删除或还没加载）"
+            return
+        }
+        let id = hit.id
+        highlightID = id
+        locateRequest = LocateRequest(target: id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            if self.highlightID == id { self.highlightID = nil }
+        }
     }
 
     private func copyMessage(_ text: String) {
-        UIPasteboard.general.string = text
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { chatToast = "这条消息没有可复制的文字"; return }
+        UIPasteboard.general.string = t
         chatToast = "已复制"
     }
 
-    private func editMessage(_ text: String) {
-        input = text
-        chatToast = "已放入输入框，可改完再发"
+    // MARK: - 编辑 / 重新生成 / 删除
+    private func beginEdit(_ m: Msg) {
+        let raw = m.content
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            chatToast = "这条消息没有可编辑的文字"
+            return
+        }
+        editingID = m.id
+        pendingQuote = nil
+        input = raw
+        voiceMode = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { inputFocused = true }
+        chatToast = "正在编辑消息"
     }
 
-    /// 翻译 / 关闭自动翻译：后端暂无翻译端点，先做本地开关，不造假译文。
-    private func toggleTranslate(forceOff: Bool = false) {
-        autoTranslate = forceOff ? false : !autoTranslate
+    private func cancelEdit() {
+        editingID = nil
+        input = ""
+    }
+
+    /// 真编辑原消息：原位替换 `content` 并落盘 + 推云备份。
+    /// 用户消息：砍掉这条之后的旧回复，按新文案重新让 TA 回一轮；
+    /// 助手消息：只改本地正文（不动请求），同样落盘 + 推云。
+    @MainActor
+    private func submitEdit(id: UUID, newText: String) async {
+        guard let i = msgs.firstIndex(where: { $0.id == id }) else {
+            chatToast = "原消息已经不在了"
+            return
+        }
+        let role = msgs[i].role
+        msgs[i].content = newText
+        msgs[i].translation = ""
+        if role == "assistant" {
+            LocalStore.save(pid: persona.id, msgs: msgs)
+            syncAfterLocalChange()
+            LocalStore.notifyConvsChanged()
+            chatToast = "已保存修改"
+            return
+        }
+        if i + 1 < msgs.count { msgs = Array(msgs.prefix(through: i)) }
+        LocalStore.save(pid: persona.id, msgs: msgs)
+        syncAfterLocalChange()
+        await performSend(text: "", allowLineRetry: true, appendText: false)
+    }
+
+    /// 重新生成：丢掉这条 AI 回复（及其后残骸），从最近一条用户消息重开一轮请求。
+    private func regenerateMessage(_ m: Msg) {
+        guard !sending else { chatToast = "正在回复中，稍后再试"; return }
+        guard m.role == "assistant" else { return }
+        guard let i = msgs.firstIndex(where: { $0.id == m.id }),
+              let ui = msgs[..<i].lastIndex(where: { $0.role == "user" }) else {
+            chatToast = "没有可重新生成的提问"
+            return
+        }
+        msgs = Array(msgs.prefix(through: ui))
+        LocalStore.save(pid: persona.id, msgs: msgs)
+        atBottom = true
+        stickyPaused = false
+        chatToast = "正在重新生成…"
+        Task { await performSend(text: "", allowLineRetry: true, appendText: false) }
+    }
+
+    private func deleteMessage(_ m: Msg) {
+        guard msgs.contains(where: { $0.id == m.id }) else { return }
+        msgs.removeAll { $0.id == m.id }
+        if editingID == m.id { editingID = nil; input = "" }
+        if highlightID == m.id { highlightID = nil }
+        LocalStore.save(pid: persona.id, msgs: msgs)
+        removeVoiceFileIfUnused(m)
+        selectedIDs.remove(m.id)
+        syncAfterLocalChange()
+        LocalStore.notifyConvsChanged()
+        chatToast = "已删除"
+    }
+
+    /// 删消息时顺手清理它的音频文件（只在没有别的消息还指着它时）。
+    private func removeVoiceFileIfUnused(_ m: Msg) {
+        guard m.isVoice, !m.audio.isEmpty else { return }
+        guard !msgs.contains(where: { $0.audio == m.audio }) else { return }
+        VoiceStore.remove(m.audio)
+    }
+
+    /// 本地会话变了就按现有链路推一次云备份（沿用 30s 节流，不新增后端接口）。
+    private func syncAfterLocalChange() {
+        PersonaCloudSync.shared.onMessageSent(token: session.token)
+    }
+
+    // MARK: - 翻译 / 自动翻译
+    private func toggleAutoTranslate() {
+        autoTranslate.toggle()
         chatToast = autoTranslate ? "已开启自动翻译" : "已关闭自动翻译"
     }
 
-    /// 长按「记忆」：POST /v1/context/mark，把这条消息标成重要记忆。
+    private func toggleBubbleStyle() {
+        bubbleCompact.toggle()
+        chatToast = bubbleCompact ? "已切换到紧凑气泡" : "已切换到标准气泡"
+    }
+
+    private func translateTitle(for m: Msg) -> String {
+        if m.translation.isEmpty { return "翻译" }
+        return hiddenTranslations.contains(m.id) ? "显示译文" : "隐藏译文"
+    }
+
+    /// 已有译文时切换显示/隐藏；没有才真发请求。
+    private func translateOrToggle(_ m: Msg) {
+        if !m.translation.isEmpty {
+            if hiddenTranslations.contains(m.id) {
+                hiddenTranslations.remove(m.id)
+                chatToast = "已显示译文"
+            } else {
+                hiddenTranslations.insert(m.id)
+                chatToast = "已隐藏译文"
+            }
+            return
+        }
+        translateMessage(m)
+    }
+
+    private func translateSource(for m: Msg) -> String {
+        let ocr = m.ocr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !m.img.isEmpty, !ocr.isEmpty { return ocr }
+        if !m.music.isEmpty, let info = MusicCardInfo.decode(m.music) {
+            let lyric = String((info.lyric ?? "").prefix(800))
+            return lyric.isEmpty ? info.caption : info.caption + "\n歌词：" + lyric
+        }
+        return m.content.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func translateMessage(_ m: Msg) {
+        let raw = translateSource(for: m)
+        guard !raw.isEmpty else { chatToast = "这条消息没有可翻译的文字"; return }
+        guard !translatingIDs.contains(m.id) else { return }
+        chatToast = "正在翻译…"
+        Task { await runTranslate(id: m.id, source: raw, announce: true) }
+    }
+
+    @MainActor
+    private func resolvedModel() async -> String {
+        if !modelForPersona.isEmpty { return modelForPersona }
+        if let list = try? await APIClient.llmModels() { modelDefaultID = list.defaultID }
+        return modelForPersona
+    }
+
+    @MainActor
+    private func runTranslate(id: UUID, source: String, announce: Bool) async {
+        guard !translatingIDs.contains(id) else { return }
+        translatingIDs.insert(id)
+        defer { translatingIDs.remove(id) }
+        do {
+            let model = await resolvedModel()
+            let out = try await Self.requestTranslation(source: source,
+                                                        token: session.token, model: model)
+            if let i = msgs.firstIndex(where: { $0.id == id }) {
+                msgs[i].translation = out
+                hiddenTranslations.remove(id)
+                LocalStore.save(pid: persona.id, msgs: msgs)
+                syncAfterLocalChange()
+            }
+            if announce { chatToast = "已翻译" }
+        } catch {
+            if announce { chatToast = "翻译失败：\(error.localizedDescription)" }
+        }
+    }
+
+    /// 后端没有 `/v1/translate`（见报告接口缺口），复用现有 `/v1/llm/chat` 做一次内部翻译请求：
+    /// `persona: nil` + `internal: true` 让后端跳过人设玩法块/内容审核，只按 system 指令输出译文。
+    /// 这是一轮正常计费的模型调用，不是假装本地翻译；失败会明确 toast。
+    private static func requestTranslation(source: String, token: String?, model: String) async throws -> String {
+        guard let token, !token.isEmpty else { throw APIError.http(4401, "请先登录") }
+        guard !model.isEmpty else { throw APIError.decode("模型列表还没加载完成，请稍后再试") }
+        let target = containsCJK(source) ? "英文" : "中文"
+        let system = "你是翻译器。把用户文本完整翻译成\(target)。只输出译文，不要解释、不要外层引号、不要复述原文；保留原意和语气，不要添加括号旁白。"
+        let turn = try await APIClient.sendChatTurn(
+            token: token, model: model,
+            messages: [["role": "system", "content": system],
+                       ["role": "user", "content": "把下面文字翻译成\(target)：\n" + source]],
+            temperature: 0.2, persona: nil, env: nil,
+            extra: ["internal": true], systemExtra: nil)
+        var out = turn.reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["译文：", "译文:", "翻译：", "翻译:"] {
+            if out.hasPrefix(prefix) {
+                out = String(out.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        if out.count >= 2, let f = out.first, let l = out.last,
+           (f == "\"" && l == "\"") || (f == "「" && l == "」") || (f == "“" && l == "”") {
+            out = String(out.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return out
+    }
+
+    private static func containsCJK(_ s: String) -> Bool {
+        s.unicodeScalars.contains {
+            (0x3400...0x9FFF).contains($0.value) || (0xF900...0xFAFF).contains($0.value)
+        }
+    }
+
+    // MARK: - 记忆 / 回溯
+    /// 长按「记忆」：POST /v1/context/mark，把这条消息标成重要记忆，成功/失败都有状态反馈。
     private func markMessage(_ text: String) {
         Task {
             do {
@@ -1714,41 +2199,181 @@ struct ChatView: View {
         }
     }
 
+    /// 长按「回溯」：POST 不存在，走现有 GET /v1/context/recall 展示当时上下文（ContextRecallSheet）。
     private func recallMessage(_ text: String) {
-        recallMsg = text
-        showRecall = true
+        recallMsg = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        showRecall = !recallMsg.isEmpty
+        if recallMsg.isEmpty { chatToast = "这条消息没有可回溯的文字" }
     }
 
-    private func deleteMessage(_ m: Msg) {
-        guard let i = msgs.firstIndex(where: { $0.id == m.id }) else { return }
-        msgs.remove(at: i)
-        LocalStore.save(pid: persona.id, msgs: msgs)
-        // 语音文件跟着删（同一条语音被引用了两次时不删，别把还在的那条弄哑）
-        removeVoiceFileIfUnused(m)
-        selectedIDs.remove(m.id)
-        chatToast = "已删除"
+    // MARK: - 多选批量动作（截图验收：复制 / 收藏 / 分享 / 删除）
+    private func enterMultiSelect(_ m: Msg) {
+        multiSelect = true
+        selectedIDs = [m.id]
+        inputFocused = false
+        chatToast = "已选 1 条"
     }
 
-    /// 删消息时顺手清理它的音频文件（只在没有别的消息还指着它时）。
-    private func removeVoiceFileIfUnused(_ m: Msg) {
-        guard m.isVoice, !m.audio.isEmpty else { return }
-        guard !msgs.contains(where: { $0.audio == m.audio }) else { return }
-        VoiceStore.remove(m.audio)
+    private func exitMultiSelect() {
+        multiSelect = false
+        selectedIDs.removeAll()
+    }
+
+    private func selectedMessages() -> [Msg] {
+        msgs.filter { selectedIDs.contains($0.id) }
+    }
+
+    private func copySelected() {
+        let rows = selectedMessages()
+        guard !rows.isEmpty else { chatToast = "先选几条消息"; return }
+        UIPasteboard.general.string = rows
+            .map { menuText(for: $0, fallback: $0.content) }
+            .joined(separator: "\n")
+        chatToast = "已复制 \(rows.count) 条消息"
+    }
+
+    /// 「收藏」复用现有重要记忆接口（/v1/context/mark），逐条标记并给总数反馈。
+    private func bookmarkSelected() {
+        let rows = selectedMessages()
+        guard !rows.isEmpty else { return }
+        Task {
+            var done = 0
+            for row in rows {
+                let text = menuText(for: row, fallback: row.content)
+                guard !text.isEmpty else { continue }
+                if (try? await APIClient.contextMark(token: session.token,
+                                                     msg: text, personaID: persona.id)) != nil {
+                    done += 1
+                }
+            }
+            await MainActor.run {
+                chatToast = done > 0 ? "已收藏 \(done) 条到重要记忆" : "收藏失败，请稍后再试"
+            }
+        }
+    }
+
+    private func shareSelected() {
+        let rows = selectedMessages()
+        guard !rows.isEmpty else { return }
+        shareText = rows.map {
+            (($0.role == "user") ? "我" : chatDisplayName) + "：" + menuText(for: $0, fallback: $0.content)
+        }.joined(separator: "\n")
     }
 
     private func deleteSelected() {
-        guard !selectedIDs.isEmpty else {
-            multiSelect = false
-            return
-        }
-        // 先记下被删的语音，等 msgs 改完再判「还有没有别人在用这个文件」
-        let goneVoices = msgs.filter { selectedIDs.contains($0.id) }
+        let rows = selectedMessages()
+        guard !rows.isEmpty else { exitMultiSelect(); return }
+        let goneVoices = rows
         msgs.removeAll { selectedIDs.contains($0.id) }
+        if let eid = editingID, selectedIDs.contains(eid) { editingID = nil; input = "" }
+        if let hid = highlightID, selectedIDs.contains(hid) { highlightID = nil }
         LocalStore.save(pid: persona.id, msgs: msgs)
         for v in goneVoices { removeVoiceFileIfUnused(v) }
         selectedIDs.removeAll()
         multiSelect = false
-        chatToast = "已删除所选消息"
+        syncAfterLocalChange()
+        LocalStore.notifyConvsChanged()
+        chatToast = "已删除 \(rows.count) 条消息"
+    }
+
+    @ViewBuilder
+    private var multiSelectActionBar: some View {
+        HStack(spacing: 22) {
+            multiSelectAction(icon: "doc.on.doc", title: "复制") { copySelected() }
+            multiSelectAction(icon: "bookmark", title: "收藏") { bookmarkSelected() }
+            multiSelectAction(icon: "square.and.arrow.up", title: "分享") { shareSelected() }
+            multiSelectAction(icon: "trash", title: "删除", destructive: true) { deleteSelected() }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .glassSurface(in: Capsule(style: .continuous),
+                      tint: Color.adaptive(dark: Color.hex(0x262C3A), light: .white),
+                      fillOpacity: 0.94, darkFillOpacity: 0.94)
+        .padding(.bottom, 84)
+    }
+
+    private func multiSelectAction(icon: String, title: String, destructive: Bool = false,
+                                   action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.ae(size: 16, weight: .medium))
+                Text(title)
+                    .font(.ae(size: 10.5))
+            }
+            .foregroundStyle(destructive ? Color.red : AE.textPrimary)
+            .frame(width: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(selectedIDs.isEmpty)
+        .opacity(selectedIDs.isEmpty ? 0.45 : 1)
+        .accessibilityLabel(title)
+    }
+
+    // MARK: - 输入栏上方：引用条 / 编辑条
+    @ViewBuilder
+    private var composerBanners: some View {
+        if editingID != nil {
+            HStack(spacing: 8) {
+                Image(systemName: "pencil")
+                    .font(.ae(size: 12))
+                    .foregroundStyle(AE.accent)
+                Text("正在编辑原消息（发送后替换，不新增一条）")
+                    .font(.ae(size: 12))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button { cancelEdit() } label: {
+                    Image(systemName: "xmark")
+                        .font(.ae(size: 10, weight: .bold))
+                        .foregroundStyle(AE.textPrimary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(AE.accentSoft))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("取消编辑")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .glassSurface(in: RoundedRectangle(cornerRadius: 13, style: .continuous),
+                          fillOpacity: 0.26, darkFillOpacity: 0.34)
+            .padding(.horizontal, 12)
+        } else if let q = pendingQuote {
+            HStack(spacing: 8) {
+                if q.kind == "image" || q.kind == "music" || q.kind == "invite",
+                   let url = URL(string: q.thumb) {
+                    CachedRemoteImage(url: url, scope: "quote:input") {
+                        RoundedRectangle(cornerRadius: 5).fill(AE.accentSoft)
+                    }
+                    .frame(width: 28, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(q.sender.isEmpty ? "引用" : q.sender + "：")
+                        .font(.ae(size: 11, weight: .semibold))
+                        .foregroundStyle(AE.accent)
+                    Text(q.summary)
+                        .font(.ae(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button { pendingQuote = nil } label: {
+                    Image(systemName: "xmark")
+                        .font(.ae(size: 10, weight: .bold))
+                        .foregroundStyle(AE.textPrimary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(AE.accentSoft))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("取消引用")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .glassSurface(in: RoundedRectangle(cornerRadius: 13, style: .continuous),
+                          fillOpacity: 0.26, darkFillOpacity: 0.34)
+            .padding(.horizontal, 12)
+        }
     }
 
     /// 2026-12-14：清掉模型偶发吐出的不可见/修饰符垃圾字符（U+02E1「ˡ」、U+200C ZWNJ 等）。
@@ -1815,21 +2440,8 @@ struct ChatView: View {
             MusicCardBubble(info: info, mine: mine) { playSharedSong(info) }
                 .modifier(BubblePressFeedback())
                 .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
-                // 长按歌卡：本地触发「让 TA 邀请我一起听」。
-                // TODO(后端)：`/v1` 还没有 `listen_invite` 字段，先用这个入口把链路跑通；
-                // 后端上线后这一段可以保留（用户主动要邀请仍然合理），不是临时脚手架。
-                .contextMenu {
-                    Button {
-                        askListenInvite(info)
-                    } label: {
-                        Label("让 TA 邀请我一起听", systemImage: "person.2")
-                    }
-                    Button(role: .destructive) {
-                        deleteMessage(m)
-                    } label: {
-                        Label("删除这条", systemImage: "trash")
-                    }
-                }
+                // 长按歌卡菜单统一走 row 上的 bubbleActionMenu（含「邀请一起听」/引用/删除等），
+                // 原来这里另挂一套只有两项的 .contextMenu，会把完整菜单顶掉。
         } else if !m.img.isEmpty, let imgURL = URL(string: m.img) {
             // 表情包图片消息：走同一套硬缓存；没有缓存时显示占位，不转圈。
             CachedRemoteImage(url: imgURL, scope: "sticker:\(m.id.uuidString)") {
@@ -1894,10 +2506,22 @@ struct ChatView: View {
     ///    超出就截断 —— 宁可少给几句，也不能让一次请求把上下文撑爆。
     private func modelContent(for m: Msg) -> String {
         // 2026-12-14：发给模型的历史也清掉 ˡ / ZWNJ 垃圾字符，免得模型照着旧消息继续吐。
-        return Self.cleanGlyphs(rawModelContent(for: m))
+        let base = Self.cleanGlyphs(rawModelContent(for: m))
+        // 2026-12-16：后端 /v1/llm/chat 只认 messages[].content，没有 quote 字段；
+        // 所以把「引用了谁 + 原摘要」拼进正文给模型看，结构化 quote* 仍留在本地 Msg 里。
+        guard !m.quote.isEmpty else { return base }
+        let who = m.quoteSender.isEmpty ? "" : m.quoteSender + "："
+        return "（引用了\(who)\(Self.cleanGlyphs(m.quote))）\n" + base
     }
 
     private func rawModelContent(for m: Msg) -> String {
+        // 2026-12-16 图片：后端这条链路只稳定收纯文本，所以发图时把本机 Vision OCR 出来的文字
+        // 当作正文给模型；没识别到文字就仍用 `[图片]`（调用方此时不发起新一轮，见 sendPhoto）。
+        if !m.img.isEmpty {
+            let ocr = m.ocr.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ocr.isEmpty { return "[图片] 图片里识别出的文字：\n" + ocr }
+            return m.content.isEmpty ? "[图片]" : m.content
+        }
         // 语音（2026-12-14）：AI 收到的就是转写文字，但要**知道这是语音**（用户口径：
         // 「AI 也知道你发的这是语音，但它拿到的东西还是文字」）。
         // 用正文前缀最稳：不依赖后端理解新字段，模型在上下文里直接读到这一行；
@@ -2664,6 +3288,18 @@ struct ChatView: View {
             withAnimation { error = "当前处于离线状态，发送消息需要联网。请检查网络后重试。" }
             return
         }
+        // 2026-12-16 长按「编辑」：发送时改原消息而不是再追加一条
+        if let eid = editingID {
+            input = ""
+            editingID = nil
+            atBottom = true
+            stickyPaused = false
+            await submitEdit(id: eid, newText: text)
+            return
+        }
+        // 2026-12-16 长按「引用」：发送前把引用快照挂到这条消息上，随后清空引用条
+        let quote = pendingQuote
+        pendingQuote = nil
         input = ""
         atBottom = true                     // 用户主动发送 → 允许回到底部跟随
         stickyPaused = false                // 主动发送也解除「用户在上翻」的暂停
@@ -2674,7 +3310,7 @@ struct ChatView: View {
                 inputBounce = false
             }
         }
-        await performSend(text: text, allowLineRetry: true)
+        await performSend(text: text, allowLineRetry: true, quote: quote)
     }
 
     /// 失败后重发：把**最后一轮**重来一遍。
@@ -2723,10 +3359,20 @@ struct ChatView: View {
             return
         }
 
+        if !lastUser.img.isEmpty {
+            // 2026-12-16 图片：气泡与 /v1/media 地址保留，OCR 文字仍由 modelContent 展开；
+            // 只砍掉这一轮残骸重开一轮，绝不能把 `[图片]` 当用户原话再插一条。
+            msgs = Array(msgs.prefix(through: lastUserIdx))
+            LocalStore.save(pid: persona.id, msgs: msgs)
+            await performSend(text: "", allowLineRetry: true, appendText: false)
+            return
+        }
+
         let text = lastUser.content
+        let quote = Self.quoteRef(from: lastUser)   // 重发不丢引用元数据
         msgs = Array(msgs.prefix(upTo: lastUserIdx))
         LocalStore.save(pid: persona.id, msgs: msgs)
-        await performSend(text: text, allowLineRetry: true)
+        await performSend(text: text, allowLineRetry: true, quote: quote)
     }
 
     /// 发送一段文本：落盘用户消息 → SSE 逐字收增量 → 落盘完整回复。
@@ -2737,9 +3383,12 @@ struct ChatView: View {
     /// 「占位 assistant → payload → SSE → 收尾」。分享卡片用的就是这条路：
     /// 卡片（和用户附言）已经在 `MusicShareSheet.send(to:)` 里落盘了，这里只需要让 TA 回一条，
     /// 所以 `text` 是空串也不能提前 return。
+    /// `quote`（2026-12-16）：长按引用后带过来的快照，写进这条 `Msg` 的 `quote*` 字段；
+    /// 后端 `/v1/llm/chat` 没有独立 quote 字段，模型侧由 `modelContent` 拼进正文（不假装服务端已支持）。
     @MainActor
     private func performSend(text: String, allowLineRetry: Bool = true,
-                             appendText: Bool = true, voice: Bool = false) async {
+                             appendText: Bool = true, voice: Bool = false,
+                             quote: QuoteRef? = nil) async {
         guard let token = session.token else {
             errorKind = .relogin
             withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
@@ -2748,6 +3397,13 @@ struct ChatView: View {
         if appendText {
             var mine = Msg(role: "user", content: text)
             mine.id = UUID()
+            if let quote {
+                mine.quote = quote.summary
+                mine.quoteID = quote.sourceID.uuidString
+                mine.quoteSender = quote.sender
+                mine.quoteKind = quote.kind
+                mine.quoteThumb = quote.thumb
+            }
             msgs.append(Self.stamped(mine))
             LocalStore.save(pid: persona.id, msgs: msgs)
         }
@@ -2844,6 +3500,13 @@ struct ChatView: View {
                     notifyAssistantReply("想和你一起听《\(invite.songName)》")
                 } else {
                     notifyAssistantReply(Self.cleanGlyphs(musicParsed.text))
+                }
+                // 2026-12-16：「自动翻译」开启时，对方每轮回复落库后自动补一条译文
+                // （仍走 /v1/llm/chat 的正常计费请求，不是造假本地译文；失败静默、不打断聊天）。
+                if autoTranslate && !finalText.isEmpty {
+                    let aid = assistantID
+                    let src = finalText
+                    Task { await runTranslate(id: aid, source: src, announce: false) }
                 }
             }
         } catch {
