@@ -68,7 +68,7 @@ enum PluginRegistry {
         defer { try? fm.removeItem(at: temp) }
 
         try extract(zip, to: temp)
-        let (manifest, _) = try findManifest(in: temp)
+        let manifest = try findManifest(in: temp)
         let resolvedID = manifest.id.isEmpty ? item.id : manifest.id
         let safeResolvedID = try safeName(resolvedID)
         let resolvedVersion: String
@@ -259,48 +259,15 @@ enum PluginRegistry {
         guard start >= 0, start + e.compressed <= zip.count else { throw PluginError.badZip }
         let raw = zip.subdata(in: start..<(start + e.compressed))
         if e.method == 0 { return raw }
-        if e.method == 8 { return try inflateRaw(raw, limit: maxExpandedBytes) }
-        throw PluginError.badZip
-    }
-
-    /// ZIP 里是 raw deflate（无 zlib 头），所以算法用 COMPRESSION_DEFLATE。
-    private static func inflateRaw(_ data: Data, limit: Int) throws -> Data {
-        var stream = compression_stream()
-        guard compression_stream_init(
-            &stream, COMPRESSION_STREAM_DECODE, COMPRESSION_DEFLATE) != COMPRESSION_STATUS_ERROR else {
-            throw PluginError.badZip
-        }
-        defer { compression_stream_destroy(&stream) }
-
-        var out = Data()
-        let srcCount = data.count
-        let chunk = 64 * 1024
-        var buffer = [UInt8](repeating: 0, count: chunk)
-        try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            guard let base = raw.baseAddress else { throw PluginError.badZip }
-            var consumed = 0
-            while true {
-                let result: (Int, compression_status) = buffer.withUnsafeMutableBufferPointer { buf in
-                    stream.src_ptr = UnsafeMutablePointer(
-                        mutating: base.assumingMemoryBound(to: UInt8.self).advanced(by: consumed))
-                    stream.src_size = srcCount - consumed
-                    stream.dst_ptr = buf.baseAddress
-                    stream.dst_size = buf.count
-                    let flag = consumed >= srcCount ? COMPRESSION_STREAM_FINISH_FLAG : 0
-                    let status = compression_stream_process(&stream, flag)
-                    return (buf.count - stream.dst_size, status)
-                }
-                if result.1 == COMPRESSION_STATUS_ERROR { throw PluginError.badZip }
-                if result.0 > 0 {
-                    out.append(buffer, count: result.0)
-                    if out.count > limit { throw PluginError.tooLarge }
-                }
-                consumed = srcCount - stream.src_size
-                if result.1 == COMPRESSION_STATUS_END { break }
-                if result.1 == COMPRESSION_STATUS_OK && result.0 == 0 && consumed >= srcCount { break }
+        if e.method == 8 {
+            guard e.uncompressed >= 0, e.uncompressed <= maxExpandedBytes else { throw PluginError.tooLarge }
+            do {
+                return try ZipReader.inflate(raw, expected: e.uncompressed, name: e.name)
+            } catch {
+                throw PluginError.badZip
             }
         }
-        return out
+        throw PluginError.badZip
     }
 
     private static func u16(_ data: Data, _ off: Int) throws -> UInt16 {
@@ -347,7 +314,9 @@ enum PluginRegistry {
         }
         if found == nil {
             let subs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-            for s in subs where s.isDirectory {
+            for s in subs {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: s.path, isDirectory: &isDir), isDir.boolValue else { continue }
                 let m = s.appendingPathComponent("manifest.json")
                 if fm.fileExists(atPath: m.path) { found = m; break }
             }
