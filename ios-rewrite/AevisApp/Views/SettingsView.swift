@@ -1738,8 +1738,10 @@ struct SettingsAboutView: View {
         Task { @MainActor in
             let ver = AppGate.appVersion
             let q = ver.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ver
+            // 2026-12-17：带上 build（1.0 之后服务端按 build 判定，缺 build 会退回 1.0<1.0 恒 false）
+            let b = AppGate.appBuild.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? AppGate.appBuild
             do {
-                let json = try await APIClient.request("/v1/app/update?platform=ios&version=" + q + "&channel=beta", token: Session.shared.token)
+                let json = try await APIClient.request("/v1/app/update?platform=ios&version=" + q + "&build=" + b + "&channel=beta", token: Session.shared.token)
                 let payload = (json["data"] as? [String: Any]) ?? json
                 guard AppUpdateCenter.boolValue(payload["update"]) else {
                     updateState = .upToDate(ver)

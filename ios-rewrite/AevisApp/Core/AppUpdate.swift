@@ -76,8 +76,14 @@ final class AppUpdateCenter: ObservableObject {
         defer { checking = false }
 
         let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+        // 2026-12-17：必须带 build。对外版本号统一成 1.0 后，服务端只有拿到 build 才按
+        // 整数 build 判定更新（latestBuild=134 vs 133）；不带 build 会退回 version 比较
+        // （1.0 < 1.0 = false）→ 133 永远查不到更新，还会把 bootstrap 写进来的 latest 清掉。
+        let build = AppGate.appBuild
         let path = updatePath + "?platform=ios&version=" + (ver.addingPercentEncoding(
-            withAllowedCharacters: .urlQueryAllowed) ?? ver) + "&channel=beta"
+            withAllowedCharacters: .urlQueryAllowed) ?? ver) + "&build=" +
+            (build.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? build) +
+            "&channel=beta"
 
         do {
             // APIClient.request 内部已有「逐条线路回落 + 每线 pinning + 业务码解包」，
