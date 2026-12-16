@@ -2043,17 +2043,17 @@ struct MusicSourceLoginSheet: View {
                 }
                 await MainActor.run {
                     qrNote = state.nickname.isEmpty
-                        ? "已扫码，等待确认…"
-                        : "\(state.nickname) 已扫码，等待确认…"
+                        ? "等待扫码 / 确认中…"
+                        : state.nickname
                 }
             } catch {
                 if Task.isCancelled { return }
-                // 上游 404 就不再空转轮询，其余业务码继续等扫码
-                if let api = error as? APIError, case let .http(code, _) = api, code == 404 {
-                    await MainActor.run { qrNote = MusicSourceRouter.tip(for: error) }
+                let tip = MusicSourceRouter.tip(for: error)
+                await MainActor.run { qrNote = tip }
+                // 二维码已过期 / 失效 / 上游 404 → 不空转轮询，等用户点「刷新二维码」
+                if tip.contains("过期") || tip.contains("失效") || tip.contains("404") {
                     return
                 }
-                await MainActor.run { qrNote = MusicSourceRouter.tip(for: error) }
             }
         }
         await MainActor.run { qrNote = "二维码已过期，点「刷新二维码」重试" }
