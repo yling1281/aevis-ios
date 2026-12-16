@@ -41,6 +41,8 @@ struct HomeView: View {
     @State private var serviceExpanded = true
     /// 「工具」二级页（2026-12-11 用户要求：工具是全局的，主页单独一个入口）
     @State private var showTools = false
+    /// 插件专区（云端下载插件 / H5 插件容器）。受 `featureEnabled("plugins")` 门禁。
+    @State private var showPlugins = false
     /// 服务宫格新增的四个二级页（2026-12-11）：本轮都是占位页，但必须真能 push / 返回
     @State private var showEmojiPack = false
     @State private var showInvite = false
@@ -146,6 +148,9 @@ struct HomeView: View {
             }
             .navigationDestination(isPresented: $showTools) {
                 ToolsView().environmentObject(session)
+            }
+            .navigationDestination(isPresented: $showPlugins) {
+                PluginStoreView()
             }
             .navigationDestination(isPresented: $showEmojiPack) {
                 EmojiPackView()
@@ -875,7 +880,8 @@ struct HomeView: View {
         "emojiPack",     // 表情包
         "deepseekImport",// 导入 DeepSeek
         "music",         // 音乐（工具）
-        "activity"       // 活动页
+        "activity",      // 活动页
+        "plugins"        // 插件专区
     ]
 
     /// 次序权重：名单内按位置，名单外一律排在后面（保持它们彼此的相对顺序）。
@@ -929,6 +935,10 @@ struct HomeView: View {
         // 主页只留一个「活动」入口，避免宫格里出现两个意思相近的格子。
         if AevisHosts.featureEnabledOrTrue("activity") {
             items.append(HomeEntry(key: "activity", label: "活动", color: Color.hex(0xE5803F)))
+        }
+        // 插件专区：服务端 `features.plugins` 关掉时自动收起（新功能默认按 featureEnabled 门禁）。
+        if AevisHosts.featureEnabled("plugins") {
+            items.append(HomeEntry(key: "plugins", label: "插件", color: Color.hex(0x5B7BC4)))
         }
         // ——— 以下不在用户点名的六项里，按原样排在它们后面 ———
         // 群聊：后台配了邀请链接/群号才出现，点一下直接跳 QQ 进群（不做群管理）
@@ -1015,7 +1025,10 @@ struct HomeView: View {
         // 音乐（2026-12-12）：后台可能配成这几种写法，统一归到 music
         "netease": "music",
         "cloudmusic": "music",
-        "wangyiyun": "music"
+        "wangyiyun": "music",
+        // 插件专区
+        "plugin": "plugins",
+        "plug": "plugins"
     ]
 
     /// 底栏 tab 专用的 key：这些功能已经在底部胶囊里，不该在「服务」宫格里再出现一遍。
@@ -1169,6 +1182,9 @@ struct HomeView: View {
             case "music":
                 // 音乐：push 进二级页（自己带 AppBackground，别指望根层背景透上来）
                 showMusic = true
+            case "plugins":
+                // 插件专区：push 进二级页，受 features.plugins 门禁（关掉时上面不会生成这一格）。
+                showPlugins = true
             default:
                 showTip("「\(item.label)」即将上线")
             }

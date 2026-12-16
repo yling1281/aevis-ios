@@ -138,6 +138,11 @@
 		A10000000000000000000103 /* MusicLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000102 /* MusicLiveActivityController.swift */; };
 		A10000000000000000000104 /* MusicLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000103 /* MusicLiveActivityWidget.swift */; };
 		A10000000000000000000105 /* AevisMusicWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = B10000000000000000000105 /* AevisMusicWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A10000000000000000000D01 /* PluginModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000D01 /* PluginModels.swift */; };
+		A10000000000000000000D02 /* PluginStoreAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000D02 /* PluginStoreAPI.swift */; };
+		A10000000000000000000D03 /* PluginRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000D03 /* PluginRegistry.swift */; };
+		A10000000000000000000D04 /* PluginHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000D04 /* PluginHostView.swift */; };
+		A10000000000000000000D05 /* PluginStoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000D05 /* PluginStoreView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -295,6 +300,11 @@
 		B10000000000000000000103 /* MusicLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLiveActivityWidget.swift; sourceTree = "<group>"; };
 		B10000000000000000000104 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000000000000000000105 /* AevisMusicWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AevisMusicWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10000000000000000000D01 /* PluginModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginModels.swift; sourceTree = "<group>"; };
+		B10000000000000000000D02 /* PluginStoreAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginStoreAPI.swift; sourceTree = "<group>"; };
+		B10000000000000000000D03 /* PluginRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginRegistry.swift; sourceTree = "<group>"; };
+		B10000000000000000000D04 /* PluginHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHostView.swift; sourceTree = "<group>"; };
+		B10000000000000000000D05 /* PluginStoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginStoreView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -379,6 +389,9 @@
 				B100000000000000000000F5 /* FontStore.swift */,
 				B10900000000000000000005 /* UpdatePageBuilder.swift */,
 				B10A00000000000000000006 /* UpdateManifest.swift */,
+				B10000000000000000000D01 /* PluginModels.swift */,
+				B10000000000000000000D02 /* PluginStoreAPI.swift */,
+				B10000000000000000000D03 /* PluginRegistry.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -466,6 +479,8 @@
 				B1000000000000000000010F /* ActivityRulesView.swift */,
 				B10000000000000000000110 /* InviteCodeView.swift */,
 				B10800000000000000000004 /* UpdateWebView.swift */,
+				B10000000000000000000D04 /* PluginHostView.swift */,
+				B10000000000000000000D05 /* PluginStoreView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -754,6 +769,11 @@
 				A10000000000000000000118 /* VoiceHoldOverlay.swift in Sources */,
 				A1000000000000000000010C /* NeteaseAccountView.swift in Sources */,
 				A1000000000000000000010B /* NeteaseToplistView.swift in Sources */,
+				A10000000000000000000D01 /* PluginModels.swift in Sources */,
+				A10000000000000000000D02 /* PluginStoreAPI.swift in Sources */,
+				A10000000000000000000D03 /* PluginRegistry.swift in Sources */,
+				A10000000000000000000D04 /* PluginHostView.swift in Sources */,
+				A10000000000000000000D05 /* PluginStoreView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
