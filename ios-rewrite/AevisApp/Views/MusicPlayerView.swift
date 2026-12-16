@@ -35,7 +35,8 @@ import AVKit
 //
 // 保留的既有能力（改版不能丢）：X 退出（44，不许缩小）、人物胶囊 → `MusicPersonaPickerSheet`、
 // 右上四个玻璃按钮、∞ 双头像 + 「XX 在等你按下播放，你们一共听了 N」、点歌词进沉浸、
-// 以及队列 / 评论 / 分享 / 字幕 / 歌词绑定 / 人物选择 / 批注 / 网易云浏览器 全部 `.sheet`。
+// 以及队列 / 评论 / 分享 / 字幕 / 歌词绑定 / 人物选择 / 批注 全部 `.sheet`。
+// 「网易云」= 本页内整页切到 `MusicCloudBrowser`（2026-12-17 起不再是第二层 fullScreenCover）。
 // 「恶魔用户」标签 2026-12-13 已删除，**不许再回来**。
 //
 // 关于「点进沉浸」：全 App 只有这一页（见 git 85517dd），点歌词＝同页沉浸：
@@ -87,7 +88,9 @@ struct MusicPlayerView: View {
     @State private var showPersona = false
     @State private var showSubtitle = false
     @State private var showLibrary = false
-    @State private var showBrowser = false
+    /// 2026-12-17：网易云内容页是否占着本页（本页内的页面状态，**不是**第二层 fullScreenCover）。
+    /// 用户真机 build135：「网易云怎么又出来了一个那个二级菜单」—— 点「网易云」不再另开一层整屏页。
+    @State private var showNeteaseContent = false
     /// 单播放态中部视图：歌词（默认）/ 封面，点中部空白来回切
     @State private var soloStageMode: SoloStage = .lyrics
     /// 单播放页的「热门评论」面板（网易云真实评论，不造假）
@@ -143,33 +146,27 @@ struct MusicPlayerView: View {
     private let topBarHeight: CGFloat = 44
 
     var body: some View {
-        // 2026-12-13 六改：**背景从 ZStack 子视图改成 `.background`**。
+        // 2026-12-17（真机 build135）：网易云内容页改成**本页内的页面状态**，不再盖第二层 fullScreenCover。
         //
-        // 真凶就在这里：`backdrop` 自己带 `.ignoresSafeArea()`，它作为 ZStack 的**兄弟节点**
-        // 参与布局 —— ZStack 取「最大的那个子视图」作为自己的尺寸，于是 ZStack 被撑成
-        // 「安全区高 + 顶部 59 + 底部 34」。里面的 GeometryReader 拿到的 `geo.size.height`
-        // 就比真实可视高度多出 90 多 pt，内容按这个更大的高度排版 → 上下各溢出 45pt：
-        // 顶栏整条被推出屏幕上方、底行最外侧被裁掉。
-        // 没有歌词时内容是居中的、不占满，所以看不出来；**一有歌词它就把多出来的高度吃掉**，
-        // 溢出就暴露了 —— 用户说的「一有歌词就胀起来」「全屏之后就开始扩展」就是这一条。
-        // `.background` 的内容不参与布局，所以背景仍然是整屏铺满，但再也不会把页面撑大。
-        GeometryReader { geo in
-            Group {
-                if together {
-                    togetherPage(geo)
-                } else {
-                    // 2026-12-13：单播放态**整页重做**（照用户给的 5 张竞品截图），
-                    // 和一起听态是两套版式：一起听＝∞ 双头像 + 大号歌词 + 上抬玻璃卡；
-                    // 单播放＝顶部歌词胶囊 + 标题行 + 歌词/封面两视图 + 进度 + 控制 + 底部 5 图标。
-                    soloPage(geo)
-                }
+        // 用户原话：「网易云你又出来了一个那个对吧？……你网易云怎么又出来了一个那个二级菜单，我靠」。
+        // 病根：点顶栏「网易云」→ `showBrowser = true` → `.fullScreenCover { MusicCloudBrowser() }`；
+        // 音乐本身已经是 HomeView 那层 fullScreenCover 的整屏小软件，上面再盖一层自带顶栏 +
+        // 「返回音乐」胶囊的整屏页 = 套娃，看着就是「又出来一个二级菜单」。
+        // 现在：`showNeteaseContent` 在**同一个页面体系里**把 `playerPage` 换成 `MusicCloudBrowser(onBack:)`，
+        // 按「进页面从右往左」推进来 / 滑回去；切音源、登录态、评论、队列这些面板仍然从下往上弹 sheet。
+        ZStack {
+            if showNeteaseContent {
+                MusicCloudBrowser(onBack: {
+                    showNeteaseContent = false
+                })
+                .transition(.move(edge: .trailing))
+                .zIndex(1)
+            } else {
+                playerPage
+                    .transition(.move(edge: .leading))
             }
-            // 宽高都钉死在几何代理拿到的尺寸上，任何子视图外溢直接裁掉，绝不允许反过来撑大页面
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-            .animation(headAnimation, value: together)
         }
-        .background { backdrop }
+        .animation(pageSwitchAnimation, value: showNeteaseContent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
         // 2026-12-13 三改：**撤掉 `phoneCanvas()`**（原来这里和 MusicView 各套了一层）。
@@ -219,7 +216,8 @@ struct MusicPlayerView: View {
         .sheet(isPresented: $showAnnotations) {
             MusicAnnotationSheet(songID: player.song?.id, songName: player.song?.name ?? "")
         }
-        .fullScreenCover(isPresented: $showBrowser) { MusicCloudBrowser() }
+        // 2026-12-17：这里原来还有一行 `.fullScreenCover(isPresented: $showBrowser) { MusicCloudBrowser() }`，
+        // 就是用户骂的「二级菜单」。网易云内容页已改为上面的 `showNeteaseContent` 页内切换，**不要再加回来**。
         .fullScreenCover(isPresented: $showLibrary) { MusicLibraryView() }
         .overlay(alignment: .bottom) { toastView }
         .task {
@@ -229,6 +227,50 @@ struct MusicPlayerView: View {
         .task(id: player.song?.id) { await loadLyricsAndArtwork() }
         .onAppear { player.musicScreenVisible = true }
         .onDisappear { player.musicScreenVisible = false }
+    }
+
+    /// 播放页 ⇄ 网易云内容页的页面切换动画：进页面从右往左推进来 / 返回滑回去。
+    /// 减弱动态效果时不做位移（`nil` = 直接切），避免整页大幅滑动的动画。
+    private var pageSwitchAnimation: Animation? {
+        reduceMotion ? nil : Animation.easeInOut(duration: 0.26)
+    }
+
+    /// 播放页本体（一起听 / 个人听两套版式）。
+    ///
+    /// 2026-12-17：从 `body` 原样搬出来，好让 `body` 在「播放页 ⇄ 网易云内容页」之间整页切换
+    /// （网易云内容页出现时播放页整页移出，不再被压在一层 fullScreenCover 二级页下面）。
+    private var playerPage: some View {
+        // 2026-12-13 六改：**背景从 ZStack 子视图改成 `.background`**。
+        //
+        // 真凶就在这里：`backdrop` 自己带 `.ignoresSafeArea()`，它作为 ZStack 的**兄弟节点**
+        // 参与布局 —— ZStack 取「最大的那个子视图」作为自己的尺寸，于是 ZStack 被撑成
+        // 「安全区高 + 顶部 59 + 底部 34」。里面的 GeometryReader 拿到的 `geo.size.height`
+        // 就比真实可视高度多出 90 多 pt，内容按这个更大的高度排版 → 上下各溢出 45pt：
+        // 顶栏整条被推出屏幕上方、底行最外侧被裁掉。
+        // 没有歌词时内容是居中的、不占满，所以看不出来；**一有歌词它就把多出来的高度吃掉**，
+        // 溢出就暴露了 —— 用户说的「一有歌词就胀起来」「全屏之后就开始扩展」就是这一条。
+        // `.background` 的内容不参与布局，所以背景仍然是整屏铺满，但再也不会把页面撑大。
+        // ⚠️ 同理：`playerPage` 在 `body` 的 ZStack 里与 `MusicCloudBrowser` 并列，
+        // `MusicCloudBrowser` 的背景也只能用 `.background { AppBackground().ignoresSafeArea() }`，
+        // 绝不能当 ZStack 兄弟节点 —— 否则会把整个 ZStack 撑高 ~90pt，连这里的 geo 一起算歪。
+        GeometryReader { geo in
+            Group {
+                if together {
+                    togetherPage(geo)
+                } else {
+                    // 2026-12-13：单播放态**整页重做**（照用户给的 5 张竞品截图），
+                    // 和一起听态是两套版式：一起听＝∞ 双头像 + 大号歌词 + 上抬玻璃卡；
+                    // 单播放＝顶部歌词胶囊 + 标题行 + 歌词/封面两视图 + 进度 + 控制 + 底部 5 图标。
+                    soloPage(geo)
+                }
+            }
+            // 宽高都钉死在几何代理拿到的尺寸上，任何子视图外溢直接裁掉，绝不允许反过来撑大页面
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .animation(headAnimation, value: together)
+        }
+        .background { backdrop }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - 一起听态（竖屏整屏贴底；2026-12-13 二改：删掉底部卡片）
@@ -338,7 +380,7 @@ struct MusicPlayerView: View {
 
                 circleButton(.musicList, "我的音乐库") { showLibrary = true }
                 circleButton(.gear, "设置") { showSubtitle = true }
-                circleButton(.musicNote, "网易云") { showBrowser = true }
+                circleButton(.musicNote, "网易云") { showNeteaseContent = true }
                 circleButton(together ? .personDouble : .person,
                              together ? "一起听：已开启" : "一起听：已关闭",
                              active: together) {
@@ -724,7 +766,7 @@ struct MusicPlayerView: View {
             HStack(spacing: 8) {
                 circleButton(.musicList, "我的音乐库") { showLibrary = true }
                 circleButton(.gear, "设置") { showSubtitle = true }
-                circleButton(.musicNote, "网易云") { showBrowser = true }
+                circleButton(.musicNote, "网易云") { showNeteaseContent = true }
                 circleButton(together ? .personDouble : .person,
                              together ? "一起听：已开启" : "一起听：已关闭",
                              active: together) {

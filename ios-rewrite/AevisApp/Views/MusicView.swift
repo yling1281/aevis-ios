@@ -928,14 +928,25 @@ struct MusicView: View {
     }
 }
 
-// MARK: - 网易云首页（spec §2，push / 整页覆盖的浏览器）
+// MARK: - 网易云内容页（spec §2；2026-12-17 起是音乐页内的一个页面状态，不再是第二层 fullScreenCover）
 
-/// 网易云自己的内容页：搜索 + 推荐歌单 + 歌单曲目。
+/// 网易云自己的内容页：搜索 + 推荐新歌 + 排行榜 + 推荐歌单 + 我的音乐 + 歌单曲目 + 切音源 / 登录态。
 ///
-/// **这块是上一版 `MusicView` 的搜索 / 歌单 / 播放入口，逻辑一个字没改**，
-/// 只是从「音乐首页」降级成「从首页点进网易云」的二级页，接的仍是同一套 `NeteaseAPI`。
+/// **这块是上一版 `MusicView` 的搜索 / 歌单 / 播放入口，逻辑一个字没改**，接的仍是同一套 `NeteaseAPI`。
+///
+/// 2026-12-17（真机 build135）：用户原话「网易云你又出来了一个那个对吧？……你网易云怎么又出来了一个
+/// 那个二级菜单」。以前它是 `MusicPlayerView` 上再盖的一层 `.fullScreenCover`（自带顶栏 +「返回音乐」
+/// 胶囊的独立整屏页），播放页上面再套一个整屏页就是用户说的「二级菜单」。
+/// 现在**不再由 `fullScreenCover` 呈现**：它由 `MusicPlayerView` 在同一个页面体系里内联切过来
+/// （播放页整页移出、本页从右往左推进来），返回走宿主传进来的 `onBack`，回到播放页。
+/// 本页内部的功能分层保持不变：切音源 / 登录态 / 网易云登录都是**从下往上的 sheet**，
+/// 「我的设置」「排行榜全集」是真正的下钻页（fullScreenCover）。
 struct MusicCloudBrowser: View {
-    @Environment(\.dismiss) private var dismiss
+    /// 返回播放页（2026-12-17 内嵌化）：由 `MusicPlayerView` 传入，点左上「返回音乐」或左缘右滑时调用。
+    ///
+    /// ⚠️ 这里**不能用 `@Environment(\.dismiss)`**：内嵌后本页属于音乐模块那一层 fullScreenCover，
+    /// `dismiss()` 关掉的会是整个音乐模块，而不是回到播放页。
+    var onBack: () -> Void = {}
     @ObservedObject private var player = MusicPlayer.shared
     /// 网易云登录态（本机 cookie，只在这里读昵称/是否登录）
     @ObservedObject private var ncSession = NeteaseSession.shared
@@ -1003,64 +1014,66 @@ struct MusicCloudBrowser: View {
         // ⚠️ 布局 bug 修复（用户截图 1：整页内容被挤在右侧约 40% 宽的一条，左边一大片空白）。
         // 之前的写法只有 `VStack + ScrollView + padding`，没有一处显式声明「撑满整宽」；
         // 里面最宽的子视图是 132pt 的歌单卡片，某些系统版本会据此把整页算成窄条。
-        // 现在：背景与内容分层，内容每一层都写死 `maxWidth: .infinity`，任何子视图都挤不窄它。
-        ZStack {
-            AppBackground().ignoresSafeArea()
+        // 现在：内容每一层都写死 `maxWidth: .infinity`，任何子视图都挤不窄它。
+        //
+        // 2026-12-17 内嵌化：原来这里是 `ZStack { AppBackground().ignoresSafeArea(); VStack { … } }`。
+        // `AppBackground` 自带 `ignoresSafeArea()`，当 ZStack 的兄弟节点会把所在 ZStack 撑高 ~90pt
+        // （2.97 事故）。本页现在和播放页并列在 `MusicPlayerView.body` 的 ZStack 里，再这么写会把
+        // 播放页的 GeometryReader 一起算歪；所以照 `NeteaseToplistView` / `NeteaseMineView` 的写法，
+        // 背景一律走 `.background { AppBackground().ignoresSafeArea() }`（不参与布局、整屏铺满）。
+        VStack(spacing: 0) {
+            topBar
 
-            VStack(spacing: 0) {
-                topBar
+            searchField
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
 
-                searchField
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
+            // 2026-12-16：搜索音源条（四个音源单选 + 「多音源」开关）——
+            // 用户原话「搜索的话也可以随时切换音源或者多音源同时搜索」。
+            searchSourceBar
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
 
-                // 2026-12-16：搜索音源条（四个音源单选 + 「多音源」开关）——
-                // 用户原话「搜索的话也可以随时切换音源或者多音源同时搜索」。
-                searchSourceBar
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if searchMode {
-                            searchBlock
-                        } else if currentSource != .netease {
-                            // 非网易云音源：接口还没接入 → 明确占位，不拿网易云的推荐/歌单冒充别的音源
-                            sourcePlaceholderBlock(currentSource)
-                        } else if let opened = opened {
-                            playlistBlock(opened)
-                        } else {
-                            // 网易云官方的站位：先「推荐新歌」（能直接点播），再「排行榜」，最后「推荐歌单」。
-                            // 三块各自 loading / 空 / 失败，任何一块挂了另外两块照常显示。
-                            // 登录后最上面再加一块「我的音乐」（我喜欢的 + 我收藏的歌单）——
-                            // 没登录 / 没歌单时它整块不出现，下面三块的位置与原来完全一致。
-                            if ncSession.loggedIn, !mine.isEmpty { mineBlock }
-                            newsongBlock
-                            topBlock
-                            recommendBlock
-                        }
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    if searchMode {
+                        searchBlock
+                    } else if currentSource != .netease {
+                        // 非网易云音源：接口还没接入 → 明确占位，不拿网易云的推荐/歌单冒充别的音源
+                        sourcePlaceholderBlock(currentSource)
+                    } else if let opened = opened {
+                        playlistBlock(opened)
+                    } else {
+                        // 网易云官方的站位：先「推荐新歌」（能直接点播），再「排行榜」，最后「推荐歌单」。
+                        // 三块各自 loading / 空 / 失败，任何一块挂了另外两块照常显示。
+                        // 登录后最上面再加一块「我的音乐」（我喜欢的 + 我收藏的歌单）——
+                        // 没登录 / 没歌单时它整块不出现，下面三块的位置与原来完全一致。
+                        if ncSession.loggedIn, !mine.isEmpty { mineBlock }
+                        newsongBlock
+                        topBlock
+                        recommendBlock
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 14)
-                    .padding(.bottom, 24)
                 }
-                .frame(maxWidth: .infinity)
-
-                if player.song != nil { miniBar }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 24)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity)
+
+            if player.song != nil { miniBar }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background { AppBackground().ignoresSafeArea() }
         // 2026-12-13 三改：**撤掉 `phoneCanvas()`**。
         // 它是在根上套一层 `GeometryReader` + `frame(height: geo.size.height)`，
-        // 而本页本来就直接被 `MusicPlayerView` 的 fullScreenCover 呈现 ——
         // 两层 GeometryReader 叠加后，子视图拿到的宽高提议和真实安全区不一致，
         // 顶栏被挤进状态栏、底行被压出屏幕。用户原话「其他的（评论那些从下弹上的）都能用」，
         // 说明呈现层是好的，问题只出在这层自己加的包装上。
         // 「只适配手机」已经由 TARGETED_DEVICE_FAMILY=1 + UIRequiresFullScreen + 竖屏锁保证，
         // 不需要再在视图层做画布缩放。
-        .aeEdgeSwipeBack { dismiss() }
+        // 左缘右滑返回 = 切回播放页（内嵌后没有可 dismiss 的呈现层，走宿主回调）。
+        .aeEdgeSwipeBack { onBack() }
         .onChange(of: query) { value in scheduleSearch(value) }
         // 在本页登录成功 → 立刻补一次「我的音乐」，不用退出去再进来
         .onChange(of: ncSession.loggedIn) { value in
@@ -1157,8 +1170,8 @@ struct MusicCloudBrowser: View {
     private var topBar: some View {
         HStack(spacing: 8) {
             // 2026-12-16：左上角胶囊文案「网易云」→「返回音乐」（用户原话：「左上角那个改成返回音乐」）。
-            // 行为不变：就是 dismiss 回音乐主页（`MusicPlayerView`）。
-            AEBackPill(title: "返回音乐") { dismiss() }
+            // 2026-12-17 内嵌化：走宿主回调切回播放页（同一页内的返回，不再是关掉一层 fullScreenCover）。
+            AEBackPill(title: "返回音乐") { onBack() }
 
             Spacer(minLength: 0)
 
