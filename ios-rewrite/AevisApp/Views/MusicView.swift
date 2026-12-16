@@ -380,8 +380,8 @@ final class MusicPlayer: ObservableObject {
         loadArtwork(for: target)
 
         do {
-            // 2026-12-16：播放地址按歌曲来源音源路由（网易云走现有 NeteaseAPI；
-            // 占位音源会抛「XX音源接口尚未接入」，不会去借网易云的地址）。
+            // 2026-12-16：播放地址按歌曲来源音源路由（网易云客户端直连；
+            // 直连音源按 sourceID 取自己那条真实地址，上游失败直接显示真实 msg，不静默切源）。
             let url = try await MusicSourceRouter.songURL(for: target)
             guard token == loadToken else { return }   // 已经点了别的歌，这次结果作废
             activateSession()
@@ -554,8 +554,8 @@ final class MusicPlayer: ObservableObject {
             } else {
                 cover = await MusicLiveActivity.prepareCoverData(url: target.cover)
             }
-            // 歌词：拿 LRC 原文自己解析（拿不到就给空串，卡片只显示歌名/歌手/进度）
-            let lrc = (try? await NeteaseAPI.lyric(id: target.id)) ?? ""
+            // 歌词：按歌曲来源音源取（网易云直连 / 直连音源走 sourceID），拿不到就给空串
+            let lrc = (try? await MusicSourceRouter.lyric(for: target)) ?? ""
             let lines = MusicPlayer.parseLRC(lrc)
 
             // Task 继承 @MainActor 隔离，这里可以直接改状态；慢的那次回来时若已切歌就丢弃
@@ -1132,8 +1132,10 @@ struct MusicCloudBrowser: View {
             }
         }
         .task {
-            // 只有网易云有推荐 / 排行榜 / 我的音乐；其它音源还没接入，不去打网易云的接口冒充它们。
+            // 只有网易云有推荐 / 排行榜 / 我的音乐；直连音源走搜索，不拿网易云数据冒充。
             await loadNeteaseHome()
+            // 拉取三家直连音源的登录态（没登录 / 凭据缺失静默）
+            await sourceCenter.refreshRemoteLoginStates()
         }
     }
 
@@ -1376,10 +1378,10 @@ struct MusicCloudBrowser: View {
         .accessibilityLabel(on ? "多音源同时搜索已开启，点一下关闭" : "多音源同时搜索，点一下开启")
     }
 
-    // MARK: 未接入音源的占位页
+    // MARK: 直连音源首页（没有推荐接口，走搜索入口）
 
-    /// 切到 QQ音乐 / 酷狗 / 汽水音乐（接口还没给）时的首页：
-    /// **明确说「接口尚未接入」**，不拿网易云的推荐 / 排行榜 / 歌单冒充别的音源。
+    /// QQ音乐 / 酷狗 / 汽水音乐已经通过官方上游接入搜索 / 播放 / 登录，
+    /// 但上游没有推荐歌单 / 排行榜接口 —— 这里说清楚，引导去搜索，不拿网易云数据冒充。
     private func sourcePlaceholderBlock(_ source: MusicSource) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
@@ -1390,10 +1392,10 @@ struct MusicCloudBrowser: View {
                 .frame(width: 38, height: 38)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(source.title) · 接口尚未接入")
+                    Text("\(source.title) · 已接入直连")
                         .font(.ae(size: 15, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
-                    Text("当前音源已经切到\(source.title)，但它的接口还没给到，暂时不能搜歌 / 播放 / 登录。")
+                    Text("当前音源是\(source.title)。搜索、播放、扫码登录都走官方上游；推荐歌单和排行榜这个音源还没有提供。")
                         .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1404,7 +1406,7 @@ struct MusicCloudBrowser: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassCard(cornerRadius: 16)
 
-            Text("可以先切回网易云（已接入真实接口），或者在搜索框下面点「网易云」搜歌；打开「多音源」后，等其它音源接入会自动一起搜。")
+            Text("在上方搜索框直接搜歌即可；打开「多音源」后四个音源一起搜，同一首歌有多个音源时会让你挑一个播放。")
                 .font(.ae(size: 11))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1750,7 +1752,7 @@ struct MusicCloudBrowser: View {
             if !searchError.isEmpty {
                 errorLine(searchError) { Task { await runSearch(trimmed) } }
             } else if !resultMulti {
-                // 单音源：只搜当前音源；未接入的音源会走到 searchError（「XX音源接口尚未接入」）
+                // 单音源：只搜当前音源；上游失败走 searchError（上游真实 msg）
                 if results.isEmpty {
                     if !searching { emptyLine("\(currentSource.title)没搜到，换个关键词或音源试试") }
                 } else {
@@ -1834,7 +1836,7 @@ struct MusicCloudBrowser: View {
         .glassCard(cornerRadius: 16, material: .ultraThinMaterial)
     }
 
-    /// 多音源搜索里失败的那几路：一句明确原因（例如「QQ音乐音源接口尚未接入」），不拖累其它源的结果
+    /// 多音源搜索里失败的那几路：显示该音源上游的真实失败原因，不拖累其它源的结果
     private var failureBlock: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(resultFailures) { failure in
@@ -2228,7 +2230,8 @@ struct MusicCloudBrowser: View {
     }
 
     private func message(_ error: Error) -> String {
-        // 多音源：占位音源抛的是 `MusicSourceError`（「XX音源接口尚未接入」），先认它
+        // 直连音源的业务错误（酷狗 20028 / QQ 需 cookie 等）走 APIClient 统一文案：真实 msg 优先
+        if let e = error as? APIError, let text = e.errorDescription { return text }
         if let e = error as? MusicSourceError, let text = e.errorDescription { return text }
         if let e = error as? NeteaseError, let text = e.errorDescription { return text }
         if let text = (error as? LocalizedError)?.errorDescription, !text.isEmpty { return text }

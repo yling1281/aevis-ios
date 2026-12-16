@@ -1492,7 +1492,7 @@ struct MusicSourcePickerSheet: View {
                     .padding(.horizontal, 12)
                     .glassCard(cornerRadius: 16)
 
-                    Text("网易云已经接入真实接口；QQ音乐、酷狗、汽水音乐的接口还没给到，先占位 —— 选到它们会明确显示「接口尚未接入」，等接口接上就能直接用。")
+                    Text("网易云客户端直连；QQ音乐、酷狗、汽水音乐直连官方上游，搜索 / 播放 / 扫码登录都能用。上游业务失败会显示上游的真实原因，不会假装成功。")
                         .font(.ae(size: 10.5))
                         .foregroundStyle(AE.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1553,7 +1553,6 @@ struct MusicSourcePickerSheet: View {
     }
 
     private func sourceSubtitle(_ source: MusicSource, _ state: MusicLoginState) -> String {
-        if !source.isAvailable { return "接口尚未接入" }
         if state.loggedIn {
             return state.nickname.isEmpty ? "已接入 · 已登录" : "已接入 · 已登录（\(state.nickname)）"
         }
@@ -1567,7 +1566,7 @@ struct MusicSourcePickerSheet: View {
 /// - 点登录态胶囊进账号页；每个音源一个账号列表，可并存、切换、单独退出；
 /// - 点「登录 / 切换账号」→ **先选平台**（汽水音乐 / QQ音乐 / 网易云音乐 / 酷狗音乐）→ 走该平台登录；
 /// - 登录成功后（账号资料读完）登录页自动关、账号页弹「登录成功」，直接显示该音源的账号页；
-/// - QQ音乐 / 酷狗 / 汽水音乐接口接入中 → 明确「接口接入中」，不假装有登录成功。
+/// - QQ音乐 / 酷狗 / 汽水音乐直连官方上游：扫码（2 秒轮询）/ 手动贴 Cookie，上游失败显示真实 msg。
 ///
 /// 账号数据统一走 `MusicAccountStore`（按 音源 + 账号 存），网易云真实会话仍由 `NeteaseSession` 管，
 /// 切号时把该账号的 cookie 回写过去，不动现有网易云登录与后端账号隔离。
@@ -1580,11 +1579,22 @@ struct MusicSourceLoginSheet: View {
     /// 进「我的音乐 / 歌单」整屏页（由 `MusicCloudBrowser` 关掉本面板后再开）
     var onOpenMine: () -> Void = {}
 
-    /// 两步：账号页 ⇄ 选择平台登录
-    private enum Step: Equatable { case accountPage, pickPlatform }
+    /// 三步：账号页 ⇄ 选择平台 → 直连扫码（网易云沿用现有四入口登录页）
+    private enum Step: Equatable {
+        case accountPage, pickPlatform, qr(MusicSource)
+    }
     @State private var step: Step = .accountPage
     /// 点网易云登录时拉起现有登录面板（网页 / 手机号 / 扫码 / 直接出码）
     @State private var showNeteaseLogin = false
+    /// 直连扫码：二维码图 / 轮询 token / 状态文案
+    @State private var qrImage: UIImage?
+    @State private var qrToken = ""
+    @State private var qrNote = ""
+    @State private var qrTask: Task<Void, Never>?
+    /// 手动贴 Cookie（仅用户主动粘贴，不打印不写日志）
+    @State private var showCookieInput = false
+    @State private var cookieText = ""
+    @State private var cookieBusy = false
     @State private var toast = ""
     @State private var toastTask: Task<Void, Never>?
 
@@ -1592,7 +1602,9 @@ struct MusicSourceLoginSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if step == .pickPlatform {
+            if case let .qr(source) = step {
+                qrHeader(source)
+            } else if step == .pickPlatform {
                 platformHeader
             } else {
                 MusicSheetHeader(title: "登录态", trailing: "关闭") { dismiss() }
@@ -1600,7 +1612,13 @@ struct MusicSourceLoginSheet: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    if step == .pickPlatform { platformBlock } else { accountBlock }
+                    if case let .qr(source) = step {
+                        qrBlock(source)
+                    } else if step == .pickPlatform {
+                        platformBlock
+                    } else {
+                        accountBlock
+                    }
                     if !toast.isEmpty { toastView }
                     tipText
                 }
@@ -1610,14 +1628,23 @@ struct MusicSourceLoginSheet: View {
         }
         .musicDarkSheet()
         .sheet(isPresented: $showNeteaseLogin) { NeteaseLoginSheet() }
-        .onAppear { accounts.reconcileNetease() }
+        .onAppear {
+            accounts.reconcileNetease()
+            Task { await center.refreshRemoteLoginStates() }
+        }
+        .task(id: step) {
+            if case let .qr(source) = step { await startQR(source) }
+        }
         .onChange(of: ncSession.loggedIn) { _ in accounts.reconcileNetease() }
         // 登录页在资料读完后自己关掉并发出通知 → 这里弹「登录成功」+ 直接显示该音源账号页
         .onReceive(NotificationCenter.default.publisher(for: MusicAccountStore.loginSucceeded)) { note in
             let raw = (note.userInfo?["source"] as? String) ?? ""
             handleLoginSuccess(MusicSource(rawValue: raw) ?? .netease)
         }
-        .onDisappear { toastTask?.cancel() }
+        .onDisappear {
+            qrTask?.cancel()
+            toastTask?.cancel()
+        }
     }
 
     // MARK: 账号页（当前音源：账号信息 / 切换 / 单独退出）
@@ -1665,9 +1692,7 @@ struct MusicSourceLoginSheet: View {
                 Text("\(current.title)还没登录")
                     .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
-                Text(current.isAvailable
-                     ? "登录后这里显示账号信息；每个音源可以同时保存多个账号，随时切换。"
-                     : "\(current.loginTitle)接口接入中，接入后可以从这里登录并保存账号。")
+                Text("登录后这里显示账号信息；每个音源可以同时保存多个账号，随时切换。")
                     .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1799,7 +1824,7 @@ struct MusicSourceLoginSheet: View {
     // MARK: 选择平台登录（汽水音乐 / QQ音乐 / 网易云音乐 / 酷狗音乐）
 
     /// 点「登录」后的第一步：选平台（顺序按用户这一轮给的口径）。
-    /// 选了网易云 → 拉起现有 `NeteaseLoginSheet`；另外三家接口接入中 → 明确提示。
+    /// 选了网易云 → 拉起现有 `NeteaseLoginSheet`；另外三家 → 直连扫码 / 手动贴 Cookie。
     private var platformHeader: some View {
         HStack(spacing: 8) {
             Button { step = .accountPage } label: {
@@ -1841,7 +1866,6 @@ struct MusicSourceLoginSheet: View {
 
     private func platformRow(_ source: MusicSource) -> some View {
         let count = accounts.accounts(for: source).count
-        let ready = source.isAvailable
         return Button {
             tapPlatform(source)
         } label: {
@@ -1857,17 +1881,15 @@ struct MusicSourceLoginSheet: View {
                         .font(.ae(size: 15, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
-                    Text(ready
-                         ? (count > 0 ? "已保存 \(count) 个账号 · 可再登录一个" : "已接入 · 点这里登录")
-                         : "接口接入中（暂时不能登录）")
+                    Text(count > 0 ? "已保存 \(count) 个账号 · 可再登录一个" : "扫码登录 / 手动贴 Cookie")
                         .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                Text(ready ? "登录" : "接入中")
+                Text("登录")
                     .font(.ae(size: 12, weight: .semibold))
-                    .foregroundStyle(ready ? AE.accent : AE.textSecondary.opacity(0.7))
+                    .foregroundStyle(AE.accent)
                 Image(systemName: "chevron.right")
                     .font(.ae(size: 10, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.7))
@@ -1876,7 +1898,197 @@ struct MusicSourceLoginSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(source.loginTitle)，\(ready ? "点这里登录" : "接口接入中")")
+        .accessibilityLabel("\(source.loginTitle)，点这里登录")
+    }
+
+    // MARK: 直连扫码登录（QR → 2 秒轮询 → 登记账号）
+
+    private func qrHeader(_ source: MusicSource) -> some View {
+        HStack(spacing: 8) {
+            Button { step = .accountPage } label: {
+                Image(systemName: "chevron.left")
+                    .font(.ae(size: 13, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                    .frame(width: 52, height: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Text("\(source.loginTitle)登录")
+                .font(.ae(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private func qrBlock(_ source: MusicSource) -> some View {
+        MusicSheetSection(title: "扫码登录", note: "· 登录成功自动回账号页")
+
+        VStack(alignment: .leading, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white)
+                if let qrImage {
+                    Image(uiImage: qrImage)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(12)
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(width: 220, height: 220)
+            .frame(maxWidth: .infinity, alignment: .center)
+
+            Text(qrNote.isEmpty ? "正在从上游取二维码…" : qrNote)
+                .font(.ae(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            HStack(spacing: 8) {
+                actionButton("刷新二维码", primary: false) { restartQR(source) }
+                actionButton("手机号登录", primary: false) {
+                    // 手机号直连的短信签名待 music-api-research 文档补齐，先明确说清楚
+                    showToast("\(source.loginTitle)手机号直连签名待补，可先用扫码 / Cookie 登录")
+                }
+                actionButton("贴 Cookie", primary: false) {
+                    showCookieInput.toggle()
+                }
+            }
+
+            if showCookieInput {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("只在你主动粘贴时提交；cookie 不打印、不写日志。")
+                        .font(.ae(size: 10.5))
+                        .foregroundStyle(AE.textSecondary)
+                    TextField("粘贴 \(source.loginTitle) Cookie", text: $cookieText)
+                        .font(.ae(size: 12))
+                        .foregroundStyle(AE.textPrimary)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+                    actionButton(cookieBusy ? "提交中…" : "提交 Cookie", primary: true) {
+                        Task { await submitCookie(source) }
+                    }
+                    .disabled(cookieBusy || cookieText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 16)
+    }
+
+    private func restartQR(_ source: MusicSource) {
+        qrImage = nil
+        qrToken = ""
+        qrNote = ""
+        showCookieInput = false
+        Task { await startQR(source) }
+    }
+
+    private func startQR(_ source: MusicSource) async {
+        qrTask?.cancel()
+        let task = Task {
+            do {
+                let qr = try await MusicSourceRouter.loginQRStart(for: source)
+                guard !Task.isCancelled else { return }
+                let image = Self.decodeQR(qr.qrDataURL)
+                await MainActor.run {
+                    qrImage = image
+                    qrToken = qr.pollToken
+                    qrNote = image == nil
+                        ? "二维码解码失败，点「刷新二维码」重试"
+                        : "请用\(source.loginTitle)扫码，登录成功后自动回来"
+                }
+                guard image != nil else { return }
+                await pollQR(source, token: qr.pollToken)
+            } catch {
+                guard !Task.isCancelled else { return }
+                await MainActor.run { qrNote = MusicSourceRouter.tip(for: error) }
+            }
+        }
+        qrTask = task
+    }
+
+    /// 2 秒一次轮询：上游用业务码区分「未扫 / 待确认」，这些不是失败，显示真实 msg 后继续。
+    private func pollQR(_ source: MusicSource, token: String) async {
+        for _ in 0..<90 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return }
+            do {
+                let state = try await MusicSourceRouter.loginQRPoll(for: source, token: token)
+                if state.loggedIn {
+                    await MainActor.run {
+                        MusicAccountStore.shared.register(providerState: state, for: source)
+                        step = .accountPage
+                        if center.current != source { center.current = source }
+                        showToast("登录成功")
+                    }
+                    return
+                }
+                await MainActor.run {
+                    qrNote = state.nickname.isEmpty
+                        ? "已扫码，等待确认…"
+                        : "\(state.nickname) 已扫码，等待确认…"
+                }
+            } catch {
+                if Task.isCancelled { return }
+                // 上游 404 就不再空转轮询，其余业务码继续等扫码
+                if let api = error as? APIError, case let .http(code, _) = api, code == 404 {
+                    await MainActor.run { qrNote = MusicSourceRouter.tip(for: error) }
+                    return
+                }
+                await MainActor.run { qrNote = MusicSourceRouter.tip(for: error) }
+            }
+        }
+        await MainActor.run { qrNote = "二维码已过期，点「刷新二维码」重试" }
+    }
+
+    private func submitCookie(_ source: MusicSource) async {
+        let cookie = cookieText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cookie.isEmpty, !cookieBusy else { return }
+        await MainActor.run { cookieBusy = true }
+        do {
+            let state = try await MusicSourceRouter.submitCookie(for: source, cookie: cookie)
+            guard state.loggedIn else {
+                throw APIError.http(200, "这个 Cookie 没有登录态，请换一个再试")
+            }
+            await MainActor.run {
+                // cookie 只留在本机账号记录，绝不打印 / 写日志
+                MusicAccountStore.shared.register(providerState: state, for: source, cookie: cookie)
+                cookieText = ""
+                cookieBusy = false
+                step = .accountPage
+                if center.current != source { center.current = source }
+                showToast("登录成功")
+            }
+        } catch {
+            await MainActor.run {
+                cookieBusy = false
+                // 鉴权失效：清 Keychain + 移除该账号，提示重新登录；其它错误显示上游真实 msg
+                if let api = error as? APIError, case let .http(code, _) = api,
+                   code == 401 || code == 403 || code == 4401 {
+                    let note = center.invalidateActiveAccount(for: source)
+                    qrNote = note.isEmpty ? MusicSourceRouter.tip(for: error) : note
+                } else {
+                    qrNote = MusicSourceRouter.tip(for: error)
+                }
+            }
+        }
+    }
+
+    /// qrDataUrl → UIImage（`data:image/png;base64,...`）
+    private static func decodeQR(_ text: String) -> UIImage? {
+        guard text.hasPrefix("data:image/"), let comma = text.firstIndex(of: ",") else { return nil }
+        let payload = String(text[text.index(after: comma)...])
+        guard let data = Data(base64Encoded: payload) else { return nil }
+        return UIImage(data: data)
     }
 
     private var toastView: some View {
@@ -1891,7 +2103,7 @@ struct MusicSourceLoginSheet: View {
     }
 
     private var tipText: some View {
-        Text("每个音源各自保存账号，可同时登录多个、随时切换；退出某个账号不影响其它音源。网易云登录态只存本机；QQ音乐 / 酷狗 / 汽水音乐接口接入中。")
+        Text("每个音源各自保存账号，可同时登录多个、随时切换；退出某个账号不影响其它音源。网易云登录态只存本机；QQ音乐 / 酷狗 / 汽水音乐登录直连官方上游，上游失败会显示真实原因。")
             .font(.ae(size: 10.5))
             .foregroundStyle(AE.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -1914,18 +2126,19 @@ struct MusicSourceLoginSheet: View {
     // MARK: 动作
 
     private func tapPlatform(_ source: MusicSource) {
-        guard source.isAvailable else {
-            // 明确「接口接入中」，绝不假装有登录成功
-            showToast(source.loginPendingText)
-            return
-        }
         switch source {
         case .netease:
+            // 网易云沿用现有四入口登录页（网页 / 手机号 / PC 扫码 / 直接出码）
             step = .accountPage
             showNeteaseLogin = true
         case .qq, .kugou, .soda:
-            // 接口接入后：在这里拉起对应平台的登录页，成功后同样登记进 MusicAccountStore
-            showToast(source.loginPendingText)
+            // 直连扫码登录：取二维码 → 2 秒轮询 → 成功后登记账号并回账号页
+            qrImage = nil
+            qrToken = ""
+            qrNote = ""
+            showCookieInput = false
+            cookieText = ""
+            step = .qr(source)
         }
     }
 

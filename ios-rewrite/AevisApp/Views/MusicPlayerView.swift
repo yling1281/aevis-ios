@@ -1387,14 +1387,24 @@ struct MusicPlayerView: View {
             }
         }
 
-        // 本地导入的音频没有网易云歌词：只用本机绑定的那份
-        guard song.id > 0 else { return }
+        // 本地导入的音频没有歌词：只用本机绑定的那份
+        guard song.id != 0 else { return }
 
-        // 先让 MusicStore 也拉一份（全局字幕浮层 / 迷你条都读 store）
-        await store.fetchRemoteLyricsIfNeeded(for: song)
-        if let fetched = try? await NeteaseAPI.lyricDocument(id: song.id) {
+        if song.source == .netease {
+            // 网易云：客户端直连（原生 eapi / GET 两条）
+            await store.fetchRemoteLyricsIfNeeded(for: song)
+            if let fetched = try? await NeteaseAPI.lyricDocument(id: song.id) {
+                doc = fetched
+                if !fetched.lines.isEmpty {
+                    store.adoptParsedLyrics(fetched.lines, for: song.id)
+                }
+            }
+        } else {
+            // 直连音源：按 sourceID 走各自 provider 的上游 LRC
+            guard let raw = try? await MusicSourceRouter.lyric(for: song),
+                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let fetched = NeteaseAPI.parseLyricDocument(raw)
             doc = fetched
-            // 解析到的逐行歌词回填给本机：字幕浮层 / 迷你条也能立刻用
             if !fetched.lines.isEmpty {
                 store.adoptParsedLyrics(fetched.lines, for: song.id)
             }

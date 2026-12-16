@@ -135,6 +135,10 @@ struct NeteaseSong: Identifiable, Equatable {
     /// 全是 `.netease`；其它音源的 provider 返回的结果由 `MusicSourceRouter` 统一打标。
     var source: MusicSource = .netease
 
+    /// 源内字符串 id（QQ `songmid` / 酷狗 `FileHash` / 汽水 `track_id`）。
+    /// 直连音源取播放地址 / 歌词都用它；网易云 / 本地音频留空 → 用 `id`（Int64）。
+    var sourceID: String = ""
+
     var isPaid: Bool { fee == 1 || fee == 4 }
 
     /// `03:47`
@@ -2035,42 +2039,87 @@ enum MusicSource: String, CaseIterable, Codable, Identifiable, Hashable {
         }
     }
 
-    /// 接口是否已真正接入（目前只有网易云 = true）。
-    var isAvailable: Bool {
-        switch self {
-        case .netease: return true
-        case .qq, .kugou, .soda: return false
-        }
-    }
+    /// 四家全部 iOS 端本地直连：网易云用现有 NeteaseAPI；QQ/酷狗/汽水用各自 provider。
+    var isAvailable: Bool { true }
 
     /// 「选择平台登录」里的顺序（2026-12-16 追加口径：汽水音乐 / QQ音乐 / 网易云音乐 / 酷狗音乐）。
     static let loginPlatformOrder: [MusicSource] = [.soda, .qq, .netease, .kugou]
-
-    /// 未接入时的登录占位文案（明确「接口接入中」，不假装登录成功）。
-    var loginPendingText: String { "\(loginTitle)接口接入中，暂时不能登录" }
 }
 
 /// 多音源相关的错误。文案直接给用户看，不套自家后端错误码表。
 enum MusicSourceError: LocalizedError, Equatable {
-    /// 该音源接口还没接入（占位 provider）
-    case notImplemented(MusicSource)
+    /// 该音源不支持这个动作（例如网易云沿用客户端直连登录页，不走这三家的扫码流程）
+    case unsupported(String)
 
     var errorDescription: String? {
         switch self {
-        case .notImplemented(let source):
-            return "\(source.title)音源接口尚未接入"
+        case .unsupported(let text): return text
         }
     }
 }
 
-/// 某个音源的登录态快照（网易云读真实 cookie + 资料；占位音源恒为未登录）。
+/// 某个音源的登录态快照（网易云读真实 cookie + 资料；其余读本机账号 + Keychain 凭据）。
 struct MusicLoginState: Equatable {
     var loggedIn: Bool = false
     var nickname: String = ""
     var avatar: String = ""
     var uid: String = ""
+    /// 会员状态占位（直连 provider 返回 vip / vipText；网易云没有统一接口时为 nil）
+    var vip: Bool? = nil
+    var vipText: String = ""
 
     static let loggedOut = MusicLoginState()
+}
+
+/// 上游返回的二维码（data:image/...;base64 + 轮询 token）
+struct MusicQR: Equatable {
+    var qrDataURL: String = ""
+    var pollToken: String = ""
+    var expiresIn: Int = 0
+}
+
+/// 官方上游归一化后的歌曲（QQ `songmid` / 酷狗 `FileHash` / 汽水 `track_id` 都是字符串 id）。
+struct MusicTrack: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let artists: [String]
+    let album: String
+    let cover: URL?
+    let durationMs: Int64
+    let source: MusicSource
+
+    var artistText: String { artists.isEmpty ? "未知歌手" : artists.joined(separator: "/") }
+
+    var durationText: String {
+        guard durationMs > 0 else { return "--:--" }
+        let total = Int(durationMs / 1000)
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    /// 转成现有界面 / 播放器用的 `NeteaseSong`：
+    /// `id` 是稳定的负数（仅作本机缓存键 / 比较），真正的源内 id 放在 `sourceID`。
+    var song: NeteaseSong {
+        NeteaseSong(id: Self.numericID(id),
+                    name: name,
+                    artist: artistText,
+                    album: album,
+                    durationMs: durationMs,
+                    cover: cover,
+                    fee: 0,
+                    source: source,
+                    sourceID: id)
+    }
+
+    /// FNV-1a 摘要取负值，和网易云 / 本地导入的 id 空间错开。
+    private static func numericID(_ text: String) -> Int64 {
+        var hash: UInt64 = 1469598103934665603
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        let positive = Int64(hash & 0x7fff_ffff_ffff_ffff)
+        return -max(positive, 1)
+    }
 }
 
 // MARK: - 多账号（每个音源一个账号列表，可并存 / 切换 / 单独退出）
@@ -2098,9 +2147,14 @@ struct MusicAccount: Codable, Identifiable, Equatable {
     var loginNote: String = ""
     /// 登录 / 记录时间（Unix 秒）
     var addedAt: Double = 0
-    /// 该账号的会话凭据，只存本机 UserDefaults，不上云。
-    /// 网易云 = 完整 cookie 串；其余音源接入后填各自的 token/cookie。
+    /// 会话凭据（网易云 cookie / 各音源 token）：**只在内存里临时持有**，实际长存 Keychain。
+    /// 不参与 Codable → UserDefaults 快照里永远没有 cookie / token。
     var credential: String? = nil
+
+    /// 只持久化展示字段；`credential` 明确排除，Keychain 才是凭据唯一落点。
+    private enum CodingKeys: String, CodingKey {
+        case id, source, uid, nickname, avatar, vip, loginNote, addedAt
+    }
 
     var displayName: String { nickname.isEmpty ? "已登录账号" : nickname }
 
@@ -2137,6 +2191,8 @@ final class MusicAccountStore: ObservableObject {
     private init() {
         load()
         loadedForKey = storageKey
+        // 启动时从 Keychain 恢复每个账号的凭据（App 重启后不用重新登录）
+        hydrateCredentials()
         // Aevis 账号切换 → 整份换成新账号的（跟 MusicStore / NeteaseSession 同一口径）
         scopeObserver = NotificationCenter.default.addObserver(
             forName: .aevisAccountScopeChanged, object: nil, queue: .main
@@ -2145,6 +2201,17 @@ final class MusicAccountStore: ObservableObject {
         }
         // 老用户已经有网易云登录态 → 启动时补登记进多账号列表
         reconcileNetease()
+    }
+
+    /// 从 Keychain 把凭据填回内存中的 `MusicAccount.credential`（不写盘、不打印）
+    private func hydrateCredentials() {
+        for source in MusicSource.allCases {
+            guard var list = accounts[source] else { continue }
+            for index in list.indices {
+                list[index].credential = MusicCredentialStore.read(account: list[index])
+            }
+            accounts[source] = list
+        }
     }
 
     func accounts(for source: MusicSource) -> [MusicAccount] {
@@ -2173,7 +2240,9 @@ final class MusicAccountStore: ObservableObject {
             NeteaseAPI.scopeDidChange(purgeCookies: true)
             NeteaseSession.shared.refresh()
         case .qq, .kugou, .soda:
-            // 接口接入后：在这里把该账号凭据回写进对应 provider 的会话
+            // 三家 provider 每次请求都从 Keychain 按当前账号读凭据，无需内存会话
+            guard let credential = MusicCredentialStore.read(account: hit),
+                  !credential.isEmpty else { return false }
             break
         }
         activeIDs[source] = accountID
@@ -2188,6 +2257,8 @@ final class MusicAccountStore: ObservableObject {
         guard var list = accounts[source],
               let index = list.firstIndex(where: { $0.id == account.id }) else { return }
         let wasActive = activeIDs[source] == account.id
+        // 退出 = 从 Keychain 抹掉凭据（UserDefaults 快照本来就没有）
+        MusicCredentialStore.delete(account: account)
         list.remove(at: index)
         accounts[source] = list.isEmpty ? nil : list
 
@@ -2201,6 +2272,12 @@ final class MusicAccountStore: ObservableObject {
             if source == .netease { NeteaseSession.shared.signOut() }
         }
         persist()
+    }
+
+    /// 上游返回鉴权失效（cookie / token 不被接受）→ 清凭据 + 移除该账号，界面提示重新登录。
+    func invalidate(_ account: MusicAccount) {
+        MusicCredentialStore.delete(account: account)
+        signOut(account)
     }
 
     /// 和网易云真实会话对账：已登录 → 登记进账号列表并标为当前；未登录 → 清当前标记（账号记录保留）。
@@ -2237,21 +2314,80 @@ final class MusicAccountStore: ObservableObject {
             list[index].nickname = NeteaseAPI.profileNickname
             list[index].avatar = NeteaseAPI.profileAvatar
             list[index].credential = cookie
+            MusicCredentialStore.save(cookie, account: list[index])
         } else {
-            list.append(MusicAccount(id: id,
-                                     source: .netease,
-                                     uid: uid,
-                                     nickname: NeteaseAPI.profileNickname,
-                                     avatar: NeteaseAPI.profileAvatar,
-                                     vip: nil,
-                                     loginNote: "网易云官方登录",
-                                     addedAt: Date().timeIntervalSince1970,
-                                     credential: cookie))
+            let account = MusicAccount(id: id,
+                                       source: .netease,
+                                       uid: uid,
+                                       nickname: NeteaseAPI.profileNickname,
+                                       avatar: NeteaseAPI.profileAvatar,
+                                       vip: nil,
+                                       loginNote: "网易云官方登录",
+                                       addedAt: Date().timeIntervalSince1970,
+                                       credential: cookie)
+            MusicCredentialStore.save(cookie, account: account)
+            list.append(account)
         }
         accounts[.netease] = list
         if makeActive || activeIDs[.netease] == nil || !list.contains(where: { $0.id == activeIDs[.netease] }) {
             activeIDs[.netease] = id
         }
+        persist()
+    }
+
+    /// 直连音源扫码 / 手动 cookie 登录成功后登记账号（按 音源 + uid 一条，可多账号并存）。
+    /// cookie 只在本机账号记录里按需保存，不打印、不上传、不进日志。
+    @discardableResult
+    func register(providerState: MusicLoginState,
+                  for source: MusicSource,
+                  cookie: String? = nil) -> MusicAccount {
+        let reportedUID = providerState.uid.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = cookie.map { Self.stableKey($0) } ?? ""
+        // 上游没回 uid（例如只验了 cookie）→ 用凭据摘要当稳定 uid，Keychain key 才有落点
+        let uid = reportedUID.isEmpty ? (fallback.isEmpty ? "pending" : fallback) : reportedUID
+        let id = "\(source.rawValue):\(uid)"
+        let account = MusicAccount(id: id,
+                                   source: source,
+                                   uid: uid,
+                                   nickname: providerState.nickname,
+                                   avatar: providerState.avatar,
+                                   vip: providerState.vip,
+                                   loginNote: cookie == nil ? "扫码登录" : "手动 Cookie 登录",
+                                   addedAt: Date().timeIntervalSince1970,
+                                   credential: cookie)
+        var list = accounts[source] ?? []
+        if let index = list.firstIndex(where: { $0.id == id }) {
+            var updated = list[index]
+            updated.uid = uid
+            updated.nickname = account.nickname
+            updated.avatar = account.avatar
+            updated.vip = account.vip
+            updated.credential = cookie ?? updated.credential
+            list[index] = updated
+        } else {
+            list.append(account)
+        }
+        accounts[source] = list
+        activeIDs[source] = id
+        let finalAccount = list.first { $0.id == id } ?? account
+        if let cookie, !cookie.isEmpty {
+            // 长存 Keychain（key = music.<source>.<uid>）；不写 UserDefaults、不打印
+            MusicCredentialStore.save(cookie, account: finalAccount)
+        }
+        persist()
+        return finalAccount
+    }
+
+    /// 上游登录态变化时刷新已有账号的昵称 / VIP 占位，不新建账号。
+    func applyRemoteState(_ state: MusicLoginState, for source: MusicSource) {
+        guard let id = activeIDs[source], var list = accounts[source],
+              let index = list.firstIndex(where: { $0.id == id }) else { return }
+        let changed = list[index].nickname != state.nickname || list[index].vip != state.vip
+        guard changed else { return }
+        list[index].nickname = state.nickname.isEmpty ? list[index].nickname : state.nickname
+        list[index].avatar = state.avatar.isEmpty ? list[index].avatar : state.avatar
+        list[index].vip = state.vip
+        accounts[source] = list
         persist()
     }
 
@@ -2291,7 +2427,29 @@ final class MusicAccountStore: ObservableObject {
             snap.active[source.rawValue] = id
         }
         guard let data = try? JSONEncoder().encode(snap) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
+        let d = UserDefaults.standard
+        d.set(data, forKey: storageKey)
+
+        // 同步「当前账号」镜像：provider 在非隔离 async 上下文要按 uid 找 Keychain 凭据
+        for source in MusicSource.allCases {
+            let profilePrefix = "aevisMusicActiveProfile.\(source.rawValue)."
+            let uidKey = MusicCredentialStore.activeUIDKey(source)
+            if let account = activeIDs[source].flatMap({ id in accounts[source]?.first { $0.id == id } }) {
+                d.set(account.uid, forKey: uidKey)
+                d.set(account.nickname, forKey: profilePrefix + "nick")
+                d.set(account.avatar, forKey: profilePrefix + "avatar")
+                if let vip = account.vip {
+                    d.set(vip, forKey: profilePrefix + "vip")
+                } else {
+                    d.removeObject(forKey: profilePrefix + "vip")
+                }
+            } else {
+                d.removeObject(forKey: uidKey)
+                d.removeObject(forKey: profilePrefix + "nick")
+                d.removeObject(forKey: profilePrefix + "avatar")
+                d.removeObject(forKey: profilePrefix + "vip")
+            }
+        }
     }
 
     /// uid 还没拿到时用 cookie 的摘要做账号 id（FNV-1a 风格，够稳定就行）
@@ -2305,61 +2463,650 @@ final class MusicAccountStore: ObservableObject {
     }
 }
 
-/// 单个音源的接入点。接新音源 = 实现这个协议 + 在 `MusicSourceRouter.providers` 里替换占位。
+/// 单个音源的接入点。网易云客户端直连；QQ / 酷狗 / 汽水走官方上游。
+///
+/// 2026-12-16 直连方案：歌曲 id 统一用字符串（QQ `songmid` / 酷狗 `FileHash` / 汽水 `track_id`
+/// 都装不进 Int64），搜索返回归一化的 `MusicTrack`，登录态 / 二维码都从各家上游异步读取。
 protocol MusicSourceProvider {
     var source: MusicSource { get }
-    /// 真实接口是否已接入（false = 占位：所有调用都抛 `notImplemented`）
     var isAvailable: Bool { get }
-    func search(keyword: String, limit: Int) async throws -> [NeteaseSong]
-    func songURL(id: Int64) async throws -> URL
-    func lyric(id: Int64) async throws -> String
-    func loginState() -> MusicLoginState
+    func search(keyword: String, limit: Int) async throws -> [MusicTrack]
+    func songURL(id: String, quality: String?) async throws -> URL
+    func lyric(id: String) async throws -> String
+    func loginState() async throws -> MusicLoginState
+    func loginQRStart() async throws -> MusicQR
+    func loginQRPoll(_ token: String) async throws -> MusicLoginState
+    /// 手动粘贴 cookie 的登录方式（只有用户主动粘贴时才调用）
+    func submitCookie(_ cookie: String) async throws -> MusicLoginState
 }
 
-/// 网易云：包现有 `NeteaseAPI`（唯一已接入的真实音源）。
+/// 网易云：包现有 `NeteaseAPI`，继续保持客户端直连（登录走现有四入口面板）。
 struct NeteaseMusicProvider: MusicSourceProvider {
     let source: MusicSource = .netease
     var isAvailable: Bool { true }
 
-    func search(keyword: String, limit: Int) async throws -> [NeteaseSong] {
-        try await NeteaseAPI.search(keyword: keyword, limit: limit)
+    func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
+        let songs = try await NeteaseAPI.search(keyword: keyword, limit: limit)
+        return songs.map { song in
+            MusicTrack(id: String(song.id),
+                       name: song.name,
+                       artists: song.artist.isEmpty ? [] : song.artist.components(separatedBy: "/"),
+                       album: song.album,
+                       cover: song.cover,
+                       durationMs: song.durationMs,
+                       source: .netease)
+        }
     }
 
-    func songURL(id: Int64) async throws -> URL {
-        try await NeteaseAPI.songURL(id: id)
+    func songURL(id: String, quality: String?) async throws -> URL {
+        guard let numeric = Int64(id) else { throw MusicSourceError.unsupported("网易云歌曲 id 无效") }
+        return try await NeteaseAPI.songURL(id: numeric, level: quality ?? "exhigh")
     }
 
-    func lyric(id: Int64) async throws -> String {
-        try await NeteaseAPI.lyric(id: id)
+    func lyric(id: String) async throws -> String {
+        guard let numeric = Int64(id) else { throw MusicSourceError.unsupported("网易云歌曲 id 无效") }
+        return try await NeteaseAPI.lyric(id: numeric)
     }
 
-    func loginState() -> MusicLoginState {
+    func loginState() async throws -> MusicLoginState {
         MusicLoginState(loggedIn: NeteaseAPI.isLoggedIn,
                         nickname: NeteaseAPI.profileNickname,
                         avatar: NeteaseAPI.profileAvatar,
                         uid: NeteaseAPI.profileUID)
     }
+
+    // 网易云沿用现有 `NeteaseLoginSheet`（网页 / 手机号 / PC 扫码 / 直接出码），不走官方上游 QR
+    func loginQRStart() async throws -> MusicQR {
+        throw MusicSourceError.unsupported("网易云请从现有登录入口登录")
+    }
+
+    func loginQRPoll(_ token: String) async throws -> MusicLoginState {
+        throw MusicSourceError.unsupported("网易云请从现有登录入口登录")
+    }
+
+    func submitCookie(_ cookie: String) async throws -> MusicLoginState {
+        throw MusicSourceError.unsupported("网易云请从现有登录入口登录")
+    }
 }
 
-/// 占位 provider：接口还没给到。统一抛 `notImplemented`（界面显示「XX音源接口尚未接入」），
-/// 不崩溃、不返回假数据。后续真实 provider 到位后在 `MusicSourceRouter.providers` 里替换它。
-struct PendingMusicProvider: MusicSourceProvider {
+// MARK: - 音源凭据（Keychain，长存）
+//
+// 三个音源的 cookie / token 只进 Keychain（key = music.<source>.<uid>），
+// UserDefaults 的账号快照里**不存任何凭据**。App 重启自动恢复；失效时清掉并提示重登。
+// 日志永远不打印 cookie / token。
+
+enum MusicCredentialStore {
+    private static let service = "aevis.music.credential"
+
+    /// 当前账号 uid 的镜像键（由 `MusicAccountStore.persist()` 同步写）。
+    /// provider 是非隔离的 async 上下文，不能直接读 @MainActor 的 MusicAccountStore，
+    /// 所以「当前是谁 / 凭据在哪一把钥匙下」走这份 UserDefaults 镜像。
+    static func activeUIDKey(_ source: MusicSource) -> String {
+        "aevisMusicActiveUID.\(source.rawValue)"
+    }
+
+    /// 非隔离读取当前账号的登录态展示字段（昵称 / 头像 / 会员占位）
+    static func activeState(for source: MusicSource) -> MusicLoginState {
+        let d = UserDefaults.standard
+        guard let uid = d.string(forKey: activeUIDKey(source)), !uid.isEmpty else { return .loggedOut }
+        let prefix = "aevisMusicActiveProfile.\(source.rawValue)."
+        let vip = d.object(forKey: prefix + "vip") as? Bool
+        return MusicLoginState(loggedIn: true,
+                               nickname: d.string(forKey: prefix + "nick") ?? "",
+                               avatar: d.string(forKey: prefix + "avatar") ?? "",
+                               uid: uid,
+                               vip: vip)
+    }
+
+    /// 非隔离读取当前账号的 Keychain 凭据（每次请求都按账号取，切换账号立即生效）
+    static func currentCredential(for source: MusicSource) -> String? {
+        let d = UserDefaults.standard
+        guard let uid = d.string(forKey: activeUIDKey(source)), !uid.isEmpty else { return nil }
+        return read(source: source, uid: uid)
+    }
+
+    static func key(source: MusicSource, uid: String) -> String {
+        "music.\(source.rawValue).\(uid)"
+    }
+
+    /// `MusicAccount.id` 形如 `qq:<uid>`，直接换成 keychain 的 account 名
+    static func key(account: MusicAccount) -> String {
+        "music." + account.id.replacingOccurrences(of: ":", with: ".")
+    }
+
+    static func save(_ value: String, source: MusicSource, uid: String) {
+        guard !value.isEmpty else { return }
+        Keychain.write(service: service, account: key(source: source, uid: uid), value: value)
+    }
+
+    static func save(_ value: String, account: MusicAccount) {
+        guard !value.isEmpty else { return }
+        Keychain.write(service: service, account: key(account: account), value: value)
+    }
+
+    static func read(source: MusicSource, uid: String) -> String? {
+        Keychain.read(service: service, account: key(source: source, uid: uid))
+    }
+
+    static func read(account: MusicAccount) -> String? {
+        Keychain.read(service: service, account: key(account: account))
+    }
+
+    static func delete(account: MusicAccount) {
+        Keychain.delete(service: service, account: key(account: account))
+    }
+}
+
+// MARK: - 多路线（默认官方域名 + `/v1/app/hotcfg` 的 musicRoutes 热更覆盖）
+
+/// 一家音源的一条候选直连路线（base 是官方 API 域名，不含具体接口路径）
+struct MusicRoute: Codable, Equatable {
+    var base: String
+    var name: String = ""
+}
+
+/// 路线表：① 内置默认；② 热更 `data.musicRoutes` 覆盖；③ 最近成功的路线排到最前。
+/// 热更读不到（后端还没发这个字段）就用内置默认，绝不崩。
+enum MusicRouteStore {
+    private static let preferredPrefix = "aevisMusicPreferredRoute."
+    private static var hotRoutes: [MusicSource: [MusicRoute]] = [:]
+
+    /// 内置默认路线：至少两条/家。具体签名与路径由 `docs/MUSIC-SOURCES-API.md` 定义，
+    /// 文档补充后只需改这里 + 各 provider 的 path builder。
+    static let defaults: [MusicSource: [MusicRoute]] = [
+        .qq: [
+            MusicRoute(base: "https://c.y.qq.com", name: "QQ音乐官方 API"),
+            MusicRoute(base: "https://y.qq.com", name: "QQ音乐备线")
+        ],
+        .kugou: [
+            MusicRoute(base: "https://songservice.kugou.com", name: "酷狗官方 API"),
+            MusicRoute(base: "https://api.kugou.com", name: "酷狗备线")
+        ],
+        .soda: [
+            MusicRoute(base: "https://api.qishui.com", name: "汽水官方 API"),
+            MusicRoute(base: "https://luna.qishui.com", name: "汽水备线")
+        ]
+    ]
+
+    /// 从 bootstrap 快照读热更路线（`BootstrapStore.snapshot.hotcfg.musicRoutes`），
+    /// 结构：`{source:{routes:[String 或 {base,name}], enabled:true}}`。
+    private static func loadHotRoutesIfNeeded() {
+        guard let hotcfg = BootstrapStore.snapshot?.hotcfg,
+              let raw = hotcfg["musicRoutes"] as? [String: Any] else { return }
+        var parsed: [MusicSource: [MusicRoute]] = [:]
+        for source in [MusicSource.qq, .kugou, .soda] {
+            guard let entry = raw[source.rawValue] as? [String: Any],
+                  (entry["enabled"] as? Bool ?? true) else { continue }
+            let items = entry["routes"] as? [Any] ?? []
+            let routes: [MusicRoute] = items.compactMap { item in
+                if let text = item as? String {
+                    return text.isEmpty ? nil : MusicRoute(base: text)
+                }
+                if let dict = item as? [String: Any] {
+                    let base = (dict["base"] as? String) ?? (dict["url"] as? String)
+                    guard let base, !base.isEmpty else { return nil }
+                    return MusicRoute(base: base, name: (dict["name"] as? String) ?? "")
+                }
+                return nil
+            }
+            if !routes.isEmpty { parsed[source] = routes }
+        }
+        hotRoutes = parsed
+    }
+
+    static func routes(for source: MusicSource) -> [MusicRoute] {
+        loadHotRoutesIfNeeded()
+        let list = hotRoutes[source] ?? defaults[source] ?? []
+        guard let preferred = UserDefaults.standard.string(forKey: preferredPrefix + source.rawValue) else {
+            return list
+        }
+        return list.sorted { a, b in (a.base == preferred) && (b.base != preferred) }
+    }
+
+    /// 某条路线成功 → 记住，下次先用它（只记 base，热更下线后自动回到内置默认）
+    static func noteSuccess(_ route: MusicRoute, for source: MusicSource) {
+        UserDefaults.standard.set(route.base, forKey: preferredPrefix + source.rawValue)
+    }
+}
+
+// MARK: - 直连传输（每条路线独立请求，失败自动切下一条）
+
+/// 三家 provider 共用的请求器：按路线顺序试，超时 / HTTP 5xx / 业务错误码都切下一条；
+/// 全部失败时把**最后一条真实错误**抛给界面，不用自家后端，也不伪造成功。
+struct MusicDirectClient {
     let source: MusicSource
-    var isAvailable: Bool { false }
 
-    func search(keyword: String, limit: Int) async throws -> [NeteaseSong] {
-        throw MusicSourceError.notImplemented(source)
+    /// 当前账号的 cookie / token 作为该音源的鉴权头（从 Keychain 读，绝不打印）
+    private func authHeaders() -> [String: String] {
+        guard let credential = MusicCredentialStore.currentCredential(for: source),
+              !credential.isEmpty else { return [:] }
+        switch source {
+        case .qq, .kugou, .soda:
+            return ["Cookie": credential]
+        case .netease:
+            return [:]
+        }
     }
 
-    func songURL(id: Int64) async throws -> URL {
-        throw MusicSourceError.notImplemented(source)
+    func fetch<T>(path: (MusicRoute) -> String?,
+                  method: String = "GET",
+                  body: [String: Any]? = nil,
+                  extraHeaders: [String: String] = [:],
+                  parse: (Data) throws -> T) async throws -> T {
+        let routes = MusicRouteStore.routes(for: source)
+        guard !routes.isEmpty else {
+            throw APIError.http(0, "\(source.title)还没有可用路线，请稍后再试")
+        }
+        var lastError: Error?
+        for route in routes {
+            guard let suffix = path(route),
+                  let url = URL(string: route.base + suffix) else { continue }
+            var request = URLRequest(url: url)
+            request.httpMethod = method
+            request.timeoutInterval = 12
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            for (key, value) in authHeaders() { request.setValue(value, forHTTPHeaderField: key) }
+            for (key, value) in extraHeaders { request.setValue(value, forHTTPHeaderField: key) }
+            if let body {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            }
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                // 超时 / 5xx / 4xx → 记下错误并切下一条；业务错误由 parse 抛错后同样切路线
+                guard (200..<300).contains(status) else {
+                    lastError = APIError.http(status, "")
+                    continue
+                }
+                let value = try parse(data)
+                MusicRouteStore.noteSuccess(route, for: source)
+                return value
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? APIError.http(0, "\(source.title)所有路线都连不上")
     }
 
-    func lyric(id: Int64) async throws -> String {
-        throw MusicSourceError.notImplemented(source)
+    /// 取图片 / 原始响应（二维码用；JSONP 解析由 provider 自己处理）
+    func fetchData(path: (MusicRoute) -> String?,
+                   method: String = "GET",
+                   body: [String: Any]? = nil) async throws -> (Data, [String: String]) {
+        let routes = MusicRouteStore.routes(for: source)
+        guard !routes.isEmpty else { throw APIError.http(0, "\(source.title)还没有可用路线") }
+        var lastError: Error?
+        for route in routes {
+            guard let suffix = path(route),
+                  let url = URL(string: route.base + suffix) else { continue }
+            var request = URLRequest(url: url)
+            request.httpMethod = method
+            request.timeoutInterval = 12
+            for (key, value) in authHeaders() { request.setValue(value, forHTTPHeaderField: key) }
+            if let body {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            }
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                guard (200..<300).contains(status) else {
+                    lastError = APIError.http(status, "")
+                    continue
+                }
+                let headers = (response as? HTTPURLResponse)?.allHeaderFields ?? [:]
+                let strings = Dictionary(uniqueKeysWithValues: headers.compactMap { key, value in
+                    (key as? String).map { ($0, "\(value)") }
+                })
+                MusicRouteStore.noteSuccess(route, for: source)
+                return (data, strings)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? APIError.http(0, "\(source.title)所有路线都连不上")
+    }
+}
+
+// MARK: - 三家本地直连 provider
+
+/// 直连 provider 的公共解析工具（JSON / JSONP / http→https / 字符串字段）
+enum MusicDirectParse {
+    static func object(_ data: Data) throws -> [String: Any] {
+        var text = String(data: data, encoding: .utf8) ?? ""
+        // QQ 上游返回 JSONP：callback({...});  → 截出 {...}
+        if let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}") {
+            text = String(text[open...close])
+        }
+        guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
+              let object = value as? [String: Any] else {
+            throw APIError.decode("音源返回的数据看不懂（可能改了接口）")
+        }
+        return object
     }
 
-    func loginState() -> MusicLoginState { .loggedOut }
+    static func string(_ value: Any?) -> String {
+        if let text = value as? String { return text }
+        if let number = value as? NSNumber { return number.stringValue }
+        return ""
+    }
+
+    static func int(_ value: Any?) -> Int {
+        if let number = value as? Int { return number }
+        if let number = value as? NSNumber { return number.intValue }
+        if let text = value as? String, let parsed = Int(text) { return parsed }
+        return 0
+    }
+
+    static func bool(_ value: Any?) -> Bool {
+        if let flag = value as? Bool { return flag }
+        return int(value) != 0
+    }
+
+    static func https(_ raw: String) -> String {
+        raw.hasPrefix("http://") ? "https://" + raw.dropFirst("http://".count) : raw
+    }
+
+    /// 上游业务错误 → APIError（文案走 `APIClient.userFacingMessage`，真实 msg 优先）
+    static func business(_ code: Int, _ message: String) -> APIError {
+        APIError.http(code, message)
+    }
+
+    static func track(id: String,
+                      name: String,
+                      artists: [String],
+                      album: String,
+                      cover: String,
+                      durationMs: Int64,
+                      source: MusicSource) -> MusicTrack? {
+        guard !id.isEmpty, !name.isEmpty else { return nil }
+        let urlText = https(cover)
+        return MusicTrack(id: id,
+                          name: name,
+                          artists: artists.filter { !$0.isEmpty },
+                          album: album,
+                          cover: urlText.isEmpty ? nil : URL(string: urlText),
+                          durationMs: durationMs,
+                          source: source)
+    }
+}
+
+/// QQ音乐：官方 `c.y.qq.com` 直连。搜索 / 歌词有公开路由；
+/// 播放地址需要用户 Cookie + vkey（Cookie 从 Keychain 读，账号页可粘贴）。
+struct QQMusicProvider: MusicSourceProvider {
+    let source: MusicSource = .qq
+    var isAvailable: Bool { true }
+    private let client = MusicDirectClient(source: .qq)
+
+    func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
+        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let escaped = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
+        let json = try await client.fetch(path: { _ in
+            "/soso/fcgi-bin/client_search_cp?aggr=1&cr=1&flag_qc=0&p=1&n=\(limit)&w=\(escaped)"
+        }, parse: { try MusicDirectParse.object($0) })
+
+        guard let data = json["data"] as? [String: Any],
+              let song = data["song"] as? [String: Any],
+              let rows = song["list"] as? [[String: Any]] else {
+            throw MusicDirectParse.business(MusicDirectParse.int(json["code"]),
+                                            MusicDirectParse.string(json["msg"]))
+        }
+        return rows.compactMap { row in
+            let mid = MusicDirectParse.string(row["songmid"])
+            let singers = (row["singer"] as? [[String: Any]])?.compactMap {
+                MusicDirectParse.string($0["name"])
+            } ?? []
+            let album = (row["album"] as? [String: Any])?["name"]
+            let albummid = MusicDirectParse.string((row["album"] as? [String: Any])?["albummid"])
+            let cover = albummid.isEmpty ? "" : "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albummid).jpg"
+            return MusicDirectParse.track(id: mid,
+                                          name: MusicDirectParse.string(row["songname"]),
+                                          artists: singers,
+                                          album: MusicDirectParse.string(album),
+                                          cover: cover,
+                                          durationMs: Int64(MusicDirectParse.int(row["interval"])) * 1000,
+                                          source: .qq)
+        }
+    }
+
+    func songURL(id: String, quality: String?) async throws -> URL {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
+        let json = try await client.fetch(path: { _ in
+            "/base/fcgi-bin/fcg_music_express_mobile3.fcg?format=json&codec=json&cid=205361747&guid=10000&songmid=\(escaped)&filename=C400\(escaped).m4a"
+        }, parse: { try MusicDirectParse.object($0) })
+        guard let data = json["data"] as? [String: Any],
+              let infos = data["midurlinfo"] as? [[String: Any]],
+              let first = infos.first,
+              let vkey = MusicDirectParse.string(first["vkey"]), !vkey.isEmpty else {
+            // 真实失败：QQ 播放要有效 Cookie + vkey，不说「播放成功」
+            throw APIError.http(200, "QQ音乐播放需要有效登录 Cookie，请在账号页粘贴 Cookie 后重试")
+        }
+        let hosts = ((data["config"] as? [String: Any])?["url"] as? [String]) ?? []
+        let host = hosts.first ?? "https://y.gtimg.cn/music/photo_new"
+        guard let url = URL(string: "\(host)?vkey=\(vkey)&guid=10000&uin=0&fromtag=66") else {
+            throw APIError.http(200, "QQ音乐没有返回可用的播放地址")
+        }
+        return url
+    }
+
+    func lyric(id: String) async throws -> String {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
+        let json = try await client.fetch(path: { _ in
+            "/lyric/fcgi-bin/fcg_query_lyric_new.fcg?g_tk=5381&format=json&nobase64=1&songmid=\(escaped)"
+        }, parse: { try MusicDirectParse.object($0) })
+        return MusicDirectParse.string(json["lyric"])
+    }
+
+    func loginState() async throws -> MusicLoginState {
+        // 直连没有统一 state 接口：以本机账号为准，有效性在上游请求失败时清理
+        return MusicCredentialStore.activeState(for: .qq)
+    }
+
+    // 扫码直连算法（qrsig / ptqrtoken 签名）待 music-api-research 文档补齐，先明确报错
+    func loginQRStart() async throws -> MusicQR {
+        throw MusicSourceError.unsupported("QQ音乐扫码直连签名待补，可先在账号页粘贴 Cookie")
+    }
+
+    func loginQRPoll(_ token: String) async throws -> MusicLoginState {
+        throw MusicSourceError.unsupported("QQ音乐扫码直连签名待补，可先在账号页粘贴 Cookie")
+    }
+
+    func submitCookie(_ cookie: String) async throws -> MusicLoginState {
+        // 用用户资料接口验证 Cookie；失败就把上游真实 msg 抛出去
+        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw APIError.http(200, "Cookie 不能为空") }
+        _ = try await client.fetch(path: { _ in
+            "/v8/fcg-bin/fcg_my_toplist.fcg?format=json&need_new=0"
+        }, extraHeaders: ["Cookie": trimmed], parse: { try MusicDirectParse.object($0) })
+        return MusicLoginState(loggedIn: true, nickname: "", avatar: "", uid: "", vip: nil)
+    }
+}
+
+/// 酷狗音乐：搜索 / 歌词 / 播放 URL 走官方域名；播放上游可能返回业务码（如 20028 需要验证），
+/// 按真实 msg 显示，不伪造链接。
+struct KugouMusicProvider: MusicSourceProvider {
+    let source: MusicSource = .kugou
+    var isAvailable: Bool { true }
+    private let client = MusicDirectClient(source: .kugou)
+
+    func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
+        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let escaped = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
+        let json = try await client.fetch(path: { route in
+            route.base.contains("songservice")
+                ? "/v3/search/service?keyword=\(escaped)&page=1&pagesize=\(limit)"
+                : "/api/v3/search?keyword=\(escaped)&page=1&pagesize=\(limit)"
+        }, parse: { try MusicDirectParse.object($0) })
+
+        // 上游字段名以文档 §2.2 为准；兼容 lists / list 两种包法
+        let data = (json["data"] as? [String: Any]) ?? json
+        let rows = (data["lists"] as? [[String: Any]]) ?? (data["list"] as? [[String: Any]]) ?? []
+        guard !rows.isEmpty else {
+            throw MusicDirectParse.business(MusicDirectParse.int(json["error_code"]),
+                                            MusicDirectParse.string(json["error"]) )
+        }
+        return rows.compactMap { row in
+            let hash = MusicDirectParse.string(row["FileHash"])
+            let singer = MusicDirectParse.string(row["SingerName"])
+            let duration = Int64((Double(MusicDirectParse.string(row["Duration"])) ?? 0) * 1000)
+            return MusicDirectParse.track(id: hash,
+                                          name: MusicDirectParse.string(row["SongName"]),
+                                          artists: singer.isEmpty ? [] : singer.components(separatedBy: "、"),
+                                          album: MusicDirectParse.string(row["AlbumName"]),
+                                          cover: MusicDirectParse.string(row["AlbumImage"]).isEmpty
+                                              ? MusicDirectParse.string(row["Image"])
+                                              : MusicDirectParse.string(row["AlbumImage"]),
+                                          durationMs: duration,
+                                          source: .kugou)
+        }
+    }
+
+    func songURL(id: String, quality: String?) async throws -> URL {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
+        let json = try await client.fetch(path: { _ in
+            "/v1/getmusicurl?hash=\(escaped)&quality=\(quality ?? "128")"
+        }, parse: { try MusicDirectParse.object($0) })
+        let data = (json["data"] as? [String: Any]) ?? json
+        let code = MusicDirectParse.int(json["error_code"])
+        if code != 0 {
+            // 例如 20028「本次请求需要验证」——由 APIClient.userFacingMessage 显示真实 msg
+            throw MusicDirectParse.business(code, MusicDirectParse.string(json["error"]))
+        }
+        let raw = MusicDirectParse.https(MusicDirectParse.string(data["url"]))
+        guard !raw.isEmpty, let url = URL(string: raw) else {
+            throw APIError.http(200, "酷狗没有返回可用的播放地址（上游可能需要验证）")
+        }
+        return url
+    }
+
+    func lyric(id: String) async throws -> String {
+        // 酷狗歌词两步：search 拿 id/accesskey → download 取 lrc
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
+        let search = try await client.fetch(path: { _ in
+            "/search?keyword=&hash=\(escaped)&duration=0"
+        }, parse: { try MusicDirectParse.object($0) })
+        let data = (search["data"] as? [String: Any]) ?? search
+        let candidates = (data["candidates"] as? [[String: Any]]) ?? []
+        guard let first = candidates.first else {
+            throw APIError.http(200, "酷狗没有找到这首歌的歌词")
+        }
+        let lyricID = MusicDirectParse.string(first["id"])
+        let accessKey = MusicDirectParse.string(first["accesskey"])
+        let lrc = try await client.fetch(path: { _ in
+            "/lyric?id=\(lyricID)&accesskey=\(accessKey)&fmt=lrc&decode=true"
+        }, parse: { try MusicDirectParse.object($0) })
+        let payload = (lrc["data"] as? [String: Any]) ?? lrc
+        let text = MusicDirectParse.string(payload["content"])
+        return text.isEmpty ? MusicDirectParse.string(payload["decodeContent"]) : text
+    }
+
+    func loginState() async throws -> MusicLoginState {
+        return MusicCredentialStore.activeState(for: .kugou)
+    }
+
+    func loginQRStart() async throws -> MusicQR {
+        throw MusicSourceError.unsupported("酷狗扫码直连参数待补，可先在账号页粘贴 Cookie")
+    }
+
+    func loginQRPoll(_ token: String) async throws -> MusicLoginState {
+        throw MusicSourceError.unsupported("酷狗扫码直连参数待补，可先在账号页粘贴 Cookie")
+    }
+
+    func submitCookie(_ cookie: String) async throws -> MusicLoginState {
+        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw APIError.http(200, "Cookie 不能为空") }
+        _ = try await client.fetch(path: { _ in "/user/vip/detail" },
+                                   extraHeaders: ["Cookie": trimmed],
+                                   parse: { try MusicDirectParse.object($0) })
+        return MusicLoginState(loggedIn: true, nickname: "", avatar: "", uid: "", vip: nil)
+    }
+}
+
+/// 汽水音乐：签名头 `X-Helios` / `X-Medusa` 与逐字歌词转换待文档补齐；
+/// 音频地址 / 歌词 / 扫码（`/auth/qrcode`）按已知上游路由接，失败显示真实原因。
+struct QishuiMusicProvider: MusicSourceProvider {
+    let source: MusicSource = .soda
+    var isAvailable: Bool { true }
+    private let client = MusicDirectClient(source: .soda)
+
+    func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
+        // 上游搜索需要 PC 签名头，文档还没给算法 → 明确报错，不返回空列表假装「没搜到」
+        throw MusicSourceError.unsupported("汽水搜索需要 X-Helios/X-Medusa 签名，待签名算法补齐")
+    }
+
+    func songURL(id: String, quality: String?) async throws -> URL {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
+        let json = try await client.fetch(path: { _ in "/audio/info?track_id=\(escaped)" },
+                                          parse: { try MusicDirectParse.object($0) })
+        let data = (json["data"] as? [String: Any]) ?? json
+        let raw = MusicDirectParse.https(MusicDirectParse.string(data["audio_url"]))
+        guard !raw.isEmpty, let url = URL(string: raw) else {
+            throw APIError.http(200, "汽水没有返回可用的播放地址")
+        }
+        return url
+    }
+
+    func lyric(id: String) async throws -> String {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
+        let json = try await client.fetch(path: { _ in "/lyric?track_id=\(escaped)" },
+                                          parse: { try MusicDirectParse.object($0) })
+        let data = (json["data"] as? [String: Any]) ?? json
+        // 上游 lrc 可能是逐字格式；标准 LRC 转换待文档补齐，先原样交出去（解析不到就不显示歌词）
+        return MusicDirectParse.string(data["lrc"])
+    }
+
+    func loginState() async throws -> MusicLoginState {
+        return MusicCredentialStore.activeState(for: .soda)
+    }
+
+    func loginQRStart() async throws -> MusicQR {
+        let json = try await client.fetch(path: { _ in "/auth/qrcode" },
+                                          parse: { try MusicDirectParse.object($0) })
+        let data = (json["data"] as? [String: Any]) ?? json
+        let qr = MusicQR(qrDataURL: MusicDirectParse.string(data["qrcode"]),
+                         pollToken: MusicDirectParse.string(data["token"]),
+                         expiresIn: MusicDirectParse.int(data["expire_time"]))
+        guard !qr.qrDataURL.isEmpty, !qr.pollToken.isEmpty else {
+            throw APIError.decode("汽水二维码返回异常")
+        }
+        return qr
+    }
+
+    func loginQRPoll(_ token: String) async throws -> MusicLoginState {
+        let escaped = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? token
+        let json = try await client.fetch(path: { _ in "/auth/qrcode/status?token=\(escaped)" },
+                                          method: "POST",
+                                          body: ["token": token],
+                                          parse: { try MusicDirectParse.object($0) })
+        let data = (json["data"] as? [String: Any]) ?? json
+        let auth = (data["auth"] as? [String: Any]) ?? [:]
+        let uid = MusicDirectParse.string(auth["uid"])
+        return MusicLoginState(loggedIn: !uid.isEmpty,
+                               nickname: MusicDirectParse.string(data["nickname"]),
+                               avatar: MusicDirectParse.string(data["avatar"]),
+                               uid: uid,
+                               vip: nil)
+    }
+
+    func submitCookie(_ cookie: String) async throws -> MusicLoginState {
+        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw APIError.http(200, "Cookie 不能为空") }
+        let json = try await client.fetch(path: { _ in "/auth/me" },
+                                          method: "POST",
+                                          body: ["sessionid": trimmed],
+                                          extraHeaders: ["Cookie": trimmed],
+                                          parse: { try MusicDirectParse.object($0) })
+        let data = (json["data"] as? [String: Any]) ?? json
+        let profile = (data["profile"] as? [String: Any]) ?? [:]
+        let uid = MusicDirectParse.string(profile["uid"])
+        return MusicLoginState(loggedIn: !uid.isEmpty,
+                               nickname: MusicDirectParse.string(profile["nickname"]),
+                               avatar: MusicDirectParse.string(profile["avatar"]),
+                               uid: uid,
+                               vip: nil)
+    }
 }
 
 /// 多音源搜索结果：按音源分组（保持 `MusicSource.allCases` 的固定顺序）。
@@ -2478,31 +3225,47 @@ struct MusicSearchOutcome: Equatable {
 
 /// 音源路由：所有「按音源取数据」的地方都走这里，UI 不直接碰各家的 API。
 enum MusicSourceRouter {
-    /// 全部 provider（顺序同 `MusicSource.allCases`）。接新音源只替换这里对应的那一个。
-    static let providers: [MusicSourceProvider] = MusicSource.allCases.map { source -> MusicSourceProvider in
-        switch source {
-        case .netease: return NeteaseMusicProvider()
-        case .qq, .kugou, .soda: return PendingMusicProvider(source: source)
-        }
-    }
+    /// 全部 provider：四家**全部 iOS 端本地直连上游**，不经过我们后端网关。
+    static let providers: [MusicSourceProvider] = [
+        NeteaseMusicProvider(),
+        QQMusicProvider(),
+        KugouMusicProvider(),
+        QishuiMusicProvider()
+    ]
 
     static func provider(for source: MusicSource) -> MusicSourceProvider {
         if let hit = providers.first(where: { $0.source == source }) { return hit }
-        return PendingMusicProvider(source: source)
+        return NeteaseMusicProvider()
     }
 
-    /// 某个音源当前的登录态
-    static func loginState(for source: MusicSource) -> MusicLoginState {
-        provider(for: source).loginState()
+    // MARK: 登录（异步：上游读态 / 扫码 / 手动 cookie）
+
+    /// 异步读上游登录态（与 `MusicSourceCenter.loginState(for:)` 的同步缓存口径区分开）
+    static func remoteLoginState(for source: MusicSource) async throws -> MusicLoginState {
+        try await provider(for: source).loginState()
     }
 
-    /// 单音源搜索：结果统一打上来源标记（provider 漏设也不会串源）。
+    static func loginQRStart(for source: MusicSource) async throws -> MusicQR {
+        try await provider(for: source).loginQRStart()
+    }
+
+    static func loginQRPoll(for source: MusicSource, token: String) async throws -> MusicLoginState {
+        try await provider(for: source).loginQRPoll(token)
+    }
+
+    static func submitCookie(for source: MusicSource, cookie: String) async throws -> MusicLoginState {
+        try await provider(for: source).submitCookie(cookie)
+    }
+
+    /// 单音源搜索：统一打上来源标记（provider 漏设也不会串源），再转成界面用的 `NeteaseSong`。
+    /// 源内字符串 id 放在 `sourceID`，取播放地址 / 歌词都按它走。
     static func search(keyword: String, source: MusicSource, limit: Int = 30) async throws -> [NeteaseSong] {
-        let provider = provider(for: source)
-        guard provider.isAvailable else { throw MusicSourceError.notImplemented(source) }
-        var rows = try await provider.search(keyword: keyword, limit: limit)
-        for i in rows.indices where rows[i].source != source { rows[i].source = source }
-        return rows
+        let tracks = try await provider(for: source).search(keyword: keyword, limit: limit)
+        return tracks.map { track in
+            var song = track.song
+            song.source = source
+            return song
+        }
     }
 
     /// 多音源同时搜索：每个音源一个并发子任务（TaskGroup），**单源失败只记进 `failures`，
@@ -2555,22 +3318,23 @@ enum MusicSourceRouter {
         return outcome
     }
 
-    /// 播放地址：按歌曲来源路由。占位音源会抛「XX音源接口尚未接入」，不会去借网易云的地址。
+    /// 播放地址：按歌曲来源路由。
+    /// 网易云用 Int64 id 走客户端直连；直连音源用 `sourceID`（QQ songmid / 酷狗 hash / 汽水 track_id）。
+    /// 上游业务失败会原样抛真实 msg，不借别的音源地址、不静默切源。
     static func songURL(for song: NeteaseSong) async throws -> URL {
-        let provider = provider(for: song.source)
-        guard provider.isAvailable else { throw MusicSourceError.notImplemented(song.source) }
-        return try await provider.songURL(id: song.id)
+        let id = song.sourceID.isEmpty ? String(song.id) : song.sourceID
+        return try await provider(for: song.source).songURL(id: id, quality: nil)
     }
 
-    /// 取歌词：按歌曲来源路由。
+    /// 取歌词：按歌曲来源路由（QQ/酷狗/汽水 provider 返回上游 LRC）。
     static func lyric(for song: NeteaseSong) async throws -> String {
-        let provider = provider(for: song.source)
-        guard provider.isAvailable else { throw MusicSourceError.notImplemented(song.source) }
-        return try await provider.lyric(id: song.id)
+        let id = song.sourceID.isEmpty ? String(song.id) : song.sourceID
+        return try await provider(for: song.source).lyric(id: id)
     }
 
-    /// 错误 → 一句人话（`LocalizedError.errorDescription` 优先）。
+    /// 错误 → 一句人话：上游业务码走 `APIClient.userFacingMessage`（真实 msg 优先）。
     static func tip(for error: Error) -> String {
+        if let e = error as? APIError, let text = e.errorDescription { return text }
         if let e = error as? MusicSourceError, let text = e.errorDescription { return text }
         if let e = error as? NeteaseError, let text = e.errorDescription { return text }
         if let text = (error as? LocalizedError)?.errorDescription, !text.isEmpty { return text }
@@ -2603,6 +3367,9 @@ final class MusicSourceCenter: ObservableObject {
         }
     }
 
+    /// 直连音源最近一次 `/login/state` 的快照（异步拉取，UI 是同步读）
+    @Published private(set) var remoteStates: [MusicSource: MusicLoginState] = [:]
+
     private init() {
         let d = UserDefaults.standard
         let raw = d.string(forKey: Self.currentKey) ?? ""
@@ -2610,24 +3377,48 @@ final class MusicSourceCenter: ObservableObject {
         searchAllSources = d.bool(forKey: Self.multiKey)
     }
 
-    /// 某个音源当前的登录态。
+    /// 某个音源当前的登录态（同步读缓存）。
     /// 优先读 `MusicAccountStore` 当前账号（每个音源可多个账号并存、任选一个当前）；
-    /// 网易云再对一次真实 cookie（老的「退出网易云登录」直接清 `NeteaseAPI`，这里要跟着变未登录）。
-    /// 其余三家接口接入前没有账号，走 provider 的占位登录态（恒未登录）。
+    /// 网易云再对一次真实 cookie；直连音源退回最近一次 `/login/state` 快照。
     func loginState(for source: MusicSource) -> MusicLoginState {
         if let active = MusicAccountStore.shared.activeAccount(for: source) {
             if source != .netease || NeteaseAPI.isLoggedIn {
                 return MusicLoginState(loggedIn: true,
                                        nickname: active.nickname,
                                        avatar: active.avatar,
-                                       uid: active.uid)
+                                       uid: active.uid,
+                                       vip: active.vip)
             }
         }
-        return MusicSourceRouter.loginState(for: source)
+        if source == .netease {
+            return MusicLoginState(loggedIn: NeteaseAPI.isLoggedIn,
+                                   nickname: NeteaseAPI.profileNickname,
+                                   avatar: NeteaseAPI.profileAvatar,
+                                   uid: NeteaseAPI.profileUID)
+        }
+        return remoteStates[source] ?? .loggedOut
     }
 
-    /// 当前音源的登录态
-    var currentLoginState: MusicLoginState { loginState(for: current) }
+    /// 异步刷新三家直连音源的登录态：从 Keychain + 本机账号读取，失败静默。
+    /// 上游 token 失效会在具体请求里抛真实错误并清账号。
+    func refreshRemoteLoginStates() async {
+        for source in [MusicSource.qq, .kugou, .soda] {
+            guard let state = try? await MusicSourceRouter.remoteLoginState(for: source) else { continue }
+            remoteStates[source] = state
+            MusicAccountStore.shared.applyRemoteState(state, for: source)
+        }
+    }
+
+    /// 上游返回鉴权失效（401/403/4401 等）时调用：抹掉该音源当前账号的 Keychain 凭据、
+    /// 移除账号记录，并返回一句给用户看的提示。
+    @discardableResult
+    func invalidateActiveAccount(for source: MusicSource) -> String {
+        guard let account = MusicAccountStore.shared.activeAccount(for: source) else { return "" }
+        let name = account.displayName
+        MusicAccountStore.shared.invalidate(account)
+        remoteStates[source] = .loggedOut
+        return "\(source.title)账号 \(name) 登录已失效，请重新登录"
+    }
 
     /// 搜索要打的音源：开了多音源 = 四个全打；否则只打当前音源
     var searchTargets: [MusicSource] {
