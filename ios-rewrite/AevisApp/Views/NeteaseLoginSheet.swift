@@ -497,8 +497,24 @@ struct NeteaseLoginSheet: View {
             if NeteaseAPI.profileUID.isEmpty && NeteaseAPI.profileNickname.isEmpty {
                 // cookie 拿到了但网易云不认（极少见）→ 说清楚，别让用户以为登上了
                 webNote = "登录态已保存，但资料没拉到（可能被风控），先试着听歌，不行就退出重登"
+            } else {
+                // 2026-12-16：资料读到了才算「登录成功」→ 登记多账号 + toast + 自动回账号页
+                finishLogin()
             }
         }
+    }
+
+    /// 2026-12-16 多音源多账号登录收口：
+    /// 1) 把这次登录的 cookie + 昵称 / uid 登记进 `MusicAccountStore`（按 音源 + 账号 存，可多账号并存）；
+    /// 2) 自动关闭登录页，回到该音源的账号页；
+    /// 3) 发通知让账号页弹「登录成功」（`MusicAccountStore.loginSucceeded`）。
+    private func finishLogin() {
+        session.refresh()
+        MusicAccountStore.shared.syncNeteaseSession(makeActive: true)
+        close()
+        NotificationCenter.default.post(name: MusicAccountStore.loginSucceeded,
+                                        object: nil,
+                                        userInfo: ["source": MusicSource.netease.rawValue])
     }
 
     /// 打开官方网页登录（移动版登录页 = 真实浏览器指纹，风控最认这一条）
@@ -584,7 +600,8 @@ struct NeteaseLoginSheet: View {
                 if NeteaseAPI.profileAvatar.isEmpty || NeteaseAPI.profileUID.isEmpty {
                     _ = try? await NeteaseAPI.accountProfile()
                 }
-                session.refresh()
+                // 2026-12-16：登录成功 → 登记多账号 + toast + 自动关闭登录页回账号页
+                finishLogin()
             } catch {
                 phoneDone = false
                 phoneRisk = (error as? NeteaseError)?.isRisk ?? false
@@ -635,7 +652,8 @@ struct NeteaseLoginSheet: View {
                     if NeteaseAPI.profileAvatar.isEmpty || NeteaseAPI.profileUID.isEmpty {
                         _ = try? await NeteaseAPI.accountProfile()
                     }
-                    session.refresh()
+                    // 2026-12-16：扫码确认 = 登录成功 → 登记多账号 + toast + 自动关闭登录页
+                    finishLogin()
                     return
                 case .expired:
                     qrState = .expired

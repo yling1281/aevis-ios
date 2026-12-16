@@ -1561,25 +1561,29 @@ struct MusicSourcePickerSheet: View {
     }
 }
 
-// MARK: - 登录态（当前音源；未登录 → 选渠道登录；已登录 → 展示该渠道状态，可退出 / 换号）
+// MARK: - 登录态 / 账号页（每个音源各自多账号并存 / 切换 / 退出）
 
-/// 用户原话：「第三个登录态，登录态的话默认是当前的一个音源的一个登录态。点进去的话，如果没登录的话，
-/// 可以选择登录，选择哪个就是哪个渠道登录，什么酷狗、QQ 网易云、汽水这四个嘛」。
+/// 用户口径（2026-12-16 追加）：
+/// - 点登录态胶囊进账号页；每个音源一个账号列表，可并存、切换、单独退出；
+/// - 点「登录 / 切换账号」→ **先选平台**（汽水音乐 / QQ音乐 / 网易云音乐 / 酷狗音乐）→ 走该平台登录；
+/// - 登录成功后（账号资料读完）登录页自动关、账号页弹「登录成功」，直接显示该音源的账号页；
+/// - QQ音乐 / 酷狗 / 汽水音乐接口接入中 → 明确「接口接入中」，不假装有登录成功。
 ///
-/// - 顶部「当前音源」：显示当前音源的登录态（头像占位 + 昵称 / 已登录）；已登录时给「切换账号」「退出登录」，
-///   网易云还多一个「我的音乐 / 歌单」入口（老版点头像直接进 `NeteaseMineView`，这个入口不能丢）。
-/// - 下面「选择渠道登录」：固定顺序 酷狗 / QQ音乐 / 网易云 / 汽水音乐。
-///   - 网易云：没登录 → 拉起现有 `NeteaseLoginSheet`（四入口那个）；已登录 → 切到网易云这个渠道。
-///   - 其余三家：接口尚未接入 → 一句明确提示，不崩溃、不假装登录成功。
+/// 账号数据统一走 `MusicAccountStore`（按 音源 + 账号 存），网易云真实会话仍由 `NeteaseSession` 管，
+/// 切号时把该账号的 cookie 回写过去，不动现有网易云登录与后端账号隔离。
 struct MusicSourceLoginSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var center = MusicSourceCenter.shared
+    @ObservedObject private var accounts = MusicAccountStore.shared
     @ObservedObject private var ncSession = NeteaseSession.shared
 
-    /// 进入「我的音乐 / 歌单」整屏页（由 `MusicCloudBrowser` 关掉本面板后再开）
+    /// 进「我的音乐 / 歌单」整屏页（由 `MusicCloudBrowser` 关掉本面板后再开）
     var onOpenMine: () -> Void = {}
 
-    /// 面板里点网易云登录时拉起现有登录面板（网页 / 手机号 / 扫码 / 直接出码）
+    /// 两步：账号页 ⇄ 选择平台登录
+    private enum Step: Equatable { case accountPage, pickPlatform }
+    @State private var step: Step = .accountPage
+    /// 点网易云登录时拉起现有登录面板（网页 / 手机号 / 扫码 / 直接出码）
     @State private var showNeteaseLogin = false
     @State private var toast = ""
     @State private var toastTask: Task<Void, Never>?
@@ -1588,27 +1592,17 @@ struct MusicSourceLoginSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MusicSheetHeader(title: "登录态", trailing: "关闭") { dismiss() }
+            if step == .pickPlatform {
+                platformHeader
+            } else {
+                MusicSheetHeader(title: "登录态", trailing: "关闭") { dismiss() }
+            }
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    currentBlock
-                    channelBlock
-                    if !toast.isEmpty {
-                        Text(toast)
-                            .font(.ae(size: 12, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(Color.white.opacity(0.14), in: Capsule())
-                            .frame(maxWidth: .infinity)
-                            .transition(.opacity)
-                    }
-                    Text("登录态只存在这台手机上：网易云直连 music.163.com，不经过我们的服务器。QQ音乐、酷狗、汽水音乐的接口接入后，登录也会走同一个面板。")
-                        .font(.ae(size: 10.5))
-                        .foregroundStyle(AE.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 2)
+                    if step == .pickPlatform { platformBlock } else { accountBlock }
+                    if !toast.isEmpty { toastView }
+                    tipText
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 28)
@@ -1616,28 +1610,28 @@ struct MusicSourceLoginSheet: View {
         }
         .musicDarkSheet()
         .sheet(isPresented: $showNeteaseLogin) { NeteaseLoginSheet() }
+        .onAppear { accounts.reconcileNetease() }
+        .onChange(of: ncSession.loggedIn) { _ in accounts.reconcileNetease() }
+        // 登录页在资料读完后自己关掉并发出通知 → 这里弹「登录成功」+ 直接显示该音源账号页
+        .onReceive(NotificationCenter.default.publisher(for: MusicAccountStore.loginSucceeded)) { note in
+            let raw = (note.userInfo?["source"] as? String) ?? ""
+            handleLoginSuccess(MusicSource(rawValue: raw) ?? .netease)
+        }
         .onDisappear { toastTask?.cancel() }
     }
 
-    // MARK: 当前音源的登录态
+    // MARK: 账号页（当前音源：账号信息 / 切换 / 单独退出）
 
     @ViewBuilder
-    private var currentBlock: some View {
-        let state = center.loginState(for: current)
-        MusicSheetSection(title: "当前音源", note: "· \(current.title)")
+    private var accountBlock: some View {
+        MusicSheetSection(title: "当前音源", note: "· \(current.loginTitle)")
 
-        if state.loggedIn {
+        if let active = accounts.activeAccount(for: current) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
-                    Text(String((state.nickname.isEmpty ? current.title : state.nickname).first ?? "音"))
-                        .font(.ae(size: 14, weight: .semibold))
-                        .foregroundStyle(current.themeColor)
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(current.themeColor.opacity(0.16)))
-                        .overlay(Circle().stroke(current.themeColor.opacity(0.30), lineWidth: 0.5))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.nickname.isEmpty ? "已登录" : state.nickname)
+                    accountAvatar(active)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(active.displayName)
                             .font(.ae(size: 15, weight: .semibold))
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
@@ -1645,84 +1639,211 @@ struct MusicSourceLoginSheet: View {
                             .font(.ae(size: 11.5))
                             .foregroundStyle(AE.textSecondary)
                             .lineLimit(1)
+                        // 会员状态占位（本轮不调各平台会员接口）
+                        Text(active.vipText)
+                            .font(.ae(size: 10.5, weight: .medium))
+                            .foregroundStyle(AE.textSecondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(AE.textSecondary.opacity(0.12)))
                     }
                     Spacer(minLength: 0)
                 }
 
                 HStack(spacing: 10) {
-                    actionButton("切换账号", primary: false) { switchAccount(state) }
-                    actionButton("退出登录", primary: true) { signOut(state) }
+                    actionButton("切换账号", primary: false) { step = .pickPlatform }
+                    actionButton("退出登录", primary: true) { signOutAccount(active) }
                 }
 
-                if current == .netease {
-                    Button {
-                        onOpenMine()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "music.note.list")
-                                .font(.ae(size: 12, weight: .semibold))
-                            Text("我的音乐 · 我喜欢的 · 我的歌单")
-                                .font(.ae(size: 12.5, weight: .medium))
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right")
-                                .font(.ae(size: 10, weight: .semibold))
-                                .foregroundStyle(AE.textSecondary.opacity(0.7))
-                        }
-                        .foregroundStyle(AE.textPrimary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 40)
-                        .frame(maxWidth: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(AE.textSecondary.opacity(0.10)))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("进入我的音乐和歌单")
-                }
+                if current == .netease { mineLink }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassCard(cornerRadius: 16)
         } else {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("\(current.title) 还没登录")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(current.title)还没登录")
                     .font(.ae(size: 14, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
-                Text("在下面「选择渠道登录」里点一个渠道登录；登录完这里会显示那个渠道的昵称，可以退出或换号。")
+                Text(current.isAvailable
+                     ? "登录后这里显示账号信息；每个音源可以同时保存多个账号，随时切换。"
+                     : "\(current.loginTitle)接口接入中，接入后可以从这里登录并保存账号。")
                     .font(.ae(size: 11.5))
                     .foregroundStyle(AE.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                actionButton("登录", primary: true) { step = .pickPlatform }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassCard(cornerRadius: 16)
         }
-    }
 
-    // MARK: 选择渠道登录（酷狗 / QQ音乐 / 网易云 / 汽水音乐）
-
-    private var channelBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            MusicSheetSection(title: "选择渠道登录", note: "点哪个就用哪个渠道登录")
-            VStack(spacing: 0) {
-                ForEach(Array(MusicSource.loginOrder.enumerated()), id: \.element.id) { pair in
-                    channelRow(pair.element)
-                    if pair.offset != MusicSource.loginOrder.count - 1 {
+        let list = accounts.accounts(for: current)
+        MusicSheetSection(title: "\(current.title)的账号", note: "· \(list.count) 个")
+        VStack(spacing: 0) {
+            if list.isEmpty {
+                Text("还没有已保存的账号，点下面的「登录 / 登录其他账号」加一个。")
+                    .font(.ae(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 12)
+            } else {
+                ForEach(list) { account in
+                    accountRow(account)
+                    if account.id != list.last?.id {
                         Divider().opacity(0.28).padding(.leading, 46)
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .glassCard(cornerRadius: 16)
         }
+        .padding(.horizontal, 12)
+        .glassCard(cornerRadius: 16)
+
+        actionButton(accounts.activeAccount(for: current) == nil ? "登录" : "登录其他账号",
+                     primary: false) { step = .pickPlatform }
     }
 
-    private func channelRow(_ source: MusicSource) -> some View {
-        let state = center.loginState(for: source)
-        let isCurrent = source == center.current
-        let trailing = channelTrailing(source, state)
+    /// 网易云「我的音乐 / 歌单」入口（老版点头像直接进 `NeteaseMineView`，这个入口不能丢）
+    private var mineLink: some View {
+        Button {
+            onOpenMine()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "music.note.list")
+                    .font(.ae(size: 12, weight: .semibold))
+                Text("我的音乐 · 我喜欢的 · 我的歌单")
+                    .font(.ae(size: 12.5, weight: .medium))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.ae(size: 10, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.7))
+            }
+            .foregroundStyle(AE.textPrimary)
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(AE.textSecondary.opacity(0.10)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("进入我的音乐和歌单")
+    }
+
+    private func accountAvatar(_ account: MusicAccount) -> some View {
+        Text(String(account.displayName.first ?? "音"))
+            .font(.ae(size: 14, weight: .semibold))
+            .foregroundStyle(account.source.themeColor)
+            .frame(width: 38, height: 38)
+            .background(Circle().fill(account.source.themeColor.opacity(0.16)))
+            .overlay(Circle().stroke(account.source.themeColor.opacity(0.30), lineWidth: 0.5))
+    }
+
+    /// 账号列表一行：昵称 + 会员状态占位；非当前账号可「切换」，每个账号都能单独「退出」
+    private func accountRow(_ account: MusicAccount) -> some View {
+        let isActive = accounts.activeIDs[account.source] == account.id
+        return HStack(spacing: 10) {
+            accountAvatar(account)
+            Button {
+                if !isActive { switchTo(account) }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(account.displayName)
+                            .font(.ae(size: 14, weight: isActive ? .semibold : .medium))
+                            .foregroundStyle(AE.textPrimary)
+                            .lineLimit(1)
+                        if isActive {
+                            Text("当前")
+                                .font(.ae(size: 9.5, weight: .semibold))
+                                .foregroundStyle(account.source.themeColor)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(account.source.themeColor.opacity(0.16)))
+                        }
+                    }
+                    Text(account.vipText + (account.uid.isEmpty ? "" : " · ID \(account.uid)"))
+                        .font(.ae(size: 10.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isActive)
+
+            if !isActive {
+                Button { switchTo(account) } label: {
+                    Text("切换")
+                        .font(.ae(size: 11.5, weight: .semibold))
+                        .foregroundStyle(AE.accent)
+                        .frame(minHeight: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Button { signOutAccount(account) } label: {
+                Text("退出")
+                    .font(.ae(size: 11.5, weight: .medium))
+                    .foregroundStyle(AE.textSecondary)
+                    .frame(minHeight: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 8)
+    }
+
+    // MARK: 选择平台登录（汽水音乐 / QQ音乐 / 网易云音乐 / 酷狗音乐）
+
+    /// 点「登录」后的第一步：选平台（顺序按用户这一轮给的口径）。
+    /// 选了网易云 → 拉起现有 `NeteaseLoginSheet`；另外三家接口接入中 → 明确提示。
+    private var platformHeader: some View {
+        HStack(spacing: 8) {
+            Button { step = .accountPage } label: {
+                Image(systemName: "chevron.left")
+                    .font(.ae(size: 13, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                    .frame(width: 52, height: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Text("选择平台登录")
+                .font(.ae(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder
+    private var platformBlock: some View {
+        Text("点一个平台走它的登录流程；登录成功后登录页自动关闭，直接回到该音源的账号页。")
+            .font(.ae(size: 11.5))
+            .foregroundStyle(AE.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+        VStack(spacing: 0) {
+            ForEach(Array(MusicSource.loginPlatformOrder.enumerated()), id: \.element.id) { pair in
+                platformRow(pair.element)
+                if pair.offset != MusicSource.loginPlatformOrder.count - 1 {
+                    Divider().opacity(0.28).padding(.leading, 46)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .glassCard(cornerRadius: 16)
+    }
+
+    private func platformRow(_ source: MusicSource) -> some View {
+        let count = accounts.accounts(for: source).count
+        let ready = source.isAvailable
         return Button {
-            tapChannel(source, state: state)
+            tapPlatform(source)
         } label: {
             HStack(spacing: 10) {
                 ZStack {
@@ -1732,32 +1853,21 @@ struct MusicSourceLoginSheet: View {
                 .frame(width: 32, height: 32)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(source.title)
-                            .font(.ae(size: 15, weight: .semibold))
-                            .foregroundStyle(AE.textPrimary)
-                            .lineLimit(1)
-                        if isCurrent {
-                            Text("当前音源")
-                                .font(.ae(size: 9.5, weight: .semibold))
-                                .foregroundStyle(AE.textSecondary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(AE.textSecondary.opacity(0.14)))
-                        }
-                    }
-                    Text(channelSubtitle(source, state))
+                    Text(source.loginTitle)
+                        .font(.ae(size: 15, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
+                    Text(ready
+                         ? (count > 0 ? "已保存 \(count) 个账号 · 可再登录一个" : "已接入 · 点这里登录")
+                         : "接口接入中（暂时不能登录）")
                         .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
                 }
-
                 Spacer(minLength: 0)
-
-                Text(trailing)
+                Text(ready ? "登录" : "接入中")
                     .font(.ae(size: 12, weight: .semibold))
-                    .foregroundStyle(trailingColor(source, state))
-                    .lineLimit(1)
+                    .foregroundStyle(ready ? AE.accent : AE.textSecondary.opacity(0.7))
                 Image(systemName: "chevron.right")
                     .font(.ae(size: 10, weight: .semibold))
                     .foregroundStyle(AE.textSecondary.opacity(0.7))
@@ -1766,26 +1876,26 @@ struct MusicSourceLoginSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(source.title)，\(channelSubtitle(source, state))")
+        .accessibilityLabel("\(source.loginTitle)，\(ready ? "点这里登录" : "接口接入中")")
     }
 
-    private func channelSubtitle(_ source: MusicSource, _ state: MusicLoginState) -> String {
-        if !source.isAvailable { return "接口尚未接入，暂时不能登录" }
-        if state.loggedIn {
-            return state.nickname.isEmpty ? "已登录" : "已登录 · \(state.nickname)"
-        }
-        return "未登录 · 点这里登录"
+    private var toastView: some View {
+        Text(toast)
+            .font(.ae(size: 12, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Color.white.opacity(0.14), in: Capsule())
+            .frame(maxWidth: .infinity)
+            .transition(.opacity)
     }
 
-    private func channelTrailing(_ source: MusicSource, _ state: MusicLoginState) -> String {
-        if !source.isAvailable { return "未接入" }
-        return state.loggedIn ? "已登录" : "登录"
-    }
-
-    private func trailingColor(_ source: MusicSource, _ state: MusicLoginState) -> Color {
-        if !source.isAvailable { return AE.textSecondary.opacity(0.7) }
-        if state.loggedIn { return AE.textSecondary }
-        return AE.accent
+    private var tipText: some View {
+        Text("每个音源各自保存账号，可同时登录多个、随时切换；退出某个账号不影响其它音源。网易云登录态只存本机；QQ音乐 / 酷狗 / 汽水音乐接口接入中。")
+            .font(.ae(size: 10.5))
+            .foregroundStyle(AE.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2)
     }
 
     private func actionButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
@@ -1803,36 +1913,45 @@ struct MusicSourceLoginSheet: View {
 
     // MARK: 动作
 
-    private func tapChannel(_ source: MusicSource, state: MusicLoginState) {
+    private func tapPlatform(_ source: MusicSource) {
         guard source.isAvailable else {
-            showToast("\(source.title)音源接口尚未接入，暂时不能登录")
+            // 明确「接口接入中」，绝不假装有登录成功
+            showToast(source.loginPendingText)
             return
         }
         switch source {
         case .netease:
-            if state.loggedIn {
-                // 网易云已登录 → 直接切到这个渠道
-                center.current = .netease
-                showToast("已切到网易云（已登录）")
-            } else {
-                showNeteaseLogin = true
-            }
+            step = .accountPage
+            showNeteaseLogin = true
         case .qq, .kugou, .soda:
-            showToast("\(source.title)音源接口尚未接入，暂时不能登录")
+            // 接口接入后：在这里拉起对应平台的登录页，成功后同样登记进 MusicAccountStore
+            showToast(source.loginPendingText)
         }
     }
 
-    private func signOut(_ state: MusicLoginState) {
-        guard current == .netease, state.loggedIn else { return }
-        NeteaseSession.shared.signOut()
-        showToast("已退出\(current.title)登录")
+    /// 登录页 `finishLogin()` 发通知：弹「登录成功」，直接显示刚登录那个音源的账号页
+    private func handleLoginSuccess(_ source: MusicSource) {
+        step = .accountPage
+        if center.current != source { center.current = source }
+        accounts.reconcileNetease()
+        showToast("登录成功")
     }
 
-    /// 换号：先退出当前渠道，再把登录面板拉起来（网易云走现有四入口登录页）
-    private func switchAccount(_ state: MusicLoginState) {
-        guard current == .netease, state.loggedIn else { return }
-        NeteaseSession.shared.signOut()
-        showNeteaseLogin = true
+    /// 切换到某个已保存账号（网易云回写 cookie + refresh，其它音源接入后同入口）
+    private func switchTo(_ account: MusicAccount) {
+        guard accounts.activate(account.id, for: account.source) else {
+            showToast("这个账号的登录态已失效，请重新登录")
+            return
+        }
+        if center.current != account.source { center.current = account.source }
+        showToast("已切到 \(account.displayName)")
+    }
+
+    /// 单独退出某个账号（不影响同一音源的其它账号）
+    private func signOutAccount(_ account: MusicAccount) {
+        let name = account.displayName
+        accounts.signOut(account)
+        showToast("已退出 \(name)")
     }
 
     private func showToast(_ text: String) {

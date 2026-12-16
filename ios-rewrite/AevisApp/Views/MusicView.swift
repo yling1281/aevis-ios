@@ -958,8 +958,8 @@ struct MusicCloudBrowser: View {
     @State private var searching = false
     @State private var results: [NeteaseSong] = []
     @State private var searchError = ""
-    /// 多音源搜索：按音源分组的结果 / 失败的那几路（单源失败不影响其它源）
-    @State private var resultGroups: [MusicSearchGroup] = []
+    /// 多音源搜索：同一首歌多源命中合成一簇（显示哪些音源有、让用户挑一个播放）/ 失败的那几路
+    @State private var resultClusters: [MusicSongCluster] = []
     @State private var resultFailures: [MusicSearchFailure] = []
     /// 当前这屏搜索结果是不是多音源聚合出来的
     @State private var resultMulti = false
@@ -1734,7 +1734,7 @@ struct MusicCloudBrowser: View {
                 Spacer(minLength: 0)
                 if searching { ProgressView().controlSize(.mini) }
                 else if !results.isEmpty {
-                    Text(resultMulti ? "\(resultGroups.count) 个音源 · \(results.count) 首" : "\(results.count) 首")
+                    Text(resultMulti ? "\(resultClusters.count) 首" : "\(results.count) 首")
                         .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                 }
@@ -1742,7 +1742,7 @@ struct MusicCloudBrowser: View {
 
             // 这屏结果是在哪个范围搜的（单音源 / 多音源）
             Text(resultMulti
-                 ? "多音源同时搜索：酷狗 · QQ音乐 · 网易云 · 汽水音乐"
+                 ? "多音源同时搜索：同一首歌多个音源都有时，点音源标签选一个播放"
                  : "当前音源：\(currentSource.title)")
                 .font(.ae(size: 10.5))
                 .foregroundStyle(AE.textSecondary)
@@ -1757,28 +1757,81 @@ struct MusicCloudBrowser: View {
                     songList(results)
                 }
             } else {
-                // 多音源：失败的那几路单独列出来（不影响已成功的），结果按音源分组
+                // 多音源：失败的那几路单独列出来（不影响已成功的）；同歌多源合成一簇让用户挑
                 if !resultFailures.isEmpty { failureBlock }
-                if resultGroups.isEmpty {
+                if resultClusters.isEmpty {
                     if !searching { emptyLine("这些音源都没搜到，换个关键词试试") }
                 } else {
-                    ForEach(resultGroups) { group in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(group.source.themeColor)
-                                    .frame(width: 7, height: 7)
-                                Text("\(group.source.title) · \(group.songs.count) 首")
-                                    .font(.ae(size: 12, weight: .semibold))
-                                    .foregroundStyle(AE.textPrimary)
-                                Spacer(minLength: 0)
-                            }
-                            songList(group.songs)
-                        }
+                    ForEach(resultClusters) { cluster in
+                        clusterRow(cluster)
                     }
                 }
             }
         }
+    }
+
+    /// 多音源结果的一首歌：**明显标出哪些音源有**（彩色音源标签 + N 个音源都有），
+    /// 每个音源标签都是按钮 —— 点哪个就用哪个音源播放，绝不静默替用户挑一个。
+    private func clusterRow(_ cluster: MusicSongCluster) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 11) {
+                CoverImage(url: cluster.cover, size: 46, radius: 10,
+                           cacheKey: cluster.versions.first.map { MusicArtworkCache.songKey($0.song.id) })
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cluster.name)
+                        .font(.ae(size: 13.5, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .lineLimit(1)
+                    Text(cluster.artist + (cluster.album.isEmpty ? "" : " · \(cluster.album)"))
+                        .font(.ae(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+
+                Text(cluster.durationText)
+                    .font(.ae(size: 11))
+                    .foregroundStyle(AE.textSecondary)
+                    .monospacedDigit()
+            }
+
+            HStack(spacing: 6) {
+                ForEach(cluster.versions) { version in
+                    Button {
+                        // 用户点哪个音源标签，就用那个音源的这一条结果播放
+                        Task { await player.play(version.song) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(version.source.themeColor)
+                                .frame(width: 6, height: 6)
+                            Text(version.source.title)
+                                .font(.ae(size: 10.5, weight: .semibold))
+                            Image(systemName: "play.fill")
+                                .font(.ae(size: 8))
+                        }
+                        .foregroundStyle(version.source.themeColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(version.source.themeColor.opacity(0.13)))
+                        .overlay(Capsule().stroke(version.source.themeColor.opacity(0.45), lineWidth: 1))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("用\(version.source.title)播放\(cluster.name)")
+                }
+                Spacer(minLength: 0)
+                Text(cluster.sourceNote)
+                    .font(.ae(size: 10))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(cornerRadius: 16, material: .ultraThinMaterial)
     }
 
     /// 多音源搜索里失败的那几路：一句明确原因（例如「QQ音乐音源接口尚未接入」），不拖累其它源的结果
@@ -2031,7 +2084,7 @@ struct MusicCloudBrowser: View {
             searching = false
             searchError = ""
             results = []
-            resultGroups = []
+            resultClusters = []
             resultFailures = []
             resultMulti = false
             return
@@ -2059,7 +2112,8 @@ struct MusicCloudBrowser: View {
             // 结果回来时用户可能已经改了词 / 切了范围 —— 只认当前输入框 + 当前搜索范围
             guard q == trimmed, sourceCenter.searchAllSources else { return }
             results = outcome.hits
-            resultGroups = outcome.groups
+            // 同歌多源合成一簇：界面把「哪些音源有」列出来，让用户点选音源播放
+            resultClusters = outcome.clusters
             resultFailures = outcome.failures
             searchError = ""
             searching = false
@@ -2071,7 +2125,7 @@ struct MusicCloudBrowser: View {
             // 结果回来时用户可能已经改了词 / 切了音源 —— 只认当前输入框里那个 + 当前音源
             guard q == trimmed, !sourceCenter.searchAllSources, sourceCenter.current == source else { return }
             results = rows
-            resultGroups = []
+            resultClusters = []
             resultFailures = []
             searchError = ""
             searching = false
@@ -2079,7 +2133,7 @@ struct MusicCloudBrowser: View {
             if Task.isCancelled { return }
             guard q == trimmed, !sourceCenter.searchAllSources, sourceCenter.current == source else { return }
             results = []
-            resultGroups = []
+            resultClusters = []
             resultFailures = []
             searching = false
             searchError = message(error)

@@ -2025,6 +2025,16 @@ enum MusicSource: String, CaseIterable, Codable, Identifiable, Hashable {
         }
     }
 
+    /// 登录页里的平台展示名（比 `title` 多一个「音乐」）。
+    var loginTitle: String {
+        switch self {
+        case .netease: return "网易云音乐"
+        case .qq: return "QQ音乐"
+        case .kugou: return "酷狗音乐"
+        case .soda: return "汽水音乐"
+        }
+    }
+
     /// 接口是否已真正接入（目前只有网易云 = true）。
     var isAvailable: Bool {
         switch self {
@@ -2033,8 +2043,11 @@ enum MusicSource: String, CaseIterable, Codable, Identifiable, Hashable {
         }
     }
 
-    /// 登录选择面板里的排列顺序（用户原话：酷狗、QQ音乐、网易云、汽水音乐）。
-    static let loginOrder: [MusicSource] = [.kugou, .qq, .netease, .soda]
+    /// 「选择平台登录」里的顺序（2026-12-16 追加口径：汽水音乐 / QQ音乐 / 网易云音乐 / 酷狗音乐）。
+    static let loginPlatformOrder: [MusicSource] = [.soda, .qq, .netease, .kugou]
+
+    /// 未接入时的登录占位文案（明确「接口接入中」，不假装登录成功）。
+    var loginPendingText: String { "\(loginTitle)接口接入中，暂时不能登录" }
 }
 
 /// 多音源相关的错误。文案直接给用户看，不套自家后端错误码表。
@@ -2058,6 +2071,238 @@ struct MusicLoginState: Equatable {
     var uid: String = ""
 
     static let loggedOut = MusicLoginState()
+}
+
+// MARK: - 多账号（每个音源一个账号列表，可并存 / 切换 / 单独退出）
+//
+// 2026-12-16 追加口径：「网易云 / QQ音乐 / 酷狗 / 汽水音乐 各自支持多个账号登录并存
+// （每平台一个账号列表，当前账号可切换，至少能选登录哪个账号、看到每个账号的昵称/会员状态占位、
+// 可退出某账号）。数据按 音源 + 账号 存（独立于现有网易云单会话），不要破坏现有网易云登录和后端账号隔离。」
+//
+// 存储：一份按 **Aevis 账号** 隔离的本机 JSON（`AccountScope.key`），键 = 音源 + 平台 uid。
+// 网易云额外存 cookie：切号时回写 `NeteaseAPI.sessionCookie` + `NeteaseSession.refresh()`，
+// 现有 `NeteaseSession` / 直连接口 / 后端账号隔离逻辑一行不改。QQ音乐 / 酷狗 / 汽水音乐接口接入后
+// 同样的凭据留在各自账号记录里，切换时在此处回写各自 provider 的会话即可。
+
+/// 某个音源下的一个已登录账号。
+struct MusicAccount: Codable, Identifiable, Equatable {
+    /// `<音源>：<平台 uid>`；uid 还没拿到时用 cookie 的稳定摘要，重复登录 = 更新同一条
+    var id: String
+    var source: MusicSource
+    var uid: String
+    var nickname: String
+    var avatar: String
+    /// 会员状态占位：true 会员 / false 普通 / nil 未同步（本轮不调各平台会员接口）
+    var vip: Bool? = nil
+    /// 登录方式备注（展示用）
+    var loginNote: String = ""
+    /// 登录 / 记录时间（Unix 秒）
+    var addedAt: Double = 0
+    /// 该账号的会话凭据，只存本机 UserDefaults，不上云。
+    /// 网易云 = 完整 cookie 串；其余音源接入后填各自的 token/cookie。
+    var credential: String? = nil
+
+    var displayName: String { nickname.isEmpty ? "已登录账号" : nickname }
+
+    /// 会员状态占位文案（看到每个账号的昵称 / 会员状态）
+    var vipText: String {
+        guard let vip else { return "会员状态待同步" }
+        return vip ? "会员" : "普通用户"
+    }
+}
+
+/// 每个音源的账号列表 + 当前账号。全局一份，界面通过 `@ObservedObject` 订阅。
+@MainActor
+final class MusicAccountStore: ObservableObject {
+    static let shared = MusicAccountStore()
+
+    /// 登录成功通知：`userInfo["source"] = MusicSource.rawValue`。
+    /// 账号页收到立刻弹「登录成功」toast，登录页自己 dismiss 后直接显示该音源账号页。
+    static let loginSucceeded = Notification.Name("aevisMusicAccountLoginSucceeded")
+
+    /// 每个音源的账号列表（`音源 → [账号]`）
+    @Published private(set) var accounts: [MusicSource: [MusicAccount]] = [:]
+    /// 每个音源当前账号 id（nil = 该音源没有当前账号）
+    @Published private(set) var activeIDs: [MusicSource: String] = [:]
+
+    private var storageKey: String { AccountScope.key("aevisMusicAccountsV1") }
+    private var loadedForKey = ""
+    private var scopeObserver: NSObjectProtocol?
+
+    private struct Snapshot: Codable {
+        var lists: [String: [MusicAccount]] = [:]
+        var active: [String: String] = [:]
+    }
+
+    private init() {
+        load()
+        loadedForKey = storageKey
+        // Aevis 账号切换 → 整份换成新账号的（跟 MusicStore / NeteaseSession 同一口径）
+        scopeObserver = NotificationCenter.default.addObserver(
+            forName: .aevisAccountScopeChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.reloadForAccountScope() }
+        }
+        // 老用户已经有网易云登录态 → 启动时补登记进多账号列表
+        reconcileNetease()
+    }
+
+    func accounts(for source: MusicSource) -> [MusicAccount] {
+        accounts[source] ?? []
+    }
+
+    func activeAccount(for source: MusicSource) -> MusicAccount? {
+        guard let id = activeIDs[source] else { return nil }
+        return accounts[source]?.first { $0.id == id }
+    }
+
+    /// 把某个账号设为该音源的当前账号（切换账号）。
+    @discardableResult
+    func activate(_ accountID: String, for source: MusicSource) -> Bool {
+        guard let list = accounts[source],
+              let hit = list.first(where: { $0.id == accountID }) else { return false }
+        switch source {
+        case .netease:
+            let cookie = (hit.credential ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cookie.isEmpty else { return false }
+            NeteaseAPI.sessionCookie = cookie
+            NeteaseAPI.profileNickname = hit.nickname
+            NeteaseAPI.profileAvatar = hit.avatar
+            NeteaseAPI.profileUID = hit.uid
+            // 换号：清上一号的推荐 / 搜索内存缓存和 cookie 罐，别把 A 的歌单带到 B
+            NeteaseAPI.scopeDidChange(purgeCookies: true)
+            NeteaseSession.shared.refresh()
+        case .qq, .kugou, .soda:
+            // 接口接入后：在这里把该账号凭据回写进对应 provider 的会话
+            break
+        }
+        activeIDs[source] = accountID
+        persist()
+        return true
+    }
+
+    /// 退出某个账号：从本机账号列表移除。是当前账号就把真实会话切到列表里的下一个 /
+    /// 没有下一个就清掉登录态；退出非当前账号不打扰正在用的那个会话。
+    func signOut(_ account: MusicAccount) {
+        let source = account.source
+        guard var list = accounts[source],
+              let index = list.firstIndex(where: { $0.id == account.id }) else { return }
+        let wasActive = activeIDs[source] == account.id
+        list.remove(at: index)
+        accounts[source] = list.isEmpty ? nil : list
+
+        if wasActive {
+            if let next = list.first {
+                activeIDs[source] = next.id
+                activate(next.id, for: source)
+                return
+            }
+            activeIDs[source] = nil
+            if source == .netease { NeteaseSession.shared.signOut() }
+        }
+        persist()
+    }
+
+    /// 和网易云真实会话对账：已登录 → 登记进账号列表并标为当前；未登录 → 清当前标记（账号记录保留）。
+    /// 登录页成功后 / 账号页出现时 / 启动时都会调；`syncNeteaseSession` 是幂等的。
+    func reconcileNetease() {
+        syncNeteaseSession(makeActive: NeteaseAPI.isLoggedIn)
+    }
+
+    /// 把 `NeteaseAPI` 当前的 cookie + 资料写进账号列表（`音源 + 账号` 一条）。
+    /// 同一 uid 重复登录只更新昵称 / 头像 / 凭据，不会生成两个一样的账号。
+    func syncNeteaseSession(makeActive: Bool = false) {
+        guard NeteaseAPI.isLoggedIn else {
+            if activeIDs[.netease] != nil {
+                activeIDs[.netease] = nil
+                persist()
+            }
+            return
+        }
+
+        let cookie = NeteaseAPI.sessionCookie
+        let uid = NeteaseAPI.profileUID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = "\(MusicSource.netease.rawValue):\(uid.isEmpty ? Self.stableKey(cookie) : uid)"
+        var list = accounts[.netease] ?? []
+        var index = list.firstIndex(where: { $0.id == id })
+        // uid 晚到时（先存了 cookie 摘要、后来资料拉到了）按凭据认回同一条，不生成两个同号
+        if index == nil, let byCookie = list.firstIndex(where: { ($0.credential ?? "") == cookie }) {
+            let previousID = list[byCookie].id
+            list[byCookie].id = id
+            if activeIDs[.netease] == previousID { activeIDs[.netease] = id }
+            index = byCookie
+        }
+        if let index = index {
+            list[index].uid = uid
+            list[index].nickname = NeteaseAPI.profileNickname
+            list[index].avatar = NeteaseAPI.profileAvatar
+            list[index].credential = cookie
+        } else {
+            list.append(MusicAccount(id: id,
+                                     source: .netease,
+                                     uid: uid,
+                                     nickname: NeteaseAPI.profileNickname,
+                                     avatar: NeteaseAPI.profileAvatar,
+                                     vip: nil,
+                                     loginNote: "网易云官方登录",
+                                     addedAt: Date().timeIntervalSince1970,
+                                     credential: cookie))
+        }
+        accounts[.netease] = list
+        if makeActive || activeIDs[.netease] == nil || !list.contains(where: { $0.id == activeIDs[.netease] }) {
+            activeIDs[.netease] = id
+        }
+        persist()
+    }
+
+    func reloadForAccountScope() {
+        let key = storageKey
+        guard key != loadedForKey else { return }
+        accounts = [:]
+        activeIDs = [:]
+        load()
+        loadedForKey = key
+        reconcileNetease()
+    }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
+        var lists: [MusicSource: [MusicAccount]] = [:]
+        for (raw, list) in snap.lists {
+            guard let source = MusicSource(rawValue: raw), !list.isEmpty else { continue }
+            lists[source] = list
+        }
+        accounts = lists
+        var active: [MusicSource: String] = [:]
+        for (raw, id) in snap.active {
+            guard let source = MusicSource(rawValue: raw) else { continue }
+            if lists[source]?.contains(where: { $0.id == id }) == true { active[source] = id }
+        }
+        activeIDs = active
+    }
+
+    private func persist() {
+        var snap = Snapshot()
+        for (source, list) in accounts where !list.isEmpty {
+            snap.lists[source.rawValue] = list
+        }
+        for (source, id) in activeIDs {
+            snap.active[source.rawValue] = id
+        }
+        guard let data = try? JSONEncoder().encode(snap) else { return }
+        UserDefaults.standard.set(data, forKey: storageKey)
+    }
+
+    /// uid 还没拿到时用 cookie 的摘要做账号 id（FNV-1a 风格，够稳定就行）
+    private static func stableKey(_ text: String) -> String {
+        var hash: UInt64 = 1469598103934665603
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return String(hash, radix: 16)
+    }
 }
 
 /// 单个音源的接入点。接新音源 = 实现这个协议 + 在 `MusicSourceRouter.providers` 里替换占位。
@@ -2131,10 +2376,103 @@ struct MusicSearchFailure: Identifiable, Equatable {
     var id: String { source.rawValue }
 }
 
+/// 一首歌在某一音源下的一条结果（同一个 `MusicSongCluster` 里每个音源各一条）。
+struct MusicSongVersion: Identifiable, Equatable {
+    let source: MusicSource
+    let song: NeteaseSong
+    var id: String { "\(source.rawValue):\(song.id)" }
+}
+
+/// 跨音源合并后的「同一首歌」。
+///
+/// 2026-12-16 追加口径：多音源搜索里同一首歌若多个音源都有，结果要能明显看出
+/// 「哪些音源有」，并让用户点选「用哪个音源播放 / 使用该结果」——不能静默取一个。
+struct MusicSongCluster: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let artist: String
+    let album: String
+    let cover: URL?
+    let durationText: String
+    /// 按 `MusicSource.allCases` 顺序排列（不随各源返回先后抖动）
+    var versions: [MusicSongVersion]
+
+    var sources: [MusicSource] { versions.map { $0.source } }
+    var isMultiSource: Bool { versions.count > 1 }
+    var sourceNote: String {
+        isMultiSource ? "\(versions.count) 个音源都有" : "\(sources.first?.title ?? "") 单源"
+    }
+}
+
+/// 同一首歌的判定（归一化歌名 + 第一位歌手；**不靠 id**，各平台 id 空间完全独立）。
+enum MusicSongMatcher {
+    /// 小写、去空白 / 标点 / 括号里的后缀（Live、伴奏、Remix 等标注）
+    static func normalize(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        var out = ""
+        var depth = 0
+        for ch in lower {
+            if ch == "(" || ch == "（" || ch == "[" || ch == "【" { depth += 1; continue }
+            if ch == ")" || ch == "）" || ch == "]" || ch == "】" { depth = max(0, depth - 1); continue }
+            guard depth == 0 else { continue }
+            if ch.isLetter || ch.isNumber { out.append(ch) }
+        }
+        return out
+    }
+
+    static func key(_ song: NeteaseSong) -> String {
+        let name = normalize(song.name)
+        let head = song.artist.components(separatedBy: CharacterSet(charactersIn: "/,，、&;；")).first ?? song.artist
+        return "\(name)|\(normalize(head))"
+    }
+
+    /// 把按音源分组的结果合成「同歌多源」的簇；簇顺序 = 各音源结果首次出现的顺序。
+    static func makeClusters(_ groups: [MusicSearchGroup]) -> [MusicSongCluster] {
+        var order: [String] = []
+        var byID: [String: MusicSongCluster] = [:]
+        for group in groups {
+            for song in group.songs {
+                let normalized = key(song)
+                // 归一化后是空串（纯符号歌名）就按原始 songId 单独成簇，不跟别的歌合并
+                let id = normalized.isEmpty ? "raw-\(group.source.rawValue)-\(song.id)" : normalized
+                var cluster = byID[id]
+                if cluster == nil {
+                    cluster = MusicSongCluster(id: id,
+                                               name: song.name,
+                                               artist: song.artist,
+                                               album: song.album,
+                                               cover: song.cover,
+                                               durationText: song.durationText,
+                                               versions: [])
+                    order.append(id)
+                }
+                // 同一音源同一首只留一条（现场版 / 重名版本归一到同一个 key 时）
+                if let current = cluster,
+                   !current.versions.contains(where: { $0.source == group.source }) {
+                    var updated = current
+                    updated.versions.append(MusicSongVersion(source: group.source, song: song))
+                    byID[id] = updated
+                }
+            }
+        }
+        return order.compactMap { id in
+            guard var cluster = byID[id] else { return nil }
+            cluster.versions.sort { a, b in
+                let ai = MusicSource.allCases.firstIndex(of: a.source) ?? 0
+                let bi = MusicSource.allCases.firstIndex(of: b.source) ?? 0
+                return ai < bi
+            }
+            return cluster
+        }
+    }
+}
+
 /// 多音源并发搜索的聚合结果。
 struct MusicSearchOutcome: Equatable {
     var groups: [MusicSearchGroup] = []
     var failures: [MusicSearchFailure] = []
+    /// 合并同歌后的结果（多源命中会成一个簇，供用户点选音源）
+    var clusters: [MusicSongCluster] = []
     var hits: [NeteaseSong] { groups.flatMap { $0.songs } }
 }
 
@@ -2212,6 +2550,8 @@ enum MusicSourceRouter {
             outcome.failures.append(MusicSearchFailure(source: source,
                                                        message: "\(source.title)没有返回结果"))
         }
+        // 同一首歌多源命中 → 合成一个簇，界面把「哪些音源有」全部显示出来让用户挑
+        outcome.clusters = MusicSongMatcher.makeClusters(outcome.groups)
         return outcome
     }
 
@@ -2270,9 +2610,20 @@ final class MusicSourceCenter: ObservableObject {
         searchAllSources = d.bool(forKey: Self.multiKey)
     }
 
-    /// 某个音源当前的登录态（网易云读真实 cookie/资料；其余占位一律未登录）
+    /// 某个音源当前的登录态。
+    /// 优先读 `MusicAccountStore` 当前账号（每个音源可多个账号并存、任选一个当前）；
+    /// 网易云再对一次真实 cookie（老的「退出网易云登录」直接清 `NeteaseAPI`，这里要跟着变未登录）。
+    /// 其余三家接口接入前没有账号，走 provider 的占位登录态（恒未登录）。
     func loginState(for source: MusicSource) -> MusicLoginState {
-        MusicSourceRouter.loginState(for: source)
+        if let active = MusicAccountStore.shared.activeAccount(for: source) {
+            if source != .netease || NeteaseAPI.isLoggedIn {
+                return MusicLoginState(loggedIn: true,
+                                       nickname: active.nickname,
+                                       avatar: active.avatar,
+                                       uid: active.uid)
+            }
+        }
+        return MusicSourceRouter.loginState(for: source)
     }
 
     /// 当前音源的登录态
