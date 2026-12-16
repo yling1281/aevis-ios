@@ -1,6 +1,8 @@
 import Foundation
 import Combine
 import CommonCrypto
+import Security
+import CoreImage
 import ImageIO
 import UIKit
 
@@ -2529,23 +2531,134 @@ struct NeteaseMusicProvider: MusicSourceProvider {
     }
 }
 
-// MARK: - 音源凭据（Keychain，长存）
+// MARK: - 音源凭据（Keychain 长存，§6.5）
 //
-// 三个音源的 cookie / token 只进 Keychain（key = music.<source>.<uid>），
-// UserDefaults 的账号快照里**不存任何凭据**。App 重启自动恢复；失效时清掉并提示重登。
-// 日志永远不打印 cookie / token。
+// 只进 Keychain：service = "AevisMusicToken"、account = "music.<source>.<uid>"、
+// kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly；存 JSON `{cookie, expiresAt, refreshToken, profile, source, uid}`。
+// UserDefaults 快照里没有 cookie / token；日志不打印。
+
+struct MusicStoredCredential: Codable, Equatable {
+    var cookie: String = ""
+    var expiresAt: Double = 0
+    var refreshToken: String = ""
+    var nickname: String = ""
+    var avatar: String = ""
+    var vip: Bool? = nil
+    var source: String = ""
+    var uid: String = ""
+    var needsRelogin: Bool = false
+}
 
 enum MusicCredentialStore {
-    private static let service = "aevis.music.credential"
+    private static let service = "AevisMusicToken"
 
-    /// 当前账号 uid 的镜像键（由 `MusicAccountStore.persist()` 同步写）。
-    /// provider 是非隔离的 async 上下文，不能直接读 @MainActor 的 MusicAccountStore，
-    /// 所以「当前是谁 / 凭据在哪一把钥匙下」走这份 UserDefaults 镜像。
-    static func activeUIDKey(_ source: MusicSource) -> String {
-        "aevisMusicActiveUID.\(source.rawValue)"
+    static func activeUIDKey(_ source: MusicSource) -> String { "aevisMusicActiveUID.\(source.rawValue)" }
+
+    static func key(source: MusicSource, uid: String) -> String { "music.\(source.rawValue).\(uid)" }
+
+    /// `MusicAccount.id` 形如 `qq:<uid>` → `music.qq.<uid>`
+    static func key(account: MusicAccount) -> String {
+        "music." + account.id.replacingOccurrences(of: ":", with: ".")
     }
 
-    /// 非隔离读取当前账号的登录态展示字段（昵称 / 头像 / 会员占位）
+    // MARK: 底层 Keychain（独立 service + ThisDeviceOnly）
+
+    private static func writeRaw(_ value: String, accountKey: String) {
+        guard !value.isEmpty, let data = value.data(using: .utf8) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: accountKey
+        ]
+        SecItemDelete(query as CFDictionary)
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    private static func readRaw(_ accountKey: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: accountKey,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func deleteRaw(_ accountKey: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: accountKey
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    // MARK: 读写
+
+    static func save(_ value: String, accountKey: String, source: MusicSource, uid: String, profile: MusicAccount? = nil) {
+        guard !value.isEmpty else { return }
+        var item = MusicStoredCredential()
+        item.cookie = value
+        item.source = source.rawValue
+        item.uid = uid
+        item.expiresAt = Date().timeIntervalSince1970 + 3600
+        if let profile {
+            item.nickname = profile.nickname
+            item.avatar = profile.avatar
+            item.vip = profile.vip
+        }
+        if let data = try? JSONEncoder().encode(item), let text = String(data: data, encoding: .utf8) {
+            writeRaw(text, accountKey: accountKey)
+        }
+    }
+
+    static func save(_ value: String, source: MusicSource, uid: String) {
+        save(value, accountKey: key(source: source, uid: uid), source: source, uid: uid)
+    }
+
+    static func save(_ value: String, account: MusicAccount) {
+        save(value, accountKey: key(account: account), source: account.source, uid: account.uid, profile: account)
+    }
+
+    static func readItem(_ accountKey: String) -> MusicStoredCredential? {
+        guard let text = readRaw(accountKey) else { return nil }
+        if let data = text.data(using: .utf8), let item = try? JSONDecoder().decode(MusicStoredCredential.self, from: data) {
+            return item
+        }
+        return MusicStoredCredential(cookie: text)
+    }
+
+    static func readCookie(source: MusicSource, uid: String) -> String? {
+        readItem(key(source: source, uid: uid))?.cookie
+    }
+
+    static func read(account: MusicAccount) -> String? {
+        readItem(key(account: account))?.cookie
+    }
+
+    static func delete(account: MusicAccount) {
+        deleteRaw(key(account: account))
+    }
+
+    /// 标记 needsRelogin（刷新失败保留旧值，不删）
+    static func markNeedsRelogin(account: MusicAccount) {
+        let k = key(account: account)
+        guard var item = readItem(k) else { return }
+        item.needsRelogin = true
+        if let data = try? JSONEncoder().encode(item), let text = String(data: data, encoding: .utf8) {
+            writeRaw(text, accountKey: k)
+        }
+    }
+
+    // MARK: 非隔离读取（provider 是 async 非隔离上下文）
+
     static func activeState(for source: MusicSource) -> MusicLoginState {
         let d = UserDefaults.standard
         guard let uid = d.string(forKey: activeUIDKey(source)), !uid.isEmpty else { return .loggedOut }
@@ -2558,223 +2671,86 @@ enum MusicCredentialStore {
                                vip: vip)
     }
 
-    /// 非隔离读取当前账号的 Keychain 凭据（每次请求都按账号取，切换账号立即生效）
     static func currentCredential(for source: MusicSource) -> String? {
         let d = UserDefaults.standard
         guard let uid = d.string(forKey: activeUIDKey(source)), !uid.isEmpty else { return nil }
-        return read(source: source, uid: uid)
-    }
-
-    static func key(source: MusicSource, uid: String) -> String {
-        "music.\(source.rawValue).\(uid)"
-    }
-
-    /// `MusicAccount.id` 形如 `qq:<uid>`，直接换成 keychain 的 account 名
-    static func key(account: MusicAccount) -> String {
-        "music." + account.id.replacingOccurrences(of: ":", with: ".")
-    }
-
-    static func save(_ value: String, source: MusicSource, uid: String) {
-        guard !value.isEmpty else { return }
-        Keychain.write(service: service, account: key(source: source, uid: uid), value: value)
-    }
-
-    static func save(_ value: String, account: MusicAccount) {
-        guard !value.isEmpty else { return }
-        Keychain.write(service: service, account: key(account: account), value: value)
-    }
-
-    static func read(source: MusicSource, uid: String) -> String? {
-        Keychain.read(service: service, account: key(source: source, uid: uid))
-    }
-
-    static func read(account: MusicAccount) -> String? {
-        Keychain.read(service: service, account: key(account: account))
-    }
-
-    static func delete(account: MusicAccount) {
-        Keychain.delete(service: service, account: key(account: account))
+        return readCookie(source: source, uid: uid)
     }
 }
 
-// MARK: - 多路线（默认官方域名 + `/v1/app/hotcfg` 的 musicRoutes 热更覆盖）
+// MARK: - 直连公共工具（MD5 / SHA1 / UA / 二维码 / JSON）
 
-/// 一家音源的一条候选直连路线（base 是官方 API 域名，不含具体接口路径）
-struct MusicRoute: Codable, Equatable {
-    var base: String
-    var name: String = ""
+enum MusicDirectCrypto {
+    static func md5(_ text: String) -> String {
+        let data = Data(text.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+        _ = data.withUnsafeBytes { bytes in
+            CC_MD5(bytes.baseAddress, CC_LONG(data.count), &digest)
+        }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func sha1(_ text: String) -> String {
+        let data = Data(text.utf8)
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
+        _ = data.withUnsafeBytes { bytes in
+            CC_SHA1(bytes.baseAddress, CC_LONG(data.count), &digest)
+        }
+        return digest.map { String(format: "%02X", $0) }.joined()
+    }
+
+    /// QQ hash33：h=5381; h += (h<<5)+ord(ch); h & 0x7fffffff
+    static func hash33(_ text: String) -> UInt32 {
+        var h: UInt32 = 5381
+        for ch in text.unicodeScalars {
+            h = (h << 5) &+ h &+ UInt32(ch.value)
+        }
+        return h & 0x7fffffff
+    }
+
+    static func hexToDecimal(_ hex: String) -> String {
+        var digits = [0]
+        for ch in hex.lowercased() {
+            let value: Int
+            if let v = Int(String(ch), radix: 16) { value = v } else { continue }
+            var carry = value
+            for i in 0..<digits.count {
+                let n = digits[i] * 16 + carry
+                digits[i] = n % 10
+                carry = n / 10
+            }
+            while carry > 0 {
+                digits.append(carry % 10)
+                carry /= 10
+            }
+        }
+        return digits.reversed().map { String($0) }.joined()
+    }
+
+    static func randomString(_ length: Int, upper: Bool = true) -> String {
+        let chars = Array("abcdefghijklmnopqrstuvwxyz0123456789")
+        let out = (0..<length).map { _ in String(chars[Int.random(in: 0..<chars.count)]) }.joined()
+        return upper ? out.uppercased() : out
+    }
+
+    static func randomDecimal(_ length: Int) -> String {
+        (0..<length).map { _ in String(Int.random(in: 0...9)) }.joined()
+    }
+
+    static func decimal(_ value: Int64) -> String { String(value) }
 }
 
-/// 路线表：① 内置默认；② 热更 `data.musicRoutes` 覆盖；③ 最近成功的路线排到最前。
-/// 热更读不到（后端还没发这个字段）就用内置默认，绝不崩。
-enum MusicRouteStore {
-    private static let preferredPrefix = "aevisMusicPreferredRoute."
-    private static var hotRoutes: [MusicSource: [MusicRoute]] = [:]
-
-    /// 内置默认路线：至少两条/家。具体签名与路径由 `docs/MUSIC-SOURCES-API.md` 定义，
-    /// 文档补充后只需改这里 + 各 provider 的 path builder。
-    static let defaults: [MusicSource: [MusicRoute]] = [
-        .qq: [
-            MusicRoute(base: "https://c.y.qq.com", name: "QQ音乐官方 API"),
-            MusicRoute(base: "https://y.qq.com", name: "QQ音乐备线")
-        ],
-        .kugou: [
-            MusicRoute(base: "https://songservice.kugou.com", name: "酷狗官方 API"),
-            MusicRoute(base: "https://api.kugou.com", name: "酷狗备线")
-        ],
-        .soda: [
-            MusicRoute(base: "https://api.qishui.com", name: "汽水官方 API"),
-            MusicRoute(base: "https://luna.qishui.com", name: "汽水备线")
-        ]
-    ]
-
-    /// 从 bootstrap 快照读热更路线（`BootstrapStore.snapshot.hotcfg.musicRoutes`），
-    /// 结构：`{source:{routes:[String 或 {base,name}], enabled:true}}`。
-    private static func loadHotRoutesIfNeeded() {
-        guard let hotcfg = BootstrapStore.snapshot?.hotcfg,
-              let raw = hotcfg["musicRoutes"] as? [String: Any] else { return }
-        var parsed: [MusicSource: [MusicRoute]] = [:]
-        for source in [MusicSource.qq, .kugou, .soda] {
-            guard let entry = raw[source.rawValue] as? [String: Any],
-                  (entry["enabled"] as? Bool ?? true) else { continue }
-            let items = entry["routes"] as? [Any] ?? []
-            let routes: [MusicRoute] = items.compactMap { item in
-                if let text = item as? String {
-                    return text.isEmpty ? nil : MusicRoute(base: text)
-                }
-                if let dict = item as? [String: Any] {
-                    let base = (dict["base"] as? String) ?? (dict["url"] as? String)
-                    guard let base, !base.isEmpty else { return nil }
-                    return MusicRoute(base: base, name: (dict["name"] as? String) ?? "")
-                }
-                return nil
-            }
-            if !routes.isEmpty { parsed[source] = routes }
-        }
-        hotRoutes = parsed
-    }
-
-    static func routes(for source: MusicSource) -> [MusicRoute] {
-        loadHotRoutesIfNeeded()
-        let list = hotRoutes[source] ?? defaults[source] ?? []
-        guard let preferred = UserDefaults.standard.string(forKey: preferredPrefix + source.rawValue) else {
-            return list
-        }
-        return list.sorted { a, b in (a.base == preferred) && (b.base != preferred) }
-    }
-
-    /// 某条路线成功 → 记住，下次先用它（只记 base，热更下线后自动回到内置默认）
-    static func noteSuccess(_ route: MusicRoute, for source: MusicSource) {
-        UserDefaults.standard.set(route.base, forKey: preferredPrefix + source.rawValue)
-    }
+enum MusicDirectUA {
+    static let chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    static let chrome120 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    static let lunaPC = "LunaPC/3.0.0(290101097)"
+    static let mobile = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
 }
 
-// MARK: - 直连传输（每条路线独立请求，失败自动切下一条）
-
-/// 三家 provider 共用的请求器：按路线顺序试，超时 / HTTP 5xx / 业务错误码都切下一条；
-/// 全部失败时把**最后一条真实错误**抛给界面，不用自家后端，也不伪造成功。
-struct MusicDirectClient {
-    let source: MusicSource
-
-    /// 当前账号的 cookie / token 作为该音源的鉴权头（从 Keychain 读，绝不打印）
-    private func authHeaders() -> [String: String] {
-        guard let credential = MusicCredentialStore.currentCredential(for: source),
-              !credential.isEmpty else { return [:] }
-        switch source {
-        case .qq, .kugou, .soda:
-            return ["Cookie": credential]
-        case .netease:
-            return [:]
-        }
-    }
-
-    func fetch<T>(path: (MusicRoute) -> String?,
-                  method: String = "GET",
-                  body: [String: Any]? = nil,
-                  extraHeaders: [String: String] = [:],
-                  parse: (Data) throws -> T) async throws -> T {
-        let routes = MusicRouteStore.routes(for: source)
-        guard !routes.isEmpty else {
-            throw APIError.http(0, "\(source.title)还没有可用路线，请稍后再试")
-        }
-        var lastError: Error?
-        for route in routes {
-            guard let suffix = path(route),
-                  let url = URL(string: route.base + suffix) else { continue }
-            var request = URLRequest(url: url)
-            request.httpMethod = method
-            request.timeoutInterval = 12
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            for (key, value) in authHeaders() { request.setValue(value, forHTTPHeaderField: key) }
-            for (key, value) in extraHeaders { request.setValue(value, forHTTPHeaderField: key) }
-            if let body {
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-            }
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-                // 超时 / 5xx / 4xx → 记下错误并切下一条；业务错误由 parse 抛错后同样切路线
-                guard (200..<300).contains(status) else {
-                    lastError = APIError.http(status, "")
-                    continue
-                }
-                let value = try parse(data)
-                MusicRouteStore.noteSuccess(route, for: source)
-                return value
-            } catch {
-                lastError = error
-            }
-        }
-        throw lastError ?? APIError.http(0, "\(source.title)所有路线都连不上")
-    }
-
-    /// 取图片 / 原始响应（二维码用；JSONP 解析由 provider 自己处理）
-    func fetchData(path: (MusicRoute) -> String?,
-                   method: String = "GET",
-                   body: [String: Any]? = nil) async throws -> (Data, [String: String]) {
-        let routes = MusicRouteStore.routes(for: source)
-        guard !routes.isEmpty else { throw APIError.http(0, "\(source.title)还没有可用路线") }
-        var lastError: Error?
-        for route in routes {
-            guard let suffix = path(route),
-                  let url = URL(string: route.base + suffix) else { continue }
-            var request = URLRequest(url: url)
-            request.httpMethod = method
-            request.timeoutInterval = 12
-            for (key, value) in authHeaders() { request.setValue(value, forHTTPHeaderField: key) }
-            if let body {
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-            }
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-                guard (200..<300).contains(status) else {
-                    lastError = APIError.http(status, "")
-                    continue
-                }
-                let headers = (response as? HTTPURLResponse)?.allHeaderFields ?? [:]
-                let strings = Dictionary(uniqueKeysWithValues: headers.compactMap { key, value in
-                    (key as? String).map { ($0, "\(value)") }
-                })
-                MusicRouteStore.noteSuccess(route, for: source)
-                return (data, strings)
-            } catch {
-                lastError = error
-            }
-        }
-        throw lastError ?? APIError.http(0, "\(source.title)所有路线都连不上")
-    }
-}
-
-// MARK: - 三家本地直连 provider
-
-/// 直连 provider 的公共解析工具（JSON / JSONP / http→https / 字符串字段）
 enum MusicDirectParse {
+    /// 剥 JSONP 再解析 JSON 对象
     static func object(_ data: Data) throws -> [String: Any] {
         var text = String(data: data, encoding: .utf8) ?? ""
-        // QQ 上游返回 JSONP：callback({...});  → 截出 {...}
         if let open = text.firstIndex(of: "{"), let close = text.lastIndex(of: "}") {
             text = String(text[open...close])
         }
@@ -2807,18 +2783,24 @@ enum MusicDirectParse {
         raw.hasPrefix("http://") ? "https://" + raw.dropFirst("http://".count) : raw
     }
 
-    /// 上游业务错误 → APIError（文案走 `APIClient.userFacingMessage`，真实 msg 优先）
-    static func business(_ code: Int, _ message: String) -> APIError {
-        APIError.http(code, message)
+    static func query(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
     }
 
-    static func track(id: String,
-                      name: String,
-                      artists: [String],
-                      album: String,
-                      cover: String,
-                      durationMs: Int64,
-                      source: MusicSource) -> MusicTrack? {
+    static func parseCookie(_ raw: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for part in raw.components(separatedBy: ";") {
+            let kv = part.components(separatedBy: "=")
+            guard kv.count >= 2 else { continue }
+            let key = kv[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = kv.dropFirst().joined(separator: "=").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !key.isEmpty { out[key] = value }
+        }
+        return out
+    }
+
+    static func track(id: String, name: String, artists: [String], album: String, cover: String,
+                      durationMs: Int64, source: MusicSource) -> MusicTrack? {
         guard !id.isEmpty, !name.isEmpty else { return nil }
         let urlText = https(cover)
         return MusicTrack(id: id,
@@ -2829,285 +2811,1496 @@ enum MusicDirectParse {
                           durationMs: durationMs,
                           source: source)
     }
-}
 
-/// QQ音乐：官方 `c.y.qq.com` 直连。搜索 / 歌词有公开路由；
-/// 播放地址需要用户 Cookie + vkey（Cookie 从 Keychain 读，账号页可粘贴）。
-struct QQMusicProvider: MusicSourceProvider {
-    let source: MusicSource = .qq
-    var isAvailable: Bool { true }
-    private let client = MusicDirectClient(source: .qq)
-
-    func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
-        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        let escaped = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-        let json = try await client.fetch(path: { _ in
-            "/soso/fcgi-bin/client_search_cp?aggr=1&cr=1&flag_qc=0&p=1&n=\(limit)&w=\(escaped)"
-        }, parse: { try MusicDirectParse.object($0) })
-
-        guard let data = json["data"] as? [String: Any],
-              let song = data["song"] as? [String: Any],
-              let rows = song["list"] as? [[String: Any]] else {
-            throw MusicDirectParse.business(MusicDirectParse.int(json["code"]),
-                                            MusicDirectParse.string(json["msg"]))
-        }
-        return rows.compactMap { row in
-            let mid = MusicDirectParse.string(row["songmid"])
-            let singers = (row["singer"] as? [[String: Any]])?.compactMap {
-                MusicDirectParse.string($0["name"])
-            } ?? []
-            let album = (row["album"] as? [String: Any])?["name"]
-            let albummid = MusicDirectParse.string((row["album"] as? [String: Any])?["albummid"])
-            let cover = albummid.isEmpty ? "" : "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albummid).jpg"
-            return MusicDirectParse.track(id: mid,
-                                          name: MusicDirectParse.string(row["songname"]),
-                                          artists: singers,
-                                          album: MusicDirectParse.string(album),
-                                          cover: cover,
-                                          durationMs: Int64(MusicDirectParse.int(row["interval"])) * 1000,
-                                          source: .qq)
-        }
-    }
-
-    func songURL(id: String, quality: String?) async throws -> URL {
-        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        let json = try await client.fetch(path: { _ in
-            "/base/fcgi-bin/fcg_music_express_mobile3.fcg?format=json&codec=json&cid=205361747&guid=10000&songmid=\(escaped)&filename=C400\(escaped).m4a"
-        }, parse: { try MusicDirectParse.object($0) })
-        guard let data = json["data"] as? [String: Any],
-              let infos = data["midurlinfo"] as? [[String: Any]],
-              let first = infos.first,
-              let vkey = MusicDirectParse.string(first["vkey"]), !vkey.isEmpty else {
-            // 真实失败：QQ 播放要有效 Cookie + vkey，不说「播放成功」
-            throw APIError.http(200, "QQ音乐播放需要有效登录 Cookie，请在账号页粘贴 Cookie 后重试")
-        }
-        let hosts = ((data["config"] as? [String: Any])?["url"] as? [String]) ?? []
-        let host = hosts.first ?? "https://y.gtimg.cn/music/photo_new"
-        guard let url = URL(string: "\(host)?vkey=\(vkey)&guid=10000&uin=0&fromtag=66") else {
-            throw APIError.http(200, "QQ音乐没有返回可用的播放地址")
-        }
-        return url
-    }
-
-    func lyric(id: String) async throws -> String {
-        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        let json = try await client.fetch(path: { _ in
-            "/lyric/fcgi-bin/fcg_query_lyric_new.fcg?g_tk=5381&format=json&nobase64=1&songmid=\(escaped)"
-        }, parse: { try MusicDirectParse.object($0) })
-        return MusicDirectParse.string(json["lyric"])
-    }
-
-    func loginState() async throws -> MusicLoginState {
-        // 直连没有统一 state 接口：以本机账号为准，有效性在上游请求失败时清理
-        return MusicCredentialStore.activeState(for: .qq)
-    }
-
-    // 扫码直连算法（qrsig / ptqrtoken 签名）待 music-api-research 文档补齐，先明确报错
-    func loginQRStart() async throws -> MusicQR {
-        throw MusicSourceError.unsupported("QQ音乐扫码直连签名待补，可先在账号页粘贴 Cookie")
-    }
-
-    func loginQRPoll(_ token: String) async throws -> MusicLoginState {
-        throw MusicSourceError.unsupported("QQ音乐扫码直连签名待补，可先在账号页粘贴 Cookie")
-    }
-
-    func submitCookie(_ cookie: String) async throws -> MusicLoginState {
-        // 用用户资料接口验证 Cookie；失败就把上游真实 msg 抛出去
-        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw APIError.http(200, "Cookie 不能为空") }
-        _ = try await client.fetch(path: { _ in
-            "/v8/fcg-bin/fcg_my_toplist.fcg?format=json&need_new=0"
-        }, extraHeaders: ["Cookie": trimmed], parse: { try MusicDirectParse.object($0) })
-        return MusicLoginState(loggedIn: true, nickname: "", avatar: "", uid: "", vip: nil)
+    /// 生成二维码图片的 data URL（酷狗扫码只要 key，客户端自己画）
+    static func qrDataURL(from text: String) -> String? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let context = CIContext(options: nil)
+        guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        let png = UIImage(cgImage: cg).pngData()
+        guard let png else { return nil }
+        return "data:image/png;base64," + png.base64EncodedString()
     }
 }
 
-/// 酷狗音乐：搜索 / 歌词 / 播放 URL 走官方域名；播放上游可能返回业务码（如 20028 需要验证），
-/// 按真实 msg 显示，不伪造链接。
-struct KugouMusicProvider: MusicSourceProvider {
-    let source: MusicSource = .kugou
-    var isAvailable: Bool { true }
-    private let client = MusicDirectClient(source: .kugou)
+// MARK: - 路线模型（§6.6 / §6.7）
 
-    func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
-        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        let escaped = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-        let json = try await client.fetch(path: { route in
-            route.base.contains("songservice")
-                ? "/v3/search/service?keyword=\(escaped)&page=1&pagesize=\(limit)"
-                : "/api/v3/search?keyword=\(escaped)&page=1&pagesize=\(limit)"
-        }, parse: { try MusicDirectParse.object($0) })
+enum MusicCapability: String, CaseIterable {
+    case search, lyric, url, login
+}
 
-        // 上游字段名以文档 §2.2 为准；兼容 lists / list 两种包法
-        let data = (json["data"] as? [String: Any]) ?? json
-        let rows = (data["lists"] as? [[String: Any]]) ?? (data["list"] as? [[String: Any]]) ?? []
-        guard !rows.isEmpty else {
-            throw MusicDirectParse.business(MusicDirectParse.int(json["error_code"]),
-                                            MusicDirectParse.string(json["error"]) )
+struct MusicRoute: Codable, Equatable {
+    var name: String
+    var base: String
+    var path: String
+    var method: String = "GET"
+    var headers: [String: String] = [:]
+    var priority: Int = 100
+    var enabled: Bool = true
+}
+
+struct MusicRouteSettings: Equatable {
+    var timeoutMs: Int = 8000
+    var maxAttempts: Int = 3
+    var cooldownSec: Int = 300
+}
+
+/// 路线表 + 熔断 + 热更（hotcfg `musicRoutes.sources.{qishui|kugou|qq}.{search|lyric|url|login}`）
+enum MusicRouteStore {
+    private struct Breaker {
+        var fails: Int = 0
+        var cooldownUntil: Date = .distantPast
+        var probeUsed: Bool = false
+    }
+
+    private static let lock = NSLock()
+    private static var breakers: [String: Breaker] = [:]
+    private static var hotSources: [String: [String: [MusicRoute]]] = [:]
+    private static var settings = MusicRouteSettings()
+    private static var lastHotRaw: String = ""
+
+    static func gatewayKey(_ source: MusicSource) -> String {
+        switch source {
+        case .soda: return "qishui"
+        case .kugou: return "kugou"
+        case .qq: return "qq"
+        case .netease: return "netease"
         }
-        return rows.compactMap { row in
-            let hash = MusicDirectParse.string(row["FileHash"])
-            let singer = MusicDirectParse.string(row["SingerName"])
-            let duration = Int64((Double(MusicDirectParse.string(row["Duration"])) ?? 0) * 1000)
-            return MusicDirectParse.track(id: hash,
-                                          name: MusicDirectParse.string(row["SongName"]),
-                                          artists: singer.isEmpty ? [] : singer.components(separatedBy: "、"),
-                                          album: MusicDirectParse.string(row["AlbumName"]),
-                                          cover: MusicDirectParse.string(row["AlbumImage"]).isEmpty
-                                              ? MusicDirectParse.string(row["Image"])
-                                              : MusicDirectParse.string(row["AlbumImage"]),
-                                          durationMs: duration,
-                                          source: .kugou)
+    }
+
+    private static func clampInt(_ value: Any?, _ low: Int, _ high: Int, _ fallback: Int) -> Int {
+        let n: Int
+        if let v = value as? Int { n = v }
+        else if let v = value as? NSNumber { n = v.intValue }
+        else if let v = value as? String, let parsed = Int(v) { n = parsed }
+        else { return fallback }
+        return min(max(n, low), high)
+    }
+
+    private static func validateRoutes(_ list: [[String: Any]]) -> [MusicRoute] {
+        var out: [MusicRoute] = []
+        for raw in list {
+            guard let name = raw["name"] as? String, !name.isEmpty,
+                  let base = raw["base"] as? String, base.hasPrefix("https://"),
+                  let path = raw["path"] as? String, path.hasPrefix("/"),
+                  let method = raw["method"] as? String, !method.isEmpty else { continue }
+            let priority: Int
+            if let p = raw["priority"] as? Int { priority = p }
+            else if let p = raw["priority"] as? NSNumber { priority = p.intValue }
+            else { continue }
+            guard (0...999).contains(priority) else { continue }
+            let enabled = (raw["enabled"] as? Bool) ?? true
+            guard enabled else { continue }
+            var headers: [String: String] = [:]
+            if let dict = raw["headers"] as? [String: Any] {
+                for (k, v) in dict { headers[k] = MusicDirectParse.string(v) }
+            }
+            out.append(MusicRoute(name: name, base: base, path: path, method: method,
+                                  headers: headers, priority: priority, enabled: true))
         }
+        out.sort { $0.priority < $1.priority }
+        return Array(out.prefix(8))
     }
 
-    func songURL(id: String, quality: String?) async throws -> URL {
-        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        let json = try await client.fetch(path: { _ in
-            "/v1/getmusicurl?hash=\(escaped)&quality=\(quality ?? "128")"
-        }, parse: { try MusicDirectParse.object($0) })
-        let data = (json["data"] as? [String: Any]) ?? json
-        let code = MusicDirectParse.int(json["error_code"])
-        if code != 0 {
-            // 例如 20028「本次请求需要验证」——由 APIClient.userFacingMessage 显示真实 msg
-            throw MusicDirectParse.business(code, MusicDirectParse.string(json["error"]))
+    private static func reloadHotIfNeeded() {
+        guard let hotcfg = BootstrapStore.snapshot?.hotcfg,
+              let root = hotcfg["musicRoutes"] as? [String: Any] else { return }
+        if let data = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]),
+           let raw = String(data: data, encoding: .utf8), raw == lastHotRaw {
+            return
         }
-        let raw = MusicDirectParse.https(MusicDirectParse.string(data["url"]))
-        guard !raw.isEmpty, let url = URL(string: raw) else {
-            throw APIError.http(200, "酷狗没有返回可用的播放地址（上游可能需要验证）")
+        var parsed: [String: [String: [MusicRoute]]] = [:]
+        if let sources = root["sources"] as? [String: Any] {
+            for (sourceKey, rawCaps) in sources {
+                guard ["qishui", "kugou", "qq"].contains(sourceKey),
+                      let caps = rawCaps as? [String: Any] else { continue }
+                var capMap: [String: [MusicRoute]] = [:]
+                for (capKey, rawList) in caps {
+                    guard MusicCapability(rawValue: capKey) != nil,
+                          let list = rawList as? [[String: Any]] else { continue }
+                    let routes = validateRoutes(list)
+                    if !routes.isEmpty { capMap[capKey] = routes }
+                }
+                if !capMap.isEmpty { parsed[sourceKey] = capMap }
+            }
         }
-        return url
-    }
-
-    func lyric(id: String) async throws -> String {
-        // 酷狗歌词两步：search 拿 id/accesskey → download 取 lrc
-        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        let search = try await client.fetch(path: { _ in
-            "/search?keyword=&hash=\(escaped)&duration=0"
-        }, parse: { try MusicDirectParse.object($0) })
-        let data = (search["data"] as? [String: Any]) ?? search
-        let candidates = (data["candidates"] as? [[String: Any]]) ?? []
-        guard let first = candidates.first else {
-            throw APIError.http(200, "酷狗没有找到这首歌的歌词")
+        var s = MusicRouteSettings()
+        s.timeoutMs = clampInt(root["timeoutMs"], 1000, 30000, 8000)
+        s.maxAttempts = clampInt(root["maxAttempts"], 1, 5, 3)
+        s.cooldownSec = clampInt(root["cooldownSec"], 0, 86400, 300)
+        if let data = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) {
+            lastHotRaw = String(data: data, encoding: .utf8) ?? ""
         }
-        let lyricID = MusicDirectParse.string(first["id"])
-        let accessKey = MusicDirectParse.string(first["accesskey"])
-        let lrc = try await client.fetch(path: { _ in
-            "/lyric?id=\(lyricID)&accesskey=\(accessKey)&fmt=lrc&decode=true"
-        }, parse: { try MusicDirectParse.object($0) })
-        let payload = (lrc["data"] as? [String: Any]) ?? lrc
-        let text = MusicDirectParse.string(payload["content"])
-        return text.isEmpty ? MusicDirectParse.string(payload["decodeContent"]) : text
+        hotSources = parsed
+        settings = s
     }
 
-    func loginState() async throws -> MusicLoginState {
-        return MusicCredentialStore.activeState(for: .kugou)
+    static func currentSettings() -> MusicRouteSettings {
+        lock.lock(); defer { lock.unlock() }
+        reloadHotIfNeeded()
+        return settings
     }
 
-    func loginQRStart() async throws -> MusicQR {
-        throw MusicSourceError.unsupported("酷狗扫码直连参数待补，可先在账号页粘贴 Cookie")
+    static func routes(for source: MusicSource, capability: MusicCapability) -> [MusicRoute] {
+        lock.lock(); defer { lock.unlock() }
+        reloadHotIfNeeded()
+        let key = gatewayKey(source)
+        if let hot = hotSources[key]?[capability.rawValue], !hot.isEmpty { return hot }
+        return defaults[source]?[capability] ?? []
     }
 
-    func loginQRPoll(_ token: String) async throws -> MusicLoginState {
-        throw MusicSourceError.unsupported("酷狗扫码直连参数待补，可先在账号页粘贴 Cookie")
+    // MARK: 熔断（按 source + capability + route 维度，不跨能力共用）
+
+    private static func breakerKey(_ source: MusicSource, _ capability: MusicCapability, _ route: MusicRoute) -> String {
+        "\(source.rawValue)|\(capability.rawValue)|\(route.name)|\(route.base)\(route.path)"
     }
 
-    func submitCookie(_ cookie: String) async throws -> MusicLoginState {
-        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw APIError.http(200, "Cookie 不能为空") }
-        _ = try await client.fetch(path: { _ in "/user/vip/detail" },
-                                   extraHeaders: ["Cookie": trimmed],
-                                   parse: { try MusicDirectParse.object($0) })
-        return MusicLoginState(loggedIn: true, nickname: "", avatar: "", uid: "", vip: nil)
+    /// 冷却中 → 跳过；冷却结束 → 只放 1 个探测请求（probe）
+    static func isAvailable(_ source: MusicSource, _ capability: MusicCapability, _ route: MusicRoute) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let key = breakerKey(source, capability, route)
+        guard let b = breakers[key] else { return true }
+        let now = Date()
+        if now < b.cooldownUntil { return false }
+        if b.fails >= 2 && !b.probeUsed {
+            var next = b
+            next.probeUsed = true
+            breakers[key] = next
+            return true
+        }
+        return b.fails < 2
+    }
+
+    static func markFailure(_ source: MusicSource, _ capability: MusicCapability, _ route: MusicRoute, severe: Bool) {
+        let cd = TimeInterval(currentSettings().cooldownSec)
+        guard cd > 0 else { return }
+        lock.lock(); defer { lock.unlock() }
+        let key = breakerKey(source, capability, route)
+        var b = breakers[key] ?? Breaker()
+        b.fails += 1
+        b.probeUsed = false
+        if severe || b.fails >= 2 {
+            b.fails = 2
+            b.cooldownUntil = Date().addingTimeInterval(cd)
+        }
+        breakers[key] = b
+    }
+
+    static func markSuccess(_ source: MusicSource, _ capability: MusicCapability, _ route: MusicRoute) {
+        lock.lock(); defer { lock.unlock() }
+        breakers.removeValue(forKey: breakerKey(source, capability, route))
+    }
+
+    static func serverMessage(_ data: Data) -> String {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return "" }
+        for key in ["msg", "message", "error", "errmsg"] {
+            let text = MusicDirectParse.string(json[key])
+            if !text.isEmpty { return text }
+        }
+        if let info = json["status_info"] as? [String: Any] {
+            let text = MusicDirectParse.string(info["status_msg"])
+            if !text.isEmpty { return text }
+        }
+        return ""
+    }
+
+    // MARK: 内置默认路线（§6.6 表）
+
+    private static func r(_ name: String, _ base: String, _ path: String, _ priority: Int,
+                          method: String = "GET", headers: [String: String] = [:]) -> MusicRoute {
+        MusicRoute(name: name, base: base, path: path, method: method, headers: headers, priority: priority, enabled: true)
+    }
+
+    static let defaults: [MusicSource: [MusicCapability: [MusicRoute]]] = [
+        .soda: [
+            .search: [
+                r("pc", "https://api.qishui.com", "/luna/pc/search/all", 10,
+                  headers: ["User-Agent": MusicDirectUA.chrome, "Accept": "application/json"])
+            ],
+            .lyric: [
+                r("h5", "https://beta-luna.douyin.com", "/luna/h5/seo_track", 10,
+                  headers: ["User-Agent": MusicDirectUA.chrome120])
+            ],
+            .url: [
+                r("h5", "https://beta-luna.douyin.com", "/luna/h5/seo_track", 10,
+                  headers: ["User-Agent": MusicDirectUA.chrome120])
+            ],
+            .login: [
+                r("qr", "https://api.qishui.com", "/passport/web/get_qrcode/", 10),
+                r("qr-poll", "https://api.qishui.com", "/passport/web/check_qrconnect/", 20, method: "POST"),
+                r("me", "https://api.qishui.com", "/luna/pc/me", 30)
+            ]
+        ],
+        .kugou: [
+            .search: [
+                r("gateway", "https://gateway.kugou.com", "/v2/search/song", 10,
+                  headers: ["x-router": "complexsearch.kugou.com"])
+            ],
+            .lyric: [
+                r("lyrics-search", "https://lyrics.kugou.com", "/v1/search", 10),
+                r("lyrics-download", "https://lyrics.kugou.com", "/download", 20)
+            ],
+            .url: [
+                r("gateway", "https://gateway.kugou.com", "/v5/url", 10,
+                  headers: ["x-router": "trackercdn.kugou.com"])
+            ],
+            .login: [
+                r("qr", "https://login-user.kugou.com", "/v2/qrcode", 10),
+                r("qr-poll", "https://login-user.kugou.com", "/v2/get_userinfo_qrcode", 20),
+                r("me", "https://gateway.kugou.com", "/v3/get_my_info", 30,
+                  headers: ["x-router": "usercenter.kugou.com"]),
+                r("vip", "https://kugouvip.kugou.com", "/v1/get_union_vip", 40)
+            ]
+        ],
+        .qq: [
+            .search: [
+                r("search", "https://c.y.qq.com", "/soso/fcgi-bin/client_search_cp", 10,
+                  headers: ["Referer": "https://c.y.qq.com/", "User-Agent": MusicDirectUA.chrome]),
+                r("smartbox", "https://c.y.qq.com", "/smartbox/search_smartbox_web", 20,
+                  headers: ["Referer": "https://y.qq.com/", "User-Agent": MusicDirectUA.chrome])
+            ],
+            .lyric: [
+                r("musicu", "https://u.y.qq.com", "/cgi-bin/musicu.fcg", 10,
+                  headers: ["Referer": "https://y.qq.com/portal/player.html", "User-Agent": MusicDirectUA.chrome]),
+                r("fcg", "https://c.y.qq.com", "/lyric/fcgi-bin/fcg_query_lyric_new.fcg", 20,
+                  headers: ["Referer": "https://c.y.qq.com/", "User-Agent": MusicDirectUA.chrome])
+            ],
+            .url: [
+                r("musicu", "https://u.y.qq.com", "/cgi-bin/musicu.fcg", 10,
+                  headers: ["Referer": "https://y.qq.com/portal/player.html", "User-Agent": MusicDirectUA.chrome])
+            ],
+            .login: [
+                r("qr", "https://ssl.ptlogin2.qq.com", "/ptqrshow", 10),
+                r("qr-poll", "https://ssl.ptlogin2.qq.com", "/ptqrlogin", 20),
+                r("graph", "https://graph.qq.com", "/oauth2.0/authorize", 30)
+            ]
+        ]
+    ]
+}
+
+// MARK: - 直连传输（单路线客户端：熔断 + 业务错误不切线路）
+
+/// 业务 / 登录态错误：立即抛给界面，**不切线路、不计熔断**（QQ 需 cookie、酷狗 20028、汽水签名/失效等）
+enum MusicDirectError: LocalizedError, Equatable {
+    case business(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .business(let text): return text
+        }
     }
 }
 
-/// 汽水音乐：签名头 `X-Helios` / `X-Medusa` 与逐字歌词转换待文档补齐；
-/// 音频地址 / 歌词 / 扫码（`/auth/qrcode`）按已知上游路由接，失败显示真实原因。
+struct MusicDirectClient {
+    let source: MusicSource
+    var capability: MusicCapability = .search
+
+    /// 默认请求构造：route.base + 传入的相对 path（含 query），route.headers 作为默认头
+    static func request(route: MusicRoute, pathWithQuery: String, method: String = "GET",
+                        headers: [String: String] = [:], body: Data? = nil) -> URLRequest? {
+        guard let url = URL(string: route.base + pathWithQuery) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = TimeInterval(MusicRouteStore.currentSettings().timeoutMs) / 1000.0
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        for (k, v) in route.headers { req.setValue(v, forHTTPHeaderField: k) }
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let body {
+            req.httpBody = body
+            if req.value(forHTTPHeaderField: "Content-Type") == nil {
+                req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            }
+        }
+        return req
+    }
+
+    func run<T>(build: (MusicRoute) -> URLRequest?,
+                parse: (Data, HTTPURLResponse?) throws -> T) async throws -> T {
+        let settings = MusicRouteStore.currentSettings()
+        let routes = MusicRouteStore.routes(for: source, capability: capability)
+        guard !routes.isEmpty else { throw MusicDirectError.business("\(source.title)暂时没有可用路线") }
+        var lastError: Error?
+        var attempts = 0
+        for route in routes {
+            if attempts >= settings.maxAttempts { break }
+            guard MusicRouteStore.isAvailable(source, capability, route) else { continue }
+            guard var request = build(route) else { continue }
+            attempts += 1
+            request.timeoutInterval = TimeInterval(settings.timeoutMs) / 1000.0
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let http = response as? HTTPURLResponse
+                let status = http?.statusCode ?? -1
+                if status == 401 || status == 403 || status == 429 || (500...599).contains(status) || data.isEmpty {
+                    // 网络/封禁/空 body 类 → 该路线冷却并切下一条
+                    MusicRouteStore.markFailure(source, capability, route, severe: true)
+                    let msg = MusicRouteStore.serverMessage(data)
+                    lastError = APIError.http(status, msg)
+                    continue
+                }
+                guard (200..<300).contains(status) else {
+                    let msg = MusicRouteStore.serverMessage(data)
+                    throw MusicDirectError.business(msg.isEmpty ? "请求失败（\(status)）" : msg)
+                }
+                do {
+                    let value = try parse(data, http)
+                    MusicRouteStore.markSuccess(source, capability, route)
+                    return value
+                } catch let error as MusicDirectError {
+                    throw error
+                } catch {
+                    MusicRouteStore.markFailure(source, capability, route, severe: false)
+                    lastError = error
+                    continue
+                }
+            } catch let error as MusicDirectError {
+                // 业务 / 登录态失败：立即抛出，不切路线、不计熔断
+                throw error
+            } catch {
+                MusicRouteStore.markFailure(source, capability, route, severe: false)
+                lastError = error
+            }
+        }
+        throw lastError ?? APIError.http(0, "\(source.title)暂时不可用，请稍后再试")
+    }
+
+    /// 单路线直取（不参与熔断）：扫码轮询等需要响应头的请求用
+    func raw(route: MusicRoute, build: (MusicRoute) -> URLRequest?) async throws -> (Data, HTTPURLResponse?) {
+        guard MusicRouteStore.isAvailable(source, capability, route) else {
+            throw MusicDirectError.business("\(source.title)线路冷却中，请稍后再试")
+        }
+        guard var request = build(route) else { throw MusicDirectError.business("请求地址无效") }
+        request.timeoutInterval = TimeInterval(MusicRouteStore.currentSettings().timeoutMs) / 1000.0
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? -1
+        guard (200..<300).contains(status) else {
+            throw MusicDirectError.business(MusicRouteStore.serverMessage(data).isEmpty
+                                            ? "请求失败（\(status)）" : MusicRouteStore.serverMessage(data))
+        }
+        return (data, http)
+    }
+}
+
+// MARK: - 汽水音乐（§6.1）
+
 struct QishuiMusicProvider: MusicSourceProvider {
     let source: MusicSource = .soda
     var isAvailable: Bool { true }
-    private let client = MusicDirectClient(source: .soda)
+
+    private static let qrCookieKey = "aevisMusicQishuiQRCookie"
+    private static let iidKey = "aevisMusicQishuiIID"
+
+    private static func iid() -> String {
+        let d = UserDefaults.standard
+        if let saved = d.string(forKey: iidKey), saved.count >= 10 { return saved }
+        let value = MusicDirectCrypto.randomDecimal(16)
+        d.set(value, forKey: iidKey)
+        return value
+    }
+
+    private static func cookieHeader() -> String? {
+        guard let session = MusicCredentialStore.currentCredential(for: .soda), !session.isEmpty else { return nil }
+        return session.contains("sessionid=") ? session : "sessionid=\(session)"
+    }
+
+    // MARK: 搜索（/luna/pc/search/all，免签名）
 
     func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
-        // 上游搜索需要 PC 签名头，文档还没给算法 → 明确报错，不返回空列表假装「没搜到」
-        throw MusicSourceError.unsupported("汽水搜索需要 X-Helios/X-Medusa 签名，待签名算法补齐")
+        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let client = MusicDirectClient(source: .soda, capability: .search)
+        return try await client.run(build: { route in
+            let path = route.path + "?q=\(MusicDirectParse.query(q))&cursor=0&count=20&search_id=\(UUID().uuidString.lowercased())&search_method=input&debug_params=&from_search_id=&search_scene=&aid=386088&device_platform=web&channel=pc_web"
+            var headers: [String: String] = ["User-Agent": MusicDirectUA.chrome, "Accept": "application/json"]
+            if let cookie = Self.cookieHeader() { headers["Cookie"] = cookie }
+            return MusicDirectClient.request(route: route, pathWithQuery: path, headers: headers)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let code = MusicDirectParse.int(json["status_code"])
+            if code != 0 {
+                let info = json["status_info"] as? [String: Any]
+                let msg = MusicDirectParse.string(info?["status_msg"])
+                throw MusicDirectError.business(msg.isEmpty ? "汽水搜索失败（\(code)）" : msg)
+            }
+            let groups = json["result_groups"] as? [[String: Any]] ?? []
+            var out: [MusicTrack] = []
+            for group in groups where MusicDirectParse.string(group["id"]) == "tracks" {
+                let rows = group["data"] as? [[String: Any]] ?? []
+                for row in rows {
+                    let entity = row["entity"] as? [String: Any] ?? row
+                    let track = entity["track"] as? [String: Any] ?? entity
+                    let id = MusicDirectParse.string(track["id"])
+                    let name = MusicDirectParse.string(track["name"])
+                    var artists: [String] = []
+                    if let list = track["artists"] as? [[String: Any]] {
+                        artists = list.compactMap { row in
+                            let n = MusicDirectParse.string(row["name"])
+                            return n.isEmpty ? nil : n
+                        }
+                    }
+                    let album = (track["album"] as? [String: Any]) ?? [:]
+                    let albumName = MusicDirectParse.string(album["name"])
+                    var cover = ""
+                    for key in ["cover", "url_cover", "thumb", "pic", "cover_url"] {
+                        let v = MusicDirectParse.string(album[key])
+                        if !v.isEmpty { cover = v; break }
+                    }
+                    // 实测字段可能叫 duration（毫秒）；没有就 0，不猜成秒
+                    var duration = Int64(MusicDirectParse.int(track["duration"]))
+                    if duration == 0 { duration = Int64(MusicDirectParse.int(track["duration_ms"])) }
+                    if let t = MusicDirectParse.track(id: id, name: name, artists: artists, album: albumName,
+                                                      cover: cover, durationMs: duration, source: .soda) {
+                        out.append(t)
+                    }
+                }
+            }
+            return out
+        })
+    }
+
+    // MARK: h5/seo_track（播放地址 + 歌词，同一接口）
+
+    private func seoTrack(_ trackID: String) async throws -> [String: Any] {
+        let client = MusicDirectClient(source: .soda, capability: .url)
+        return try await client.run(build: { route in
+            let path = route.path + "?track_id=\(MusicDirectParse.query(trackID))&device_platform=web"
+            var headers: [String: String] = ["User-Agent": MusicDirectUA.chrome120]
+            if let cookie = Self.cookieHeader() { headers["Cookie"] = cookie }
+            return MusicDirectClient.request(route: route, pathWithQuery: path, headers: headers)
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let code = MusicDirectParse.int(json["status_code"])
+            if code != 0 {
+                let info = json["status_info"] as? [String: Any]
+                let msg = MusicDirectParse.string(info?["status_msg"])
+                throw MusicDirectError.business(msg.isEmpty ? "汽水没有返回这首歌的信息（\(code)）" : msg)
+            }
+            return json
+        })
     }
 
     func songURL(id: String, quality: String?) async throws -> URL {
-        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        let json = try await client.fetch(path: { _ in "/audio/info?track_id=\(escaped)" },
-                                          parse: { try MusicDirectParse.object($0) })
-        let data = (json["data"] as? [String: Any]) ?? json
-        let raw = MusicDirectParse.https(MusicDirectParse.string(data["audio_url"]))
+        let json = try await seoTrack(id)
+        let player = json["track_player"] as? [String: Any] ?? [:]
+        var model: [String: Any] = [:]
+        if let dict = player["video_model"] as? [String: Any] {
+            model = dict
+        } else if let text = player["video_model"] as? String,
+                  let obj = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+            model = obj
+        }
+        let list = model["video_list"] as? [[String: Any]] ?? []
+        var raw = ""
+        for video in list {
+            let main = MusicDirectParse.string(video["main_url"])
+            if !main.isEmpty { raw = main; break }
+            let backup = MusicDirectParse.string(video["backup_url"])
+            if !backup.isEmpty { raw = backup; break }
+        }
         guard !raw.isEmpty, let url = URL(string: raw) else {
-            throw APIError.http(200, "汽水没有返回可用的播放地址")
+            throw MusicDirectError.business("汽水没有返回可用的播放地址")
         }
         return url
     }
 
     func lyric(id: String) async throws -> String {
-        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? id
-        let json = try await client.fetch(path: { _ in "/lyric?track_id=\(escaped)" },
-                                          parse: { try MusicDirectParse.object($0) })
-        let data = (json["data"] as? [String: Any]) ?? json
-        // 上游 lrc 可能是逐字格式；标准 LRC 转换待文档补齐，先原样交出去（解析不到就不显示歌词）
-        return MusicDirectParse.string(data["lrc"])
+        guard let trackID = id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return "" }
+        let client = MusicDirectClient(source: .soda, capability: .lyric)
+        let raw = try await client.run(build: { route in
+            let path = route.path + "?track_id=\(trackID)&device_platform=web"
+            let headers: [String: String] = ["User-Agent": MusicDirectUA.chrome120]
+            return MusicDirectClient.request(route: route, pathWithQuery: path, headers: headers)
+        }, parse: { data, _ -> String in
+            let json = try MusicDirectParse.object(data)
+            let code = MusicDirectParse.int(json["status_code"])
+            if code != 0 {
+                let info = json["status_info"] as? [String: Any]
+                throw MusicDirectError.business(MusicDirectParse.string(info?["status_msg"]))
+            }
+            let lyric = json["lyric"] as? [String: Any] ?? [:]
+            return MusicDirectParse.string(lyric["content"])
+        })
+        return Self.lyricToLRC(raw)
     }
 
+    /// 逐字歌词 → 标准 LRC：`[startMs,dur]<off,dur,type>字...` → `[mm:ss.xx]歌词`
+    static func lyricToLRC(_ raw: String) -> String {
+        guard raw.contains("<"), raw.contains("[") else { return raw }
+        let pattern = "\\[(\\d+),(\\d+)\\](.*)"
+        let wordPattern = "<(\\d+),(\\d+),\\d+>([^<]*)"
+        guard let lineRegex = try? NSRegularExpression(pattern: pattern),
+              let wordRegex = try? NSRegularExpression(pattern: wordPattern) else { return raw }
+        var out: [String] = []
+        for line in raw.components(separatedBy: .newlines) {
+            let ns = line as NSString
+            guard let match = lineRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
+                  match.numberOfRanges >= 4 else { continue }
+            let startText = ns.substring(with: match.range(at: 1))
+            let body = ns.substring(with: match.range(at: 3))
+            guard let startMs = Int(startText) else { continue }
+            let bodyNS = body as NSString
+            var text = ""
+            let matches = wordRegex.matches(in: body, range: NSRange(location: 0, length: bodyNS.length))
+            if matches.isEmpty {
+                text = body
+            } else {
+                for m in matches where m.numberOfRanges >= 4 {
+                    text += bodyNS.substring(with: m.range(at: 3))
+                }
+            }
+            let mm = startMs / 60000
+            let ss = (startMs % 60000) / 1000
+            let xx = (startMs % 1000) / 10
+            out.append(String(format: "[%02d:%02d.%02d]%@", mm, ss, xx, text))
+        }
+        return out.joined(separator: "\n")
+    }
+
+    // MARK: 登录态 / 扫码 / Cookie
+
     func loginState() async throws -> MusicLoginState {
-        return MusicCredentialStore.activeState(for: .soda)
+        guard let session = MusicCredentialStore.currentCredential(for: .soda), !session.isEmpty else { return .loggedOut }
+        return try await verifyMe(session)
+    }
+
+    private func verifyMe(_ session: String) async throws -> MusicLoginState {
+        let client = MusicDirectClient(source: .soda, capability: .login)
+        let cookie = session.contains("sessionid=") ? session : "sessionid=\(session)"
+        return try await client.run(build: { route in
+            guard route.path.contains("/luna/pc/me") else { return nil }
+            let path = route.path + "?aid=386088"
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: ["Cookie": cookie, "User-Agent": MusicDirectUA.lunaPC])
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let code = MusicDirectParse.int(json["status_code"])
+            if code != 0 {
+                let info = json["status_info"] as? [String: Any]
+                let msg = MusicDirectParse.string(info?["status_msg"])
+                throw MusicDirectError.business(msg.isEmpty ? "汽水登录状态已失效，请重新登录" : msg)
+            }
+            let dataObj = json["data"] as? [String: Any] ?? [:]
+            let profile = (json["profile"] as? [String: Any])
+                ?? (dataObj["profile"] as? [String: Any])
+                ?? (dataObj["user"] as? [String: Any])
+                ?? dataObj
+            let uid = MusicDirectParse.string(profile["uid"])
+            let nick = MusicDirectParse.string(profile["nickname"])
+            return MusicLoginState(loggedIn: !uid.isEmpty || !nick.isEmpty,
+                                   nickname: nick,
+                                   avatar: MusicDirectParse.string(profile["avatar"]),
+                                   uid: uid,
+                                   vip: nil)
+        })
     }
 
     func loginQRStart() async throws -> MusicQR {
-        let json = try await client.fetch(path: { _ in "/auth/qrcode" },
-                                          parse: { try MusicDirectParse.object($0) })
-        let data = (json["data"] as? [String: Any]) ?? json
-        let qr = MusicQR(qrDataURL: MusicDirectParse.string(data["qrcode"]),
-                         pollToken: MusicDirectParse.string(data["token"]),
-                         expiresIn: MusicDirectParse.int(data["expire_time"]))
+        let iid = Self.iid()
+        let client = MusicDirectClient(source: .soda, capability: .login)
+        let route = MusicRouteStore.routes(for: .soda, capability: .login).first { $0.name == "qr" }
+            ?? MusicRoute(name: "qr", base: "https://api.qishui.com", path: "/passport/web/get_qrcode/")
+        let query = "?passport_jssdk_version=2.4.13&passport_jssdk_type=normal&is_from_ttaccountsdk=1&aid=386088&next=https://api.qishui.com&need_logo=false&need_short_url=false&is_frontier=true&is_new_login=1&iid=\(iid)"
+        let (data, http) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: "/passport/web/get_qrcode/" + query,
+                                      headers: ["User-Agent": MusicDirectUA.chrome, "Accept": "application/json"])
+        })
+        let json = try MusicDirectParse.object(data)
+        let payload = json["data"] as? [String: Any] ?? json
+        let qr = MusicQR(qrDataURL: MusicDirectParse.string(payload["qrcode"]),
+                         pollToken: MusicDirectParse.string(payload["token"]),
+                         expiresIn: MusicDirectParse.int(payload["expire_time"]))
         guard !qr.qrDataURL.isEmpty, !qr.pollToken.isEmpty else {
-            throw APIError.decode("汽水二维码返回异常")
+            throw MusicDirectError.business("汽水二维码返回异常")
+        }
+        // 保留第一步 Set-Cookie，轮询必须带上
+        if let http {
+            let cookies = Self.setCookieHeader(from: http)
+            if !cookies.isEmpty {
+                UserDefaults.standard.set(cookies, forKey: Self.qrCookieKey + "." + qr.pollToken)
+            }
         }
         return qr
     }
 
     func loginQRPoll(_ token: String) async throws -> MusicLoginState {
-        let escaped = token.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? token
-        let json = try await client.fetch(path: { _ in "/auth/qrcode/status?token=\(escaped)" },
-                                          method: "POST",
-                                          body: ["token": token],
-                                          parse: { try MusicDirectParse.object($0) })
-        let data = (json["data"] as? [String: Any]) ?? json
-        let auth = (data["auth"] as? [String: Any]) ?? [:]
-        let uid = MusicDirectParse.string(auth["uid"])
-        return MusicLoginState(loggedIn: !uid.isEmpty,
-                               nickname: MusicDirectParse.string(data["nickname"]),
-                               avatar: MusicDirectParse.string(data["avatar"]),
-                               uid: uid,
-                               vip: nil)
+        let iid = Self.iid()
+        let client = MusicDirectClient(source: .soda, capability: .login)
+        let route = MusicRouteStore.routes(for: .soda, capability: .login).first { $0.name == "qr-poll" }
+            ?? MusicRoute(name: "qr-poll", base: "https://api.qishui.com", path: "/passport/web/check_qrconnect/", method: "POST")
+        let query = "?passport_jssdk_version=2.4.13&passport_jssdk_type=normal&is_from_ttaccountsdk=1&aid=386088&iid=\(iid)"
+        let cookie = UserDefaults.standard.string(forKey: Self.qrCookieKey + "." + token) ?? ""
+        let body = "need_logo=false&need_short_url=false&is_frontier=true&token=\(MusicDirectParse.query(token))&is_new_login=1&next=https://api.qishui.com"
+        let headers: [String: String] = [
+            "User-Agent": MusicDirectUA.chrome,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Cookie": cookie
+        ]
+        let (data, http) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: "/passport/web/check_qrconnect/" + query,
+                                      method: "POST", headers: headers, body: Data(body.utf8))
+        })
+        let json = try MusicDirectParse.object(data)
+        let payload = json["data"] as? [String: Any] ?? [:]
+        let setCookie = http.map { Self.setCookieHeader(from: $0) } ?? ""
+        let allCookies = cookie + "; " + setCookie
+        let parsed = MusicDirectParse.parseCookie(allCookies)
+        let session = parsed["sessionid"] ?? parsed["auth.sessionid"] ?? parsed["session_id"] ?? ""
+        // 响应体里也可能直接带 sessionid
+        let bodySession = MusicDirectParse.string(payload["sessionid"])
+        let finalSession = session.isEmpty ? bodySession : session
+        if !finalSession.isEmpty {
+            let state = try await verifyMe(finalSession)
+            UserDefaults.standard.removeObject(forKey: Self.qrCookieKey + "." + token)
+            return MusicLoginState(loggedIn: true, nickname: state.nickname, avatar: state.avatar,
+                                   uid: state.uid, vip: state.vip)
+        }
+        let status = MusicDirectParse.int(payload["status"])
+        if status == 3 || status == 5 {
+            throw MusicDirectError.business("二维码已过期，点「刷新二维码」重试")
+        }
+        if status == 1 || status == 2 || status == 4 || status == 0 {
+            return MusicLoginState(loggedIn: false, nickname: status >= 2 ? "已扫码，等待确认…" : "", avatar: "", uid: "", vip: nil)
+        }
+        return .loggedOut
     }
 
+    /// 手动粘贴的 sessionid / cookie → `/luna/pc/me` 校验，拿真实昵称 / uid
     func submitCookie(_ cookie: String) async throws -> MusicLoginState {
         let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw APIError.http(200, "Cookie 不能为空") }
-        let json = try await client.fetch(path: { _ in "/auth/me" },
-                                          method: "POST",
-                                          body: ["sessionid": trimmed],
-                                          extraHeaders: ["Cookie": trimmed],
-                                          parse: { try MusicDirectParse.object($0) })
-        let data = (json["data"] as? [String: Any]) ?? json
-        let profile = (data["profile"] as? [String: Any]) ?? [:]
-        let uid = MusicDirectParse.string(profile["uid"])
-        return MusicLoginState(loggedIn: !uid.isEmpty,
-                               nickname: MusicDirectParse.string(profile["nickname"]),
-                               avatar: MusicDirectParse.string(profile["avatar"]),
-                               uid: uid,
-                               vip: nil)
+        guard !trimmed.isEmpty else { throw MusicDirectError.business("Cookie 不能为空") }
+        let parsed = MusicDirectParse.parseCookie(trimmed.contains("=") ? trimmed : "sessionid=\(trimmed)")
+        let session = parsed["sessionid"] ?? parsed["auth.sessionid"] ?? trimmed
+        let state = try await verifyMe(session)
+        guard state.loggedIn else {
+            throw MusicDirectError.business("这个 sessionid 没有登录态，请换一个再试")
+        }
+        return MusicLoginState(loggedIn: true, nickname: state.nickname, avatar: state.avatar,
+                               uid: state.uid, vip: state.vip)
+    }
+
+    private static func setCookieHeader(from http: HTTPURLResponse) -> String {
+        var pairs: [String] = []
+        let fields = http.allHeaderFields
+        for (key, value) in fields {
+            guard let name = key as? String, name.lowercased() == "set-cookie" else { continue }
+            let text = "\(value)"
+            // 可能多行 Set-Cookie 拼在一起
+            for line in text.components(separatedBy: "\n") {
+                let first = line.components(separatedBy: ";").first ?? line
+                let kv = first.components(separatedBy: "=")
+                guard kv.count >= 2 else { continue }
+                pairs.append("\(kv[0])=\(kv.dropFirst().joined(separator: "="))")
+            }
+        }
+        return pairs.joined(separator: "; ")
     }
 }
+
+// MARK: - 酷狗音乐（§6.2）
+
+struct KugouMusicProvider: MusicSourceProvider {
+    let source: MusicSource = .kugou
+    var isAvailable: Bool { true }
+
+    private static let guidKey = "aevisKugouGUID"
+    private static let midKey = "aevisKugouMID"
+    private static let devKey = "aevisKugouDEV"
+    private static let dfidKey = "aevisKugouDFID"
+    private static let webglKey = "aevisKugouWEBGL"
+    private static let androidSalt = "OIlwieks28dk2k092lksi2UIkp"
+    private static let appid = "1005"
+    private static let clientver = "20489"
+    private static let srcappid = "2919"
+    private static let baseHeaders: [String: String] = [
+        "kg-rc": "1", "kg-thash": "5d816a0", "kg-rec": "1",
+        "kg-rf": "B9EDA08A64250DEFFBCADDEE00F8F25F"
+    ]
+
+    // MARK: 设备标识（首次生成后本地持久化）
+
+    private static func device() -> (guid: String, md5GUID: String, mid: String, dev: String, dfid: String, webgl: String) {
+        let d = UserDefaults.standard
+        var guid = d.string(forKey: guidKey) ?? ""
+        if guid.isEmpty {
+            let new = UUID().uuidString.lowercased()
+            d.set(new, forKey: guidKey)
+            guid = new
+        }
+        let md5GUID = MusicDirectCrypto.md5(guid)
+        var mid = d.string(forKey: midKey) ?? ""
+        if mid.isEmpty {
+            mid = MusicDirectCrypto.hexToDecimal(md5GUID)
+            d.set(mid, forKey: midKey)
+        }
+        var dev = d.string(forKey: devKey) ?? ""
+        if dev.isEmpty {
+            dev = MusicDirectCrypto.randomString(10).uppercased()
+            d.set(dev, forKey: devKey)
+        }
+        var dfid = d.string(forKey: dfidKey) ?? ""
+        if dfid.isEmpty {
+            dfid = MusicDirectCrypto.randomString(24).uppercased()
+            d.set(dfid, forKey: dfidKey)
+        }
+        var webgl = d.string(forKey: webglKey) ?? ""
+        if webgl.isEmpty {
+            webgl = MusicDirectCrypto.randomDecimal(64)
+            d.set(webgl, forKey: webglKey)
+        }
+        return (guid, md5GUID, mid, dev, dfid, webgl)
+    }
+
+    // MARK: 签名
+
+    /// signatureAndroidParams：按 key 排序拼 k=v，MD5(salt + s + body + salt)
+    static func signAndroid(_ params: [String: String], body: String = "", salt: String = androidSalt) -> String {
+        let s = params.keys.sorted().map { "\($0)=\(params[$0] ?? "")" }.joined()
+        return MusicDirectCrypto.md5(salt + s + body + salt)
+    }
+
+    /// signKey(hash, mid, userid, appid) = MD5(hash + salt + appid + mid + userid)
+    static func signKey(hash: String, mid: String, userid: String, appid: String = appid) -> String {
+        MusicDirectCrypto.md5(hash + "57ae12eb6890223e355ccfcb74edf70d" + appid + mid + userid)
+    }
+
+    /// signParamsKey(data) = MD5(appid + salt + clientver + data)
+    static func signParamsKey(_ data: String) -> String {
+        MusicDirectCrypto.md5(appid + androidSalt + clientver + data)
+    }
+
+    private static func queryString(_ params: [String: String]) -> String {
+        params.keys.sorted().map { k in
+            "\(MusicDirectParse.query(k))=\(MusicDirectParse.query(params[k] ?? ""))"
+        }.joined(separator: "&")
+    }
+
+    /// 当前账号 cookie（token/userid/vip_type/vip_token/t1 原样 + 设备标识）
+    private func authCookie() -> (cookie: String, userid: String, token: String) {
+        let device = Self.device()
+        var fields: [String: String] = [:]
+        if let stored = MusicCredentialStore.currentCredential(for: .kugou) {
+            fields = MusicDirectParse.parseCookie(stored)
+        }
+        let userid = fields["userid"] ?? ""
+        let token = fields["token"] ?? ""
+        var cookieFields: [String: String] = [:]
+        for key in ["token", "userid", "vip_type", "vip_token", "t1"] {
+            if let v = fields[key], !v.isEmpty { cookieFields[key] = v }
+        }
+        cookieFields["dfid"] = device.dfid
+        cookieFields["KUGOU_API_GUID"] = device.md5GUID
+        cookieFields["KUGOU_API_MID"] = device.mid
+        cookieFields["KUGOU_API_DEV"] = device.dev
+        let cookie = cookieFields.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+        return (cookie, userid, token)
+    }
+
+    private func headers(route: MusicRoute, signed: Bool, cookie: String, router: String?, userid: String) -> [String: String] {
+        let device = Self.device()
+        var h: [String: String] = [:]
+        for (k, v) in route.headers { h[k] = v }
+        h["User-Agent"] = "Android15-20489(Android;15;Pixel 7;zh-CN;)"
+        h["dfid"] = device.dfid
+        h["clienttime"] = "\(Int(Date().timeIntervalSince1970))"
+        h["mid"] = device.mid
+        for (k, v) in Self.baseHeaders { h[k] = v }
+        if let router { h["x-router"] = router }
+        if !cookie.isEmpty { h["Cookie"] = cookie }
+        return h
+    }
+
+    private func commonParams(userid: String, token: String) -> [String: String] {
+        let device = Self.device()
+        var p: [String: String] = [
+            "dfid": device.dfid, "mid": device.mid, "uuid": "-",
+            "appid": Self.appid, "clientver": Self.clientver, "srcappid": Self.srcappid,
+            "clienttime": "\(Int(Date().timeIntervalSince1970))"
+        ]
+        if !token.isEmpty { p["token"] = token }
+        if !userid.isEmpty { p["userid"] = userid }
+        return p
+    }
+
+    // MARK: 搜索
+
+    func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
+        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let client = MusicDirectClient(source: .kugou, capability: .search)
+        let auth = authCookie()
+        return try await client.run(build: { route in
+            var params = self.commonParams(userid: auth.userid, token: auth.token)
+            params["keyword"] = q
+            params["page"] = "1"
+            params["pagesize"] = "\(max(limit, 1))"
+            params["platform"] = "AndroidFilter"
+            params["iscorrection"] = "1"
+            params["privilegefilter"] = "0"
+            params["area_code"] = "1"
+            params["dopicfull"] = "1"
+            params["signature"] = Self.signAndroid(params)
+            let path = route.path + "?" + Self.queryString(params)
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: self.headers(route: route, signed: true, cookie: auth.cookie,
+                                                                   router: "complexsearch.kugou.com", userid: auth.userid))
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let status = MusicDirectParse.int(json["status"])
+            if status != 1 {
+                let msg = MusicDirectParse.string(json["error"]).isEmpty ? MusicDirectParse.string(json["errmsg"]) : MusicDirectParse.string(json["error"])
+                throw MusicDirectError.business(msg.isEmpty ? "酷狗搜索失败（status \(status)）" : msg)
+            }
+            let payload = json["data"] as? [String: Any] ?? json
+            let rows = payload["lists"] as? [[String: Any]] ?? []
+            return rows.compactMap { row in
+                let hash = MusicDirectParse.string(row["FileHash"])
+                let singer = MusicDirectParse.string(row["SingerName"])
+                let duration = Int64((Double(MusicDirectParse.string(row["Duration"])) ?? 0) * 1000)
+                let cover = MusicDirectParse.string(row["AlbumImage"]).isEmpty
+                    ? MusicDirectParse.string(row["Image"]) : MusicDirectParse.string(row["AlbumImage"])
+                return MusicDirectParse.track(id: hash,
+                                              name: MusicDirectParse.string(row["SongName"]),
+                                              artists: singer.isEmpty ? [] : singer.components(separatedBy: "、"),
+                                              album: MusicDirectParse.string(row["AlbumName"]),
+                                              cover: cover, durationMs: duration, source: .kugou)
+            }
+        })
+    }
+
+    // MARK: 歌词（lyrics.kugou.com 两步）
+
+    func lyric(id: String) async throws -> String {
+        let auth = authCookie()
+        let searchClient = MusicDirectClient(source: .kugou, capability: .lyric)
+        let groups = try await searchClient.run(build: { route in
+            var params: [String: String] = [
+                "album_audio_id": "0", "appid": Self.appid, "clientver": Self.clientver,
+                "duration": "0", "hash": id.lowercased(), "keyword": "", "lrctxt": "1", "man": "no"
+            ]
+            let path = route.path + "?" + Self.queryString(params)
+            params = [:]
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: ["User-Agent": MusicDirectUA.mobile])
+        }, parse: { data, _ -> (id: String, accesskey: String) in
+            let json = try MusicDirectParse.object(data)
+            let status = MusicDirectParse.int(json["status"])
+            let candidates = json["candidates"] as? [[String: Any]] ?? []
+            if status != 1 || candidates.isEmpty {
+                let msg = MusicDirectParse.string(json["error"]).isEmpty ? "酷狗没有找到这首歌的歌词" : MusicDirectParse.string(json["error"])
+                throw MusicDirectError.business(msg)
+            }
+            let first = candidates[0]
+            return (MusicDirectParse.string(first["id"]), MusicDirectParse.string(first["accesskey"]))
+        })
+
+        let downloadClient = MusicDirectClient(source: .kugou, capability: .lyric)
+        let downloadRoute = MusicRouteStore.routes(for: .kugou, capability: .lyric).first { $0.path.contains("/download") }
+            ?? MusicRoute(name: "lyrics-download", base: "https://lyrics.kugou.com", path: "/download", priority: 20)
+        let encoded = try await downloadClient.run(build: { _ in
+            let path = downloadRoute.path + "?ver=1&client=android&id=\(MusicDirectParse.query(groups.id))&accesskey=\(MusicDirectParse.query(groups.accesskey))&fmt=lrc&charset=utf8"
+            return MusicDirectClient.request(route: downloadRoute, pathWithQuery: path,
+                                             headers: ["User-Agent": MusicDirectUA.mobile])
+        }, parse: { data, _ -> String in
+            let json = try MusicDirectParse.object(data)
+            let status = MusicDirectParse.int(json["status"])
+            if status != 200 && status != 1 && status != 0 {
+                throw MusicDirectError.business(MusicDirectParse.string(json["error"]).isEmpty ? "酷狗歌词下载失败" : MusicDirectParse.string(json["error"]))
+            }
+            return MusicDirectParse.string(json["content"])
+        })
+        guard !encoded.isEmpty else { return "" }
+        if let data = Data(base64Encoded: encoded), let text = String(data: data, encoding: .utf8), !text.isEmpty {
+            return text
+        }
+        return encoded
+    }
+
+    // MARK: 播放地址（gateway /v5/url；20028 是风控验证，不切线路不删 token）
+
+    func songURL(id: String, quality: String?) async throws -> URL {
+        let auth = authCookie()
+        let device = Self.device()
+        let client = MusicDirectClient(source: .kugou, capability: .url)
+        let hash = id.lowercased()
+        return try await client.run(build: { route in
+            var params = self.commonParams(userid: auth.userid, token: auth.token)
+            params["hash"] = hash
+            params["album_id"] = "0"
+            params["album_audio_id"] = "0"
+            params["quality"] = quality ?? "128"
+            params["behavior"] = "play"
+            params["cmd"] = "26"
+            params["pid"] = "2"
+            params["pidversion"] = "3001"
+            params["ssa_flag"] = "is_fromtrack"
+            params["version"] = "11430"
+            params["cdnBackup"] = "1"
+            params["encryptKey"] = "true"
+            params["key"] = Self.signKey(hash: hash, mid: device.mid, userid: auth.userid)
+            params["signature"] = Self.signAndroid(params)
+            let path = route.path + "?" + Self.queryString(params)
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: self.headers(route: route, signed: true, cookie: auth.cookie,
+                                                                   router: "trackercdn.kugou.com", userid: auth.userid))
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let errcode = MusicDirectParse.int(json["errcode"])
+            if errcode != 0 {
+                let msg = MusicDirectParse.string(json["error"]).isEmpty ? MusicDirectParse.string(json["errmsg"]) : MusicDirectParse.string(json["error"])
+                if errcode == 20028 {
+                    // 风控/设备验证：登录态类错误，切线路没用，也不删 token
+                    throw MusicDirectError.business("本次请求需要验证（\(msg.isEmpty ? "酷狗风控验证" : msg)），请稍后再试或重新登录酷狗")
+                }
+                throw MusicDirectError.business(msg.isEmpty ? "酷狗播放地址获取失败（\(errcode)）" : msg)
+            }
+            let status = MusicDirectParse.int(json["status"])
+            if status == 2 {
+                throw MusicDirectError.business("本次请求需要验证（酷狗风控验证）")
+            }
+            let payload = json["data"] as? [String: Any] ?? [:]
+            var raw = ""
+            for key in ["url", "play_url", "play_backup_url", "backup_url"] {
+                let v = MusicDirectParse.string(payload[key])
+                if !v.isEmpty { raw = v; break }
+            }
+            if raw.isEmpty, let list = payload["backup_url"] as? [String], let first = list.first { raw = first }
+            if raw.isEmpty, let list = payload["play_urls"] as? [String], let first = list.first { raw = first }
+            guard !raw.isEmpty, let url = URL(string: MusicDirectParse.https(raw)) else {
+                throw MusicDirectError.business("酷狗没有返回可用的播放地址")
+            }
+            return url
+        })
+    }
+
+    // MARK: 登录态 / 扫码 / Cookie
+
+    func loginState() async throws -> MusicLoginState {
+        guard let stored = MusicCredentialStore.currentCredential(for: .kugou), !stored.isEmpty else { return .loggedOut }
+        return MusicCredentialStore.activeState(for: .kugou)
+    }
+
+    func loginQRStart() async throws -> MusicQR {
+        let client = MusicDirectClient(source: .kugou, capability: .login)
+        let route = MusicRouteStore.routes(for: .kugou, capability: .login).first { $0.name == "qr" }
+            ?? MusicRoute(name: "qr", base: "https://login-user.kugou.com", path: "/v2/qrcode")
+        let qrcodeTxt = MusicDirectParse.query("https://h5.kugou.com/apps/loginQRCode/html/index.html?appid=1005")
+        let path = "/v2/qrcode?appid=1001&type=1&plat=4&qrcode_txt=\(qrcodeTxt)&srcappid=2919"
+        let (data, _) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: path,
+                                      headers: ["User-Agent": MusicDirectUA.mobile])
+        })
+        let json = try MusicDirectParse.object(data)
+        let payload = json["data"] as? [String: Any] ?? [:]
+        let key = MusicDirectParse.string(payload["qrcode"])
+        guard !key.isEmpty else { throw MusicDirectError.business("酷狗二维码返回异常") }
+        let content = "https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode=\(key)"
+        let dataURL = MusicDirectParse.qrDataURL(from: content) ?? ""
+        guard !dataURL.isEmpty else { throw MusicDirectError.business("酷狗二维码生成失败") }
+        return MusicQR(qrDataURL: dataURL, pollToken: key, expiresIn: 180)
+    }
+
+    func loginQRPoll(_ token: String) async throws -> MusicLoginState {
+        let client = MusicDirectClient(source: .kugou, capability: .login)
+        let route = MusicRouteStore.routes(for: .kugou, capability: .login).first { $0.name == "qr-poll" }
+            ?? MusicRoute(name: "qr-poll", base: "https://login-user.kugou.com", path: "/v2/get_userinfo_qrcode")
+        let device = Self.device()
+        let path = "/v2/get_userinfo_qrcode?plat=4&appid=1005&srcappid=2919&qrcode=\(MusicDirectParse.query(token))&dev=\(device.dev)&encryptType=web"
+        let (data, _) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: path, headers: ["User-Agent": MusicDirectUA.mobile])
+        })
+        let json = try MusicDirectParse.object(data)
+        let status = MusicDirectParse.int(json["status"])
+        let payload = json["data"] as? [String: Any] ?? [:]
+        let qrStatus = MusicDirectParse.int(payload["status"])
+        if status != 1 && qrStatus == 0 && payload["status"] == nil {
+            let msg = MusicDirectParse.string(json["error"])
+            throw MusicDirectError.business(msg.isEmpty ? "酷狗登录状态查询失败" : msg)
+        }
+        switch qrStatus {
+        case 4:
+            let tokenValue = MusicDirectParse.string(payload["token"])
+            let userid = MusicDirectParse.string(payload["userid"])
+            guard !tokenValue.isEmpty else { throw MusicDirectError.business("酷狗扫码成功但没有返回 token，请重试") }
+            let cookie = "token=\(tokenValue); userid=\(userid)"
+            let state = try? await verifyProfile(cookie: cookie, uid: userid)
+            return state ?? MusicLoginState(loggedIn: true, nickname: "酷狗用户", avatar: "", uid: userid, vip: nil)
+        case 2:
+            return MusicLoginState(loggedIn: false, nickname: "已扫码，等待确认…", avatar: "", uid: "", vip: nil)
+        case 0:
+            throw MusicDirectError.business("二维码已过期，点「刷新二维码」重试")
+        default:
+            return .loggedOut
+        }
+    }
+
+    private func verifyProfile(cookie: String, uid: String) async throws -> MusicLoginState {
+        let client = MusicDirectClient(source: .kugou, capability: .login)
+        let route = MusicRoute(name: "me", base: "https://gateway.kugou.com", path: "/v3/get_my_info",
+                               headers: ["x-router": "usercenter.kugou.com"], priority: 30)
+        let device = Self.device()
+        var params: [String: String] = ["dfid": device.dfid, "mid": device.mid, "uuid": "-",
+                                        "appid": Self.appid, "clientver": Self.clientver,
+                                        "srcappid": Self.srcappid, "clienttime": "\(Int(Date().timeIntervalSince1970))"]
+        let parsed = MusicDirectParse.parseCookie(cookie)
+        if let t = parsed["token"] { params["token"] = t }
+        if let u = parsed["userid"], !u.isEmpty { params["userid"] = u }
+        params["signature"] = Self.signAndroid(params)
+        let path = "/v3/get_my_info?" + Self.queryString(params)
+        let (data, _) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: path,
+                                      headers: ["x-router": "usercenter.kugou.com", "Cookie": cookie,
+                                                "User-Agent": MusicDirectUA.mobile, "mid": device.mid, "dfid": device.dfid])
+        })
+        let json = try MusicDirectParse.object(data)
+        let status = MusicDirectParse.int(json["status"])
+        if status != 1 {
+            let msg = MusicDirectParse.string(json["error"]).isEmpty ? MusicDirectParse.string(json["errmsg"]) : MusicDirectParse.string(json["error"])
+            throw MusicDirectError.business(msg.isEmpty ? "酷狗 Cookie 校验失败" : msg)
+        }
+        let payload = json["data"] as? [String: Any] ?? [:]
+        let vipType = MusicDirectParse.int(payload["vip_type"])
+        let finalUID = MusicDirectParse.string(payload["userid"]).isEmpty ? uid : MusicDirectParse.string(payload["userid"])
+        return MusicLoginState(loggedIn: !finalUID.isEmpty,
+                               nickname: MusicDirectParse.string(payload["nickname"]),
+                               avatar: MusicDirectParse.string(payload["pic"]),
+                               uid: finalUID,
+                               vip: vipType > 0)
+    }
+
+    /// 手动贴 Cookie：解析 token/userid/vip_type/vip_token，用 get_my_info 校验，返回真实昵称/vip/uid
+    func submitCookie(_ cookie: String) async throws -> MusicLoginState {
+        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw MusicDirectError.business("Cookie 不能为空") }
+        let parsed = MusicDirectParse.parseCookie(trimmed.contains("=") ? trimmed : "token=\(trimmed)")
+        guard let token = parsed["token"], !token.isEmpty else {
+            throw MusicDirectError.business("酷狗 Cookie 里缺少 token，请粘贴完整 Cookie")
+        }
+        let userid = parsed["userid"] ?? ""
+        // 归一化成标准 cookie 串（保留关键字段）
+        var keep: [String] = []
+        for key in ["token", "userid", "vip_type", "vip_token", "t1"] {
+            if let v = parsed[key], !v.isEmpty { keep.append("\(key)=\(v)") }
+        }
+        let state = try await verifyProfile(cookie: keep.joined(separator: "; "), uid: userid)
+        guard state.loggedIn else {
+            throw MusicDirectError.business("酷狗 Cookie 没有登录态，请重新获取")
+        }
+        return MusicLoginState(loggedIn: true, nickname: state.nickname, avatar: state.avatar,
+                               uid: state.uid, vip: state.vip)
+    }
+}
+
+// MARK: - QQ音乐（§6.3）
+
+struct QQMusicProvider: MusicSourceProvider {
+    let source: MusicSource = .qq
+    var isAvailable: Bool { true }
+
+    private static let qrCookieKey = "aevisMusicQQQRSig"
+    private static let referer = "https://c.y.qq.com/"
+    private static let altReferer = "https://y.qq.com/"
+
+    // MARK: Cookie / 公共参数
+
+    private func authFields() -> [String: String] {
+        guard let stored = MusicCredentialStore.currentCredential(for: .qq), !stored.isEmpty else { return [:] }
+        return MusicDirectParse.parseCookie(stored)
+    }
+
+    private func cookieHeader() -> String {
+        let f = authFields()
+        var parts: [String] = []
+        for key in ["uin", "qqmusic_key", "p_skey", "skey"] {
+            if let v = f[key], !v.isEmpty { parts.append("\(key)=\(v)") }
+        }
+        if let uin = f["uin"], !uin.isEmpty, f["qqmusic_key"] != nil {
+            parts.append("qqmusic_key=\(f["qqmusic_key"] ?? "")")
+        }
+        return parts.joined(separator: "; ")
+    }
+
+    private func uin() -> String {
+        let raw = authFields()["uin"] ?? ""
+        let digits = raw.filter { $0.isNumber }
+        return digits.isEmpty ? "0" : digits
+    }
+
+    private func authst() -> String { authFields()["qqmusic_key"] ?? "" }
+
+    private func gtK() -> String {
+        let pskey = authFields()["p_skey"] ?? ""
+        if pskey.isEmpty { return "1124214810" }
+        return String(MusicDirectCrypto.hash33(pskey))
+    }
+
+    /// 普通查询公共参数（c.y.qq.com）
+    private func commonParams() -> [String: String] {
+        ["g_tk": gtK(), "loginUin": uin(), "hostUin": "0", "inCharset": "utf8",
+         "outCharset": "utf-8", "notice": "0", "platform": "yqq.json", "needNewCode": "0"]
+    }
+
+    private static func queryString(_ params: [String: String]) -> String {
+        params.keys.sorted().map { k in
+            "\(MusicDirectParse.query(k))=\(MusicDirectParse.query(params[k] ?? ""))"
+        }.joined(separator: "&")
+    }
+
+    private func baseHeaders(cookie: String) -> [String: String] {
+        var h: [String: String] = ["User-Agent": MusicDirectUA.chrome, "Referer": Self.referer]
+        if !cookie.isEmpty { h["Cookie"] = cookie }
+        return h
+    }
+
+    // MARK: 搜索（client_search_cp，失败兜底 smartbox）
+
+    func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
+        let q = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let cookie = cookieHeader()
+        let client = MusicDirectClient(source: .qq, capability: .search)
+        do {
+            return try await client.run(build: { route in
+                guard route.path.contains("client_search_cp") else { return nil }
+                var params = self.commonParams()
+                params["ct"] = "24"
+                params["qqmusic_ver"] = "1298"
+                params["remoteplace"] = "txt.yqq.song"
+                params["t"] = "0"
+                params["aggr"] = "1"
+                params["cr"] = "1"
+                params["lossless"] = "0"
+                params["flag_qc"] = "0"
+                params["format"] = "json"
+                params["catZhida"] = "1"
+                params["w"] = q
+                params["n"] = "\(max(limit, 1))"
+                params["p"] = "1"
+                let path = route.path + "?" + Self.queryString(params)
+                return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                                 headers: self.baseHeaders(cookie: cookie))
+            }, parse: { data, _ in
+                let json = try MusicDirectParse.object(data)
+                let code = MusicDirectParse.int(json["code"])
+                if code != 0 {
+                    throw MusicDirectError.business(MusicDirectParse.string(json["msg"]).isEmpty
+                                                    ? "QQ音乐搜索失败（code \(code)）" : MusicDirectParse.string(json["msg"]))
+                }
+                let dataObj = json["data"] as? [String: Any] ?? [:]
+                let song = dataObj["song"] as? [String: Any] ?? [:]
+                let rows = song["list"] as? [[String: Any]] ?? []
+                return rows.compactMap { row in
+                    let mid = MusicDirectParse.string(row["songmid"]).isEmpty ? MusicDirectParse.string(row["mid"]) : MusicDirectParse.string(row["songmid"])
+                    let singers = (row["singer"] as? [[String: Any]])?.compactMap { MusicDirectParse.string($0["name"]) } ?? []
+                    let album = row["album"] as? [String: Any] ?? [:]
+                    let albumName = MusicDirectParse.string(album["name"])
+                    let albummid = MusicDirectParse.string(album["mid"])
+                    let pic = MusicDirectParse.string(album["pic"])
+                    let cover = !pic.isEmpty ? pic : (albummid.isEmpty ? "" : "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(albummid).jpg")
+                    let name = MusicDirectParse.string(row["name"]).isEmpty ? MusicDirectParse.string(row["songname"]) : MusicDirectParse.string(row["name"])
+                    return MusicDirectParse.track(id: mid, name: name, artists: singers, album: albumName,
+                                                  cover: cover,
+                                                  durationMs: Int64(MusicDirectParse.int(row["interval"])) * 1000,
+                                                  source: .qq)
+                }
+            })
+        } catch let error as MusicDirectError {
+            throw error
+        } catch {
+            // 主搜索 CDN 被墙 / 500 → smartbox 兜底（仅 4 条、无时长封面）
+            return try await searchSmartbox(q, limit: limit, cookie: cookie)
+        }
+    }
+
+    private func searchSmartbox(_ q: String, limit: Int, cookie: String) async throws -> [MusicTrack] {
+        let client = MusicDirectClient(source: .qq, capability: .search)
+        return try await client.run(build: { route in
+            guard route.path.contains("smartbox") else { return nil }
+            var params = self.commonParams()
+            params["format"] = "json"
+            params["key"] = q
+            params["p"] = "1"
+            params["n"] = "\(max(limit, 1))"
+            let path = route.path + "?" + Self.queryString(params)
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: ["User-Agent": MusicDirectUA.chrome, "Referer": Self.altReferer, "Cookie": cookie].filter { !$0.value.isEmpty })
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let response = json["response"] as? [String: Any] ?? json
+            let dataObj = response["data"] as? [String: Any] ?? [:]
+            let song = dataObj["song"] as? [String: Any] ?? [:]
+            let rows = (song["itemlist"] as? [[String: Any]]) ?? (dataObj["itemlist"] as? [[String: Any]]) ?? []
+            return rows.compactMap { row in
+                let mid = MusicDirectParse.string(row["mid"])
+                let singer = MusicDirectParse.string(row["singer"])
+                return MusicDirectParse.track(id: mid, name: MusicDirectParse.string(row["name"]),
+                                              artists: singer.isEmpty ? [] : singer.components(separatedBy: "、"),
+                                              album: "", cover: "", durationMs: 0, source: .qq)
+            }
+        })
+    }
+
+    // MARK: 歌词（musicu GetLyric 主 + fcg_query_lyric_new 备选）
+
+    func lyric(id: String) async throws -> String {
+        let cookie = cookieHeader()
+        let client = MusicDirectClient(source: .qq, capability: .lyric)
+        return try await client.run(build: { route in
+            if route.path.contains("musicu") {
+                let payload: [String: Any] = [
+                    "req_0": ["module": "QQMusic.MusicInfoServer", "method": "GetLyric",
+                              "param": ["songmid": id, "isFormat": 1]],
+                    "comm": ["ct": 24, "cv": 0, "uin": self.uin()]
+                ]
+                guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                      let text = String(data: data, encoding: .utf8),
+                      let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+                let path = "/cgi-bin/musicu.fcg?format=json&data=\(encoded)"
+                return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                                 headers: ["User-Agent": MusicDirectUA.chrome,
+                                                           "Referer": "https://y.qq.com/portal/player.html",
+                                                           "Cookie": cookie].filter { !$0.value.isEmpty })
+            }
+            var params = self.commonParams()
+            params["songmid"] = id
+            params["format"] = "json"
+            params["nobase64"] = "1"
+            let path = route.path + "?" + Self.queryString(params)
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: self.baseHeaders(cookie: cookie))
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            if let req0 = json["req_0"] as? [String: Any] {
+                let code = MusicDirectParse.int(req0["code"])
+                let payload = req0["data"] as? [String: Any] ?? [:]
+                if code != 0 && payload["lyric"] == nil {
+                    throw MusicDirectError.business(MusicDirectParse.string(req0["tip"]).isEmpty ? "QQ音乐歌词获取失败" : MusicDirectParse.string(req0["tip"]))
+                }
+                let lyric = MusicDirectParse.string(payload["lyric"])
+                if !lyric.isEmpty { return Self.decodeMaybeBase64(lyric) }
+                let msg = MusicDirectParse.string(req0["tip"])
+                throw MusicDirectError.business(msg.isEmpty ? "QQ音乐没有返回歌词" : msg)
+            }
+            let retcode = MusicDirectParse.int(json["retcode"])
+            if retcode < 0 {
+                throw MusicDirectError.business(MusicDirectParse.string(json["msg"]).isEmpty ? "QQ音乐歌词接口需要登录参数" : MusicDirectParse.string(json["msg"]))
+            }
+            return Self.decodeMaybeBase64(MusicDirectParse.string(json["lyric"]))
+        })
+    }
+
+    private static func decodeMaybeBase64(_ text: String) -> String {
+        guard !text.hasPrefix("["), let data = Data(base64Encoded: text), let decoded = String(data: data, encoding: .utf8), !decoded.isEmpty else {
+            return text
+        }
+        return decoded
+    }
+
+    // MARK: 播放地址（musicu vkey.GetVkeyServer / CgiGetVkey）
+
+    func songURL(id: String, quality: String?) async throws -> URL {
+        let fields = authFields()
+        let uinValue = uin()
+        let key = authst()
+        if fields["qqmusic_key"] == nil || fields["qqmusic_key"]?.isEmpty == true {
+            throw MusicDirectError.business("QQ音乐播放需要登录 Cookie（uin / qqmusic_key / p_skey），请在账号页粘贴 Cookie 后重试")
+        }
+        let qualityKey = quality ?? "128"
+        let prefix: String
+        let suffix: String
+        switch qualityKey.lowercased() {
+        case "m4a", "c400": prefix = "C400"; suffix = ".m4a"
+        case "320", "m800": prefix = "M800"; suffix = ".mp3"
+        case "ape", "a000": prefix = "A000"; suffix = ".ape"
+        case "flac", "f000": prefix = "F000"; suffix = ".flac"
+        default: prefix = "M500"; suffix = ".mp3"
+        }
+        let filename = "\(prefix)\(id)\(id)\(suffix)"
+        // guid = (round(2147483647*random) * UTC毫秒) % 1e10
+        let randomPart = UInt64(2147483647.0 * Double.random(in: 0..<1))
+        let millis = UInt64(Date().timeIntervalSince1970 * 1000)
+        let guid = (randomPart &* millis) % 10_000_000_000
+        let payload: [String: Any] = [
+            "req_0": [
+                "module": "vkey.GetVkeyServer", "method": "CgiGetVkey",
+                "param": [
+                    "filename": [filename], "guid": String(guid), "songmid": [id],
+                    "songtype": [0], "uin": uinValue, "loginflag": 1,
+                    "platform": "20", "authst": key
+                ]
+            ],
+            "loginUin": uinValue,
+            "comm": ["uin": uinValue, "format": "json", "ct": 24, "cv": 0]
+        ]
+        let cookie = cookieHeader()
+        let client = MusicDirectClient(source: .qq, capability: .url)
+        return try await client.run(build: { route in
+            guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let text = String(data: data, encoding: .utf8),
+                  let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+            let path = route.path + "?format=json&data=\(encoded)"
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: ["User-Agent": MusicDirectUA.chrome,
+                                                       "Referer": "https://y.qq.com/portal/player.html",
+                                                       "Cookie": cookie].filter { !$0.value.isEmpty })
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let req0 = json["req_0"] as? [String: Any] ?? [:]
+            let code = MusicDirectParse.int(req0["code"])
+            let payload = req0["data"] as? [String: Any] ?? [:]
+            if code < 0 || payload.isEmpty {
+                let msg = MusicDirectParse.string(req0["tip"]).isEmpty ? MusicDirectParse.string(json["msg"]) : MusicDirectParse.string(req0["tip"])
+                throw MusicDirectError.business(msg.isEmpty ? "QQ音乐播放地址获取失败，Cookie 可能已失效" : msg)
+            }
+            let sips = payload["sip"] as? [String] ?? []
+            var domain = sips.first { !$0.hasPrefix("http://ws") && !$0.isEmpty } ?? sips.first ?? ""
+            if domain.isEmpty { domain = "https://ws.stream.qqmusic.qq.com/" }
+            if !domain.hasPrefix("http://") && !domain.hasPrefix("https://") { domain = "https://" + domain }
+            let infos = payload["midurlinfo"] as? [[String: Any]] ?? []
+            let info = infos.first ?? [:]
+            let purl = MusicDirectParse.string(info["purl"])
+            if !purl.isEmpty {
+                let full = purl.hasPrefix("http") ? purl : domain.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + purl
+                guard let url = URL(string: full) else { throw MusicDirectError.business("QQ音乐返回的播放地址无效") }
+                return url
+            }
+            let vkey = MusicDirectParse.string(info["vkey"])
+            if !vkey.isEmpty {
+                let base = domain.hasSuffix("/") ? domain : domain + "/"
+                let full = "\(base)\(filename)?vkey=\(vkey)&guid=\(guid)&fromtag=66"
+                if let url = URL(string: full) { return url }
+            }
+            // purl 空：需要有效登录态 / 绿钻
+            throw MusicDirectError.business("QQ音乐没有返回播放地址：需要有效的登录 Cookie（或该歌曲需要绿钻）")
+        })
+    }
+
+    // MARK: 登录态 / 扫码 / Cookie
+
+    func loginState() async throws -> MusicLoginState {
+        guard let stored = MusicCredentialStore.currentCredential(for: .qq), !stored.isEmpty else { return .loggedOut }
+        let f = MusicDirectParse.parseCookie(stored)
+        let uid = (f["uin"] ?? "").filter { $0.isNumber }
+        return MusicLoginState(loggedIn: !uid.isEmpty && !(f["qqmusic_key"] ?? "").isEmpty,
+                               nickname: "", avatar: "", uid: uid, vip: nil)
+    }
+
+    func loginQRStart() async throws -> MusicQR {
+        let client = MusicDirectClient(source: .qq, capability: .login)
+        let route = MusicRouteStore.routes(for: .qq, capability: .login).first { $0.name == "qr" }
+            ?? MusicRoute(name: "qr", base: "https://ssl.ptlogin2.qq.com", path: "/ptqrshow")
+        let u1 = MusicDirectParse.query("https://graph.qq.com/oauth2.0/login_jump")
+        let path = "/ptqrshow?appid=716027609&e=2&l=M&s=3&d=72&v=4&daid=383&pt_3rd_aid=100497308&u1=\(u1)&t=\(String(format: "%.6f", Date().timeIntervalSince1970))"
+        let (data, http) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: path, headers: ["User-Agent": MusicDirectUA.chrome])
+        })
+        // qrsig 在 Set-Cookie 里（也可能在响应体）
+        var qrsig = ""
+        if let http {
+            for (key, value) in http.allHeaderFields {
+                guard let name = key as? String, name.lowercased() == "set-cookie" else { continue }
+                let parsed = MusicDirectParse.parseCookie("\(value)".components(separatedBy: "\n").joined(separator: "; "))
+                if let v = parsed["qrsig"], !v.isEmpty { qrsig = v }
+            }
+        }
+        let imageData = data
+        guard !imageData.isEmpty, imageData.count > 100 else {
+            throw MusicDirectError.business("QQ音乐二维码返回异常")
+        }
+        guard !qrsig.isEmpty else {
+            throw MusicDirectError.business("QQ音乐扫码没拿到 qrsig，请改用粘贴 Cookie 登录")
+        }
+        UserDefaults.standard.set(qrsig, forKey: Self.qrCookieKey)
+        let dataURL = "data:image/png;base64," + imageData.base64EncodedString()
+        return MusicQR(qrDataURL: dataURL, pollToken: qrsig, expiresIn: 120)
+    }
+
+    func loginQRPoll(_ token: String) async throws -> MusicLoginState {
+        let client = MusicDirectClient(source: .qq, capability: .login)
+        let route = MusicRouteStore.routes(for: .qq, capability: .login).first { $0.name == "qr-poll" }
+            ?? MusicRoute(name: "qr-poll", base: "https://ssl.ptlogin2.qq.com", path: "/ptqrlogin")
+        let ptqrtoken = MusicDirectCrypto.hash33(token)
+        let u1 = MusicDirectParse.query("https://graph.qq.com/oauth2.0/login_jump")
+        let path = "/ptqrlogin?u1=\(u1)&ptqrtoken=\(ptqrtoken)&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=0-0-\(Int(Date().timeIntervalSince1970 * 1000))&js_type=1&login_sig=&pt_uistyle=40&aid=716027609&daid=383&pt_3rd_aid=100497308&"
+        let (data, _) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: path,
+                                      headers: ["User-Agent": MusicDirectUA.chrome, "Cookie": "qrsig=\(token)",
+                                                "Referer": "https://xui.ptlogin2.qq.com/"])
+        })
+        let text = String(data: data, encoding: .utf8) ?? ""
+        if text.contains("ptuiCB('65'") { return .loggedOut }
+        if text.contains("ptuiCB('66'") || text.contains("ptuiCB('68'") {
+            throw MusicDirectError.business("二维码已过期，点「刷新二维码」重试")
+        }
+        if text.contains("ptuiCB('67'") {
+            return MusicLoginState(loggedIn: false, nickname: "已扫码，等待确认…", avatar: "", uid: "", vip: nil)
+        }
+        if text.contains("ptuiCB('0'") {
+            // ptlogin 只下发 uin/ptsigx；QQ 音乐播放还要 qqmusic_key/p_skey（需 graph.qq.com 换票链）
+            let redirect = Self.redirectURL(from: text)
+            let fields = MusicDirectParse.parseCookie(redirect)
+            let uid = (fields["uin"] ?? "").filter { $0.isNumber }
+            if uid.isEmpty {
+                throw MusicDirectError.business("QQ 扫码确认了但没拿到 uin，请改用粘贴 Cookie 登录")
+            }
+            throw MusicDirectError.business("QQ 扫码已确认，但还需要换取播放密钥：请改用在账号页粘贴 Cookie 登录")
+        }
+        return .loggedOut
+    }
+
+    private static func redirectURL(from text: String) -> String {
+        guard let start = text.firstIndex(of: "'"), let end = text[start...].dropFirst().firstIndex(of: "'") else { return "" }
+        return String(text[text.index(after: start)..<end])
+    }
+
+    /// 手动贴 Cookie：解析 uin/qqmusic_key/p_skey，用 client_search_cp 带 cookie 校验 loginUin 生效
+    func submitCookie(_ cookie: String) async throws -> MusicLoginState {
+        let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw MusicDirectError.business("Cookie 不能为空") }
+        let f = MusicDirectParse.parseCookie(trimmed)
+        let uid = (f["uin"] ?? "").filter { $0.isNumber }
+        let key = f["qqmusic_key"] ?? f["qm_keyst"] ?? ""
+        guard !uid.isEmpty, !key.isEmpty else {
+            throw MusicDirectError.business("QQ音乐 Cookie 需要包含 uin 和 qqmusic_key，请从登录后的请求里完整复制")
+        }
+        // 校验：带 cookie 调一次搜索，能正常返回即认为登录态可用（loginUin 生效）
+        let client = MusicDirectClient(source: .qq, capability: .search)
+        var params = commonParams()
+        params["ct"] = "24"
+        params["qqmusic_ver"] = "1298"
+        params["remoteplace"] = "txt.yqq.song"
+        params["t"] = "0"
+        params["aggr"] = "1"
+        params["cr"] = "1"
+        params["lossless"] = "0"
+        params["flag_qc"] = "0"
+        params["format"] = "json"
+        params["catZhida"] = "1"
+        params["w"] = "周杰伦"
+        params["n"] = "1"
+        params["p"] = "1"
+        let cookieHeader = "uin=\(uid); qqmusic_key=\(key)" + (f["p_skey"].map { "; p_skey=\($0)" } ?? "")
+        _ = try await client.run(build: { route in
+            guard route.path.contains("client_search_cp") else { return nil }
+            let path = route.path + "?" + Self.queryString(params)
+            return MusicDirectClient.request(route: route, pathWithQuery: path,
+                                             headers: ["User-Agent": MusicDirectUA.chrome, "Referer": Self.referer, "Cookie": cookieHeader])
+        }, parse: { data, _ in
+            let json = try MusicDirectParse.object(data)
+            let code = MusicDirectParse.int(json["code"])
+            if code != 0 {
+                throw MusicDirectError.business(MusicDirectParse.string(json["msg"]).isEmpty ? "QQ音乐 Cookie 校验失败" : MusicDirectParse.string(json["msg"]))
+            }
+            return true
+        })
+        return MusicLoginState(loggedIn: true, nickname: "", avatar: "https://q.qlogo.cn/g?b=qq&nk=\(uid)&s=100", uid: uid, vip: nil)
+    }
+}
+
 
 /// 多音源搜索结果：按音源分组（保持 `MusicSource.allCases` 的固定顺序）。
 struct MusicSearchGroup: Identifiable, Equatable {

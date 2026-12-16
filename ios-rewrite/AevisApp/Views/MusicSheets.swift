@@ -1953,8 +1953,15 @@ struct MusicSourceLoginSheet: View {
             HStack(spacing: 8) {
                 actionButton("刷新二维码", primary: false) { restartQR(source) }
                 actionButton("手机号登录", primary: false) {
-                    // 手机号直连的短信签名待 music-api-research 文档补齐，先明确说清楚
-                    showToast("\(source.loginTitle)手机号直连签名待补，可先用扫码 / Cookie 登录")
+                    // 按 §6.4：QQ 官方仓库没有手机号登录；酷狗手机号直连（RSA/AES）暂未搬完；汽水没有手机号登录
+                    switch source {
+                    case .qq:
+                        showToast("QQ音乐暂不支持手机号登录（官方仓库无该接口），请扫码或粘贴 Cookie")
+                    case .kugou:
+                        showToast("酷狗手机号登录直连暂未开放，请扫码或粘贴 Cookie")
+                    case .soda, .netease:
+                        showToast("\(source.loginTitle)不支持手机号登录，请扫码或粘贴 Cookie")
+                    }
                 }
                 actionButton("贴 Cookie", primary: false) {
                     showCookieInput.toggle()
@@ -2004,7 +2011,9 @@ struct MusicSourceLoginSheet: View {
                     qrToken = qr.pollToken
                     qrNote = image == nil
                         ? "二维码解码失败，点「刷新二维码」重试"
-                        : "请用\(source.loginTitle)扫码，登录成功后自动回来"
+                        : (source == .soda
+                           ? "请用已登录的抖音 App 扫码（汽水音乐），登录成功后自动回来"
+                           : "请用\(source.loginTitle) App 扫码，登录成功后自动回来")
                 }
                 guard image != nil else { return }
                 await pollQR(source, token: qr.pollToken)
