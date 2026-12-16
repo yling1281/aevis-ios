@@ -27,6 +27,13 @@ struct MusicCardInfo: Codable, Equatable {
     var duration: Double? = nil
     var lyric: String? = nil
 
+    /// 分享来源的音源（2026-12-16 多音源）。同样是 Optional：老存档卡片没有这个键
+    /// → 解码得到 nil → 按网易云处理（老版本只有网易云一个音源）。
+    var source: MusicSource? = nil
+
+    /// 卡片上显示的来源（老卡片兜底网易云）
+    var sourceOrNetease: MusicSource { source ?? .netease }
+
     /// 卡片那句「《歌名》- 歌手」（列表预览 / 卡片副标题共用）。
     var caption: String {
         let title = name.isEmpty ? "这首歌" : name
@@ -55,10 +62,21 @@ enum MusicShareInbox {
     static let arrived = Notification.Name("aevisMusicShareArrived")
 }
 
+extension MusicSource {
+    /// 平台主题色（分享卡片播放圆键 / 音源标识点共用）。色值定义在 Core 的 `themeHex`。
+    var themeColor: Color { Color.hex(themeHex) }
+    /// 主题色圆键上的图标色（QQ音乐黄底用深色图标，其余白图标）
+    var themeIconColor: Color { Color.hex(themeIconHex) }
+}
+
 // MARK: - 聊天里的音乐卡片气泡
 
-/// 卡片外观（照用户给的截图）：236×72 圆角 16，左封面 52、中间三行字、右侧红圆播放键。
+/// 卡片外观（照用户给的截图）：236×72 圆角 16，左封面 52、中间三行字、右侧播放圆键。
 /// 整块可点 —— 点了就把这首歌塞进播放器队列开始放。
+///
+/// 2026-12-16 多音源：
+/// - 第三行 `♪ 网易云 · 一起听` → `♪ <音源名> · 分享`（分享来源是哪个平台就显示哪个）；
+/// - 右侧播放圆键不再写死红色 → 用对应平台的主题色（网易云红 / QQ音乐黄 / 酷狗蓝 / 汽水绿）。
 struct MusicCardBubble: View {
     let info: MusicCardInfo
     let mine: Bool
@@ -66,6 +84,9 @@ struct MusicCardBubble: View {
 
     private let cardWidth: CGFloat = 236
     private let cardHeight: CGFloat = 72
+
+    /// 这张卡片的来源音源（老卡片没有 source → 网易云）
+    private var source: MusicSource { info.sourceOrNetease }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -80,8 +101,8 @@ struct MusicCardBubble: View {
                     .font(.ae(size: 11))
                     .foregroundStyle(AE.textSecondary)
                     .lineLimit(1)
-                // 截图里最后那行小字
-                Text("♪ 网易云 · 一起听")
+                // 截图里最后那行小字：来源音源名 + 「分享」
+                Text("♪ \(source.title) · 分享")
                     .font(.ae(size: 9.5))
                     .foregroundStyle(AE.textSecondary.opacity(0.85))
                     .lineLimit(1)
@@ -89,10 +110,10 @@ struct MusicCardBubble: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             ZStack {
-                Circle().fill(Color.hex(0xE5453C))
+                Circle().fill(source.themeColor)
                 Image(systemName: "play.fill")
                     .font(.ae(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(source.themeIconColor)
             }
             .frame(width: 30, height: 30)
         }

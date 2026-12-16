@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import CommonCrypto
 import ImageIO
 import UIKit
@@ -129,6 +130,10 @@ struct NeteaseSong: Identifiable, Equatable {
     /// 网易云 `fee`：0 免费 / 1 VIP / 4 付费专辑 / 8 低码率免费。
     /// 只用来在列表上标一个「VIP」小角标，**不**作为能不能播的判据（能不能播看 `song/url`）。
     let fee: Int
+
+    /// 这首歌来自哪个音源（2026-12-16 多音源）。默认网易云 —— 现有 `NeteaseAPI` 解析出来的
+    /// 全是 `.netease`；其它音源的 provider 返回的结果由 `MusicSourceRouter` 统一打标。
+    var source: MusicSource = .netease
 
     var isPaid: Bool { fee == 1 || fee == 4 }
 
@@ -1968,5 +1973,313 @@ extension NeteaseAPI {
         return NeteaseComment(id: id, nickname: nick, avatar: avatar,
                               content: content, likedCount: liked,
                               dateText: fmt.string(from: date))
+    }
+}
+
+// MARK: - 多音源抽象（2026-12-16：网易云 / QQ音乐 / 酷狗 / 汽水音乐）
+//
+// 用户原话：「什么酷狗、QQ 网易云、汽水这四个嘛，我们现在不是这四个嘛，打算做」。
+// 现状：**只有网易云接了真接口**（`NeteaseAPI`）；QQ音乐 / 酷狗 / 汽水音乐的接口还没给到，
+// 先用 `PendingMusicProvider` 占位 —— 任何调用都明确抛「XX音源接口尚未接入」，
+// **不崩溃、不假装有数据**。
+//
+// 后续接新音源只做一件事：写一个 `MusicSourceProvider` 实现（search / songURL / lyric / loginState），
+// 在 `MusicSourceRouter.providers` 里把对应的 `PendingMusicProvider` 换掉 ——
+// 音源切换 / 登录态 / 单源 & 多音源搜索 / 播放地址 / 分享卡片全部自动跟着走，UI 一行不用改。
+
+/// 四个音源。rawValue 落 `UserDefaults`（当前音源），别改已有 case 的字符串。
+enum MusicSource: String, CaseIterable, Codable, Identifiable, Hashable {
+    case netease
+    case qq
+    case kugou
+    case soda
+
+    var id: String { rawValue }
+
+    /// 展示名（切换音源 / 登录态 / 分享卡片共用这一个口径）。
+    var title: String {
+        switch self {
+        case .netease: return "网易云"
+        case .qq: return "QQ音乐"
+        case .kugou: return "酷狗"
+        case .soda: return "汽水音乐"
+        }
+    }
+
+    /// 平台主题色（0xRRGGBB）。用户口径：汽水=绿、QQ音乐=黄、酷狗=蓝、网易云=红。
+    /// 分享卡片的播放圆键、音源标识点都用它。
+    var themeHex: UInt32 {
+        switch self {
+        case .netease: return 0xE5453C
+        case .qq: return 0xFFC233
+        case .kugou: return 0x2F8BFF
+        case .soda: return 0x2BCB6E
+        }
+    }
+
+    /// 主题色圆键上的图标色：黄色太亮、白图标看不清 → QQ音乐用深色，其它用白。
+    var themeIconHex: UInt32 {
+        switch self {
+        case .qq: return 0x2A1F00
+        default: return 0xFFFFFF
+        }
+    }
+
+    /// 接口是否已真正接入（目前只有网易云 = true）。
+    var isAvailable: Bool {
+        switch self {
+        case .netease: return true
+        case .qq, .kugou, .soda: return false
+        }
+    }
+
+    /// 登录选择面板里的排列顺序（用户原话：酷狗、QQ音乐、网易云、汽水音乐）。
+    static let loginOrder: [MusicSource] = [.kugou, .qq, .netease, .soda]
+}
+
+/// 多音源相关的错误。文案直接给用户看，不套自家后端错误码表。
+enum MusicSourceError: LocalizedError, Equatable {
+    /// 该音源接口还没接入（占位 provider）
+    case notImplemented(MusicSource)
+
+    var errorDescription: String? {
+        switch self {
+        case .notImplemented(let source):
+            return "\(source.title)音源接口尚未接入"
+        }
+    }
+}
+
+/// 某个音源的登录态快照（网易云读真实 cookie + 资料；占位音源恒为未登录）。
+struct MusicLoginState: Equatable {
+    var loggedIn: Bool = false
+    var nickname: String = ""
+    var avatar: String = ""
+    var uid: String = ""
+
+    static let loggedOut = MusicLoginState()
+}
+
+/// 单个音源的接入点。接新音源 = 实现这个协议 + 在 `MusicSourceRouter.providers` 里替换占位。
+protocol MusicSourceProvider {
+    var source: MusicSource { get }
+    /// 真实接口是否已接入（false = 占位：所有调用都抛 `notImplemented`）
+    var isAvailable: Bool { get }
+    func search(keyword: String, limit: Int) async throws -> [NeteaseSong]
+    func songURL(id: Int64) async throws -> URL
+    func lyric(id: Int64) async throws -> String
+    func loginState() -> MusicLoginState
+}
+
+/// 网易云：包现有 `NeteaseAPI`（唯一已接入的真实音源）。
+struct NeteaseMusicProvider: MusicSourceProvider {
+    let source: MusicSource = .netease
+    var isAvailable: Bool { true }
+
+    func search(keyword: String, limit: Int) async throws -> [NeteaseSong] {
+        try await NeteaseAPI.search(keyword: keyword, limit: limit)
+    }
+
+    func songURL(id: Int64) async throws -> URL {
+        try await NeteaseAPI.songURL(id: id)
+    }
+
+    func lyric(id: Int64) async throws -> String {
+        try await NeteaseAPI.lyric(id: id)
+    }
+
+    func loginState() -> MusicLoginState {
+        MusicLoginState(loggedIn: NeteaseAPI.isLoggedIn,
+                        nickname: NeteaseAPI.profileNickname,
+                        avatar: NeteaseAPI.profileAvatar,
+                        uid: NeteaseAPI.profileUID)
+    }
+}
+
+/// 占位 provider：接口还没给到。统一抛 `notImplemented`（界面显示「XX音源接口尚未接入」），
+/// 不崩溃、不返回假数据。后续真实 provider 到位后在 `MusicSourceRouter.providers` 里替换它。
+struct PendingMusicProvider: MusicSourceProvider {
+    let source: MusicSource
+    var isAvailable: Bool { false }
+
+    func search(keyword: String, limit: Int) async throws -> [NeteaseSong] {
+        throw MusicSourceError.notImplemented(source)
+    }
+
+    func songURL(id: Int64) async throws -> URL {
+        throw MusicSourceError.notImplemented(source)
+    }
+
+    func lyric(id: Int64) async throws -> String {
+        throw MusicSourceError.notImplemented(source)
+    }
+
+    func loginState() -> MusicLoginState { .loggedOut }
+}
+
+/// 多音源搜索结果：按音源分组（保持 `MusicSource.allCases` 的固定顺序）。
+struct MusicSearchGroup: Identifiable, Equatable {
+    let source: MusicSource
+    let songs: [NeteaseSong]
+    var id: String { source.rawValue }
+}
+
+/// 多音源搜索里失败的那一路（只影响它自己，不影响其它音源的结果）。
+struct MusicSearchFailure: Identifiable, Equatable {
+    let source: MusicSource
+    let message: String
+    var id: String { source.rawValue }
+}
+
+/// 多音源并发搜索的聚合结果。
+struct MusicSearchOutcome: Equatable {
+    var groups: [MusicSearchGroup] = []
+    var failures: [MusicSearchFailure] = []
+    var hits: [NeteaseSong] { groups.flatMap { $0.songs } }
+}
+
+/// 音源路由：所有「按音源取数据」的地方都走这里，UI 不直接碰各家的 API。
+enum MusicSourceRouter {
+    /// 全部 provider（顺序同 `MusicSource.allCases`）。接新音源只替换这里对应的那一个。
+    static let providers: [MusicSourceProvider] = MusicSource.allCases.map { source -> MusicSourceProvider in
+        switch source {
+        case .netease: return NeteaseMusicProvider()
+        case .qq, .kugou, .soda: return PendingMusicProvider(source: source)
+        }
+    }
+
+    static func provider(for source: MusicSource) -> MusicSourceProvider {
+        if let hit = providers.first(where: { $0.source == source }) { return hit }
+        return PendingMusicProvider(source: source)
+    }
+
+    /// 某个音源当前的登录态
+    static func loginState(for source: MusicSource) -> MusicLoginState {
+        provider(for: source).loginState()
+    }
+
+    /// 单音源搜索：结果统一打上来源标记（provider 漏设也不会串源）。
+    static func search(keyword: String, source: MusicSource, limit: Int = 30) async throws -> [NeteaseSong] {
+        let provider = provider(for: source)
+        guard provider.isAvailable else { throw MusicSourceError.notImplemented(source) }
+        var rows = try await provider.search(keyword: keyword, limit: limit)
+        for i in rows.indices where rows[i].source != source { rows[i].source = source }
+        return rows
+    }
+
+    /// 多音源同时搜索：每个音源一个并发子任务（TaskGroup），**单源失败只记进 `failures`，
+    /// 不影响其它音源的结果**。返回顺序固定按 `MusicSource.allCases`，不随子任务完成先后抖动。
+    static func searchAll(keyword: String,
+                          sources: [MusicSource] = MusicSource.allCases,
+                          limitPerSource: Int = 20) async -> MusicSearchOutcome {
+        let wanted = sources.isEmpty ? MusicSource.allCases : sources
+        let key = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return MusicSearchOutcome() }
+
+        // 每个子任务回 (音源, 结果行, 失败文案?)；失败文案非 nil 即这一路挂了
+        let collected: [MusicSource: (rows: [NeteaseSong], error: String?)] = await withTaskGroup(
+            of: (MusicSource, [NeteaseSong], String?).self
+        ) { group in
+            for source in wanted {
+                group.addTask {
+                    do {
+                        let rows = try await MusicSourceRouter.search(keyword: key,
+                                                                      source: source,
+                                                                      limit: limitPerSource)
+                        return (source, rows, nil)
+                    } catch {
+                        return (source, [], MusicSourceRouter.tip(for: error))
+                    }
+                }
+            }
+            var out: [MusicSource: (rows: [NeteaseSong], error: String?)] = [:]
+            for await (source, rows, error) in group {
+                out[source] = (rows, error)
+            }
+            return out
+        }
+
+        var outcome = MusicSearchOutcome()
+        for source in MusicSource.allCases {
+            guard let item = collected[source] else { continue }
+            if let error = item.error {
+                outcome.failures.append(MusicSearchFailure(source: source, message: error))
+            } else if !item.rows.isEmpty {
+                outcome.groups.append(MusicSearchGroup(source: source, songs: item.rows))
+            }
+        }
+        for source in wanted where collected[source] == nil {
+            outcome.failures.append(MusicSearchFailure(source: source,
+                                                       message: "\(source.title)没有返回结果"))
+        }
+        return outcome
+    }
+
+    /// 播放地址：按歌曲来源路由。占位音源会抛「XX音源接口尚未接入」，不会去借网易云的地址。
+    static func songURL(for song: NeteaseSong) async throws -> URL {
+        let provider = provider(for: song.source)
+        guard provider.isAvailable else { throw MusicSourceError.notImplemented(song.source) }
+        return try await provider.songURL(id: song.id)
+    }
+
+    /// 取歌词：按歌曲来源路由。
+    static func lyric(for song: NeteaseSong) async throws -> String {
+        let provider = provider(for: song.source)
+        guard provider.isAvailable else { throw MusicSourceError.notImplemented(song.source) }
+        return try await provider.lyric(id: song.id)
+    }
+
+    /// 错误 → 一句人话（`LocalizedError.errorDescription` 优先）。
+    static func tip(for error: Error) -> String {
+        if let e = error as? MusicSourceError, let text = e.errorDescription { return text }
+        if let e = error as? NeteaseError, let text = e.errorDescription { return text }
+        if let text = (error as? LocalizedError)?.errorDescription, !text.isEmpty { return text }
+        return "搜索失败，稍后再试"
+    }
+}
+
+/// 当前音源 / 多音源搜索开关 —— 全局一份（本机 `UserDefaults`），
+/// 音乐页顶栏的「切换音源」、登录态胶囊和搜索栏都读它。
+@MainActor
+final class MusicSourceCenter: ObservableObject {
+    static let shared = MusicSourceCenter()
+
+    private static let currentKey = "aevisMusicSourceCurrent"
+    private static let multiKey = "aevisMusicSearchMultiSource"
+
+    /// 当前音源：音乐页默认展示 / 播放 / 登录态都按它来。
+    @Published var current: MusicSource {
+        didSet {
+            guard current != oldValue else { return }
+            UserDefaults.standard.set(current.rawValue, forKey: Self.currentKey)
+        }
+    }
+
+    /// 搜索时是否「多音源同时搜索」（开 = 四个音源并发聚合）。
+    @Published var searchAllSources: Bool {
+        didSet {
+            guard searchAllSources != oldValue else { return }
+            UserDefaults.standard.set(searchAllSources, forKey: Self.multiKey)
+        }
+    }
+
+    private init() {
+        let d = UserDefaults.standard
+        let raw = d.string(forKey: Self.currentKey) ?? ""
+        current = MusicSource(rawValue: raw) ?? .netease
+        searchAllSources = d.bool(forKey: Self.multiKey)
+    }
+
+    /// 某个音源当前的登录态（网易云读真实 cookie/资料；其余占位一律未登录）
+    func loginState(for source: MusicSource) -> MusicLoginState {
+        MusicSourceRouter.loginState(for: source)
+    }
+
+    /// 当前音源的登录态
+    var currentLoginState: MusicLoginState { loginState(for: current) }
+
+    /// 搜索要打的音源：开了多音源 = 四个全打；否则只打当前音源
+    var searchTargets: [MusicSource] {
+        searchAllSources ? MusicSource.allCases : [current]
     }
 }

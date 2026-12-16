@@ -192,7 +192,9 @@ struct MusicPlayerView: View {
                             // 让 TA 真的知道这首歌唱的是什么（旧工程 `SongShare.modelContext`）。
                             duration: player.duration,
                             lyric: lines.map(\.text).joined(separator: "\n"),
-                            personas: personas)
+                            personas: personas,
+                            // 2026-12-16 多音源：分享卡片显示歌曲来源音源名 + 对应主题色
+                            source: player.song?.source ?? .netease)
         }
         .sheet(isPresented: $showSubtitle) { MusicSubtitleSheet() }
         .sheet(isPresented: $showLyricBind) { MusicLyricBindSheet(song: player.song) }

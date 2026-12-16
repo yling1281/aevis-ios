@@ -188,8 +188,9 @@ final class MusicPlayer: ObservableObject {
     // 而它根本不会释放，移除观察者属于多余动作。
 
     /// 列表里点一首歌：同一首 → 就当播放/暂停；不同的 → 重新取地址并播放。
+    /// 2026-12-16：同一首按 `id + 来源音源` 认（多音源后各家 id 空间各自独立）。
     func play(_ target: NeteaseSong) async {
-        if song?.id == target.id, player.currentItem != nil {
+        if song?.id == target.id, song?.source == target.source, player.currentItem != nil {
             toggle()
             return
         }
@@ -379,7 +380,9 @@ final class MusicPlayer: ObservableObject {
         loadArtwork(for: target)
 
         do {
-            let url = try await NeteaseAPI.songURL(id: target.id)
+            // 2026-12-16：播放地址按歌曲来源音源路由（网易云走现有 NeteaseAPI；
+            // 占位音源会抛「XX音源接口尚未接入」，不会去借网易云的地址）。
+            let url = try await MusicSourceRouter.songURL(for: target)
             guard token == loadToken else { return }   // 已经点了别的歌，这次结果作废
             activateSession()
             let item = AVPlayerItem(url: url)
@@ -388,7 +391,7 @@ final class MusicPlayer: ObservableObject {
             isPlaying = true
             isLoading = false
             // 队列里手动找一下当前位置，避免外面只调了 play() 时队列和当前曲对不上
-            if let i = queue.firstIndex(where: { $0.id == target.id }) { queueIndex = i }
+            if let i = queue.firstIndex(where: { $0.id == target.id && $0.source == target.source }) { queueIndex = i }
             updateNowPlaying()
             // 灵动岛：新歌起一条卡片（封面/歌词在后台异步补齐）
             startLiveActivity(for: target)
@@ -936,6 +939,8 @@ struct MusicCloudBrowser: View {
     @ObservedObject private var player = MusicPlayer.shared
     /// 网易云登录态（本机 cookie，只在这里读昵称/是否登录）
     @ObservedObject private var ncSession = NeteaseSession.shared
+    /// 当前音源 / 多音源搜索开关（全局一份，落本机 UserDefaults）
+    @ObservedObject private var sourceCenter = MusicSourceCenter.shared
 
     @State private var showLogin = false
     /// 已登录时点右上角头像 → 整屏「我的设置」页（`NeteaseMineView`）。
@@ -943,12 +948,21 @@ struct MusicCloudBrowser: View {
     @State private var showMine = false
     /// 排行榜全屏二级页（三列渐变网格）
     @State private var showToplist = false
+    /// 「切换音源」面板（顶栏小圆按钮）
+    @State private var showSourcePicker = false
+    /// 「登录态」面板（顶栏右侧胶囊：当前音源登录态 + 四渠道选择登录）
+    @State private var showLoginState = false
 
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var searching = false
     @State private var results: [NeteaseSong] = []
     @State private var searchError = ""
+    /// 多音源搜索：按音源分组的结果 / 失败的那几路（单源失败不影响其它源）
+    @State private var resultGroups: [MusicSearchGroup] = []
+    @State private var resultFailures: [MusicSearchFailure] = []
+    /// 当前这屏搜索结果是不是多音源聚合出来的
+    @State private var resultMulti = false
 
     @State private var playlists: [NeteasePlaylist] = []
     @State private var listLoading = true
@@ -982,6 +996,8 @@ struct MusicCloudBrowser: View {
     /// 搜索词非空时整页切到结果模式
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var searchMode: Bool { !trimmed.isEmpty }
+    /// 当前音源（音乐页默认展示 / 播放 / 登录态都按它来）
+    private var currentSource: MusicSource { sourceCenter.current }
 
     var body: some View {
         // ⚠️ 布局 bug 修复（用户截图 1：整页内容被挤在右侧约 40% 宽的一条，左边一大片空白）。
@@ -998,10 +1014,19 @@ struct MusicCloudBrowser: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
 
+                // 2026-12-16：搜索音源条（四个音源单选 + 「多音源」开关）——
+                // 用户原话「搜索的话也可以随时切换音源或者多音源同时搜索」。
+                searchSourceBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
                         if searchMode {
                             searchBlock
+                        } else if currentSource != .netease {
+                            // 非网易云音源：接口还没接入 → 明确占位，不拿网易云的推荐/歌单冒充别的音源
+                            sourcePlaceholderBlock(currentSource)
                         } else if let opened = opened {
                             playlistBlock(opened)
                         } else {
@@ -1045,8 +1070,35 @@ struct MusicCloudBrowser: View {
                 mine = []
             }
         }
+        // 切音源（顶栏按钮 / 搜索音源条 / 占位页都能切）：
+        // 网易云的歌单曲目只属于网易云，切走就收起来；切回网易云再补一次数据；搜索模式下立刻重搜。
+        .onChange(of: sourceCenter.current) { value in
+            opened = nil
+            tracks = []
+            tracksError = ""
+            if value == .netease {
+                Task { await loadNeteaseHome() }
+            }
+            if searchMode { scheduleSearch(trimmed) }
+        }
+        // 单音源 ⇄ 多音源：搜索模式下立刻重搜
+        .onChange(of: sourceCenter.searchAllSources) { _ in
+            if searchMode { scheduleSearch(trimmed) }
+        }
         .onDisappear { searchTask?.cancel() }
         .sheet(isPresented: $showLogin) { NeteaseLoginSheet() }
+        // 「切换音源」面板（顶栏小圆按钮）
+        .sheet(isPresented: $showSourcePicker) { MusicSourcePickerSheet() }
+        // 「登录态」面板（顶栏右侧胶囊）：当前音源登录态 + 四渠道选择登录
+        .sheet(isPresented: $showLoginState) {
+            MusicSourceLoginSheet(onOpenMine: {
+                // 面板收起后再开整屏「我的」—— 两个 present 叠在一起系统会吞掉后一个
+                showLoginState = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    showMine = true
+                }
+            })
+        }
         // 整屏「我的」：点右上角头像进来。用 `fullScreenCover` 而不是在本页叠一层 ZStack —
         // 本页根 `ZStack` 里那个 `AppBackground().ignoresSafeArea()` 会把尺寸算歪（见 2.97 事故），
         // 叠在里面的子视图会跟着一起偏；`fullScreenCover` 拿到的是真正的屏幕尺寸。
@@ -1080,60 +1132,100 @@ struct MusicCloudBrowser: View {
             }
         }
         .task {
-            // 四路并发（原来只拉歌单，所以整页除了歌单卡片什么都没有）。
-            // 用 async let 而不是串行 await：新歌 / 排行榜 / 我的音乐任何一路挂了，其余照常出来。
-            async let playlistsJob: Void = loadPlaylists()
-            async let newsongsJob: Void = loadNewsongs()
-            async let topsJob: Void = loadTops()
-            async let mineJob: Void = loadMine()
-            _ = await (playlistsJob, newsongsJob, topsJob, mineJob)
+            // 只有网易云有推荐 / 排行榜 / 我的音乐；其它音源还没接入，不去打网易云的接口冒充它们。
+            await loadNeteaseHome()
         }
+    }
+
+    /// 网易云首页四路并发（原来只拉歌单，所以整页除了歌单卡片什么都没有）。
+    /// 用 async let 而不是串行 await：新歌 / 排行榜 / 我的音乐任何一路挂了，其余照常出来。
+    /// 非网易云音源直接返回（各自有各自的占位页）。
+    @MainActor
+    private func loadNeteaseHome() async {
+        guard currentSource == .netease else { return }
+        async let playlistsJob: Void = loadPlaylists()
+        async let newsongsJob: Void = loadNewsongs()
+        async let topsJob: Void = loadTops()
+        async let mineJob: Void = loadMine()
+        _ = await (playlistsJob, newsongsJob, topsJob, mineJob)
     }
 
     // MARK: 顶栏
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            // 2026-12-14：返回统一成磨砂胶囊（原来「圆形浅底 + chevron.left」），标题进胶囊。
-            AEBackPill(title: "网易云") { dismiss() }
+        HStack(spacing: 8) {
+            // 2026-12-16：左上角胶囊文案「网易云」→「返回音乐」（用户原话：「左上角那个改成返回音乐」）。
+            // 行为不变：就是 dismiss 回音乐主页（`MusicPlayerView`）。
+            AEBackPill(title: "返回音乐") { dismiss() }
 
             Spacer(minLength: 0)
 
-            // 登录态：未登录可点（打开登录面板）；已登录点进去是**整屏「我的」页**
-            // （头像 / 昵称 / 关注粉丝 / 我的歌单 / 底部「退出网易云登录」）。
-            //
-            // 用户原话：「这个应该是登录完点右上角头像的……应该是有一个这个全屏……
-            // 那个要做一个那个退出网易云登录按钮，反正就是我的是这里，不要做你那个在主页那里那样子。」
-            // 所以这里**不再**直接弹「退出登录？」确认框 —— 那一页才是「我的」，退出按钮在那里。
-            //
-            // 另外：网易云的搜索 / 播放仍然**匿名可用**，登录只是让会员曲、「我喜欢的」这些能用上。
+            // 2026-12-16：头像旁边那颗圆形小图标 →「切换音源」入口
+            // （用户原话：「头像旁边左边第二个箭头那个改成切换音源」）。
             Button {
-                if ncSession.loggedIn { showMine = true } else { showLogin = true }
+                showSourcePicker = true
             } label: {
-                HStack(spacing: 5) {
-                    if ncSession.loggedIn { ncAvatar }
-                    Text(ncSession.loggedIn
-                         ? (ncSession.nickname.isEmpty ? "已登录" : ncSession.nickname)
-                         : "未登录 · 点这里登录")
-                        .font(.ae(size: 10.5, weight: .medium))
-                        .foregroundStyle(ncSession.loggedIn ? AE.accent : AE.textSecondary)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(.ae(size: 8, weight: .semibold))
-                        .foregroundStyle(AE.textSecondary.opacity(0.7))
-                }
-                .padding(.leading, ncSession.loggedIn ? 4 : 9)
-                .padding(.trailing, 9)
-                .padding(.vertical, ncSession.loggedIn ? 3 : 5)
-                .background(Capsule().fill(AE.textSecondary.opacity(0.10)))
-                .contentShape(Capsule())
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.ae(size: 12.5, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(AE.textSecondary.opacity(0.10)))
+                    .overlay(Circle().stroke(AE.textSecondary.opacity(0.14), lineWidth: 0.5))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(ncSession.loggedIn ? "网易云已登录，点此进入我的" : "登录网易云")
+            .accessibilityLabel("切换音源，当前是\(currentSource.title)")
+
+            loginStateButton
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
         .padding(.top, 4)
+    }
+
+    // MARK: 登录态（当前音源）
+
+    /// 顶栏右侧胶囊 = **当前音源的登录态**（用户原话：「第三个登录态，登录态的话默认是当前的一个音源的一个登录态」）。
+    /// 点进去开 `MusicSourceLoginSheet`：
+    /// - 没登录 → 选渠道登录（酷狗 / QQ音乐 / 网易云 / 汽水音乐）；
+    /// - 已登录 → 展示该渠道已登录状态，可退出 / 换号 / 进「我的音乐」。
+    ///
+    /// 网易云的搜索 / 播放仍然**匿名可用**，登录只是让会员曲、「我喜欢的」这些能用上。
+    private var loginStateButton: some View {
+        let state = sourceCenter.loginState(for: currentSource)
+        return Button {
+            showLoginState = true
+        } label: {
+            HStack(spacing: 5) {
+                // 当前音源的标识色点（网易云红 / QQ音乐黄 / 酷狗蓝 / 汽水绿）
+                Circle()
+                    .fill(currentSource.themeColor)
+                    .frame(width: 7, height: 7)
+                if state.loggedIn, currentSource == .netease { ncAvatar }
+                Text(loginStateText(state))
+                    .font(.ae(size: 10.5, weight: .medium))
+                    .foregroundStyle(state.loggedIn ? AE.accent : AE.textSecondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.ae(size: 8, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.7))
+            }
+            .padding(.leading, state.loggedIn ? 6 : 9)
+            .padding(.trailing, 9)
+            .padding(.vertical, state.loggedIn ? 3 : 5)
+            .background(Capsule().fill(AE.textSecondary.opacity(0.10)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(loginStateText(state))
+    }
+
+    /// 胶囊文案：已登录显示昵称（没有昵称就「<音源> · 已登录」）；未登录显示「<音源> · 未登录」
+    private func loginStateText(_ state: MusicLoginState) -> String {
+        if state.loggedIn {
+            return state.nickname.isEmpty ? "\(currentSource.title) · 已登录" : state.nickname
+        }
+        return "\(currentSource.title) · 未登录"
     }
 
     // MARK: 头像（顶部登录胶囊）
@@ -1216,6 +1308,136 @@ struct MusicCloudBrowser: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
         .glassSurface(in: Capsule(), material: .ultraThinMaterial)
+    }
+
+    // MARK: 搜索音源条（单选音源 + 多音源同时搜索）
+
+    /// 搜索框下面那一行：`网易云 | QQ音乐 | 酷狗 | 汽水音乐 | 多音源`。
+    /// 单点某个音源 = 切当前音源并只搜它；点「多音源」= 四个音源并发一起搜（再点一次关掉）。
+    /// 搜索中切也会立刻按新范围重搜（`.onChange(of: sourceCenter.current / .searchAllSources)`）。
+    private var searchSourceBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(MusicSource.allCases) { source in
+                    sourceChip(source)
+                }
+                multiSourceChip
+            }
+            .padding(.vertical, 1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sourceChip(_ source: MusicSource) -> some View {
+        let on = !sourceCenter.searchAllSources && currentSource == source
+        return Button {
+            sourceCenter.searchAllSources = false
+            if sourceCenter.current != source { sourceCenter.current = source }
+        } label: {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(source.themeColor)
+                    .frame(width: 6, height: 6)
+                Text(source.title)
+                    .font(.ae(size: 11.5, weight: on ? .semibold : .regular))
+                    .foregroundStyle(on ? AE.textPrimary : AE.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(on ? source.themeColor.opacity(0.16) : AE.textSecondary.opacity(0.08)))
+            .overlay(Capsule().stroke(on ? source.themeColor.opacity(0.55) : Color.clear, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("切到\(source.title)搜索\(on ? "，当前已选中" : "")")
+    }
+
+    private var multiSourceChip: some View {
+        let on = sourceCenter.searchAllSources
+        return Button {
+            sourceCenter.searchAllSources.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.ae(size: 10.5, weight: .semibold))
+                Text("多音源")
+                    .font(.ae(size: 11.5, weight: on ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(on ? AE.accent : AE.textSecondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(on ? AE.accent.opacity(0.16) : AE.textSecondary.opacity(0.08)))
+            .overlay(Capsule().stroke(on ? AE.accent.opacity(0.55) : Color.clear, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "多音源同时搜索已开启，点一下关闭" : "多音源同时搜索，点一下开启")
+    }
+
+    // MARK: 未接入音源的占位页
+
+    /// 切到 QQ音乐 / 酷狗 / 汽水音乐（接口还没给）时的首页：
+    /// **明确说「接口尚未接入」**，不拿网易云的推荐 / 排行榜 / 歌单冒充别的音源。
+    private func sourcePlaceholderBlock(_ source: MusicSource) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(source.themeColor.opacity(0.18))
+                    Circle().fill(source.themeColor).frame(width: 12, height: 12)
+                }
+                .frame(width: 38, height: 38)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(source.title) · 接口尚未接入")
+                        .font(.ae(size: 15, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                    Text("当前音源已经切到\(source.title)，但它的接口还没给到，暂时不能搜歌 / 播放 / 登录。")
+                        .font(.ae(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard(cornerRadius: 16)
+
+            Text("可以先切回网易云（已接入真实接口），或者在搜索框下面点「网易云」搜歌；打开「多音源」后，等其它音源接入会自动一起搜。")
+                .font(.ae(size: 11))
+                .foregroundStyle(AE.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button {
+                    sourceCenter.current = .netease
+                } label: {
+                    Text("切回网易云")
+                        .font(.ae(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AE.accentDeep))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showSourcePicker = true
+                } label: {
+                    Text("切换音源")
+                        .font(.ae(size: 13.5, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(AE.textSecondary.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
     }
 
     // MARK: 我的音乐（我喜欢的 + 我收藏的歌单）
@@ -1512,20 +1734,74 @@ struct MusicCloudBrowser: View {
                 Spacer(minLength: 0)
                 if searching { ProgressView().controlSize(.mini) }
                 else if !results.isEmpty {
-                    Text("\(results.count) 首")
+                    Text(resultMulti ? "\(resultGroups.count) 个音源 · \(results.count) 首" : "\(results.count) 首")
                         .font(.ae(size: 11))
                         .foregroundStyle(AE.textSecondary)
                 }
             }
 
+            // 这屏结果是在哪个范围搜的（单音源 / 多音源）
+            Text(resultMulti
+                 ? "多音源同时搜索：酷狗 · QQ音乐 · 网易云 · 汽水音乐"
+                 : "当前音源：\(currentSource.title)")
+                .font(.ae(size: 10.5))
+                .foregroundStyle(AE.textSecondary)
+
             if !searchError.isEmpty {
                 errorLine(searchError) { Task { await runSearch(trimmed) } }
-            } else if results.isEmpty, !searching {
-                emptyLine("没搜到，换个关键词试试")
+            } else if !resultMulti {
+                // 单音源：只搜当前音源；未接入的音源会走到 searchError（「XX音源接口尚未接入」）
+                if results.isEmpty {
+                    if !searching { emptyLine("\(currentSource.title)没搜到，换个关键词或音源试试") }
+                } else {
+                    songList(results)
+                }
             } else {
-                songList(results)
+                // 多音源：失败的那几路单独列出来（不影响已成功的），结果按音源分组
+                if !resultFailures.isEmpty { failureBlock }
+                if resultGroups.isEmpty {
+                    if !searching { emptyLine("这些音源都没搜到，换个关键词试试") }
+                } else {
+                    ForEach(resultGroups) { group in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(group.source.themeColor)
+                                    .frame(width: 7, height: 7)
+                                Text("\(group.source.title) · \(group.songs.count) 首")
+                                    .font(.ae(size: 12, weight: .semibold))
+                                    .foregroundStyle(AE.textPrimary)
+                                Spacer(minLength: 0)
+                            }
+                            songList(group.songs)
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /// 多音源搜索里失败的那几路：一句明确原因（例如「QQ音乐音源接口尚未接入」），不拖累其它源的结果
+    private var failureBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(resultFailures) { failure in
+                HStack(alignment: .top, spacing: 6) {
+                    Circle()
+                        .fill(failure.source.themeColor)
+                        .frame(width: 6, height: 6)
+                        .padding(.top, 4)
+                    Text(failure.message)
+                        .font(.ae(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AE.textSecondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: 曲目列表
@@ -1545,7 +1821,8 @@ struct MusicCloudBrowser: View {
     }
 
     private func songRow(_ song: NeteaseSong) -> some View {
-        let current = player.song?.id == song.id
+        // 同 id 不同音源不是同一首（多音源后 id 空间各自独立）
+        let current = player.song?.id == song.id && player.song?.source == song.source
         return HStack(spacing: 11) {
             CoverImage(url: song.cover, size: 46, radius: 10,
                        cacheKey: MusicArtworkCache.songKey(song.id))
@@ -1745,7 +2022,8 @@ struct MusicCloudBrowser: View {
 
     // MARK: - 动作
 
-    /// 防抖 0.4s：输入框每敲一个字都会触发，等用户手停再打网易云
+    /// 防抖 0.4s：输入框每敲一个字都会触发，等用户手停再搜。
+    /// 2026-12-16：搜索走 `MusicSourceRouter`（单音源 = 当前音源；多音源 = 四个并发聚合）。
     private func scheduleSearch(_ value: String) {
         searchTask?.cancel()
         let q = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1753,6 +2031,9 @@ struct MusicCloudBrowser: View {
             searching = false
             searchError = ""
             results = []
+            resultGroups = []
+            resultFailures = []
+            resultMulti = false
             return
         }
         searching = true
@@ -1766,17 +2047,40 @@ struct MusicCloudBrowser: View {
 
     @MainActor
     private func runSearch(_ q: String) async {
+        let multi = sourceCenter.searchAllSources
+        let source = sourceCenter.current
+        resultMulti = multi
+
+        if multi {
+            // 多音源并发聚合：单源失败只记进 resultFailures，不影响其它音源的结果
+            let outcome = await MusicSourceRouter.searchAll(keyword: q,
+                                                            sources: MusicSource.allCases,
+                                                            limitPerSource: 20)
+            // 结果回来时用户可能已经改了词 / 切了范围 —— 只认当前输入框 + 当前搜索范围
+            guard q == trimmed, sourceCenter.searchAllSources else { return }
+            results = outcome.hits
+            resultGroups = outcome.groups
+            resultFailures = outcome.failures
+            searchError = ""
+            searching = false
+            return
+        }
+
         do {
-            let rows = try await NeteaseAPI.search(keyword: q, limit: 30)
-            // 结果回来时用户可能已经改了词 —— 只认当前输入框里那个
-            guard q == trimmed else { return }
+            let rows = try await MusicSourceRouter.search(keyword: q, source: source, limit: 30)
+            // 结果回来时用户可能已经改了词 / 切了音源 —— 只认当前输入框里那个 + 当前音源
+            guard q == trimmed, !sourceCenter.searchAllSources, sourceCenter.current == source else { return }
             results = rows
+            resultGroups = []
+            resultFailures = []
             searchError = ""
             searching = false
         } catch {
             if Task.isCancelled { return }
-            guard q == trimmed else { return }
+            guard q == trimmed, !sourceCenter.searchAllSources, sourceCenter.current == source else { return }
             results = []
+            resultGroups = []
+            resultFailures = []
             searching = false
             searchError = message(error)
         }
@@ -1870,9 +2174,11 @@ struct MusicCloudBrowser: View {
     }
 
     private func message(_ error: Error) -> String {
+        // 多音源：占位音源抛的是 `MusicSourceError`（「XX音源接口尚未接入」），先认它
+        if let e = error as? MusicSourceError, let text = e.errorDescription { return text }
         if let e = error as? NeteaseError, let text = e.errorDescription { return text }
         if let text = (error as? LocalizedError)?.errorDescription, !text.isEmpty { return text }
-        return "网易云接口变了，等更新后再试"
+        return currentSource == .netease ? "网易云接口变了，等更新后再试" : "接口好像变了，等更新后再试"
     }
 }
 

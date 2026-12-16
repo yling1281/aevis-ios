@@ -1936,8 +1936,10 @@ struct ChatView: View {
     /// 没有网易云 id 的卡片（理论上不会有）给一句明确提示，不假装在播。
     @MainActor
     private func playSharedSong(_ info: MusicCardInfo) {
+        // 2026-12-16 多音源：带上卡片的来源音源（老卡片 source == nil → 网易云）
         guard let song = makeSong(id: info.id, name: info.name,
-                                  artist: info.artist, cover: info.cover) else {
+                                  artist: info.artist, cover: info.cover,
+                                  source: info.sourceOrNetease) else {
             chatToast = "这首歌没有可播放的地址"
             return
         }
@@ -1945,7 +1947,8 @@ struct ChatView: View {
     }
 
     /// 卡片 / 邀请卡 → `NeteaseSong`（两处共用，别再各写一遍 cover 清洗）。
-    private func makeSong(id: Int64, name: String, artist: String, cover raw: String) -> NeteaseSong? {
+    private func makeSong(id: Int64, name: String, artist: String, cover raw: String,
+                          source: MusicSource = .netease) -> NeteaseSong? {
         guard id > 0 else { return nil }
         var cover = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if cover.hasPrefix("http://") {
@@ -1957,7 +1960,8 @@ struct ChatView: View {
                            album: "",
                            durationMs: 0,
                            cover: URL(string: cover),
-                           fee: 0)
+                           fee: 0,
+                           source: source)
     }
 
     // MARK: - AI「想和你一起听」（2026-12-14，零服务层）
@@ -2112,7 +2116,8 @@ struct ChatView: View {
                                  artist: song.artist,
                                  cover: song.cover?.absoluteString ?? "",
                                  duration: snapDuration,
-                                 lyric: nil)
+                                 lyric: nil,
+                                 source: song.source)
         var list = LocalStore.load(pid: persona.id)
         var card = Msg(role: "user", content: "[分享了歌曲] \(info.caption)")
         card.music = info.encoded()
