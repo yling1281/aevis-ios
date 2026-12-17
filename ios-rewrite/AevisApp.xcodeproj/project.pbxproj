@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A40000000000000000000002 /* VoIPCallCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000002 /* VoIPCallCenter.swift */; };
 		A30000000000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000001 /* Assets.xcassets */; };
 		A1AC0000000000000000A001 /* AccountScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1AC0000000000000000A001 /* AccountScope.swift */; };
 		A10000000000000000000001 /* AevisApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* AevisApp.swift */; };
@@ -288,6 +289,8 @@
 		B20000000000000000000003 /* AppIcon1024.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon1024.png"; sourceTree = "<group>"; };
 		B20000000000000000000004 /* icon-source.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "icon-source.png"; sourceTree = "<group>"; };
 		C30000000000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B40000000000000000000001 /* AevisApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AevisApp.entitlements; sourceTree = "<group>"; };
+		B40000000000000000000002 /* VoIPCallCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoIPCallCenter.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -328,6 +331,7 @@
 				D20000000000000000000001 /* Resources */,
 				C30000000000000000000001 /* Assets.xcassets */,
 				B10000000000000000000009 /* Info.plist */,
+				B40000000000000000000001 /* AevisApp.entitlements */,
 			);
 			path = AevisApp;
 			sourceTree = "<group>";
@@ -335,6 +339,7 @@
 		D10000000000000000000003 /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				B40000000000000000000002 /* VoIPCallCenter.swift */,
 				B1AC0000000000000000A001 /* AccountScope.swift */,
 				B10000000000000000000002 /* APIClient.swift */,
 				B100000000000000000000F7 /* NeteaseAPI.swift */,
@@ -725,6 +730,7 @@
 				A10000000000000000000D03 /* PluginRegistry.swift in Sources */,
 				A10000000000000000000D04 /* PluginHostView.swift in Sources */,
 				A10000000000000000000D05 /* PluginStoreView.swift in Sources */,
+				A40000000000000000000002 /* VoIPCallCenter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -793,11 +799,12 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 141;
+				CURRENT_PROJECT_VERSION = 142;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AevisApp/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = AevisApp/AevisApp.entitlements;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -818,11 +825,12 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 141;
+				CURRENT_PROJECT_VERSION = 142;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = AevisApp/Info.plist;
+				CODE_SIGN_ENTITLEMENTS = AevisApp/AevisApp.entitlements;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
