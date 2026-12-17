@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WebKit
 
 // MARK: - 字幕设置（spec §10）
 //
@@ -1597,17 +1598,32 @@ struct MusicSourceLoginSheet: View {
     @State private var cookieBusy = false
     @State private var toast = ""
     @State private var toastTask: Task<Void, Never>?
+    /// 官方网页登录（WKWebView）当前打开的音源；非 nil 就 fullScreenCover 官方登录页
+    @State private var webLoginSource: MusicSource?
+    /// 登录成功后的确认文案（四家登录页的「官方网页登录」区块都会显示）
+    @State private var webNote = ""
 
     private var current: MusicSource { center.current }
+
+    /// 当前步骤是不是某家的登录页（QQ / 酷狗 / 汽水）；登录页用四家统一的浅色玻璃外观
+    private var isLoginStep: Bool {
+        if case .qr = step { return true }
+        return false
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if case let .qr(source) = step {
-                qrHeader(source)
+                // 与网易云登录页同一套顶栏：左「‹ 返回」胶囊 + 居中「X 登录」+ 右「关闭」
+                MusicLoginTopBar(title: "\(source.loginTitle)登录",
+                                 onBack: { backFromLogin() },
+                                 onClose: { dismiss() })
             } else if step == .pickPlatform {
-                platformHeader
+                MusicLoginTopBar(title: "选择平台登录",
+                                 onBack: { step = .accountPage },
+                                 onClose: { dismiss() })
             } else {
-                MusicSheetHeader(title: "登录态", trailing: "关闭") { dismiss() }
+                MusicLoginTopBar(title: "登录态", onBack: nil, onClose: { dismiss() })
             }
 
             ScrollView(showsIndicators: false) {
@@ -1626,8 +1642,17 @@ struct MusicSourceLoginSheet: View {
                 .padding(.bottom, 28)
             }
         }
-        .musicDarkSheet()
+        // 登录页与网易云登录页同一套浅色玻璃外观；账号页 / 选平台仍是音乐模块的深色面板
+        .modifier(MusicSourceLoginChrome(light: isLoginStep))
         .sheet(isPresented: $showNeteaseLogin) { NeteaseLoginSheet() }
+        .fullScreenCover(item: $webLoginSource) { source in
+            if let config = MusicOfficialWebConfig.config(for: source) {
+                // 校验通过 → 登记账号（写 Keychain）→ 关网页 → 自动回账号页
+                OfficialWebLoginPage(config: config) { state, cookie in
+                    finishWebLogin(source, state: state, cookie: cookie)
+                }
+            }
+        }
         .onAppear {
             accounts.reconcileNetease()
             Task { await center.refreshRemoteLoginStates() }
@@ -1636,6 +1661,10 @@ struct MusicSourceLoginSheet: View {
             if case let .qr(source) = step { await startQR(source) }
         }
         .onChange(of: ncSession.loggedIn) { _ in accounts.reconcileNetease() }
+        .onChange(of: webLoginSource) { value in
+            // 官方网页登录页被关掉（没登上 / 主动关）→ 还停在扫码页就重新出码，保证扫码区块是活的
+            if value == nil, case let .qr(source) = step { restartQR(source) }
+        }
         // 登录页在资料读完后自己关掉并发出通知 → 这里弹「登录成功」+ 直接显示该音源账号页
         .onReceive(NotificationCenter.default.publisher(for: MusicAccountStore.loginSucceeded)) { note in
             let raw = (note.userInfo?["source"] as? String) ?? ""
@@ -1823,28 +1852,8 @@ struct MusicSourceLoginSheet: View {
 
     // MARK: 选择平台登录（汽水音乐 / QQ音乐 / 网易云音乐 / 酷狗音乐）
 
-    /// 点「登录」后的第一步：选平台（顺序按用户这一轮给的口径）。
-    /// 选了网易云 → 拉起现有 `NeteaseLoginSheet`；另外三家 → 直连扫码 / 手动贴 Cookie。
-    private var platformHeader: some View {
-        HStack(spacing: 8) {
-            Button { step = .accountPage } label: {
-                Image(systemName: "chevron.left")
-                    .font(.ae(size: 13, weight: .semibold))
-                    .foregroundStyle(AE.textPrimary)
-                    .frame(width: 52, height: 40, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Text("选择平台登录")
-                .font(.ae(size: 15, weight: .semibold))
-                .foregroundStyle(AE.textPrimary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-    }
-
+    /// 点「登录」后的第一步：选平台（顺序按用户这一轮给的口径；顶栏走统一的 `MusicLoginTopBar`）。
+    /// 选了网易云 → 拉起现有 `NeteaseLoginSheet`；另外三家 → 统一登录页（官方网页登录 / 扫码 / 贴 Cookie）。
     @ViewBuilder
     private var platformBlock: some View {
         Text("点一个平台走它的登录流程；登录成功后登录页自动关闭，直接回到该音源的账号页。")
@@ -1881,7 +1890,7 @@ struct MusicSourceLoginSheet: View {
                         .font(.ae(size: 15, weight: .semibold))
                         .foregroundStyle(AE.textPrimary)
                         .lineLimit(1)
-                    Text(count > 0 ? "已保存 \(count) 个账号 · 可再登录一个" : "扫码登录 / 手动贴 Cookie")
+                    Text(count > 0 ? "已保存 \(count) 个账号 · 可再登录一个" : "官方网页登录 / 扫码登录 / 贴 Cookie")
                         .font(.ae(size: 11.5))
                         .foregroundStyle(AE.textSecondary)
                         .lineLimit(1)
@@ -1901,94 +1910,185 @@ struct MusicSourceLoginSheet: View {
         .accessibilityLabel("\(source.loginTitle)，点这里登录")
     }
 
-    // MARK: 直连扫码登录（QR → 2 秒轮询 → 登记账号）
-
-    private func qrHeader(_ source: MusicSource) -> some View {
-        HStack(spacing: 8) {
-            Button { step = .accountPage } label: {
-                Image(systemName: "chevron.left")
-                    .font(.ae(size: 13, weight: .semibold))
-                    .foregroundStyle(AE.textPrimary)
-                    .frame(width: 52, height: 40, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Text("\(source.loginTitle)登录")
-                .font(.ae(size: 15, weight: .semibold))
-                .foregroundStyle(AE.textPrimary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-    }
+    // MARK: 三家统一登录页（① 官方网页登录（推荐） ② 扫码登录 ③ 底部提示）
+    //
+    // 和网易云登录页（NeteaseLoginSheet）同一套结构与浅色玻璃卡片外观：
+    //   区块一：「官方网页登录（推荐）」—— 说明 + 主按钮「打开X官方登录页」+ 登录成功提示
+    //   区块二：「扫码登录」—— 白底二维码卡片（240×240）+ 说明 +「刷新二维码 / 手机号登录 / 贴 Cookie」
+    // 汽水：官方网页登录排第一，扫码区块保留但文案写明「扫不了就用上面的官方网页登录」。
 
     @ViewBuilder
     private func qrBlock(_ source: MusicSource) -> some View {
-        MusicSheetSection(title: "扫码登录", note: "· 登录成功自动回账号页")
+        officialWebBlock(source)
+        scanBlock(source)
+    }
 
-        VStack(alignment: .leading, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white)
-                if let qrImage {
-                    Image(uiImage: qrImage)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(12)
-                } else {
-                    ProgressView()
+    // MARK: 一、官方网页登录（推荐，排第一）
+
+    private func officialWebBlock(_ source: MusicSource) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MusicSheetSection(title: "官方网页登录（推荐）")
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("在 App 内登录\(source.loginTitle)")
+                    .font(.ae(size: 14, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+
+                Text(officialWebIntro(source))
+                    .font(.ae(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    webNote = ""
+                    // 打开官方网页期间先停掉扫码轮询，避免两边同时登成功
+                    qrTask?.cancel()
+                    webLoginSource = source
+                } label: {
+                    Text("打开\(source.loginTitle)官方登录页")
+                        .font(.ae(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AE.accentDeep))
+                }
+                .buttonStyle(.plain)
+
+                if !webNote.isEmpty {
+                    loginSuccessLine(webNote)
                 }
             }
-            .frame(width: 220, height: 220)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .glassCard(cornerRadius: 16)
+        }
+    }
 
-            Text(qrNote.isEmpty ? "正在从上游取二维码…" : qrNote)
-                .font(.ae(size: 11.5))
-                .foregroundStyle(AE.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+    private func officialWebIntro(_ source: MusicSource) -> String {
+        switch source {
+        case .qq:
+            return "打开的是 QQ音乐官方网页，用真实浏览器指纹登录：在页面里点「登录」，按提示用 QQ / 微信授权或手机号登录。登录在手机上完成，不经过服务器，成功后自动回到账号页。"
+        case .kugou:
+            return "打开的是酷狗音乐官方网页，用真实浏览器指纹登录：在页面里点「登录」，按提示用手机号 / 验证码登录。登录在手机上完成，不经过服务器，成功后自动回到账号页。"
+        case .soda:
+            return "扫码扫不动、登不上，就直接用这里：打开的是抖音 · 汽水音乐官方网页，用抖音账号登录（扫码或手机号都行）。登录在手机上完成，不经过服务器，成功后自动回到账号页。"
+        case .netease:
+            return ""
+        }
+    }
+
+    // MARK: 二、扫码登录（QR → 2 秒轮询 → 登记账号）
+
+    private func qrIntro(_ source: MusicSource) -> String {
+        switch source {
+        case .soda:
+            return "用已登录的抖音 App「扫一扫」。扫不了就用上面的官方网页登录。"
+        default:
+            return "用\(source.loginTitle) App「扫一扫」登录；扫不了就用上面的官方网页登录。"
+        }
+    }
+
+    private func scanBlock(_ source: MusicSource) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MusicSheetSection(title: "扫码登录", note: "· 登录成功自动回账号页")
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text(qrIntro(source))
+                    .font(.ae(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.white)
+                    if let qrImage {
+                        Image(uiImage: qrImage)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(12)
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .frame(width: 240, height: 240)
                 .frame(maxWidth: .infinity, alignment: .center)
 
-            HStack(spacing: 8) {
-                actionButton("刷新二维码", primary: false) { restartQR(source) }
-                actionButton("手机号登录", primary: false) {
-                    // 按 §6.4：QQ 官方仓库没有手机号登录；酷狗手机号直连（RSA/AES）暂未搬完；汽水没有手机号登录
-                    switch source {
-                    case .qq:
-                        showToast("QQ音乐暂不支持手机号登录（官方仓库无该接口），请扫码或粘贴 Cookie")
-                    case .kugou:
-                        showToast("酷狗手机号登录直连暂未开放，请扫码或粘贴 Cookie")
-                    case .soda, .netease:
-                        showToast("\(source.loginTitle)不支持手机号登录，请扫码或粘贴 Cookie")
-                    }
-                }
-                actionButton("贴 Cookie", primary: false) {
-                    showCookieInput.toggle()
-                }
-            }
+                Text(qrNote.isEmpty ? "正在从上游取二维码…" : qrNote)
+                    .font(.ae(size: 11.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .center)
 
-            if showCookieInput {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("只在你主动粘贴时提交；cookie 不打印、不写日志。")
-                        .font(.ae(size: 10.5))
-                        .foregroundStyle(AE.textSecondary)
-                    TextField("粘贴 \(source.loginTitle) Cookie", text: $cookieText)
-                        .font(.ae(size: 12))
-                        .foregroundStyle(AE.textPrimary)
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled(true)
-                        .textInputAutocapitalization(.never)
-                    actionButton(cookieBusy ? "提交中…" : "提交 Cookie", primary: true) {
-                        Task { await submitCookie(source) }
+                HStack(spacing: 8) {
+                    loginButton("刷新二维码", primary: false) { restartQR(source) }
+                    loginButton("手机号登录", primary: false) {
+                        // 按 §6.4：QQ 官方仓库没有手机号登录；酷狗手机号直连（RSA/AES）暂未搬完；汽水没有手机号登录
+                        switch source {
+                        case .qq:
+                            showToast("QQ音乐暂不支持手机号登录（官方仓库无该接口），请用官方网页登录或扫码")
+                        case .kugou:
+                            showToast("酷狗手机号登录直连暂未开放，请用官方网页登录或扫码")
+                        case .soda, .netease:
+                            showToast("\(source.loginTitle)不支持手机号登录，请用官方网页登录或扫码")
+                        }
                     }
-                    .disabled(cookieBusy || cookieText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    loginButton("贴 Cookie", primary: false) {
+                        showCookieInput.toggle()
+                    }
+                }
+
+                if showCookieInput {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("只在你主动粘贴时提交；cookie 不打印、不写日志。")
+                            .font(.ae(size: 10.5))
+                            .foregroundStyle(AE.textSecondary)
+                        TextField("粘贴 \(source.loginTitle) Cookie", text: $cookieText)
+                            .font(.ae(size: 12))
+                            .foregroundStyle(AE.textPrimary)
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled(true)
+                            .textInputAutocapitalization(.never)
+                        loginButton(cookieBusy ? "提交中…" : "提交 Cookie", primary: true) {
+                            Task { await submitCookie(source) }
+                        }
+                        .disabled(cookieBusy || cookieText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
                 }
             }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassCard(cornerRadius: 16)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassCard(cornerRadius: 16)
+    }
+
+    /// 登录成功提示（与网易云登录页的 successLine 同一观感）
+    private func loginSuccessLine(_ text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.ae(size: 11))
+                .foregroundStyle(AE.accent)
+            Text(text)
+                .font(.ae(size: 11.5))
+                .foregroundStyle(AE.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// 浅色登录页里的按钮：次按钮用深色 6% 底（账号页那种白 10% 底在浅色上看不见）
+    private func loginButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ae(size: 12.5, weight: .semibold))
+                .foregroundStyle(primary ? Color.white : AE.textPrimary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(primary ? AE.accentDeep : AE.textPrimary.opacity(0.06)))
+        }
+        .buttonStyle(.plain)
     }
 
     private func restartQR(_ source: MusicSource) {
@@ -2012,8 +2112,8 @@ struct MusicSourceLoginSheet: View {
                     qrNote = image == nil
                         ? "二维码解码失败，点「刷新二维码」重试"
                         : (source == .soda
-                           ? "请用已登录的抖音 App 扫码（汽水音乐），登录成功后自动回来"
-                           : "请用\(source.loginTitle) App 扫码，登录成功后自动回来")
+                           ? "请用已登录的抖音 App 扫码（汽水音乐）；扫不了就用上面的官方网页登录"
+                           : "请用\(source.loginTitle) App 扫码；扫不了就用上面的官方网页登录")
                 }
                 guard image != nil else { return }
                 await pollQR(source, token: qr.pollToken)
@@ -2109,13 +2209,14 @@ struct MusicSourceLoginSheet: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(Color.white.opacity(0.14), in: Capsule())
+            // 深色底：账号页（深色面板）和登录页（浅色玻璃）上都看得清
+            .background(AE.accentDeep.opacity(0.92), in: Capsule())
             .frame(maxWidth: .infinity)
             .transition(.opacity)
     }
 
     private var tipText: some View {
-        Text("每个音源各自保存账号，可同时登录多个、随时切换；退出某个账号不影响其它音源。网易云登录态只存本机；QQ音乐 / 酷狗 / 汽水音乐登录直连官方上游，上游失败会显示真实原因。")
+        Text("每个音源各自保存账号，可同时登录多个、随时切换；退出某个账号不影响其它音源。网易云登录态只存本机；QQ音乐 / 酷狗 / 汽水音乐登录直连官方上游（优先用 App 内官方网页登录，也可以用扫码 / 粘贴 Cookie），上游失败会显示真实原因。")
             .font(.ae(size: 10.5))
             .foregroundStyle(AE.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -2144,14 +2245,39 @@ struct MusicSourceLoginSheet: View {
             step = .accountPage
             showNeteaseLogin = true
         case .qq, .kugou, .soda:
-            // 直连扫码登录：取二维码 → 2 秒轮询 → 成功后登记账号并回账号页
+            // 三家统一登录页：官方网页登录（推荐）/ 扫码（取二维码 → 2 秒轮询）/ 贴 Cookie
             qrImage = nil
             qrToken = ""
             qrNote = ""
             showCookieInput = false
             cookieText = ""
+            webNote = ""
             step = .qr(source)
         }
+    }
+
+    /// 三家登录页「‹ 返回」：取消扫码轮询，回到「选择平台登录」
+    private func backFromLogin() {
+        qrTask?.cancel()
+        qrImage = nil
+        qrToken = ""
+        qrNote = ""
+        showCookieInput = false
+        cookieText = ""
+        webNote = ""
+        step = .pickPlatform
+    }
+
+    /// 官方网页登录成功：cookie 已过 `submitCookie` 校验 → 登记多账号（写 Keychain）→ 关网页 → 自动回账号页
+    private func finishWebLogin(_ source: MusicSource, state: MusicLoginState, cookie: String) {
+        // cookie 只留在本机账号记录 / Keychain，绝不打印、不写日志
+        MusicAccountStore.shared.register(providerState: state, for: source, cookie: cookie)
+        webLoginSource = nil
+        webNote = "登录成功，可以返回听歌了。"
+        qrTask?.cancel()
+        step = .accountPage
+        if center.current != source { center.current = source }
+        showToast("登录成功")
     }
 
     /// 登录页 `finishLogin()` 发通知：弹「登录成功」，直接显示刚登录那个音源的账号页
@@ -2188,5 +2314,615 @@ struct MusicSourceLoginSheet: View {
                 withAnimation(.easeInOut(duration: 0.2)) { toast = "" }
             }
         }
+    }
+}
+
+/// `MusicSourceLoginSheet` 的外观切换：账号页 / 选平台沿用音乐模块深色面板（`.musicDarkSheet()`）；
+/// 三家登录页与网易云登录页同一套浅色玻璃卡片（`.musicLoginSheet()`）。
+struct MusicSourceLoginChrome: ViewModifier {
+    let light: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if light {
+            content.musicLoginSheet()
+        } else {
+            content.musicDarkSheet()
+        }
+    }
+}
+
+// MARK: - 四家统一登录页（2026-12-17）
+//
+// 用户原话：「汽水不行……酷狗可以，但是登录页面搞一下统一一下，每个渠道也看一下官方网页登录……
+//           这个也可以省得就是说有些不行」。
+//
+// 四家（网易云 / QQ音乐 / 酷狗 / 汽水音乐）的登录页统一成同一套浅色玻璃卡片结构：
+//   顶栏：「‹ 返回」胶囊 + 居中「X 登录」+ 右「关闭」（`MusicLoginTopBar`）
+//   ① 官方网页登录（推荐）：WKWebView 打开官方网页（真实浏览器指纹），登录完抓 Cookie 交给现有校验/保存链路
+//   ② 扫码登录：白底二维码卡片 +「刷新二维码 / 手机号登录 / 贴 Cookie」
+//   ③ 底部提示文案
+// 网易云沿用 `NeteaseLoginSheet` 的四入口（官方网页 / 手机号 / PC 扫码 / 直接出码），只套同一套顶栏与容器
+// （`musicLoginSheet()`）；另外三家走本文件的 `OfficialWebLoginPage` + `MusicSourceLoginSheet` 的登录页区块。
+
+/// 四家登录页统一顶栏：左「‹ 返回」胶囊 + 居中标题 + 右「关闭」。
+struct MusicLoginTopBar: View {
+    let title: String
+    /// 传 nil 表示没有上一步（此时左侧留空，标题仍然居中）
+    var onBack: (() -> Void)?
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack {
+            Text(title)
+                .font(.ae(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 96)
+
+            HStack(spacing: 8) {
+                if let onBack {
+                    Button(action: onBack) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "chevron.left")
+                                .font(.ae(size: 10.5, weight: .semibold))
+                            Text("返回")
+                                .font(.ae(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(AE.textPrimary)
+                        .padding(.horizontal, 11)
+                        .frame(height: 30)
+                        .background(Capsule().fill(AE.textPrimary.opacity(0.06)))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("返回")
+                }
+                Spacer(minLength: 0)
+                Button(action: onClose) {
+                    Text("关闭")
+                        .font(.ae(size: 13.5, weight: .semibold))
+                        .foregroundStyle(AE.accent)
+                        .frame(minWidth: 40, minHeight: 30, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+    }
+}
+
+extension View {
+    /// 四家统一登录页外观（与网易云登录页一致）：浅色玻璃底 + 深色标题 + 大圆角。
+    /// 网易云 `NeteaseLoginSheet` 与 QQ / 酷狗 / 汽水的登录步骤都用它，保证四家看起来是同一套页面。
+    func musicLoginSheet() -> some View {
+        ZStack {
+            Color.adaptive(dark: AE.bgDark, light: AE.bgLight).ignoresSafeArea()
+            self
+        }
+        .environment(\.colorScheme, .light)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+// MARK: 官方网页登录配置（打开哪一页 / 用什么 UA / 哪些 cookie 算登录成功 / 怎么交给 submitCookie）
+
+/// 一家直连音源的「官方网页登录」配置。
+struct MusicOfficialWebConfig {
+    let source: MusicSource
+    /// 打开的官方页面（移动 Safari UA 下带登录入口）
+    let startURL: URL
+    let userAgent: String
+    let pageZoom: CGFloat
+    /// 只认这些域名下的 cookie（避免把别的站点的同名 cookie 当成登录态）
+    let cookieDomains: [String]
+    /// 登录成功判据：每一组至少命中一个非空 cookie（组内任一即可），全部组都命中才算成功
+    let requiredGroups: [[String]]
+    /// 从 cookie 字典（name → value）拼出交给 `MusicSourceRouter.submitCookie` 的 cookie 串；缺关键字段返回 nil
+    let buildCookie: ([String: String]) -> String?
+}
+
+extension MusicOfficialWebConfig {
+    /// 移动 Safari UA（与 `NeteaseWebLoginMode.mobileLogin` 同口径）
+    static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+        + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+    /// 网易云沿用现有 `NeteaseWebLoginView` / `NeteaseWebLoginPage`，这里返回 nil。
+    static func config(for source: MusicSource) -> MusicOfficialWebConfig? {
+        switch source {
+        case .netease:
+            return nil
+
+        case .qq:
+            // 2026-12-17 curl 实测：移动 UA 打开 https://y.qq.com/ 是手机版首页，HTML 里带「登录」入口；
+            // 登录后 cookie 里会有 uin（或 p_uin，形如 o123456）与 qqmusic_key（新）/ qm_keyst（旧）。
+            return MusicOfficialWebConfig(
+                source: .qq,
+                startURL: URL(string: "https://y.qq.com/") ?? URL(fileURLWithPath: "/"),
+                userAgent: mobileUA,
+                pageZoom: 1,
+                cookieDomains: ["qq.com"],
+                requiredGroups: [["uin", "p_uin"], ["qqmusic_key", "qm_keyst"]],
+                buildCookie: { pairs in
+                    let rawUin = pairs["uin"] ?? pairs["p_uin"] ?? ""
+                    let uin = String(rawUin.filter { $0.isNumber })
+                    let key = pairs["qqmusic_key"] ?? pairs["qm_keyst"] ?? ""
+                    guard !uin.isEmpty, !key.isEmpty else { return nil }
+                    var parts = ["uin=\(uin)", "qqmusic_key=\(key)"]
+                    for name in ["p_skey", "skey"] where !(pairs[name] ?? "").isEmpty {
+                        parts.append("\(name)=\(pairs[name] ?? "")")
+                    }
+                    return parts.joined(separator: "; ")
+                })
+
+        case .kugou:
+            // 2026-12-17 curl 实测：移动 UA 打开 https://m.kugou.com/ 是手机版首页，带 kguser 登录入口；
+            // 登录后 cookie 里同时有非空的 token 与 userid（提交给 submitCookie 的格式：token=…; userid=…）。
+            return MusicOfficialWebConfig(
+                source: .kugou,
+                startURL: URL(string: "https://m.kugou.com/") ?? URL(fileURLWithPath: "/"),
+                userAgent: mobileUA,
+                pageZoom: 1,
+                cookieDomains: ["kugou.com"],
+                requiredGroups: [["token"], ["userid"]],
+                buildCookie: { pairs in
+                    let token = pairs["token"] ?? ""
+                    let userid = pairs["userid"] ?? ""
+                    guard !token.isEmpty, !userid.isEmpty else { return nil }
+                    var parts = ["token=\(token)", "userid=\(userid)"]
+                    for name in ["vip_type", "vip_token", "t1"] where !(pairs[name] ?? "").isEmpty {
+                        parts.append("\(name)=\(pairs[name] ?? "")")
+                    }
+                    return parts.joined(separator: "; ")
+                })
+
+        case .soda:
+            // 2026-12-17 curl 实测：https://www.qishui.com/ 在移动 / 桌面 UA 下都只是「下载汽水音乐 PC 版」落地页
+            // （SPA 路由只有 /、/download、/qishui，没有登录入口）；music.douyin.com（抖音/汽水官方页）才带
+            // 抖音账号登录 SDK（window.ucDouyinLogin / accountSDK douyinLogin），所以官方网页登录走它。
+            // 登录成功判据：出现非空 sessionid（或 auth.sessionid / sessionid_ss）。
+            return MusicOfficialWebConfig(
+                source: .soda,
+                startURL: URL(string: "https://music.douyin.com/") ?? URL(fileURLWithPath: "/"),
+                userAgent: mobileUA,
+                pageZoom: 1,
+                cookieDomains: ["douyin.com", "qishui.com", "amemv.com"],
+                requiredGroups: [["sessionid", "auth.sessionid", "sessionid_ss"]],
+                buildCookie: { pairs in
+                    let session = pairs["sessionid"] ?? pairs["auth.sessionid"] ?? pairs["sessionid_ss"] ?? ""
+                    guard !session.isEmpty else { return nil }
+                    return "sessionid=\(session)"
+                })
+        }
+    }
+}
+
+// MARK: 旧 cookie 清理（开始官方网页登录前）
+
+/// `WKWebsiteDataStore.default()` 是 App 内所有 webview 共用的，可能残留上一个账号的 cookie；
+/// 开页面之前先把该音源域名下的旧 cookie 删掉，避免把旧登录态当成这次刚登录的。
+/// （只删该音源域名，不动网易云 `163.com` 那几份。）
+enum MusicWebCookiePurge {
+    /// 逐个删掉 `domains` 命中的旧 cookie；删完才返回（await 回来后再挂 webview）
+    static func purge(domains: [String]) async {
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let cookies: [HTTPCookie] = await withCheckedContinuation { cont in
+            store.getAllCookies { cont.resume(returning: $0) }
+        }
+        let stale = cookies.filter { c in
+            domains.contains { c.domain.lowercased().contains($0) }
+        }
+        for cookie in stale {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                store.delete(cookie) { cont.resume() }
+            }
+        }
+    }
+}
+
+// MARK: 登录态探测（每 1.2 秒读一次 WKHTTPCookieStore，命中判据就拼 cookie 回调）
+
+/// 官方网页登录的探测状态：加载进度、失败文案、cookie 轮询。
+/// ⚠️ WKWebView 的 cookie 不进 `HTTPCookieStorage`，只能从 `WKWebsiteDataStore.default().httpCookieStore` 读。
+@MainActor
+final class OfficialWebLoginProbe: ObservableObject {
+    @Published var progress: Double = 0
+    @Published var done = false
+    @Published var loadError = ""
+    @Published var slowNote = ""
+
+    /// 命中判据后回调：拼好的 cookie 串（只交给本地校验 / Keychain，不打印、不写日志）
+    var onCookie: (String) -> Void = { _ in }
+
+    private let config: MusicOfficialWebConfig
+    private weak var webView: WKWebView?
+    private var observer: NSKeyValueObservation?
+    private var pollTask: Task<Void, Never>?
+    /// 已经交给校验的 cookie：校验没通过时同一串不再重复提交，等页面换出新 cookie 再试
+    private var submittedCookie = ""
+
+    init(config: MusicOfficialWebConfig) {
+        self.config = config
+    }
+
+    /// 挂上 webview：顺带订阅加载进度（顶部那条细线）
+    func attach(_ web: WKWebView) {
+        webView = web
+        observer = web.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
+            let value = view.estimatedProgress
+            Task { @MainActor in self?.progress = value }
+        }
+    }
+
+    /// 每 1.2 秒查一次，最多 200 轮（≈4 分钟）。
+    /// 为什么不只靠 `didFinish`：这几家登录都是前端路由 / 弹窗登录，跳转不一定再触发 delegate，轮询是兜底。
+    func startPolling() {
+        pollTask?.cancel()
+        slowNote = ""
+        pollTask = Task { [weak self] in
+            for round in 0..<200 {
+                if Task.isCancelled { return }
+                guard let self else { return }
+                let hit = await self.checkOnce()
+                if hit || Task.isCancelled { return }
+                if round == 100 {
+                    self.slowNote = "还没检测到登录成功：在页面里完成登录后会自动回来；已经登录了就点「重新检测」。"
+                }
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.slowNote = "等了 4 分钟还没检测到登录成功：已登录就点「重新检测」，没登上就点「重开页面」。"
+        }
+    }
+
+    func stop() {
+        pollTask?.cancel()
+        pollTask = nil
+        observer?.invalidate()
+        observer = nil
+    }
+
+    /// 校验没通过：清掉 done 继续轮询（同一串 cookie 会被跳过，页面换出新 cookie 才会再次提交）
+    func allowRecheck() {
+        done = false
+        startPolling()
+    }
+
+    /// 「重新检测」：重新跑一轮轮询
+    func retryCheck() {
+        startPolling()
+    }
+
+    /// 「重开页面」/「重试」：清状态后由页面换一个新的 webview 重新加载官方页
+    func resetForReload() {
+        stop()
+        progress = 0
+        done = false
+        loadError = ""
+        slowNote = ""
+        webView = nil
+    }
+
+    /// 查一次 cookie：每一条判据都命中非空 cookie → 拼串回调并返回 true。
+    ///
+    /// 轮询里每轮只调用一次（`await self.checkOnce()`），`onCookie` 只回调一次。
+    @discardableResult
+    func checkOnce() async -> Bool {
+        guard !done else { return true }
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let cookies: [HTTPCookie] = await withCheckedContinuation { cont in
+            store.getAllCookies { cont.resume(returning: $0) }
+        }
+        let mine = cookies.filter { c in
+            !c.value.isEmpty && config.cookieDomains.contains { c.domain.lowercased().contains($0) }
+        }
+        var pairs: [String: String] = [:]
+        for c in mine where pairs[c.name] == nil { pairs[c.name] = c.value }
+        for group in config.requiredGroups {
+            guard group.contains(where: { !(pairs[$0] ?? "").isEmpty }) else { return false }
+        }
+        guard let cookie = config.buildCookie(pairs), !cookie.isEmpty, cookie != submittedCookie else { return false }
+        submittedCookie = cookie
+        done = true
+        stop()
+        onCookie(cookie)
+        return true
+    }
+}
+
+// MARK: - OfficialWebLoginView（通用 WKWebView 官方网页登录）
+
+/// 通用官方网页登录 webview：移动 Safari UA + 共享默认存储（登录完才读得到 cookie）。
+/// 页面里的「登录」弹窗/新窗口（`target=_blank` / `window.open`）也在当前 webview 里打开，避免点了没反应。
+@MainActor
+struct OfficialWebLoginView: UIViewRepresentable {
+    let config: MusicOfficialWebConfig
+    let probe: OfficialWebLoginProbe
+
+    func makeUIView(context: Context) -> WKWebView {
+        let webConfig = WKWebViewConfiguration()
+        // 与 App 共享默认存储：只有这样登录完才从 WKHTTPCookieStore 读得到 cookie
+        webConfig.websiteDataStore = WKWebsiteDataStore.default()
+
+        let web = WKWebView(frame: .zero, configuration: webConfig)
+        web.customUserAgent = config.userAgent
+        web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
+        web.allowsBackForwardNavigationGestures = true
+        web.pageZoom = config.pageZoom
+        probe.attach(web)
+        web.load(URLRequest(url: config.startURL))
+        return web
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.stopLoading()
+        uiView.navigationDelegate = nil
+        uiView.uiDelegate = nil
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(probe: probe) }
+
+    /// `didCommit` / `didFinish` 各查一次 cookie（SPA 有时只打其中一次），剩下的交给轮询；
+    /// 加载失败写进 `probe.loadError`，页面显示「重试」。
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        private let probe: OfficialWebLoginProbe
+
+        init(probe: OfficialWebLoginProbe) {
+            self.probe = probe
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            Task { @MainActor in
+                probe.loadError = ""
+                probe.slowNote = ""
+            }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            Task { @MainActor in await probe.checkOnce() }
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Task { @MainActor in
+                probe.loadError = ""
+                await probe.checkOnce()
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code == NSURLErrorCancelled { return }
+            let text = error.localizedDescription
+            Task { @MainActor in probe.loadError = text }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code == NSURLErrorCancelled { return }
+            let text = error.localizedDescription
+            Task { @MainActor in probe.loadError = text }
+        }
+
+        /// 页面里「登录」按钮常用 `target=_blank` / `window.open` 开新窗口：不处理的话点了没反应。
+        /// 这里把那个请求直接在当前 webview 里加载，登录流程留在同一个页面里。
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction,
+                     windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+                webView.load(URLRequest(url: url))
+            }
+            return nil
+        }
+    }
+}
+
+// MARK: - OfficialWebLoginPage（整页：关闭 + 标题 + 进度条 + 失败重试 + 校验提示）
+
+/// 官方网页登录整页。抓到 cookie 后**先走现有校验链路** `MusicSourceRouter.submitCookie(for:cookie:)`：
+/// - 校验通过 → `onSuccess(state, cookie)` 交给登录页登记账号（写 Keychain）并关闭回到账号页；
+/// - 校验没通过 → 页面不关，显示上游真实原因，可「重开页面」再登一次。
+@MainActor
+struct OfficialWebLoginPage: View {
+    let config: MusicOfficialWebConfig
+    /// 校验通过后回调：state 是 `submitCookie` 校验回来的真实昵称 / uid，cookie 是这次抓到的整串
+    let onSuccess: (MusicLoginState, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var probe: OfficialWebLoginProbe
+    /// 清完旧 cookie 之后才挂 webview（避免把上一个账号残留的 cookie 当成这次登录成功）
+    @State private var ready = false
+    @State private var validating = false
+    @State private var verifyError = ""
+    /// 「重开页面」时 +1 → `.id(tick)` 换一个新的 webview 重新加载
+    @State private var tick = 0
+    @State private var started = false
+
+    init(config: MusicOfficialWebConfig, onSuccess: @escaping (MusicLoginState, String) -> Void) {
+        self.config = config
+        self.onSuccess = onSuccess
+        _probe = StateObject(wrappedValue: OfficialWebLoginProbe(config: config))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+
+            if validating {
+                banner(text: "已拿到登录信息，正在向\(config.source.loginTitle)校验…", tint: AE.accent) {
+                    EmptyView()
+                }
+            } else if !verifyError.isEmpty {
+                banner(text: "校验没通过：\(verifyError)", tint: AE.warm) {
+                    pageButton("重开页面", primary: true) { retry() }
+                    pageButton("重新检测", primary: false) { probe.retryCheck() }
+                }
+            } else if !probe.loadError.isEmpty {
+                banner(text: "页面没打开：\(probe.loadError)", tint: AE.warm) {
+                    pageButton("重试", primary: true) { retry() }
+                }
+            } else if !probe.slowNote.isEmpty, !probe.done {
+                banner(text: probe.slowNote, tint: AE.textSecondary) {
+                    pageButton("重新检测", primary: false) { probe.retryCheck() }
+                    pageButton("重开页面", primary: false) { retry() }
+                }
+            }
+
+            ZStack(alignment: .top) {
+                if ready {
+                    OfficialWebLoginView(config: config, probe: probe)
+                        .id(tick)
+                        .ignoresSafeArea(edges: .bottom)
+                } else {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在打开\(config.source.loginTitle)官方登录页…")
+                            .font(.ae(size: 12))
+                            .foregroundStyle(AE.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                if probe.progress > 0, probe.progress < 1, !probe.done {
+                    ProgressView(value: probe.progress)
+                        .progressViewStyle(.linear)
+                        .tint(AE.accent)
+                        .frame(height: 2)
+                }
+            }
+        }
+        .background(Color.adaptive(dark: AE.bgDark, light: AE.bgLight).ignoresSafeArea())
+        .onAppear {
+            guard !started else { return }
+            started = true
+            probe.onCookie = { cookie in handleCookie(cookie) }
+            // 开页面之前清掉该音源域名下残留的旧 cookie；清完再挂 webview、开始轮询
+            Task {
+                await MusicWebCookiePurge.purge(domains: config.cookieDomains)
+                ready = true
+                probe.startPolling()
+            }
+        }
+        .onDisappear { probe.stop() }
+    }
+
+    // MARK: 顶栏
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.ae(size: 13, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(AE.textPrimary.opacity(0.06)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭")
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(config.source.loginTitle)官方登录页")
+                    .font(.ae(size: 14.5, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+                Text(subtitle)
+                    .font(.ae(size: 10.5))
+                    .foregroundStyle(statusTint)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 0)
+
+            if probe.progress > 0, probe.progress < 1, !probe.done {
+                Text("\(Int(probe.progress * 100))%")
+                    .font(.ae(size: 10.5, weight: .medium))
+                    .foregroundStyle(AE.textSecondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+    }
+
+    private var subtitle: String {
+        if validating { return "已拿到登录信息，正在校验…" }
+        if !verifyError.isEmpty { return "校验没通过，看下面的提示" }
+        if !probe.loadError.isEmpty { return "页面没打开" }
+        return probe.done ? "登录成功" : "登录在手机上完成，不经过服务器"
+    }
+
+    private var statusTint: Color {
+        if !verifyError.isEmpty || !probe.loadError.isEmpty { return AE.warm }
+        return AE.textSecondary
+    }
+
+    // MARK: 小件
+
+    private func banner<Action: View>(text: String, tint: Color, @ViewBuilder action: () -> Action) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text)
+                .font(.ae(size: 11.5))
+                .foregroundStyle(AE.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            action()
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+    }
+
+    private func pageButton(_ title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.ae(size: 12.5, weight: .semibold))
+                .foregroundStyle(primary ? Color.white : AE.textPrimary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(primary ? AE.accentDeep : AE.textPrimary.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: 动作
+
+    /// 抓到 cookie：先走现有校验（`submitCookie`），通过才回调 + 关页面；不通过把上游原话显示出来
+    private func handleCookie(_ cookie: String) {
+        guard !validating else { return }
+        validating = true
+        verifyError = ""
+        let source = config.source
+        Task {
+            do {
+                let state = try await MusicSourceRouter.submitCookie(for: source, cookie: cookie)
+                guard state.loggedIn else {
+                    throw MusicSourceError.unsupported("已拿到登录信息，但\(source.loginTitle)没认这个登录态，请重开页面再登一次")
+                }
+                validating = false
+                onSuccess(state, cookie)
+                dismiss()
+            } catch {
+                validating = false
+                verifyError = MusicSourceRouter.tip(for: error)
+                // 同一串 cookie 不再重复提交；继续轮询，页面换出新 cookie 会自动再校验
+                probe.allowRecheck()
+            }
+        }
+    }
+
+    private func retry() {
+        verifyError = ""
+        validating = false
+        probe.resetForReload()
+        tick += 1
+        probe.startPolling()
     }
 }

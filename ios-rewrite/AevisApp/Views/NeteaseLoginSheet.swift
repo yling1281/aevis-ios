@@ -142,7 +142,8 @@ struct NeteaseLoginSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MusicSheetHeader(title: "网易云登录", trailing: "关闭") { close() }
+            // 2026-12-17 四家统一顶栏：左「‹ 返回」胶囊 + 居中「网易云登录」+ 右「关闭」（返回 = 关掉登录页）
+            MusicLoginTopBar(title: "网易云登录", onBack: { close() }, onClose: { close() })
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -171,6 +172,8 @@ struct NeteaseLoginSheet: View {
             timerTask?.cancel()
             qrTask?.cancel()
         }
+        // 2026-12-17：四家登录页统一容器——浅色玻璃底 + 深色标题 + 大圆角（与 QQ / 酷狗 / 汽水的登录页同一套）
+        .musicLoginSheet()
     }
 
     // MARK: 一、官方网页登录（推荐，排第一）

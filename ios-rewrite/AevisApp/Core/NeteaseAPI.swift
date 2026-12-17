@@ -2470,6 +2470,38 @@ final class MusicAccountStore: ObservableObject {
     }
 }
 
+// MARK: - 各音源「我的」（资料卡 / 我喜欢的音乐 / 我创建的歌单，2026-12-17）
+//
+// 用户原话：「这个不止网易云要做，我现在酷狗可以登也要有这个」——
+// 酷狗 / QQ音乐 / 汽水音乐登录后都要有和网易云「我的设置」同形态的「我的」页。
+// 数据只从各音源自己的上游拿；拿不到的字段留空 / nil，界面整项不显示，绝不写假 0。
+
+/// 通用音源「我的」资料卡数据（直连 provider 返回自己能拿到的字段）。
+struct MusicMineProfile: Equatable {
+    var nickname: String = ""
+    var avatar: String = ""
+    var uid: String = ""
+    var vip: Bool? = nil
+    /// 关注 / 粉丝 / 累计听歌：上游给了 > 0 的值才填，拿不到为 nil（界面不显示这一项）
+    var following: Int? = nil
+    var followers: Int? = nil
+    var listenCount: Int? = nil
+}
+
+/// 通用音源「我的」歌单条目（我喜欢的音乐 / 我创建的歌单 / 我收藏的歌单）。
+struct MinePlaylist: Identifiable, Equatable {
+    /// 不透明 id：原样交回 `minePlaylistTracks(id:)` 打开曲目
+    /// （酷狗 = `mine|<listid>|<global_collection_id>`；QQ = `disstid`）。
+    let id: String
+    let name: String
+    let cover: URL?
+    let count: Int
+    /// 「我喜欢的音乐」（置顶 + 红心角标）
+    let isLiked: Bool
+    /// true = 我创建的；false = 我收藏的
+    let isCreated: Bool
+}
+
 /// 单个音源的接入点。网易云客户端直连；QQ / 酷狗 / 汽水走官方上游。
 ///
 /// 2026-12-16 直连方案：歌曲 id 统一用字符串（QQ `songmid` / 酷狗 `FileHash` / 汽水 `track_id`
@@ -2491,6 +2523,11 @@ protocol MusicSourceProvider {
     func recommendPlaylists(limit: Int) async throws -> [NeteasePlaylist]
     func hotCharts() async throws -> [NeteasePlaylist]
     func playlistTracks(id: String) async throws -> [MusicTrack]
+    // 「我的」（2026-12-17）：同样**必须声明在 protocol 体内**，只在 extension 给默认实现的话
+    // 经 `MusicSourceProvider` 存在类型调用会静态分派到默认实现（永远拿到空 / 抛「暂不支持」）。
+    func mineProfile() async throws -> MusicMineProfile
+    func minePlaylists() async throws -> [MinePlaylist]
+    func minePlaylistTracks(id: String) async throws -> [MusicTrack]
 }
 
 /// 直连音源推荐歌曲的一批结果（`nextCursor` 非 nil = 还能「换一批」，目前只有汽水 song-tab 支持）。
@@ -2537,6 +2574,23 @@ extension MusicSourceProvider {
     /// 歌单 / 榜单曲目（`id` = 该歌单的 `sourceID`）
     func playlistTracks(id: String) async throws -> [MusicTrack] {
         throw MusicSourceError.unsupported("\(source.title)暂时不支持查看歌单曲目")
+    }
+
+    // MARK: 「我的」默认实现（2026-12-17）
+    //
+    // 没实现的音源：资料返回空白（界面回落到本机账号的昵称 / 头像 / uid，不报错、不造假）；
+    // 歌单类如实抛「暂不支持」，界面原样提示，不拿别家数据冒充。
+
+    func mineProfile() async throws -> MusicMineProfile {
+        MusicMineProfile()
+    }
+
+    func minePlaylists() async throws -> [MinePlaylist] {
+        throw MusicSourceError.unsupported("\(source.title)暂不支持展示我的歌单")
+    }
+
+    func minePlaylistTracks(id: String) async throws -> [MusicTrack] {
+        throw MusicSourceError.unsupported("\(source.title)暂不支持查看歌单曲目")
     }
 }
 
@@ -3774,6 +3828,23 @@ struct QishuiMusicProvider: MusicSourceProvider {
         })
     }
 
+    // MARK: 我的（2026-12-17）
+
+    /// 汽水资料卡：复用登录态校验同一条 `/luna/pc/me`（真实昵称 / 头像 / uid）。
+    /// 「我喜欢的 / 我创建的歌单」汽水没有对 pc_web 开放 → 走协议默认实现（界面如实提示暂不支持，不造假）。
+    func mineProfile() async throws -> MusicMineProfile {
+        guard let session = MusicCredentialStore.currentCredential(for: .soda), !session.isEmpty else {
+            throw MusicDirectError.business("汽水音乐还没登录，请先登录汽水音乐")
+        }
+        let state = try await verifyMe(session)
+        var out = MusicMineProfile()
+        out.nickname = state.nickname
+        out.avatar = state.avatar
+        out.uid = state.uid
+        out.vip = state.vip
+        return out
+    }
+
     func loginQRStart() async throws -> MusicQR {
         let iid = Self.iid()
         let client = MusicDirectClient(source: .soda, capability: .login)
@@ -4340,6 +4411,307 @@ struct KugouMusicProvider: MusicSourceProvider {
                                               source: .kugou)
             }
         })
+    }
+
+    // MARK: 我的（资料 / 我喜欢的音乐 / 我创建的歌单，2026-12-17）
+    //
+    // 实测（build_user/_mineprobe_kugou2/3/4.py，全部假 token 打上游看签名 / 错误码）：
+    //  1) POST https://gateway.kugou.com/v3/get_my_info?plat=1（x-router: usercenter.kugou.com）
+    //     参数 = Android 默认参数（dfid/mid/uuid/appid/clientver/clienttime + token/userid）+ plat=1 + signature；
+    //     body JSON {visit_time, usertype:1, p, userid}，p = RSA-1024 无填充（明文左补 0 到 128 字节 → m^65537 mod n，
+    //     256 位大写 hex，明文 {"token":…,"clienttime":…}）；signature = md5(salt + 排序k=v + body + salt)。
+    //     假 token 实测回 `{"error_code":20018,"status":0}`（签名 / RSA 已通过，只是 token 无效）。
+    //  2) POST https://gateway.kugou.com/v7/get_all_list（x-router: cloudlist.service.kugou.com）
+    //     body {userid, token, total_ver:979, type:2, page, pagesize}；假 token 回 `{"status":0,"error_code":20017}`。
+    //     响应 data.info[]（兼容 data.list）：name / count / global_collection_id / pic / listid / type（0=创建 1=收藏）。
+    //  3) POST https://gateway.kugou.com/v4/get_list_all_file_v3（x-router: cloudlist.service.kugou.com）
+    //     body {listid, userid, type, page, pagesize, area_code, allplatform, show_cover, token} → 云歌单（我喜欢 / 私人）曲目；
+    //     失败或为空回落现有公开歌单接口 `/pubsongs/v2/get_other_list_file_nofilt`（已跑通）。
+    // ⚠️ 签名参数**不带 srcappid**（与推荐接口同一口径），带了会被判 20006 err signature。
+
+    /// 酷狗 1024 位 RSA 公钥模数（App 内置公开公钥，与公开实现 KuGouMusicApi util/crypto.js 的 publicRasKey 同一把）
+    private static let mineRSAModulusHex = "C8006ED03842D2628209BD314984CA5ED6CFE06E30C95F9D4704D9C49791D7A935BA950ECB0BC8EBF5F5994F0BAC927A7EB151B3C1DE343303FA539C83136ECCFD7D7E511E2DBCE18EAA9F784C9B50D443E75865979E0A5E216E46C684066A8D6B998580BBAA22D73F5790286BB14742E83244E44DB6D707FFE162C5C7002D45"
+
+    /// 酷狗无填充 RSA：明文 UTF-8 左补 0 到 128 字节 → 大整数 ^ 65537 mod n → 256 位大写 hex。
+    /// 复用本文件现成的大整数（`NeteaseBigUInt`，不引第三方）；1024 位一次 modPow 毫秒级。
+    static func mineRSAEncrypt(_ plaintext: String) -> String {
+        let bytes = Array(plaintext.utf8)
+        var padded = [UInt8](repeating: 0, count: 128)
+        if bytes.count <= 128 {
+            padded.replaceSubrange((128 - bytes.count)..<128, with: bytes)
+        } else {
+            padded = Array(bytes.suffix(128))
+        }
+        let cipher = NeteaseBigUInt.modPow(
+            base: NeteaseBigUInt.limbs(from: padded),
+            exponent: NeteaseBigUInt.limbs(from: [0x01, 0x00, 0x01]),
+            modulus: NeteaseBigUInt.limbs(from: NeteaseBigUInt.hexBytes(mineRSAModulusHex))
+        )
+        let hex = NeteaseBigUInt.hexString(cipher).uppercased()
+        return String(repeating: "0", count: max(0, 256 - hex.count)) + hex
+    }
+
+    /// 「我的」接口签名参数：Android 默认参数（**不含 srcappid**）+ token/userid + 额外 query
+    private func mineParams(userid: String, token: String, clienttime: Int, extra: [String: String] = [:]) -> [String: String] {
+        let device = Self.device()
+        var p: [String: String] = [
+            "dfid": device.dfid, "mid": device.mid, "uuid": "-",
+            "appid": Self.appid, "clientver": Self.clientver, "clienttime": "\(clienttime)"
+        ]
+        if !token.isEmpty { p["token"] = token }
+        if !userid.isEmpty { p["userid"] = userid }
+        for (k, v) in extra { p[k] = v }
+        return p
+    }
+
+    /// 「我的」统一请求：gateway + 指定 x-router 的 POST JSON（Android 签名把 body 原文拼进去）。
+    /// 不参与推荐路线的热更 / 熔断，走单路线直取；业务错误按酷狗 `status / error_code` 判。
+    private func minePost(router: String, path: String, params: [String: String],
+                          bodyObject: [String: Any], cookie: String, clienttime: Int) async throws -> [String: Any] {
+        let client = MusicDirectClient(source: .kugou, capability: .recommend)
+        let encoded = try Self.jsonBody(bodyObject)
+        var p = params
+        p["signature"] = Self.signAndroid(p, body: encoded.text)
+        let route = MusicRoute(name: "mine-\(router)", base: "https://gateway.kugou.com", path: path,
+                               method: "POST", headers: ["x-router": router], priority: 30)
+        let device = Self.device()
+        var h: [String: String] = [
+            "x-router": router,
+            "Content-Type": "application/json;charset=utf-8",
+            "Cookie": cookie,
+            "User-Agent": "Android15-20489(Android;15;Pixel 7;zh-CN;)",
+            "clienttime": "\(clienttime)",
+            "dfid": device.dfid,
+            "mid": device.mid
+        ]
+        for (k, v) in Self.baseHeaders { h[k] = v }
+        let (data, _) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: path + "?" + Self.queryString(p),
+                                      method: "POST", headers: h, body: encoded.data)
+        })
+        let json = try MusicDirectParse.object(data)
+        try Self.mineCheck(json, fallback: "酷狗接口失败")
+        return json
+    }
+
+    /// 酷狗「我的」类接口统一判错：成功 status=1 且 error_code=0 / errcode=0。
+    /// 20017 / 20018 = token 无效或过期（实测假 token 返回码）→ 给用户一句能看懂的重新登录提示。
+    private static func mineCheck(_ json: [String: Any], fallback: String) throws {
+        let status = MusicDirectParse.int(json["status"])
+        let errcode = MusicDirectParse.int(json["errcode"])
+        let errorCode = MusicDirectParse.int(json["error_code"])
+        // 公开实现（KuGouMusicApi util/request.js）的成功口径：status !== 0 且 error_code / errcode 为 0
+        if status != 0 && errcode == 0 && errorCode == 0 { return }
+        let code = errorCode != 0 ? errorCode : (errcode != 0 ? errcode : status)
+        var msg = MusicDirectParse.string(json["error"])
+        if msg.isEmpty { msg = MusicDirectParse.string(json["errmsg"]) }
+        if msg.isEmpty { msg = MusicDirectParse.string(json["error_msg"]) }
+        if msg.isEmpty { msg = MusicDirectParse.string(json["message"]) }
+        if code == 20017 || code == 20018 {
+            throw MusicDirectError.business("酷狗登录态已失效（\(code)），请重新登录酷狗音乐")
+        }
+        throw MusicDirectError.business(msg.isEmpty ? "\(fallback)（\(code)）" : msg)
+    }
+
+    private static func mineFirstInt(_ dict: [String: Any], _ keys: [String]) -> Int? {
+        for key in keys {
+            let v = MusicDirectParse.int(dict[key])
+            if v > 0 { return v }
+        }
+        return nil
+    }
+
+    /// 资料卡：POST /v3/get_my_info（真实昵称 / 头像 / uid / vip_type；统计类字段上游给了才带）
+    func mineProfile() async throws -> MusicMineProfile {
+        let auth = authCookie()
+        guard !auth.token.isEmpty, !auth.userid.isEmpty else {
+            throw MusicDirectError.business("酷狗还没登录，请先登录酷狗音乐")
+        }
+        let now = Int(Date().timeIntervalSince1970)
+        let plain = (try? Self.jsonBody(["token": auth.token, "clienttime": now]))?.text
+            ?? "{\"token\":\"\(auth.token)\",\"clienttime\":\(now)}"
+        let body: [String: Any] = [
+            "visit_time": now, "usertype": 1, "p": Self.mineRSAEncrypt(plain),
+            "userid": Int(auth.userid) ?? 0
+        ]
+        let params = mineParams(userid: auth.userid, token: auth.token, clienttime: now, extra: ["plat": "1"])
+        let json = try await minePost(router: "usercenter.kugou.com", path: "/v3/get_my_info",
+                                      params: params, bodyObject: body, cookie: auth.cookie, clienttime: now)
+        let data = json["data"] as? [String: Any] ?? [:]
+        guard !data.isEmpty else { throw MusicDirectError.business("酷狗没有返回账号资料，稍后再试") }
+        var out = MusicMineProfile()
+        out.nickname = MusicDirectParse.string(data["nickname"])
+        if out.nickname.isEmpty { out.nickname = MusicDirectParse.string(data["nick_name"]) }
+        for key in ["pic", "avatar", "big_head", "headimg"] {
+            let v = MusicDirectParse.string(data[key])
+            if !v.isEmpty { out.avatar = v; break }
+        }
+        let uid = MusicDirectParse.string(data["userid"])
+        out.uid = uid.isEmpty ? auth.userid : uid
+        if data["vip_type"] != nil { out.vip = MusicDirectParse.int(data["vip_type"]) > 0 }
+        out.following = Self.mineFirstInt(data, ["follow_count", "follows", "follow_num", "following", "follow_count_num"])
+        out.followers = Self.mineFirstInt(data, ["fans_count", "fans", "fans_num", "follower_count", "fans_count_num"])
+        out.listenCount = Self.mineFirstInt(data, ["listen_song_count", "listen_count", "listen_num", "listen_total", "play_count", "total_listen"])
+        return out
+    }
+
+    /// 我的歌单：POST /v7/get_all_list（cloudlist）。`data.info[]` → 我喜欢的音乐 / 我创建的歌单 / 我收藏的歌单。
+    /// 该接口有时忽略分页、整包重发 → 按 id 去重，翻到短页或没有新条目就停。
+    func minePlaylists() async throws -> [MinePlaylist] {
+        let auth = authCookie()
+        guard !auth.token.isEmpty, !auth.userid.isEmpty else {
+            throw MusicDirectError.business("酷狗还没登录，请先登录酷狗音乐")
+        }
+        let uidNumber = Int(auth.userid) ?? 0
+        let pageSize = 50
+        var out: [MinePlaylist] = []
+        var seen = Set<String>()
+        for page in 1...4 {
+            let now = Int(Date().timeIntervalSince1970)
+            let body: [String: Any] = [
+                "userid": uidNumber, "token": auth.token, "total_ver": 979,
+                "type": 2, "page": page, "pagesize": pageSize
+            ]
+            let params = mineParams(userid: auth.userid, token: auth.token, clienttime: now, extra: ["plat": "1"])
+            let json = try await minePost(router: "cloudlist.service.kugou.com", path: "/v7/get_all_list",
+                                          params: params, bodyObject: body, cookie: auth.cookie, clienttime: now)
+            let payload = json["data"] as? [String: Any] ?? [:]
+            let rows = (payload["info"] as? [[String: Any]]) ?? (payload["list"] as? [[String: Any]]) ?? []
+            var added = 0
+            for row in rows {
+                var gid = MusicDirectParse.string(row["global_collection_id"])
+                if gid.isEmpty { gid = MusicDirectParse.string(row["gid"]) }
+                guard !gid.isEmpty else { continue }
+                let listid = MusicDirectParse.string(row["listid"])
+                let recordID = "mine|\(listid)|\(gid)"
+                guard !seen.contains(recordID) else { continue }
+                seen.insert(recordID)
+                var name = ""
+                for key in ["name", "specialname", "list_name", "listname"] {
+                    let v = MusicDirectParse.string(row[key])
+                    if !v.isEmpty { name = v; break }
+                }
+                if name.isEmpty { name = "未命名歌单" }
+                var count = 0
+                for key in ["count", "songcount", "song_count", "total"] {
+                    let v = MusicDirectParse.int(row[key])
+                    if v > 0 { count = v; break }
+                }
+                var coverRaw = ""
+                for key in ["pic", "imgurl", "flexible_cover", "cover", "img"] {
+                    let v = MusicDirectParse.string(row[key])
+                    if !v.isEmpty { coverRaw = v; break }
+                }
+                let cover = Self.kugouImage(coverRaw, size: 400)
+                let liked = Self.isKugouLiked(name: name, listid: listid)
+                let kind = MusicDirectParse.int(row["type"])
+                out.append(MinePlaylist(id: recordID, name: name,
+                                        cover: cover.isEmpty ? nil : URL(string: cover),
+                                        count: count, isLiked: liked, isCreated: kind != 1))
+                added += 1
+            }
+            if rows.count < pageSize || added == 0 { break }
+        }
+        return out
+    }
+
+    /// 「我喜欢的音乐」：酷狗固定叫我喜欢（实测抓包 listid=2、type=0），名字变体也认
+    private static func isKugouLiked(name: String, listid: String) -> Bool {
+        if name.contains("我喜欢") || name.contains("喜欢的音乐") || name.contains("我喜欢的") { return true }
+        return listid == "2"
+    }
+
+    /// 我的歌单曲目：`mine|<listid>|<gid>` → 先试云歌单接口（带 token，私人歌单也能开），
+    /// 失败 / 为空回落现有公开歌单接口（`get_other_list_file_nofilt`）。
+    func minePlaylistTracks(id: String) async throws -> [MusicTrack] {
+        guard id.hasPrefix("mine|") else { return try await playlistTracks(id: id) }
+        let parts = id.components(separatedBy: "|")
+        let listid = parts.count > 1 ? parts[1] : ""
+        let gid = parts.count > 2 ? parts[2] : ""
+        let auth = authCookie()
+        if !listid.isEmpty, !auth.token.isEmpty, !auth.userid.isEmpty {
+            if let rows = try? await mineCloudTracks(listid: listid, auth: auth), !rows.isEmpty {
+                return rows
+            }
+        }
+        if !gid.isEmpty { return try await playlistTracks(id: gid) }
+        return []
+    }
+
+    /// 云歌单曲目：POST /v4/get_list_all_file_v3（cloudlist）
+    private func mineCloudTracks(listid: String, auth: (cookie: String, userid: String, token: String)) async throws -> [MusicTrack] {
+        let now = Int(Date().timeIntervalSince1970)
+        let body: [String: Any] = [
+            "listid": listid, "userid": Int(auth.userid) ?? 0, "type": 0, "page": 1, "pagesize": 100,
+            "area_code": 1, "allplatform": 1, "show_cover": 1, "token": auth.token
+        ]
+        let params = mineParams(userid: auth.userid, token: auth.token, clienttime: now)
+        let json = try await minePost(router: "cloudlist.service.kugou.com", path: "/v4/get_list_all_file_v3",
+                                      params: params, bodyObject: body, cookie: auth.cookie, clienttime: now)
+        let payload = json["data"] as? [String: Any] ?? [:]
+        var rows: [[String: Any]] = []
+        for key in ["info", "songs", "list", "songlist", "audios"] {
+            if let arr = payload[key] as? [[String: Any]], !arr.isEmpty { rows = arr; break }
+        }
+        if rows.isEmpty, let arr = json["info"] as? [[String: Any]] { rows = arr }
+        return rows.compactMap { row in Self.mineTrack(row) }
+    }
+
+    /// 云歌单行形态兼容：嵌套（audio_info / base / albuminfo）与扁平（hash / name / singerinfo）都认
+    private static func mineTrack(_ row: [String: Any]) -> MusicTrack? {
+        let audio = row["audio_info"] as? [String: Any] ?? [:]
+        let base = row["base"] as? [String: Any] ?? [:]
+        let album = (row["albuminfo"] as? [String: Any]) ?? (row["album_info"] as? [String: Any]) ?? [:]
+        var hash = MusicDirectParse.string(row["hash"])
+        if hash.isEmpty { hash = MusicDirectParse.string(audio["hash"]) }
+        if hash.isEmpty { hash = MusicDirectParse.string(row["FileHash"]) }
+        guard !hash.isEmpty else { return nil }
+
+        var artists = (row["singerinfo"] as? [[String: Any]] ?? []).compactMap { s -> String? in
+            let n = MusicDirectParse.string(s["name"])
+            return n.isEmpty ? nil : n
+        }
+        if artists.isEmpty {
+            let candidates = [MusicDirectParse.string(row["author_name"]),
+                              MusicDirectParse.string(base["author_name"]),
+                              MusicDirectParse.string(audio["author_name"]),
+                              MusicDirectParse.string(row["singername"])]
+            for candidate in candidates where !candidate.isEmpty {
+                artists = candidate.components(separatedBy: "、")
+                break
+            }
+        }
+
+        var name = MusicDirectParse.string(audio["audio_name"])
+        if name.isEmpty { name = MusicDirectParse.string(base["audio_name"]) }
+        if name.isEmpty { name = MusicDirectParse.string(row["songname"]) }
+        if name.isEmpty { name = MusicDirectParse.string(row["name"]) }
+        if name.isEmpty { name = MusicDirectParse.string(row["audio_name"]) }
+        if artists.isEmpty, let dash = name.range(of: " - ") {
+            let head = String(name[..<dash.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let tail = String(name[dash.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if !head.isEmpty { artists = [head] }
+            if !tail.isEmpty { name = tail }
+        }
+
+        var albumName = MusicDirectParse.string(album["name"])
+        if albumName.isEmpty { albumName = MusicDirectParse.string(row["album_name"]) }
+        if albumName.isEmpty { albumName = MusicDirectParse.string(base["album_name"]) }
+
+        var cover = MusicDirectParse.string(row["cover"])
+        if cover.isEmpty { cover = MusicDirectParse.string(audio["cover"]) }
+        if cover.isEmpty { cover = MusicDirectParse.string(base["cover"]) }
+        if cover.isEmpty { cover = MusicDirectParse.string(album["sizable_cover"]) }
+        if cover.isEmpty { cover = MusicDirectParse.string((row["trans_param"] as? [String: Any])?["union_cover"]) }
+
+        var ms = Int64(MusicDirectParse.int(row["timelen"]))
+        if ms == 0 { ms = Int64(MusicDirectParse.int(audio["timelength"])) }
+        if ms == 0 {
+            let d = Int64(MusicDirectParse.int(row["duration"]))
+            ms = (d > 0 && d < 3600) ? d * 1000 : d
+        }
+        return MusicDirectParse.track(id: hash, name: name, artists: artists, album: albumName,
+                                      cover: Self.kugouImage(cover), durationMs: ms, source: .kugou)
     }
 
     // MARK: 歌词（lyrics.kugou.com 两步）
@@ -4952,10 +5324,13 @@ struct QQMusicProvider: MusicSourceProvider {
         }
         let client = MusicDirectClient(source: .qq, capability: .recommend)
         let path = "/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlyplaylist=1&disstid=\(MusicDirectParse.query(id))&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
+        // 带 Cookie：自己的「我喜欢 / 我的歌单」要登录态才给全量曲目；公开歌单匿名照样能开
+        let cookie = cookieHeader()
+        let headers = ["User-Agent": MusicDirectUA.chrome, "Referer": "https://y.qq.com/",
+                       "Cookie": cookie].filter { !$0.value.isEmpty }
         return try await client.run(build: { route in
             guard route.path.contains("fcg_ucc_getcdinfo_byids_cp") else { return nil }
-            return MusicDirectClient.request(route: route, pathWithQuery: path,
-                                             headers: ["User-Agent": MusicDirectUA.chrome, "Referer": "https://y.qq.com/"])
+            return MusicDirectClient.request(route: route, pathWithQuery: path, headers: headers)
         }, parse: { data, _ in
             let json = try MusicDirectParse.object(data)
             let code = MusicDirectParse.int(json["code"])
@@ -4967,6 +5342,165 @@ struct QQMusicProvider: MusicSourceProvider {
             let list = cd["songlist"] as? [[String: Any]] ?? []
             return list.compactMap { row -> MusicTrack? in Self.qqTrack(row) }
         })
+    }
+
+    // MARK: 我的（资料 / 我喜欢的音乐 / 我创建的歌单，2026-12-17）
+    //
+    // 上游：GET https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg（带 Cookie：uin / qqmusic_key / p_skey）
+    //   实测（build_user/_mineprobe_qq*.py）：不带有效 Cookie 时上游回 `{"code":1000,"data":{}}`（301 登录墙）；
+    //   带有效 Cookie 时 data 里有 `mymusic[]`（我喜欢的音乐，字段 id / title / num0 / type）与
+    //   `mydiss.list[]`（我创建的歌单，字段 dissid / dissname / songnum / logo）、`creator`（昵称 / 头像 / 统计）。
+    //   ⚠️ 本机没有 QQ 音乐登录态，带 Cookie 的成功响应**没有端到端实测**：字段按公开实现
+    //   （qq-music-api / QQMusicApi 文档）容错解析，缺字段就如实报错 / 留空，不编数据。
+    //   歌单曲目复用已验证的 fcg_ucc_getcdinfo_byids_cp（disstid：我喜欢 = uin，自建歌单 = dissid）。
+
+    /// 我的主页响应 `data`（未登录 / 登录态失效抛真实错误）
+    private func mineProfilePayload() async throws -> [String: Any] {
+        let fields = authFields()
+        let uinValue = uin()
+        guard !fields.isEmpty, uinValue != "0" else {
+            throw MusicDirectError.business("QQ音乐还没登录，请先登录 QQ音乐")
+        }
+        let cookie = cookieHeader()
+        var params = commonParams()
+        params["_"] = "\(Int(Date().timeIntervalSince1970 * 1000))"
+        params["cv"] = "4747474"
+        params["ct"] = "24"
+        params["format"] = "json"
+        params["inCharset"] = "utf-8"
+        params["outCharset"] = "utf-8"
+        params["notice"] = "0"
+        params["platform"] = "yqq.json"
+        params["needNewCode"] = "0"
+        params["uin"] = uinValue
+        params["userid"] = uinValue
+        params["loginUin"] = uinValue
+        params["hostUin"] = "0"
+        params["g_tk_new_20200303"] = "0"
+        params["g_tk"] = "0"
+        params["cid"] = "205360838"
+        params["reqfrom"] = "1"
+        params["reqtype"] = "0"
+        let path = "/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?" + Self.queryString(params)
+        let route = MusicRoute(name: "mine-profile", base: "https://c.y.qq.com",
+                               path: "/rsc/fcgi-bin/fcg_get_profile_homepage.fcg", priority: 30)
+        let h: [String: String] = ["User-Agent": MusicDirectUA.chrome,
+                                   "Referer": "https://y.qq.com/portal/profile.html?uin=\(uinValue)",
+                                   "Cookie": cookie].filter { !$0.value.isEmpty }
+        let client = MusicDirectClient(source: .qq, capability: .recommend)
+        let (data, _) = try await client.raw(route: route, build: { r in
+            MusicDirectClient.request(route: r, pathWithQuery: path, headers: h)
+        })
+        let json = try MusicDirectParse.object(data)
+        let code = MusicDirectParse.int(json["code"])
+        if code != 0 {
+            let raw = MusicDirectParse.string(json["msg"]).isEmpty ? MusicDirectParse.string(json["message"]) : MusicDirectParse.string(json["msg"])
+            if code == 1000 {
+                throw MusicDirectError.business("QQ音乐登录态已失效或未授权（1000），请重新登录 QQ音乐")
+            }
+            throw MusicDirectError.business(raw.isEmpty ? "QQ音乐我的主页失败（code \(code)）" : raw)
+        }
+        let payload = json["data"] as? [String: Any] ?? [:]
+        if payload.isEmpty { throw MusicDirectError.business("QQ音乐没有返回账号资料，请重新登录 QQ音乐后再试") }
+        return payload
+    }
+
+    private static func qqFirstString(_ dict: [String: Any], _ keys: [String]) -> String {
+        for key in keys {
+            let v = MusicDirectParse.string(dict[key])
+            if !v.isEmpty { return v }
+        }
+        return ""
+    }
+
+    private static func qqFirstPositive(_ dict: [String: Any], _ keys: [String]) -> Int? {
+        for key in keys {
+            let v = MusicDirectParse.int(dict[key])
+            if v > 0 { return v }
+        }
+        return nil
+    }
+
+    private static func qqMineCover(_ row: [String: Any]) -> URL? {
+        let raw = qqFirstString(row, ["pic", "logo", "diss_cover", "cover", "imgurl", "diss_pic"])
+        guard !raw.isEmpty else { return nil }
+        let fixed = MusicDirectParse.https(raw)
+        if fixed.hasPrefix("//") { return URL(string: "https:" + fixed) }
+        return URL(string: fixed)
+    }
+
+    private static func qqMineCount(_ row: [String: Any]) -> Int {
+        for key in ["num0", "songnum", "song_cnt", "songcount", "count", "total", "song_num"] {
+            let v = MusicDirectParse.int(row[key])
+            if v > 0 { return v }
+        }
+        return 0
+    }
+
+    /// 资料卡：主页 `data.creator`（兼容 `data.myinfo`）；拿不到的字段留空
+    func mineProfile() async throws -> MusicMineProfile {
+        let payload = try await mineProfilePayload()
+        let creator = (payload["creator"] as? [String: Any]) ?? (payload["myinfo"] as? [String: Any]) ?? [:]
+        var out = MusicMineProfile()
+        out.nickname = Self.qqFirstString(creator, ["nick", "nickname", "name"])
+        if out.nickname.isEmpty { out.nickname = Self.qqFirstString(payload, ["nickname", "nick"]) }
+        for key in ["headpic", "avatar", "logo", "head"] {
+            let v = MusicDirectParse.string(creator[key])
+            if !v.isEmpty { out.avatar = v; break }
+        }
+        out.uid = uin()
+        out.following = Self.qqFirstPositive(creator, ["follow_num", "follows", "follow_count", "follow"])
+        out.followers = Self.qqFirstPositive(creator, ["fans_num", "fans", "fans_count", "fans_total"])
+        out.listenCount = Self.qqFirstPositive(creator, ["listen_num", "listen_count", "listen_song_count", "listen_total"])
+        if let v = creator["vip"] as? Bool { out.vip = v }
+        return out
+    }
+
+    /// 我的歌单：`data.mymusic[]`（我喜欢的音乐）+ `data.mydiss.list[]`（我创建的歌单）。
+    /// 两个列表一个都拿不到 → 抛真实错误（不显示成「没有歌单」）。
+    func minePlaylists() async throws -> [MinePlaylist] {
+        let payload = try await mineProfilePayload()
+        var out: [MinePlaylist] = []
+        var seen = Set<String>()
+        let likedRows = payload["mymusic"] as? [[String: Any]] ?? []
+        for row in likedRows {
+            var rawID = MusicDirectParse.string(row["id"])
+            if rawID.isEmpty { rawID = MusicDirectParse.string(row["dissid"]) }
+            let recordID = rawID.isEmpty ? uin() : rawID
+            guard !recordID.isEmpty, !seen.contains(recordID) else { continue }
+            var name = Self.qqFirstString(row, ["title", "name", "diss_name", "dissname"])
+            if name.isEmpty { name = "我喜欢的音乐" }
+            let liked = name.contains("喜欢") || MusicDirectParse.int(row["type"]) == 1
+            // mymusic 里非「喜欢」的条目也可能出现（订阅等）→ 当作收藏 / 其它歌单展示，不冒充我创建的
+            seen.insert(recordID)
+            out.append(MinePlaylist(id: recordID, name: name, cover: Self.qqMineCover(row),
+                                    count: Self.qqMineCount(row), isLiked: liked, isCreated: liked))
+        }
+        let mydiss = payload["mydiss"] as? [String: Any] ?? [:]
+        var createdRows = mydiss["list"] as? [[String: Any]] ?? []
+        if createdRows.isEmpty { createdRows = payload["createdDissList"] as? [[String: Any]] ?? [] }
+        if createdRows.isEmpty { createdRows = payload["mydiss"] as? [[String: Any]] ?? [] }
+        for row in createdRows {
+            var rawID = MusicDirectParse.string(row["dissid"])
+            if rawID.isEmpty { rawID = MusicDirectParse.string(row["id"]) }
+            guard !rawID.isEmpty, !seen.contains(rawID) else { continue }
+            let name = Self.qqFirstString(row, ["dissname", "diss_name", "title", "name"])
+            guard !name.isEmpty else { continue }
+            seen.insert(rawID)
+            let liked = name.contains("喜欢")
+            out.append(MinePlaylist(id: rawID, name: name, cover: Self.qqMineCover(row),
+                                    count: Self.qqMineCount(row), isLiked: liked, isCreated: true))
+        }
+        if out.isEmpty {
+            throw MusicDirectError.business("QQ音乐没有返回我的歌单，可能需要在 QQ音乐 重新登录后再试")
+        }
+        return out
+    }
+
+    /// 我的歌单曲目：复用 fcg_ucc_getcdinfo_byids_cp（已带 Cookie）
+    func minePlaylistTracks(id: String) async throws -> [MusicTrack] {
+        let key = id.hasPrefix("qq|") ? String(id.dropFirst(3)) : id
+        return try await playlistTracks(id: key)
     }
 
     // MARK: 歌词（musicu GetLyric 主 + fcg_query_lyric_new 备选）
@@ -5563,6 +6097,28 @@ enum MusicSourceRouter {
         return tracks.map { track in
             var song = track.song
             song.source = list.source
+            return song
+        }
+    }
+
+    // MARK: 「我的」（2026-12-17：酷狗 / QQ / 汽水「我的」页走这里，各打各的上游）
+
+    /// 当前账号的资料卡（拿不到的字段留空，不报错由界面回落本机账号信息）
+    static func mineProfile(source: MusicSource) async throws -> MusicMineProfile {
+        try await provider(for: source).mineProfile()
+    }
+
+    /// 我的歌单（我喜欢的 / 我创建 / 我收藏）；不支持的音源抛 `MusicSourceError.unsupported`
+    static func minePlaylists(source: MusicSource) async throws -> [MinePlaylist] {
+        try await provider(for: source).minePlaylists()
+    }
+
+    /// 「我的」歌单曲目 → 播放链路用的 `NeteaseSong`（统一打上来源标记，sourceID 保留源内 id）
+    static func minePlaylistTracks(source: MusicSource, id: String) async throws -> [NeteaseSong] {
+        let tracks = try await provider(for: source).minePlaylistTracks(id: id)
+        return tracks.map { track in
+            var song = track.song
+            song.source = source
             return song
         }
     }

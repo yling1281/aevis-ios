@@ -957,6 +957,8 @@ struct MusicCloudBrowser: View {
     /// 已登录时点右上角头像 → 整屏「我的设置」页（`NeteaseMineView`）。
     /// 账号详情（退出登录 / 切换账号）在那页里再点头像才进，见 `NeteaseAccountView`。
     @State private var showMine = false
+    /// 「我的」页属于哪个音源（2026-12-17：网易云 → `NeteaseMineView`；酷狗 / QQ / 汽水 → 通用 `MusicMineView`）
+    @State private var mineSource: MusicSource = .netease
     /// 排行榜全屏二级页（三列渐变网格）
     @State private var showToplist = false
     /// 「切换音源」面板（顶栏小圆按钮）
@@ -1141,7 +1143,9 @@ struct MusicCloudBrowser: View {
             MusicSourceLoginSheet(onOpenMine: {
                 // 面板收起后再开整屏「我的」—— 两个 present 叠在一起系统会吞掉后一个
                 showLoginState = false
+                let target = currentSource
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    mineSource = target
                     showMine = true
                 }
             })
@@ -1150,13 +1154,18 @@ struct MusicCloudBrowser: View {
         // 本页根 `ZStack` 里那个 `AppBackground().ignoresSafeArea()` 会把尺寸算歪（见 2.97 事故），
         // 叠在里面的子视图会跟着一起偏；`fullScreenCover` 拿到的是真正的屏幕尺寸。
         .fullScreenCover(isPresented: $showMine) {
-            NeteaseMineView { list in
-                // 点歌单 → 关掉「我的」→ 回到本页直接打开曲目（不新增第二套曲目列表）
-                showMine = false
-                opened = list
-                tracks = []
-                tracksError = ""
-                Task { await loadTracks(list) }
+            if mineSource == .netease {
+                NeteaseMineView { list in
+                    // 点歌单 → 关掉「我的」→ 回到本页直接打开曲目（不新增第二套曲目列表）
+                    showMine = false
+                    opened = list
+                    tracks = []
+                    tracksError = ""
+                    Task { await loadTracks(list) }
+                }
+            } else {
+                // 酷狗 / QQ音乐 / 汽水音乐：通用「我的」页（资料卡 + 我喜欢的音乐 + 我创建的歌单，页内点歌播放）
+                MusicMineView(source: mineSource)
             }
         }
         // 排行榜全屏二级页。同样用 `fullScreenCover`：本页根 ZStack 里有
@@ -1247,7 +1256,15 @@ struct MusicCloudBrowser: View {
     private var loginStateButton: some View {
         let state = sourceCenter.loginState(for: currentSource)
         return Button {
-            showLoginState = true
+            // 2026-12-17：已登录的直连音源（酷狗 / QQ / 汽水）点头像 / 昵称胶囊直接进「我的」页
+            // （资料卡 + 我喜欢的音乐 + 我创建的歌单，账号切换 / 退出登录也在那一页）；
+            // 未登录 / 网易云仍开登录态面板（网易云的「我的设置」入口在面板里的「我的音乐」）。
+            if state.loggedIn, currentSource != .netease {
+                mineSource = currentSource
+                showMine = true
+            } else {
+                showLoginState = true
+            }
         } label: {
             HStack(spacing: 5) {
                 // 当前音源的标识色点（网易云红 / QQ音乐黄 / 酷狗蓝 / 汽水绿）

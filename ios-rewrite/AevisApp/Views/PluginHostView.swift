@@ -130,6 +130,13 @@ final class PluginBridge: NSObject, WKScriptMessageHandler {
     }
 
     private func dispatch(method: String, params: [String: Any], callbackId: String) {
+        // 创作插件 › 调试 › 记录接口调用（键见 PluginStoreView.swift 的 PluginDebugFlags）：
+        // 开关打开时写系统日志，只记插件 id / 方法名 / 参数键，不落参数值（可能含聊天内容等隐私）。
+        if UserDefaults.standard.bool(forKey: PluginDebugFlags.logCallsKey) {
+            let keys = params.keys.sorted().joined(separator: ",")
+            NSLog("[PluginBridge] pid=%@ method=%@ params=[%@] callback=%@",
+                  installed.id, method, keys, callbackId)
+        }
         if let need = PluginPermission.required(for: method),
            !installed.manifest.hasPermission(need) {
             reject(callbackId, "permission_denied", "插件未声明 \(need) 权限")
