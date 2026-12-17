@@ -69,8 +69,14 @@ struct PluginStoreView: View {
             }
             .refreshable { await reload() }
         }
-        .background(Color.paper)
-        .appBackground()
+        // 2026-12-17：这页是 push 出来的二级页，NavigationStack 的 destination 有不透明宿主，
+        // 必须自己垫 AppBackground()（原来写的是 `.background(Color.paper).appBackground()`，
+        // 不透明的 paper 垫在 AppBackground 前面把背景图整个盖掉，看起来就是一块纯色）。
+        .background(AppBackground())
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .hidesCapsuleDock()
         .onAppear { Task { await reload() } }
         .sheet(item: $detailItem) { item in
             PluginDetailSheet(

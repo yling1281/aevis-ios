@@ -2076,6 +2076,10 @@ struct MusicLoginState: Equatable {
     /// 会员状态占位（直连 provider 返回 vip / vipText；网易云没有统一接口时为 nil）
     var vip: Bool? = nil
     var vipText: String = ""
+    /// 扫码登录成功后上游下发的凭据（Cookie / sessionid），由 `MusicAccountStore.register` 写入 Keychain。
+    /// 2026-12-17 补：之前扫码成功只回报 loggedIn=true，调用方 `register(providerState:for:)` 不带 cookie，
+    /// Keychain 里根本没有凭据 → 下一次 `currentCredential(for:)` 仍是空，界面显示登录成功但实际没登录。
+    var credential: String? = nil
 
     static let loggedOut = MusicLoginState()
 }
@@ -2851,6 +2855,17 @@ enum MusicDirectParse {
         text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
     }
 
+    /// 严格 query 值编码：在 `.urlQueryAllowed` 基础上再转义 `& = + ? #`。
+    /// `.urlQueryAllowed` 会放行 `&`/`=`/`+`，值里带这些字符时会把 query 拆开：
+    /// 酷狗扫码 `qrcode_txt=https://h5.kugou.com/.../index.html?appid=1005&` 结尾的 `&`
+    /// 直接多切出一个空参数，服务端按解析后的参数重算签名 → `error_code 20006 参数错误`
+    /// （2026-12-17 用 Python 复现：放宽编码 20006，严格编码 200 出码）。
+    static func queryEncode(_ text: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?#")
+        return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
+    }
+
     /// 源内字符串 id → 稳定负 Int64（FNV-1a 摘要取负，和网易云正数 id 空间错开）。
     /// 汽水 / 酷狗 / QQ 的歌单、榜单没有 Int64 原生 id，卡片 `Identifiable.id` 与封面缓存键都用它。
     static func stableID(_ text: String) -> Int64 {
@@ -2887,6 +2902,42 @@ enum MusicDirectParse {
             }
         }
         return ""
+    }
+
+    /// 把 `HTTPURLResponse` 里所有 `Set-Cookie` 解析成 `[name: value]`。
+    ///
+    /// 为什么不用 `allHeaderFields` 直接抠：iOS 会把多条 `Set-Cookie` 用 `, ` 拼成一行，
+    /// 而 `Expires=Wed, 21 Oct 2015 …` 里本身就有逗号 —— 简单按逗号切会把 cookie 切碎
+    /// （QQ 换票链的 `p_skey` / 汽水的 `sessionid` 都靠这一步）。
+    /// 这里按 RFC 6265 的形态「`, 名字=`」切分多条，再每条只取第一个 `;` 之前。
+    static func setCookies(from http: HTTPURLResponse?) -> [String: String] {
+        guard let http else { return [:] }
+        var raw = ""
+        for (key, value) in http.allHeaderFields {
+            guard let name = key as? String, name.lowercased() == "set-cookie" else { continue }
+            raw += (raw.isEmpty ? "" : "\n") + "\(value)"
+        }
+        guard !raw.isEmpty else { return [:] }
+        let split = raw.replacingOccurrences(
+            of: ",\\s*(?=[A-Za-z0-9_#.\\-]+=)", with: "\n", options: .regularExpression)
+        var out: [String: String] = [:]
+        for chunk in split.components(separatedBy: "\n") {
+            let first = chunk.components(separatedBy: ";").first ?? chunk
+            guard let eq = first.firstIndex(of: "=") else { continue }
+            let name = first[..<eq].trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = first[first.index(after: eq)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, !value.isEmpty { out[name] = value }
+        }
+        return out
+    }
+
+    /// 从响应头取某个 cookie；响应头里没有再去 `HTTPCookieStorage.shared`（`URLSession.shared`
+    /// 会把 Set-Cookie 自动收进共享存储，个别系统版本不再在 `allHeaderFields` 里保留它）。
+    static func setCookieValue(named name: String, from http: HTTPURLResponse?, url: URL?) -> String {
+        let direct = setCookies(from: http)[name] ?? ""
+        if !direct.isEmpty { return direct }
+        guard let url, let list = HTTPCookieStorage.shared.cookies(for: url) else { return "" }
+        return list.first { $0.name == name }?.value ?? ""
     }
 
     static func track(id: String, name: String, artists: [String], album: String, cover: String,
@@ -3739,35 +3790,30 @@ struct QishuiMusicProvider: MusicSourceProvider {
         guard !token.isEmpty else {
             throw MusicDirectError.business("汽水二维码返回异常（没有 token）")
         }
-        // ⚠️ 2026-12-17 实测：上游 qrcode 图片里编码的是
-        //    https://bff-pc.qishui.com/ucenter_web/app/sdk-next?... —— 该域名已经 404（TLB）；
-        //    同一个路径换成 https://www.qishui.com/ucenter_web/app/sdk-next?... 返回 200（汽水官网 SPA 路由）。
-        //    所以不能让用户扫上游那张图：改写 host 为 www.qishui.com 后本地重新出码。
+        // 2026-12-17 复核（_qrprobe_qishui1..5）：
+        //   上游 qrcode 图里编码的就是官方 scan-auth 链接
+        //   https://bff-pc.qishui.com/ucenter_web/app/sdk-next?…&token=…&uc_sdk=scan-auth。
+        //   这个 host 用浏览器打开是 404（TLB），但由抖音 App 扫描 qishui.com 的 scan-auth 链接识别；
+        //   必须原样展示上游图。之前把 host 改成 www.qishui.com 重画：那个地址只是汽水官网首页
+        //   （10648B 的 SPA fallback，bundle 里没有任何扫码确认逻辑），扫了只会停在官网 → 永远登不上。
         let indexURL = MusicDirectParse.string(payload["qrcode_index_url"])
-        var scanURL = indexURL
-        if scanURL.hasPrefix("https://bff-pc.qishui.com") {
-            scanURL = "https://www.qishui.com" + scanURL.dropFirst("https://bff-pc.qishui.com".count)
-        }
-        var dataURL = ""
-        if !scanURL.isEmpty {
-            dataURL = MusicDirectParse.qrDataURL(from: scanURL) ?? ""
-        }
+        var dataURL = MusicDirectParse.string(payload["qrcode"])
         if !dataURL.hasPrefix("data:image") {
-            // 兜底才用上游图（若上游以后把 host 修好也能直接用）
-            dataURL = MusicDirectParse.string(payload["qrcode"])
+            // 上游没给图时才本地按原 URL 画（内容一致）
+            dataURL = MusicDirectParse.qrDataURL(from: indexURL) ?? ""
         }
-        let qr = MusicQR(qrDataURL: dataURL,
-                         pollToken: token,
-                         expiresIn: MusicDirectParse.int(payload["expire_time"]))
+        // 实测 expire_time 是**绝对 unix 秒**（now+300），转成剩余秒数
+        let expireAt = MusicDirectParse.int(payload["expire_time"])
+        let ttl = expireAt > 0 ? max(0, expireAt - Int(Date().timeIntervalSince1970)) : 300
+        let qr = MusicQR(qrDataURL: dataURL, pollToken: token, expiresIn: ttl)
         guard qr.qrDataURL.hasPrefix("data:image") else {
             throw MusicDirectError.business("汽水二维码返回异常")
         }
-        // 保留第一步 Set-Cookie，轮询必须带上
-        if let http {
-            let cookies = Self.setCookieHeader(from: http)
-            if !cookies.isEmpty {
-                UserDefaults.standard.set(cookies, forKey: Self.qrCookieKey + "." + qr.pollToken)
-            }
+        // 保留第一步 Set-Cookie（passport_csrf_token / _default），轮询必须带上
+        let cookies = MusicDirectParse.setCookies(from: http)
+        if !cookies.isEmpty {
+            let header = cookies.keys.sorted().map { "\($0)=\(cookies[$0] ?? "")" }.joined(separator: "; ")
+            UserDefaults.standard.set(header, forKey: Self.qrCookieKey + "." + qr.pollToken)
         }
         return qr
     }
@@ -3791,28 +3837,41 @@ struct QishuiMusicProvider: MusicSourceProvider {
         })
         let json = try MusicDirectParse.object(data)
         let payload = json["data"] as? [String: Any] ?? [:]
-        let setCookie = http.map { Self.setCookieHeader(from: $0) } ?? ""
-        let allCookies = cookie + "; " + setCookie
-        // 实测确认后 sessionid 在 Set-Cookie 里；用通用抠值避免被其它 cookie 顺序影响
-        var finalSession = MusicDirectParse.cookieValue(named: "sessionid", in: allCookies)
+        let setCookie = MusicDirectParse.setCookies(from: http)
+        var merged = MusicDirectParse.parseCookie(cookie)
+        for (k, v) in setCookie { merged[k] = v }
+        // 实测确认后 sessionid 在 Set-Cookie 里；解析用能在多行/逗号拼接里正确切分的 setCookies
+        var finalSession = merged["sessionid"] ?? merged["auth.sessionid"] ?? merged["session_id"] ?? ""
         if finalSession.isEmpty {
-            let parsed = MusicDirectParse.parseCookie(allCookies)
-            finalSession = parsed["sessionid"] ?? parsed["auth.sessionid"] ?? parsed["session_id"] ?? ""
+            finalSession = MusicDirectParse.setCookieValue(
+                named: "sessionid", from: http,
+                url: URL(string: "https://api.qishui.com/passport/web/check_qrconnect/"))
         }
         // 响应体里也可能直接带 sessionid
         if finalSession.isEmpty { finalSession = MusicDirectParse.string(payload["sessionid"]) }
         if !finalSession.isEmpty {
-            let state = try await verifyMe(finalSession)
             UserDefaults.standard.removeObject(forKey: Self.qrCookieKey + "." + token)
-            return MusicLoginState(loggedIn: true, nickname: state.nickname, avatar: state.avatar,
-                                   uid: state.uid, vip: state.vip)
+            // /luna/pc/me 以 status_code==0 判登录态（无/假 sessionid 仍 HTTP 200 + status_code 1000016）。
+            // 资料接口偶发失败时 cookie 已经拿到，照样算登录成功（uid 留空 → 账号存储按 cookie 摘要生成 id）。
+            let state = try? await verifyMe(finalSession)
+            let nick = state?.nickname ?? ""
+            var out = MusicLoginState(loggedIn: true,
+                                      nickname: nick.isEmpty ? "汽水用户" : nick,
+                                      avatar: state?.avatar ?? "",
+                                      uid: state?.uid ?? "",
+                                      vip: state?.vip)
+            out.credential = "sessionid=\(finalSession)"
+            return out
         }
-        // 实测未扫码时 data.status = "new"（字符串），不是数字
+        // 实测 data.status 是字符串：new（待扫）/ expired（已过期）/ confirmed（已确认，sessionid 随 Set-Cookie 下发）
         let statusText = MusicDirectParse.string(payload["status"]).lowercased()
         if statusText.contains("expire") || statusText.contains("cancel") || statusText.contains("fail") {
             throw MusicDirectError.business("二维码已过期，点「刷新二维码」重试")
         }
-        if statusText.contains("scan") || statusText.contains("confirm") || statusText.contains("auth") {
+        if statusText.contains("confirmed") {
+            throw MusicDirectError.business("汽水登录已确认但没拿到会话，点「刷新二维码」重试")
+        }
+        if statusText.contains("scan") || statusText.contains("auth") {
             return MusicLoginState(loggedIn: false, nickname: "已扫码，等待确认…", avatar: "", uid: "", vip: nil)
         }
         let status = MusicDirectParse.int(payload["status"])
@@ -3930,8 +3989,10 @@ struct KugouMusicProvider: MusicSourceProvider {
     }
 
     private static func queryString(_ params: [String: String]) -> String {
+        // 必须严格编码（见 MusicDirectParse.queryEncode 注释）：签名是按原始值算的，
+        // 一旦 query 被 `&` 拆坏服务端就报 20006，表现为「酷狗取码失败」。
         params.keys.sorted().map { k in
-            "\(MusicDirectParse.query(k))=\(MusicDirectParse.query(params[k] ?? ""))"
+            "\(MusicDirectParse.queryEncode(k))=\(MusicDirectParse.queryEncode(params[k] ?? ""))"
         }.joined(separator: "&")
     }
 
@@ -4467,22 +4528,33 @@ struct KugouMusicProvider: MusicSourceProvider {
             MusicDirectClient.request(route: r, pathWithQuery: path, headers: self.webHeaders(route: r))
         })
         let json = try MusicDirectParse.object(data)
-        let status = MusicDirectParse.int(json["status"])
+        // 实测（_qrprobe_kugou2/3）：顶层 status 只是「请求成功」；扫码状态在 data.status（number）。
+        // 请求失败 / 签名错时 data 是字符串（如 "参数错误,请检查参数:20006"），error_code 20006。
         let payload = json["data"] as? [String: Any] ?? [:]
-        let qrStatus = MusicDirectParse.int(payload["status"])
-        if status != 1 && payload["status"] == nil {
+        if payload.isEmpty {
             let errCode = MusicDirectParse.int(json["error_code"])
-            let msg = MusicDirectParse.string(json["error"]).isEmpty ? MusicDirectParse.string(json["errmsg"]) : MusicDirectParse.string(json["error"])
+            let rawMsg = MusicDirectParse.string(json["data"])
+            let msg = !rawMsg.isEmpty ? rawMsg
+                : (MusicDirectParse.string(json["errmsg"]).isEmpty
+                   ? MusicDirectParse.string(json["error"]) : MusicDirectParse.string(json["errmsg"]))
             throw MusicDirectError.business(msg.isEmpty ? "酷狗登录状态查询失败（错误码 \(errCode)）" : msg)
         }
+        let qrStatus = MusicDirectParse.int(payload["status"])
         switch qrStatus {
         case 4:
             let tokenValue = MusicDirectParse.string(payload["token"])
             let userid = MusicDirectParse.string(payload["userid"])
-            guard !tokenValue.isEmpty else { throw MusicDirectError.business("酷狗扫码成功但没有返回 token，请重试") }
+            guard !tokenValue.isEmpty, !userid.isEmpty else {
+                throw MusicDirectError.business("酷狗扫码成功但没有返回 token/userid，请重试")
+            }
+            // 登录态就是 token + userid 两个 Cookie；不再依赖 /v3/get_my_info
+            // （该接口只收 POST + 无填充 RSA 的 p 参数，GET 必 404 —— 之前 try? 吞掉后
+            //  虽然回了 loggedIn=true，但调用方没把 cookie 写进 Keychain，等于没登录）。
             let cookie = "token=\(tokenValue); userid=\(userid)"
-            let state = try? await verifyProfile(cookie: cookie, uid: userid)
-            return state ?? MusicLoginState(loggedIn: true, nickname: "酷狗用户", avatar: "", uid: userid, vip: nil)
+            var state = MusicLoginState(loggedIn: true, nickname: "酷狗用户", avatar: "",
+                                        uid: userid, vip: nil)
+            state.credential = cookie
+            return state
         case 2:
             return MusicLoginState(loggedIn: false, nickname: "已扫码，等待确认…", avatar: "", uid: "", vip: nil)
         case 0:
@@ -4550,6 +4622,17 @@ struct KugouMusicProvider: MusicSourceProvider {
 }
 
 // MARK: - QQ音乐（§6.3）
+
+/// QQ 扫码换票链用：禁止 URLSession 自动跟随 3xx —— 每一跳的 Location / Set-Cookie 都要自己收
+/// （check_sig 的 p_skey、authorize 的 code 都藏在 3xx 响应里，跟随后就看不到了）。
+private final class AESNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
 
 struct QQMusicProvider: MusicSourceProvider {
     let source: MusicSource = .qq
@@ -5035,21 +5118,14 @@ struct QQMusicProvider: MusicSourceProvider {
         let client = MusicDirectClient(source: .qq, capability: .login)
         let route = MusicRouteStore.routes(for: .qq, capability: .login).first { $0.name == "qr" }
             ?? MusicRoute(name: "qr", base: "https://ssl.ptlogin2.qq.com", path: "/ptqrshow")
-        let u1 = MusicDirectParse.query("https://graph.qq.com/oauth2.0/login_jump")
+        let u1 = MusicDirectParse.queryEncode("https://graph.qq.com/oauth2.0/login_jump")
         let path = "/ptqrshow?appid=716027609&e=2&l=M&s=3&d=72&v=4&daid=383&pt_3rd_aid=100497308&u1=\(u1)&t=\(String(format: "%.6f", Date().timeIntervalSince1970))"
         let (data, http) = try await client.raw(route: route, build: { r in
             MusicDirectClient.request(route: r, pathWithQuery: path, headers: ["User-Agent": MusicDirectUA.chrome])
         })
-        // qrsig 在 Set-Cookie 里（也可能在响应体）
-        var qrsig = ""
-        if let http {
-            var rawCookies = ""
-            for (key, value) in http.allHeaderFields {
-                guard let name = key as? String, name.lowercased() == "set-cookie" else { continue }
-                rawCookies += "\n" + "\(value)"
-            }
-            qrsig = MusicDirectParse.cookieValue(named: "qrsig", in: rawCookies)
-        }
+        // qrsig 在 Set-Cookie 里（实测 128 字符）；先解析响应头，再兜底 HTTPCookieStorage
+        let qrsig = MusicDirectParse.setCookieValue(
+            named: "qrsig", from: http, url: URL(string: "https://ssl.ptlogin2.qq.com/"))
         let imageData = data
         guard !imageData.isEmpty, imageData.count > 100 else {
             throw MusicDirectError.business("QQ音乐二维码返回异常")
@@ -5068,7 +5144,7 @@ struct QQMusicProvider: MusicSourceProvider {
             ?? MusicRoute(name: "qr-poll", base: "https://ssl.ptlogin2.qq.com", path: "/ptqrlogin")
         // ⚠️ ptqrtoken 用初值 0 的 hash33（不是 g_tk 那份 5381）——实测错用 5381 会让 ptqrlogin 返回 403
         let ptqrtoken = MusicDirectCrypto.hash33Token(token)
-        let u1 = MusicDirectParse.query("https://graph.qq.com/oauth2.0/login_jump")
+        let u1 = MusicDirectParse.queryEncode("https://graph.qq.com/oauth2.0/login_jump")
         let path = "/ptqrlogin?u1=\(u1)&ptqrtoken=\(ptqrtoken)&ptredirect=1&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=0-0-\(Int(Date().timeIntervalSince1970 * 1000))&js_type=1&login_sig=&pt_uistyle=40&aid=716027609&daid=383&pt_3rd_aid=100497308&"
         let (data, _) = try await client.raw(route: route, build: { r in
             MusicDirectClient.request(route: r, pathWithQuery: path,
@@ -5087,21 +5163,157 @@ struct QQMusicProvider: MusicSourceProvider {
             return MusicLoginState(loggedIn: false, nickname: "已扫码，等待确认…", avatar: "", uid: "", vip: nil)
         }
         if text.contains("ptuiCB('0'") {
-            // ptlogin 只下发 uin/ptsigx；QQ 音乐播放还要 qqmusic_key/p_skey（需 graph.qq.com 换票链）
-            let redirect = Self.redirectURL(from: text)
-            let fields = MusicDirectParse.parseCookie(redirect)
-            let uid = (fields["uin"] ?? "").filter { $0.isNumber }
-            if uid.isEmpty {
-                throw MusicDirectError.business("QQ 扫码确认了但没拿到 uin，请改用粘贴 Cookie 登录")
-            }
-            throw MusicDirectError.business("QQ 扫码已确认，但还需要换取播放密钥：请改用在账号页粘贴 Cookie 登录")
+            // ptuiCB('0','0','<check_sig URL>','0','登录成功！','<昵称>') → 走完整换票链拿 QQ 音乐 Cookie
+            let redirect = Self.ptuiArg(text, index: 2)
+            let base: [String: String] = token.isEmpty ? [:] : ["qrsig": token]
+            let res = try await completeQQLogin(checkSigURL: redirect, qrSig: token, fallbackCookies: base)
+            var state = MusicLoginState(loggedIn: true,
+                                        nickname: res.nick.isEmpty ? "QQ音乐用户" : res.nick,
+                                        avatar: res.avatar,
+                                        uid: res.uid.isEmpty ? "qq" : res.uid,
+                                        vip: nil)
+            state.credential = res.cookie
+            return state
         }
         return .loggedOut
     }
 
-    private static func redirectURL(from text: String) -> String {
-        guard let start = text.firstIndex(of: "'"), let end = text[start...].dropFirst().firstIndex(of: "'") else { return "" }
-        return String(text[text.index(after: start)..<end])
+    /// ptuiCB('code','0','url','0','msg','nick') → 第 index 个单引号参数
+    /// （原来 `redirectURL` 取的是第一个引号段 = 状态码 "0"，永远不是跳转地址）。
+    private static func ptuiArg(_ text: String, index: Int) -> String {
+        let parts = text.components(separatedBy: "'")
+        let pos = index * 2 + 1
+        return parts.count > pos ? parts[pos] : ""
+    }
+
+    /// QQ 扫码确认之后的换票链（对齐 qq-music-api checkQQLoginQr.ts）：
+    ///   check_sig（拿 p_skey / skey / uin）→ graph.qq.com/oauth2.0/authorize（拿 code）
+    ///   → musicu QQConnectLogin.LoginServer/QQLogin（拿 musickey 当 qqmusic_key）。
+    /// 三跳都必须**禁止跟随重定向**，逐跳收 Set-Cookie 并在下一跳整包带回。
+    private func completeQQLogin(checkSigURL: String, qrSig: String,
+                                 fallbackCookies: [String: String])
+        async throws -> (cookie: String, uid: String, nick: String, avatar: String) {
+        var jar = fallbackCookies
+        if !qrSig.isEmpty { jar["qrsig"] = qrSig }
+        func absorb(_ http: HTTPURLResponse?) {
+            for (k, v) in MusicDirectParse.setCookies(from: http) where !v.isEmpty { jar[k] = v }
+        }
+        func cookie() -> String {
+            jar.keys.sorted().map { "\($0)=\(jar[$0] ?? "")" }.joined(separator: "; ")
+        }
+        // ① check_sig（host 是 ptlogin2.qq.com，不是 ssl.ptlogin2.qq.com）
+        guard !checkSigURL.isEmpty, URL(string: checkSigURL) != nil else {
+            throw MusicDirectError.business("QQ 扫码确认了但没拿到跳转地址，请点「刷新二维码」重试")
+        }
+        let (d1, h1) = try await rawNoRedirect(checkSigURL, headers: [
+            "User-Agent": MusicDirectUA.chrome, "Cookie": cookie(),
+            "Referer": "https://xui.ptlogin2.qq.com/"
+        ])
+        absorb(h1)
+        let pskey = jar["p_skey"] ?? ""
+        guard !pskey.isEmpty else {
+            let preview = String(data: d1, encoding: .utf8)?.prefix(100) ?? ""
+            throw MusicDirectError.business("QQ 扫码确认了但没换到登录票据（p_skey）"
+                                            + (preview.isEmpty ? "" : "：\(preview)"))
+        }
+        // ② graph.qq.com/oauth2.0/authorize → 3xx Location 里带 code
+        let gtk = String(MusicDirectCrypto.hash33(pskey))   // g_tk 用初值 5381 的 hash33
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone.current
+        df.dateFormat = "EEE MMM d HH:mm:ss yyyy"          // 对齐 ctime() 形态
+        let authTime = df.string(from: Date())
+        let redirectURI = "https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/"
+        let form: [(String, String)] = [
+            ("response_type", "code"), ("client_id", "100497308"),
+            ("redirect_uri", redirectURI), ("scope", "get_user_info,get_app_friends"),
+            ("state", "state"), ("switch", ""), ("from_ptlogin", "1"), ("src", "1"),
+            ("update_auth", "1"), ("openapi", "1010_1030"), ("g_tk", gtk),
+            ("auth_time", authTime), ("ui", UUID().uuidString)
+        ]
+        let formBody = form.map {
+            "\(MusicDirectParse.queryEncode($0.0))=\(MusicDirectParse.queryEncode($0.1))"
+        }.joined(separator: "&")
+        let (_, h2) = try await rawNoRedirect("https://graph.qq.com/oauth2.0/authorize", method: "POST",
+            headers: [
+                "User-Agent": MusicDirectUA.chrome, "Cookie": cookie(),
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Referer": "https://graph.qq.com/oauth2.0/show?which=Login&display=pc&client_id=100497308"
+            ],
+            body: Data(formBody.utf8))
+        absorb(h2)
+        let loc = h2?.value(forHTTPHeaderField: "Location") ?? ""
+        var code = ""
+        if let range = loc.range(of: "code=") {
+            let tail = String(loc[range.upperBound...])
+            let raw = tail.components(separatedBy: "&").first ?? tail
+            code = raw.removingPercentEncoding ?? raw
+        }
+        guard !code.isEmpty else {
+            throw MusicDirectError.business("QQ 授权没有返回 code，请重试或改用粘贴 Cookie 登录")
+        }
+        // ③ musicu QQLogin：换 QQ 音乐播放密钥（musickey → qqmusic_key）
+        let bodyObj: [String: Any] = [
+            "comm": ["g_tk": Int(gtk) ?? 0, "platform": "yqq", "ct": 24, "cv": 0],
+            "req": ["module": "QQConnectLogin.LoginServer", "method": "QQLogin",
+                    "param": ["code": code]]
+        ]
+        let bodyData = try JSONSerialization.data(withJSONObject: bodyObj, options: [])
+        let (d3, h3) = try await rawNoRedirect("https://u.y.qq.com/cgi-bin/musicu.fcg", method: "POST",
+            headers: [
+                "User-Agent": MusicDirectUA.chrome, "Cookie": cookie(),
+                // 参考实现用 x-www-form-urlencoded 头传 JSON 串
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Referer": "https://y.qq.com/"
+            ],
+            body: bodyData)
+        absorb(h3)
+        let json = try MusicDirectParse.object(d3)
+        let reqObj = json["req"] as? [String: Any] ?? [:]
+        let reqCode = MusicDirectParse.int(reqObj["code"])
+        let dataObj = reqObj["data"] as? [String: Any] ?? [:]
+        let musicKey = MusicDirectParse.string(dataObj["musickey"])
+        guard reqCode == 0, !musicKey.isEmpty else {
+            throw MusicDirectError.business("QQ 音乐换取播放密钥失败（\(reqCode)），请重试或改用粘贴 Cookie 登录")
+        }
+        // 归一化：uin 去非数字（o0123456789 → 123456789）；qqmusic_key 统一用 musickey；
+        // 播放/搜索只认 uin / qqmusic_key / p_skey / skey 这几个字段（见 cookieHeader()）。
+        let digits = (jar["uin"] ?? jar["p_uin"] ?? "").filter { $0.isNumber }
+        let musicID = MusicDirectParse.string(dataObj["str_musicid"])
+        let finalUID = !musicID.isEmpty ? musicID : digits
+        if !digits.isEmpty { jar["uin"] = digits }
+        jar["qqmusic_key"] = musicKey
+        jar["qm_keyst"] = musicKey
+        let nick = MusicDirectParse.string(dataObj["nick"])
+        let logo = MusicDirectParse.string(dataObj["logo"])
+        let avatar = !logo.isEmpty ? logo
+            : (digits.isEmpty ? "" : "https://q.qlogo.cn/g?b=qq&nk=\(digits)&s=100")
+        return (cookie(), finalUID, nick, avatar)
+    }
+
+    /// 不跟随重定向的请求（QQ 换票链每一跳都要读 3xx 的 Location 和 Set-Cookie）
+    private func rawNoRedirect(_ url: String, method: String = "GET",
+                               headers: [String: String] = [:],
+                               body: Data? = nil) async throws -> (Data, HTTPURLResponse?) {
+        guard let u = URL(string: url) else { throw MusicDirectError.business("QQ 登录地址无效") }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 25
+        let session = URLSession(configuration: cfg, delegate: AESNoRedirectDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var req = URLRequest(url: u)
+        req.httpMethod = method
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let body {
+            req.httpBody = body
+            if req.value(forHTTPHeaderField: "Content-Type") == nil {
+                req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            }
+        }
+        let (data, resp) = try await session.data(for: req)
+        return (data, resp as? HTTPURLResponse)
     }
 
     /// 手动贴 Cookie：解析 uin/qqmusic_key/p_skey，用 client_search_cp 带 cookie 校验 loginUin 生效

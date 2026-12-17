@@ -2034,7 +2034,10 @@ struct MusicSourceLoginSheet: View {
                 let state = try await MusicSourceRouter.loginQRPoll(for: source, token: token)
                 if state.loggedIn {
                     await MainActor.run {
-                        MusicAccountStore.shared.register(providerState: state, for: source)
+                        // 扫码成功后 provider 会把 Cookie / sessionid 放在 state.credential 里，
+                        // 必须原样交给账号存储写 Keychain —— 少了这一步就是「提示登录成功但实际没登录」。
+                        MusicAccountStore.shared.register(providerState: state, for: source,
+                                                          cookie: state.credential)
                         step = .accountPage
                         if center.current != source { center.current = source }
                         showToast("登录成功")

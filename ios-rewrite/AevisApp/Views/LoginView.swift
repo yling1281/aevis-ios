@@ -941,7 +941,8 @@ struct ForgotPasswordPage: View {
         sending = true
         defer { sending = false }
         do {
-            try await APIClient.sendEmailCode(email: email)
+            // 找回密码的验证码邮件走「找回密码」文案（服务端 aevis_mail_html KIND["reset"]）
+            try await APIClient.sendEmailCode(email: email, purpose: "reset")
             tip = "验证码已发送"
             await startResendCountdown()
         } catch {
