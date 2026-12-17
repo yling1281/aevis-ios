@@ -1982,7 +1982,7 @@ struct MusicSourceLoginSheet: View {
     private func qrIntro(_ source: MusicSource) -> String {
         switch source {
         case .soda:
-            return "用已登录的抖音 App「扫一扫」。扫不了就用上面的官方网页登录。"
+            return "用汽水音乐 App「扫一扫」登录（没装汽水 App 就用上面的官方网页登录，用抖音账号登）。"
         default:
             return "用\(source.loginTitle) App「扫一扫」登录；扫不了就用上面的官方网页登录。"
         }
@@ -2112,7 +2112,7 @@ struct MusicSourceLoginSheet: View {
                     qrNote = image == nil
                         ? "二维码解码失败，点「刷新二维码」重试"
                         : (source == .soda
-                           ? "请用已登录的抖音 App 扫码（汽水音乐）；扫不了就用上面的官方网页登录"
+                           ? "请用汽水音乐 App 扫码确认；扫不了就用上面的官方网页登录"
                            : "请用\(source.loginTitle) App 扫码；扫不了就用上面的官方网页登录")
                 }
                 guard image != nil else { return }

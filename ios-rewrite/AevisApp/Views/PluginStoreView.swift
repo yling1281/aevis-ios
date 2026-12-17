@@ -849,9 +849,9 @@ struct PluginCreatorView: View {
 
     private var docSubtitle: String {
         if loadingDevkit && devkit == nil { return "正在获取开发资料…" }
-        if let k = devkit, k.apiVersion > 0 { return "忆伴插件接口 v\(k.apiVersion)、权限与 manifest 说明" }
+        if let k = devkit, k.apiVersion > 0 { return "Aevis 插件接口 v\(k.apiVersion)、权限与 manifest 说明" }
         if !devkitError.isEmpty { return "开发资料获取失败：\(devkitError)" }
-        return "忆伴插件接口、权限与 manifest 说明"
+        return "Aevis 插件接口、权限与 manifest 说明"
     }
 
     private var sdkSubtitle: String {

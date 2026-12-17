@@ -3861,18 +3861,22 @@ struct QishuiMusicProvider: MusicSourceProvider {
         guard !token.isEmpty else {
             throw MusicDirectError.business("汽水二维码返回异常（没有 token）")
         }
-        // 2026-12-17 复核（_qrprobe_qishui1..5）：
-        //   上游 qrcode 图里编码的就是官方 scan-auth 链接
-        //   https://bff-pc.qishui.com/ucenter_web/app/sdk-next?…&token=…&uc_sdk=scan-auth。
-        //   这个 host 用浏览器打开是 404（TLB），但由抖音 App 扫描 qishui.com 的 scan-auth 链接识别；
-        //   必须原样展示上游图。之前把 host 改成 www.qishui.com 重画：那个地址只是汽水官网首页
-        //   （10648B 的 SPA fallback，bundle 里没有任何扫码确认逻辑），扫了只会停在官网 → 永远登不上。
+        // 2026-12-17 从汽水 PC 客户端（LunaPC 登录页 bundle）抓到真实扫码链路：
+        //   客户端根本不展示上游 qrcode / qrcode_index_url（后者的 sdk-next 路径打开是 404）。
+        //   它用 get_qrcode 下发的 token 自己拼出扫码落地页再本地画码：
+        //     https://bff-pc.qishui.com/light/invoke/scan_login?token=<token>&os=Windows&computer_name=<名>
+        //   实测该地址 HTTP 200（4069B 确认页），而 sdk-next 是 404；check_qrconnect 轮询不变。
         let indexURL = MusicDirectParse.string(payload["qrcode_index_url"])
-        var dataURL = MusicDirectParse.string(payload["qrcode"])
-        if !dataURL.hasPrefix("data:image") {
-            // 上游没给图时才本地按原 URL 画（内容一致）
-            dataURL = MusicDirectParse.qrDataURL(from: indexURL) ?? ""
-        }
+        let qrToken: String = {
+            if let items = URLComponents(string: indexURL)?.queryItems,
+               let v = items.first(where: { $0.name == "token" })?.value, !v.isEmpty { return v }
+            return token
+        }()
+        let qrContent = "https://bff-pc.qishui.com/light/invoke/scan_login"
+            + "?token=\(MusicDirectParse.queryEncode(qrToken))"
+            + "&os=\(MusicDirectParse.queryEncode("Windows"))"
+            + "&computer_name=\(MusicDirectParse.queryEncode("Aevis"))"
+        let dataURL = MusicDirectParse.qrDataURL(from: qrContent) ?? ""
         // 实测 expire_time 是**绝对 unix 秒**（now+300），转成剩余秒数
         let expireAt = MusicDirectParse.int(payload["expire_time"])
         let ttl = expireAt > 0 ? max(0, expireAt - Int(Date().timeIntervalSince1970)) : 300
