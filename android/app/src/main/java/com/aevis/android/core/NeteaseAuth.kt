@@ -118,30 +118,47 @@ object NeteaseAuth {
     private const val KEY_UID = "uid"
     private const val KEY_NAME = "name"
 
-    fun cookie(ctx: android.content.Context): String =
+    /**
+     * 2026-12-13：网易云登录态按**登录账号**分（键 = `<base>#<账号短标识>`）。
+     *
+     * 用户原话：「网易云登录态那些都没有隔离」—— 以前这三个键是设备级的，
+     * B 登录 Aevis 后打开音乐页，显示的还是 A 的网易云昵称、听的还是 A 的号。
+     *
+     * 同一台设备上不同 Aevis 账号可以各绑一个网易云号；未登录（anon）时只能看到 anon 那份。
+     */
+    private fun k(ctx: android.content.Context, base: String): String =
+        AccountScope.pkey(ctx, base)
+
+    private fun sp(ctx: android.content.Context) =
         ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
-            .getString(KEY_COOKIE, "").orEmpty()
+
+    fun cookie(ctx: android.content.Context): String =
+        sp(ctx).getString(k(ctx, KEY_COOKIE), "").orEmpty()
 
     fun loggedIn(ctx: android.content.Context): Boolean = cookie(ctx).contains("MUSIC_U=")
 
     fun saveLogin(ctx: android.content.Context, cookie: String, uid: String, name: String) {
-        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE).edit()
-            .putString(KEY_COOKIE, cookie)
-            .putString(KEY_UID, uid)
-            .putString(KEY_NAME, name)
+        sp(ctx).edit()
+            .putString(k(ctx, KEY_COOKIE), cookie)
+            .putString(k(ctx, KEY_UID), uid)
+            .putString(k(ctx, KEY_NAME), name)
             .apply()
     }
 
     fun uid(ctx: android.content.Context): String =
-        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
-            .getString(KEY_UID, "").orEmpty()
+        sp(ctx).getString(k(ctx, KEY_UID), "").orEmpty()
 
     fun nickName(ctx: android.content.Context): String =
-        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
-            .getString(KEY_NAME, "").orEmpty()
+        sp(ctx).getString(k(ctx, KEY_NAME), "").orEmpty()
 
+    /** 只清**本账号**那份（别的账号绑的网易云号不能跟着掉）。*/
     fun logout(ctx: android.content.Context) {
-        ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE).edit().clear().apply()
+        sp(ctx).edit()
+            .remove(k(ctx, KEY_COOKIE))
+            .remove(k(ctx, KEY_UID))
+            .remove(k(ctx, KEY_NAME))
+            .apply()
+        AccountScope.purgeWebCookies()
     }
 
     /** 登录后查一次自己的 uid / 昵称，用来显示「已登录：xxx」。*/

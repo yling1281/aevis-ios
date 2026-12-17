@@ -46,6 +46,28 @@ final class AppRouter: ObservableObject {
         BlackBox.log(opened ? "⇢ 打开 \(name)" : "⇠ 关掉 \(name)")
     }
 
+    /// 「ta 邀请一起听，用户点了接受」这个**一次性信号**（2026-12）。
+    ///
+    /// 为什么不用 `showPlayer` 一个标志搞定：`showPlayer` 只说明"打开播放器"，
+    /// 而用户设的「放歌就一起听」开关可能是关的 —— 但**他刚点了「一起听」**，
+    /// 那就是最明确的同意，必须真的进房间，不能只是把播放器打开。
+    /// `PlayerView.onAppear` 读到它 → 强制 `together.start()` → 立刻清回 false。
+    ///
+    /// ⚠️ 故意不是 `@Published`：它不驱动界面，只是两处之间递一个"这次要强制开始"。
+    var listenInviteAccepted = false
+
+    // MARK: - 一起听
+
+    /// **所有「ta 邀请的一起听」被接受时都走这里。**
+    ///
+    /// 现在只有一处调用：根视图那张 `ListenInviteCard` 的「一起听」按钮。
+    /// 把"置标志 + 开播放器"合成一步，免得以后多一个入口时漏掉其中一半
+    /// （只开播放器不置标志 = 点了接受却什么都没开始，用户只会觉得没反应）。
+    func startListenTogether() {
+        listenInviteAccepted = true
+        showPlayer = true
+    }
+
     // MARK: - 打通话
 
     /// **所有"要打电话"的入口都走这里。**

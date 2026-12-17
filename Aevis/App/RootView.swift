@@ -194,6 +194,13 @@ struct RootView: View {
             // "刚才明明还有"。歌没在放时它是空操作。
             AudioSession.reassertIfPlaying()
 
+            // ⭐ 一起听也要"回来补一次"（2026-12）。
+            //    音频会话那一条只管声音；一起听还有一条**心跳**（定时让 ta 说一句）
+            //    和一条**歌词订阅**，它们在后台可能被系统掐掉 ——
+            //    表现是「还在听，ta 却再也不说话了」，而且一句报错都没有。
+            //    没在一起听时它是空操作。
+            ListenTogetherService.shared.reviveAfterBackground()
+
             Task { await ProactiveService.shared.reschedule() }
 
             // 通知弹过、但那次没进聊天的那几句 —— 回前台补上。

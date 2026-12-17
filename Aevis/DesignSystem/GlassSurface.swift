@@ -171,6 +171,69 @@ struct AevisBarBackground: View {
     }
 }
 
+extension View {
+    /// **圆形**磨砂按钮 —— 顶栏右上角那两颗（2026-12 参考截图）。
+    ///
+    /// 和 `aevisGlassCapsule()` 同一套观感（材质 + 顶部内高光 + 双色描边 + 轻投影），
+    /// 只是形状换成 `Circle`。特意**不复用**圆角矩形：40×40 的方块要做出"正圆"
+    /// 得把圆角写成 20，跟着 `cornerScale` 一放大就不是圆了。
+    ///
+    /// ⚠️ 覆盖层照旧全部 `allowsHitTesting(false)` —— 见 `aevisGlass` 里那段
+    ///    0.0.110 的事故说明（填充形状会吃掉点击）。
+    @ViewBuilder
+    func aevisGlassCircle() -> some View {
+        if AppSettings.shared.useGlass, #available(iOS 26.0, *) {
+            self.glassEffect(
+                AppSettings.shared.glassStyle == .clear ? .clear : .regular,
+                in: Circle()
+            )
+        } else if AppSettings.shared.useGlass {
+            let material: AnyShapeStyle = AppSettings.shared.glassStyle == .clear
+                ? AnyShapeStyle(.ultraThinMaterial)
+                : AnyShapeStyle(.regularMaterial)
+
+            self
+                .background(Circle().fill(material).allowsHitTesting(false))
+                .overlay(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.24), .clear],
+                                startPoint: .top,
+                                endPoint: .center
+                            )
+                        )
+                        .allowsHitTesting(false)
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.62),
+                                    Color.white.opacity(0.10),
+                                    Color.black.opacity(0.10)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
+                        .allowsHitTesting(false)
+                )
+                .shadow(color: Color.black.opacity(0.08), radius: 7, x: 0, y: 2)
+        } else {
+            self
+                .background(Circle().fill(Color.primary.opacity(0.06)).allowsHitTesting(false))
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                )
+        }
+    }
+}
+
 /// 背景用**哪一套**设置。用户 2026-10-05 定的规矩：
 /// 「选开始页……我要是选哪背景是聊天就是点进那个聊天框，其他的不要」。
 ///
@@ -462,24 +525,33 @@ struct AevisBubble: View {
     private var styled: some View {
         switch look.style {
         case .solid:
-            label.background(shape.fill(color))
+            // ⭐ 2026-12：实心气泡加一圈**极淡的描边**。
+            //    以前"跟卡片同色"的实心气泡落在米白底上会糊成一片，
+            //    看不出气泡的边界。描边跟 `V2Card` 用的是同一个 `V2.stroke`。
+            label
+                .background(shape.fill(color))
+                .overlay(shape.strokeBorder(V2.stroke, lineWidth: 0.5))
         case .gradient:
             label.background(
                 shape.fill(
                     LinearGradient(
-                        colors: [color, color.opacity(0.62)],
+                        colors: [color, color.opacity(0.82)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
             )
         case .glass:
+            // 🔴 2026-12：`0.18` 太透 —— 用户原话「气泡有点透透的」，
+            //    浅色背景上能看见后面的字，跟旁边的卡片不是一套材料。
+            //    提到 0.72：还看得出一点材质（玻璃那档的意义在这儿），
+            //    但不再让底下的内容穿过来。想更实就选「实心」。
             label
-                .background(shape.fill(color.opacity(0.18)))
+                .background(shape.fill(color.opacity(0.72)))
                 .aevisGlass(cornerRadius: corner)
         case .outline:
             label
-                .background(shape.fill(color.opacity(0.07)))
+                .background(shape.fill(color.opacity(0.10)))
                 .overlay(shape.strokeBorder(color.opacity(0.85), lineWidth: 1.4))
         }
     }

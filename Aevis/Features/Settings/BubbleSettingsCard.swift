@@ -48,8 +48,28 @@ struct BubbleSettingsCard: View {
 
             VStack(alignment: .leading, spacing: 9) {
                 label("颜色")
-                HStack(spacing: 12) {
-                    // 第一档是「跟随主题色」，用一个渐变圆表示
+                HStack(spacing: 9) {
+                    // 第 0 档是「跟卡片同色」（2026-12 的出厂值：气泡跟列表卡片同一套材料）
+                    Button {
+                        look.wrappedValue.colorIndex = -2
+                    } label: {
+                        Circle()
+                            .fill(settings.bubbleColor(BubbleLook(style: .solid, colorIndex: -2)))
+                            .frame(width: 26, height: 26)
+                            .overlay(Circle().strokeBorder(V2.stroke, lineWidth: 0.5))
+                            .overlay(
+                                Circle().strokeBorder(
+                                    look.wrappedValue.colorIndex == -2
+                                        ? Color.primary.opacity(0.85)
+                                        : Color.primary.opacity(0.15),
+                                    lineWidth: 2
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("跟卡片同色")
+
+                    // 第二档是「跟随主题色」，用一个渐变圆表示
                     Button {
                         look.wrappedValue.colorIndex = -1
                     } label: {
@@ -60,10 +80,10 @@ struct BubbleSettingsCard: View {
                                     center: .center
                                 )
                             )
-                            .frame(width: 28, height: 28)
+                            .frame(width: 26, height: 26)
                             .overlay(
                                 Circle().strokeBorder(
-                                    look.wrappedValue.colorIndex < 0
+                                    look.wrappedValue.colorIndex == -1
                                         ? Color.primary.opacity(0.85)
                                         : Color.primary.opacity(0.15),
                                     lineWidth: 2
@@ -79,7 +99,7 @@ struct BubbleSettingsCard: View {
                         } label: {
                             Circle()
                                 .fill(color)
-                                .frame(width: 28, height: 28)
+                                .frame(width: 26, height: 26)
                                 .overlay(
                                     Circle().strokeBorder(
                                         look.wrappedValue.colorIndex == index

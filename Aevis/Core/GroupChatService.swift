@@ -164,7 +164,13 @@ final class GroupChatService {
         不要替别人回答，也不要复述别人刚说过的话；轮到你的时候，就说你想说的那一句。
         发言短一点，像平时在群里发消息那样。
         """
-        return persona.systemPrompt + "\n" + groupRule
+        // ⭐ 群公告：用户写了就一定要进提示词 —— 界面上写的是「成员可见」，
+        //    那就不是装饰，是群规。没写就整段不出现（别给模型一句空的「群公告：」）。
+        let notice = group.announcement.trimmingCharacters(in: .whitespacesAndNewlines)
+        let noticeRule = notice.isEmpty
+            ? ""
+            : "\n群公告（群里所有成员都遵守）：\n\(notice)"
+        return persona.systemPrompt + "\n" + groupRule + noticeRule
     }
 
     // MARK: - 零件

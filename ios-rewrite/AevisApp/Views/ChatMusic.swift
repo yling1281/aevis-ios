@@ -224,9 +224,14 @@ enum ChatMusicRunner {
 /// 聊天页「+ → 音乐」：列出现成的歌曲来源，点一首歌交给上层弹二级菜单（`ChatMusicActionCard`）。
 ///
 /// 数据源（全部复用，不新建 store）：
-///   · 正在播放 + 播放队列 —— `MusicPlayer.shared`（只留网易云歌曲：本地导入的没有可分享的 id）；
-///   · 我喜欢的音乐 / 我创建与收藏的歌单 —— 登录网易云后 `NeteaseAPI.userPlaylists` + `playlistSongs`；
-///   · 搜歌 —— `NeteaseAPI.search`（未登录也能用）。
+///   · 顶部四个平台胶囊（网易云 / QQ音乐 / 酷狗 / 汽水音乐）——选哪个平台就列哪个平台的歌单、搜哪个平台的歌；
+///   · 正在播放 + 播放队列 —— `MusicPlayer.shared`（四平台都在，本地导入没有可分享的 id 才排除）；
+///   · 我喜欢的音乐 / 我的歌单 —— 网易云走 `NeteaseAPI.userPlaylists + playlistSongs`；
+///     QQ音乐 / 酷狗 / 汽水走 `MusicSourceRouter.minePlaylists + minePlaylistTracks`（各打各的上游）；
+///   · 搜歌 —— `MusicSourceRouter.search(keyword:source:)`（四家各自直连，未登录也能用）。
+///
+/// 2026-12-17 四平台分享：QQ/酷狗/汽水的歌曲 `id` 是稳定负摘要、源内 id 在 `sourceID`，
+/// 这里不再用 `id > 0` 过滤（旧实现会把这三家全挡掉），统一用 `shareable(_:)` 判断。
 struct ChatMusicPickerView: View {
     /// 当前会话角色名（空态文案用）
     let personaName: String
@@ -235,9 +240,22 @@ struct ChatMusicPickerView: View {
 
     @ObservedObject private var player = MusicPlayer.shared
     @ObservedObject private var nc = NeteaseSession.shared
+    @ObservedObject private var center = MusicSourceCenter.shared
+    @ObservedObject private var accounts = MusicAccountStore.shared
 
-    @State private var playlists: [NeteasePlaylist] = []
-    @State private var activePlaylistID: Int64 = 0
+    /// 当前挑歌的音源（首帧对齐全局「当前音源」，之后以用户在这里点的平台胶囊为准）
+    @State private var source: MusicSource = .netease
+    @State private var didInitSource = false
+
+    /// 歌单（统一结构：网易云的 `NeteasePlaylist` 与另外三家的 `MinePlaylist` 都映射成它）
+    private struct PickerList: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let isLiked: Bool
+    }
+
+    @State private var playlists: [PickerList] = []
+    @State private var activePlaylistID: String = ""
     @State private var songs: [NeteaseSong] = []
     @State private var loading = false
     @State private var tip = ""
@@ -246,20 +264,39 @@ struct ChatMusicPickerView: View {
     @State private var results: [NeteaseSong] = []
     @State private var searching = false
     @State private var searchTask: Task<Void, Never>?
-    @State private var showLogin = false
+    /// 登录 sheet：网易云走现有 `NeteaseLoginSheet`，另外三家走四平台统一的 `MusicSourceLoginSheet`
+    @State private var loginTarget: MusicSource?
 
     /// 搜索词（去空白后的当前输入框内容；结果只认它）
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// 正在播放 + 播放队列（去重、只留网易云歌曲、最多 20 首）
+    /// 当前音源是否已登录（网易云继续看 `NeteaseSession`；其余看多账号的当前账号）
+    private var loggedIn: Bool {
+        if source == .netease { return nc.loggedIn }
+        return center.loginState(for: source).loggedIn || accounts.activeAccount(for: source) != nil
+    }
+
+    /// 一首歌能不能拿来分享 / 试听：网易云看正数 id；QQ/酷狗/汽水看源内字符串 id（sourceID）。
+    /// 本地导入（source == .netease、id 为负）没有可分享的 id，排除。
+    private func shareable(_ s: NeteaseSong) -> Bool {
+        if s.source == .netease { return s.id > 0 }
+        return !s.sourceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 跨平台去重键：音源 + 源内 id（各家的 id 空间互相独立，不能只看数字 id）
+    private func songKey(_ s: NeteaseSong) -> String {
+        s.source.rawValue + "|" + (s.sourceID.isEmpty ? String(s.id) : s.sourceID)
+    }
+
+    /// 正在播放 + 播放队列（四平台都收，按「音源 + 源内 id」去重，最多 20 首）
     private var recent: [NeteaseSong] {
-        var seen = Set<Int64>()
+        var seen = Set<String>()
         var out: [NeteaseSong] = []
         var all: [NeteaseSong] = []
         if let cur = player.song { all.append(cur) }
         all.append(contentsOf: player.queue)
-        for s in all where s.id > 0 {
-            if seen.insert(s.id).inserted { out.append(s) }
+        for s in all where shareable(s) {
+            if seen.insert(songKey(s)).inserted { out.append(s) }
         }
         return Array(out.prefix(20))
     }
@@ -268,19 +305,29 @@ struct ChatMusicPickerView: View {
         playlists.first { $0.id == activePlaylistID }?.name ?? "我的歌单"
     }
 
+    /// 错误 → 一句人话（上游真实 msg 优先；拿不到再用调用方给的兜底文案）
+    private func errorText(_ error: Error, fallback: String) -> String {
+        if let e = error as? NeteaseError, let t = e.errorDescription, !t.isEmpty { return t }
+        if let e = error as? MusicSourceError, let t = e.errorDescription, !t.isEmpty { return t }
+        if let t = (error as? LocalizedError)?.errorDescription, !t.isEmpty { return t }
+        return fallback
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            sourceBar
             searchBar
 
             if !trimmed.isEmpty {
-                songSection(title: searching ? "正在搜索…" : "搜索结果",
+                songSection(title: searching ? "正在搜索…" : "\(source.title) · 搜索结果",
                             songs: results,
                             emptyText: searching ? "" : (tip.isEmpty ? "没搜到这首歌" : tip))
             } else {
                 if !recent.isEmpty {
-                    songSection(title: "正在播放 / 最近", songs: recent, emptyText: "")
+                    songSection(title: "正在播放 / 最近", songs: recent, emptyText: "",
+                                showSourceTag: true)
                 }
-                if nc.loggedIn {
+                if loggedIn {
                     playlistChips
                     songSection(title: activePlaylistName,
                                 songs: songs,
@@ -292,20 +339,89 @@ struct ChatMusicPickerView: View {
         }
         .padding(.top, 4)
         .padding(.bottom, 26)
-        .task { await loadMine() }
+        // 首帧对齐全局「当前音源」；之后切平台胶囊 → `source` 变 → task(id:) 自动重载
+        .task(id: source) {
+            if !didInitSource {
+                didInitSource = true
+                if center.current != source {
+                    source = center.current
+                    return
+                }
+            }
+            await reloadForSource()
+        }
+        // 登录 / 切号成功（多账号 store 发布变化）→ 立刻刷新当前平台的歌单
+        .onChange(of: accounts.activeIDs) { _ in
+            Task { await reloadMine(force: true) }
+        }
         .onChange(of: nc.loggedIn) { value in
+            guard source == .netease else { return }
             if value {
-                Task { await loadMine() }
+                Task { await reloadMine(force: true) }
             } else {
                 playlists = []
                 songs = []
-                activePlaylistID = 0
+                activePlaylistID = ""
                 tip = ""
             }
         }
         .onChange(of: query) { value in scheduleSearch(value) }
         .onDisappear { searchTask?.cancel() }
-        .sheet(isPresented: $showLogin) { NeteaseLoginSheet() }
+        .sheet(item: $loginTarget) { target in
+            if target == .netease {
+                NeteaseLoginSheet()
+            } else {
+                // 四平台统一的登录面板（QQ音乐 / 酷狗 / 汽水音乐扫码 / 官方网页登录都在这）
+                MusicSourceLoginSheet()
+            }
+        }
+    }
+
+    // MARK: 四个平台切换
+
+    /// 平台胶囊：网易云 / QQ音乐 / 酷狗 / 汽水音乐。选中态用平台主题色（QQ黄底配深色字，其余白字），
+    /// 已登录的平台在名字后带一个小对勾，登录回来一眼能看到。
+    private var sourceBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(MusicSource.allCases) { src in
+                    let on = src == source
+                    let signed = center.loginState(for: src).loggedIn
+                    Button {
+                        guard !on else { return }
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                        to: nil, from: nil, for: nil)
+                        source = src
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(on ? src.themeIconColor : src.themeColor)
+                                .frame(width: 7, height: 7)
+                            Text(src.title)
+                                .font(.ae(size: 12, weight: on ? .semibold : .medium))
+                                .foregroundStyle(on ? src.themeIconColor : AE.textPrimary)
+                                .lineLimit(1)
+                            if signed {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.ae(size: 10, weight: .semibold))
+                                    .foregroundStyle(on ? src.themeIconColor.opacity(0.9)
+                                                        : src.themeColor.opacity(0.9))
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(
+                            Capsule().fill(on ? src.themeColor : src.themeColor.opacity(0.10))
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(src.title)\(signed ? "，已登录" : "，未登录")")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 14)
+        }
     }
 
     // MARK: 搜索栏
@@ -337,7 +453,7 @@ struct ChatMusicPickerView: View {
         .padding(.horizontal, 14)
     }
 
-    // MARK: 我的歌单（登录网易云后）
+    // MARK: 我的歌单（登录当前音源后：网易云 / QQ音乐 / 酷狗 / 汽水各列各的）
 
     private var playlistChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -347,20 +463,32 @@ struct ChatMusicPickerView: View {
                     Button {
                         guard pl.id != activePlaylistID else { return }
                         activePlaylistID = pl.id
-                        Task { await loadSongs(pl.id) }
+                        songs = []
+                        tip = ""
+                        let current = source
+                        Task { await loadSongs(pl.id, source: current) }
                     } label: {
-                        Text(pl.name)
-                            .font(.ae(size: 12.5, weight: on ? .semibold : .regular))
-                            .foregroundStyle(on ? Color.white : AE.textSecondary)
-                            .lineLimit(1)
-                            .padding(.horizontal, 12)
-                            .frame(height: 30)
-                            .background(
-                                Capsule().fill(on ? AE.accentDeep : AE.accent.opacity(0.10))
-                            )
-                            .contentShape(Capsule())
+                        HStack(spacing: 4) {
+                            if pl.isLiked {
+                                Image(systemName: "heart.fill")
+                                    .font(.ae(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(on ? source.themeIconColor : source.themeColor)
+                            }
+                            Text(pl.name)
+                                .font(.ae(size: 12.5, weight: on ? .semibold : .regular))
+                                .foregroundStyle(on ? source.themeIconColor : AE.textSecondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(
+                            Capsule().fill(on ? source.themeColor : source.themeColor.opacity(0.12))
+                        )
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(pl.name)
+                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 14)
@@ -370,17 +498,20 @@ struct ChatMusicPickerView: View {
     // MARK: 歌曲列表
 
     @ViewBuilder
-    private func songSection(title: String, songs list: [NeteaseSong], emptyText: String) -> some View {
+    private func songSection(title: String, songs list: [NeteaseSong], emptyText: String,
+                             showSourceTag: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
+                .lineLimit(1)
                 .padding(.horizontal, 14)
             if list.isEmpty {
                 if !emptyText.isEmpty {
                     Text(emptyText)
                         .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                 }
@@ -393,7 +524,7 @@ struct ChatMusicPickerView: View {
                                                             to: nil, from: nil, for: nil)
                             onPick(song)
                         } label: {
-                            songRow(song)
+                            songRow(song, showSourceTag: showSourceTag)
                         }
                         .buttonStyle(.plain)
                     }
@@ -402,9 +533,10 @@ struct ChatMusicPickerView: View {
         }
     }
 
-    private func songRow(_ song: NeteaseSong) -> some View {
+    private func songRow(_ song: NeteaseSong, showSourceTag: Bool) -> some View {
         HStack(spacing: 10) {
-            MusicCardCover(urlText: song.cover?.absoluteString ?? "", songID: song.id)
+            MusicCardCover(urlText: song.cover?.absoluteString ?? "",
+                           songID: song.id, tint: song.source.themeColor)
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.name.isEmpty ? "这首歌" : song.name)
                     .font(.ae(size: 14, weight: .medium))
@@ -416,6 +548,16 @@ struct ChatMusicPickerView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
+            if showSourceTag {
+                // 跨平台混排（正在播放 / 最近）标出来自哪个平台，免得分享错源
+                Text(song.source.title)
+                    .font(.ae(size: 9.5, weight: .semibold))
+                    .foregroundStyle(song.source.themeColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .frame(height: 18)
+                    .background(Capsule().fill(song.source.themeColor.opacity(0.12)))
+            }
             Image(systemName: "chevron.right")
                 .font(.ae(size: 11, weight: .semibold))
                 .foregroundStyle(AE.textSecondary.opacity(0.6))
@@ -424,25 +566,30 @@ struct ChatMusicPickerView: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(song.name)，\(song.artist)")
+        .accessibilityLabel("\(song.name)，\(song.artist)\(showSourceTag ? "，\(song.source.title)" : "")")
         .accessibilityAddTraits(.isButton)
     }
 
     private var loginCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("登录网易云，就能把「我喜欢的音乐」和自己的歌单直接分享给\(personaName)")
+            Text("登录\(source.loginTitle)，就能把「我喜欢的音乐」和自己的歌单直接分享给\(personaName)")
                 .font(.ae(size: 12))
                 .foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button { showLogin = true } label: {
-                Text("登录网易云")
+            Button {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                to: nil, from: nil, for: nil)
+                loginTarget = source
+            } label: {
+                Text("登录\(source.loginTitle)")
                     .font(.ae(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(source.themeIconColor)
                     .padding(.horizontal, 16)
                     .frame(height: 34)
-                    .background(AE.accentDeep, in: Capsule())
+                    .background(source.themeColor, in: Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("登录\(source.loginTitle)")
         }
         .padding(.horizontal, 14)
         .padding(.top, 2)
@@ -450,56 +597,107 @@ struct ChatMusicPickerView: View {
 
     // MARK: 加载
 
+    /// 切平台：先清掉上一个平台的歌单 / 歌曲 / 搜索结果（别串源），再按新平台重载。
     @MainActor
-    private func loadMine() async {
-        guard nc.loggedIn else {
-            playlists = []
-            songs = []
-            return
-        }
-        if !playlists.isEmpty { return }
-        loading = true
-        var uid = nc.uid
-        if uid.isEmpty {
-            // 只有 cookie 没有 uid（早版本登录过 / 资料还没回）→ 先补一次资料
-            _ = await NeteaseAPI.refreshProfile()
-            nc.refresh()
-            uid = nc.uid
-        }
-        guard !uid.isEmpty else {
-            loading = false
-            tip = "网易云账号还没同步好，稍后再试"
-            return
-        }
-        do {
-            let list = try await NeteaseAPI.userPlaylists(uid: uid, limit: 30)
-            playlists = list
-            tip = ""
-            if let first = list.first {
-                activePlaylistID = first.id
-                await loadSongs(first.id)
-            } else {
-                loading = false
-                tip = "这个账号还没有歌单"
-            }
-        } catch {
-            loading = false
-            tip = "这次没拉到你的歌单，稍后再试"
+    private func reloadForSource() async {
+        playlists = []
+        songs = []
+        activePlaylistID = ""
+        results = []
+        tip = ""
+        loading = false
+        searching = false
+        searchTask?.cancel()
+        let q = trimmed
+        if !q.isEmpty {
+            // 搜索框里还有词 → 按新平台重搜
+            searching = true
+            await runSearch(q)
+        } else {
+            await reloadMine(force: true)
         }
     }
 
+    /// 拉「我的歌单」：网易云走 `NeteaseAPI`，QQ音乐 / 酷狗 / 汽水走 `MusicSourceRouter.minePlaylists`。
     @MainActor
-    private func loadSongs(_ id: Int64) async {
+    private func reloadMine(force: Bool) async {
+        guard trimmed.isEmpty else { return }
+        let current = source
+        guard loggedIn else {
+            playlists = []
+            songs = []
+            activePlaylistID = ""
+            loading = false
+            return
+        }
+        if !force, !playlists.isEmpty { return }
+        loading = true
+        tip = ""
+        playlists = []
+        songs = []
+        activePlaylistID = ""
+        do {
+            let lists: [PickerList]
+            if current == .netease {
+                var uid = nc.uid
+                if uid.isEmpty {
+                    // 只有 cookie 没有 uid（早版本登录过 / 资料还没回）→ 先补一次资料
+                    _ = await NeteaseAPI.refreshProfile()
+                    nc.refresh()
+                    uid = nc.uid
+                }
+                guard !uid.isEmpty else {
+                    loading = false
+                    tip = "网易云账号还没同步好，稍后再试"
+                    return
+                }
+                lists = try await NeteaseAPI.userPlaylists(uid: uid, limit: 30).map {
+                    PickerList(id: String($0.id), name: $0.name, isLiked: false)
+                }
+            } else {
+                lists = try await MusicSourceRouter.minePlaylists(source: current).map {
+                    PickerList(id: $0.id, name: $0.name, isLiked: $0.isLiked)
+                }
+            }
+            // 等回来时用户可能已经切了平台 —— 只认当前平台的结果
+            guard current == source, trimmed.isEmpty else { return }
+            playlists = lists
+            tip = ""
+            if let first = lists.first {
+                activePlaylistID = first.id
+                await loadSongs(first.id, source: current)
+            } else {
+                loading = false
+                tip = current == .netease ? "这个账号还没有歌单" : "\(current.title)没有可分享的歌单"
+            }
+        } catch {
+            guard current == source, trimmed.isEmpty else { return }
+            loading = false
+            tip = errorText(error, fallback: "这次没拉到你的歌单，稍后再试")
+        }
+    }
+
+    /// 打开某个歌单的曲目：网易云用 Int64 歌单 id；其它三家用 `MinePlaylist.id`（不透明字符串）。
+    @MainActor
+    private func loadSongs(_ id: String, source current: MusicSource) async {
         loading = true
         tip = ""
         // 切歌单时先清空：别让新歌单标题下面还挂着上一个歌单的歌
         songs = []
         do {
-            songs = try await NeteaseAPI.playlistSongs(id: id, limit: 120)
-            if songs.isEmpty { tip = "这个歌单里暂时没拉到歌" }
+            let rows: [NeteaseSong]
+            if current == .netease {
+                rows = try await NeteaseAPI.playlistSongs(id: Int64(id) ?? 0, limit: 120)
+            } else {
+                rows = try await MusicSourceRouter.minePlaylistTracks(source: current, id: id)
+            }
+            guard current == source, activePlaylistID == id else { return }
+            songs = rows
+            if rows.isEmpty { tip = "这个歌单里暂时没拉到歌" }
         } catch {
+            guard current == source, activePlaylistID == id else { return }
             songs = []
-            tip = "这个歌单暂时拉不到歌曲"
+            tip = errorText(error, fallback: "这个歌单暂时拉不到歌曲")
         }
         loading = false
     }
@@ -511,9 +709,12 @@ struct ChatMusicPickerView: View {
             searching = false
             results = []
             tip = ""
+            // 清空搜索框 → 回到歌单（只补拉一次，歌单还在就直接复用）
+            if loggedIn { Task { await reloadMine(force: false) } }
             return
         }
         searching = true
+        results = []
         tip = ""
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -522,21 +723,23 @@ struct ChatMusicPickerView: View {
         }
     }
 
+    /// 搜当前音源（四家各自直连；网易云 provider 内部自带备用路线）。
     @MainActor
     private func runSearch(_ q: String) async {
+        let current = source
         do {
-            let rows = try await NeteaseAPI.search(keyword: q, limit: 20)
-            // 结果回来时用户可能已经改了词 —— 只认当前输入框里那个
-            guard q == trimmed else { return }
+            let rows = try await MusicSourceRouter.search(keyword: q, source: current, limit: 20)
+            // 结果回来时用户可能已经改了词 / 切了平台 —— 只认当前那个
+            guard current == source, q == trimmed else { return }
             results = rows
             searching = false
             tip = rows.isEmpty ? "没搜到这首歌" : ""
         } catch {
             if Task.isCancelled { return }
-            guard q == trimmed else { return }
+            guard current == source, q == trimmed else { return }
             results = []
             searching = false
-            tip = "搜索失败，检查网络后再试"
+            tip = errorText(error, fallback: "搜索失败，检查网络后再试")
         }
     }
 }

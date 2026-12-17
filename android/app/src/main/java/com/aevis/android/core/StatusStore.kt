@@ -17,12 +17,21 @@ object StatusStore {
         com.aevis.android.data.Api.appCtx
             .getSharedPreferences("aevis_status", Context.MODE_PRIVATE)
 
+    /**
+     * 2026-12-13：状态也按账号分（`status_<pid>#<key>`）。
+     *
+     * 两个账号从广场下载了同一个角色时 pid 完全相同 —— 不带账号的话 B 会看到 A 上次聊完的
+     * 「3 分钟前 · 有点困」。
+     */
+    private fun statusKey(pid: String): String =
+        AccountScope.pkey(com.aevis.android.data.Api.appCtx, "status_" + pid)
+
     /** 写一条状态（pid = 人设 id / 群里的发言人 id）。*/
     fun put(pid: String, text: String) {
         val t = text.trim()
         if (t.isEmpty() || pid.isEmpty()) return
         prefs().edit()
-            .putString("status_" + pid, t + "\n" + System.currentTimeMillis())
+            .putString(statusKey(pid), t + "\n" + System.currentTimeMillis())
             .apply()
         lastPid = pid
         lastText = t
@@ -31,7 +40,7 @@ object StatusStore {
 
     /** 读：返回 (文案, 毫秒时间戳)；没有返回 null。*/
     fun get(pid: String): Pair<String, Long>? {
-        val raw = prefs().getString("status_" + pid, "").orEmpty()
+        val raw = prefs().getString(statusKey(pid), "").orEmpty()
         if (raw.isBlank()) return null
         val lines = raw.split("\n")
         val text = lines.getOrNull(0).orEmpty().trim()

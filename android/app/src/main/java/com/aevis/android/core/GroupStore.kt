@@ -26,6 +26,11 @@ object GroupStore {
 
     private var sp: android.content.SharedPreferences? = null
 
+    /** 2026-12-13：群也按账号分（`items#<key>`）—— A 拉的群不该出现在 B 的聊天列表里。*/
+    private var ctxRef: Context? = null
+
+    private fun itemsKey(): String = ctxRef?.let { AccountScope.pkey(it, K) } ?: K
+
     /**
      * 群数据版本号（2026-11-16，95）。
      *
@@ -37,6 +42,7 @@ object GroupStore {
         private set
 
     fun init(ctx: Context) {
+        ctxRef = ctx.applicationContext
         sp = ctx.getSharedPreferences(F, Context.MODE_PRIVATE)
     }
 
@@ -57,7 +63,7 @@ object GroupStore {
     )
 
     private fun readAll(): MutableList<Group> {
-        val raw = sp?.getString(K, "") ?: ""
+        val raw = sp?.getString(itemsKey(), "") ?: ""
         if (raw.isBlank()) return mutableListOf()
         return try {
             val arr = JSONArray(raw)
@@ -102,7 +108,7 @@ object GroupStore {
                     .put("avatar", g.avatar)
             )
         }
-        sp?.edit()?.putString(K, arr.toString())?.apply()
+        sp?.edit()?.putString(itemsKey(), arr.toString())?.apply()
         version++
     }
 

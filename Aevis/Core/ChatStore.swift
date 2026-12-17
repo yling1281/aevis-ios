@@ -299,6 +299,36 @@ final class ChatStore: ObservableObject {
         return message.id
     }
 
+    // MARK: - 分享的歌（2026-12）
+
+    /// 我分享了一首正在听的歌 → 落一条 `kind == .songShare` 的**卡片**。
+    ///
+    /// ## 三个刻意的决定
+    /// 1. **不走 `isRepeat`**：连着分享同一首歌是正当行为（"再听一遍"），
+    ///    被去重吃掉的话用户只会看到"点了分享，聊天里什么都没有"。
+    /// 2. **`text` 存给模型的完整上下文**（`SongShare.modelContext`：歌名、歌手、
+    ///    专辑、时长、当前进度、整首歌词），不是给人看的那一行 ——
+    ///    卡片画的是 `song` 里的字段，界面上不会把歌词铺出来。
+    /// 3. **插在流式空占位前面**（`insertIncoming` 同一套规矩）：万一 ta 此刻
+    ///    正在流式吐字，直接 append 会被 `replaceLast` 覆盖掉。
+    ///
+    /// - Returns: 这条卡片消息的 id。
+    @discardableResult
+    func appendSongShare(_ share: SongShare) -> UUID {
+        let message = ChatMessage(role: .user,
+                                  text: share.modelContext,
+                                  kind: .songShare,
+                                  song: share)
+        var list = messages
+        insertIncoming(message, into: &list)
+        messages = list
+        track(message)
+        save()
+        notifyAppended(message, currentID)
+        pushToCloud(message, peer: currentContactID)
+        return message.id
+    }
+
     /// 老入口：落**当前会话**。
     @discardableResult
     func appendIncomingHerPhone(appName: String, action: String) -> UUID {
@@ -652,6 +682,20 @@ final class ChatStore: ObservableObject {
     /// 清空**当前联系人**的对话。别的联系人不受影响。
     func clear() {
         messages.removeAll()
+        save()
+    }
+
+    /// 清空**某个会话**的对话（当前打开的、或者不在前台的那个都行）。
+    ///
+    /// 群设置里的「清空聊天记录」用它 —— 从群设置进来时，`currentID` 有可能
+    /// 已经被别处切走了（比如点通知进了另一个人的聊天），
+    /// 那种时候只清 `messages` 会**清错人**。
+    func clear(for id: UUID) {
+        if currentID == id {
+            messages.removeAll()
+        } else {
+            byContact[id] = []
+        }
         save()
     }
 

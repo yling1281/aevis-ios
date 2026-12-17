@@ -62,6 +62,12 @@ struct PlayerView: View {
     /// 红心状态（当前这首歌是不是已经在「我喜欢的音乐」里）。
     @State private var likedNow = false
 
+    /// 受邀进来、但当时还没歌在放 —— 等他挑完歌再开一起听。
+    ///
+    /// 不记这一笔的话，`onAppear` 里那个一次性信号会被 `showSearch` 这一路吃掉：
+    /// 他挑完歌、面板收起，一起听却**永远不开始**（点了接受等于没点）。
+    @State private var pendingInviteStart = false
+
     /// 中间那块现在是**唱片**还是**歌词**（用户 2026-10-31：
     /// 「中间要不就是大圆圈在那里转圈，要不就是点一下是歌词」）。
     ///
@@ -119,11 +125,23 @@ struct PlayerView: View {
                 }
         }
         .onAppear {
+            // ta 邀请的一起听、用户点了「一起听」—— 这是**最明确的同意**，
+            // 不管「放歌就一起听」那个开关开没开，都必须真的开始。
+            // （信号一次性，取到就清掉，见 `AppRouter.listenInviteAccepted`。）
+            let invited = AppRouter.shared.listenInviteAccepted
+            if invited { AppRouter.shared.listenInviteAccepted = false }
+
             // 空着进来就先让他找首歌 —— 否则界面上一句「还没在放歌」，
             // 加上「一起听」的按钮全是灰的，等于白打开一次。
             if player.current == nil {
+                // 受邀进来但还没歌：等他把歌挑完再开始（见 `onSearchDismissed`）。
+                pendingInviteStart = invited
                 showSearch = true
+            } else if invited {
+                // 受邀 → 必须真的开始（不受「放歌就一起听」那个开关约束）。
+                startTogether(force: true)
             } else {
+                // 普通进播放器 → 还是按出厂那个开关来（别替用户做主）。
                 autoStartTogether()
             }
             #if DEBUG
@@ -137,7 +155,7 @@ struct PlayerView: View {
         // ⚠️ `onDismiss` 里那个 `autoStartTogether()` 不能省：
         // 空着进来时 `onAppear` 只把找歌面板打开了、没启动一起听；
         // 等他挑完歌把面板收起来，才轮到一起听开始。
-        .sheet(isPresented: $showSearch, onDismiss: { autoStartTogether() }) {
+        .sheet(isPresented: $showSearch, onDismiss: { onSearchDismissed() }) {
             MusicSearchSheet()
         }
         // 换皮肤。用系统那个 action sheet 就够了 —— 列一串预设、点一个立即生效，
@@ -162,33 +180,85 @@ struct PlayerView: View {
 
     // MARK: - 底子：模糊封面
 
-    private var backdrop: some View {
-        ZStack {
-            theme.background
+    /// 模糊封面往四周**多铺**出去多少倍。
+    ///
+    /// 高斯模糊会把边缘"化开"—— 图刚好铺满屏幕时，最外一圈会被糊成半透明，
+    /// 于是顶部（状态栏 / 刘海那一带）露出底色，看着就是"上面缺一块"。
+    /// 放大到 1.45 倍再裁掉多出来的部分，边缘就永远在屏幕外面。
+    private static let backdropScale: CGFloat = 1.45
 
-            AsyncImage(url: player.current?.coverURL) { phase in
-                if case .success(let image) = phase {
-                    Color.clear
-                        .overlay(image.resizable().scaledToFill())
-                        .blur(radius: 60)
-                        .opacity(0.55)
-                        // 兜一道尺寸：overlay 本身不裁剪，模糊过的图会往四周溢出去
-                        .clipped()
+    /// 高斯半径。Apple Music 那一档是 40~60，取中间值。
+    private static let backdropBlur: CGFloat = 52
+
+    /// 模糊图压在主题色上的浓度。太高会糊成一块色斑，太低压不住白字。
+    private static let backdropOpacity: Double = 0.62
+
+    /// 整屏铺满的模糊封面。
+    ///
+    /// ## 2026-12 改的：整屏、超出安全区
+    /// 用户原话：「封面模糊层只糊了中间一块，上下延伸不够，顶部尤其明显」。
+    ///
+    /// 老写法是 `AsyncImage` 套一个 `Color.clear.overlay(...)` + `.blur(60)` ——
+    /// overlay 里的图**按自己的尺寸**铺，屏幕比例和封面比例不一样时，
+    /// 竖直方向就有没被覆盖到的空白。现在改成：
+    /// 1. `GeometryReader` + `.ignoresSafeArea()` → 拿到的是**整块屏幕**，
+    ///    而不是扣掉刘海和 Home 条之后的那一块；
+    /// 2. 图**显式**撑到 `屏幕 × 1.45`，再 `blur(52)`，最后 `.clipped()` 裁回屏幕；
+    /// 3. 上面压一层从上到下的渐变 —— 顶部是状态栏/刘海，压深一点字才看得清，
+    ///    中间透出来让封面当主角（这就是 Apple Music 那个观感）。
+    private var backdrop: some View {
+        GeometryReader { geo in
+            ZStack {
+                theme.background
+
+                if let url = player.current?.coverURL {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable()
+                                .aspectRatio(contentMode: .fill)
+                                // ⚠️ 撑到 1.45 倍是**必须**的，见 `backdropScale`
+                                .frame(width: geo.size.width * Self.backdropScale,
+                                       height: geo.size.height * Self.backdropScale)
+                                .blur(radius: Self.backdropBlur)
+                                .opacity(Self.backdropOpacity)
+                        } else {
+                            backdropFallback
+                        }
+                    }
                 } else {
                     // 没封面时用主题色铺一层，仍然是那种「从封面里透出来的光」
-                    LinearGradient(
-                        colors: [theme.accent.opacity(0.55), theme.background],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    backdropFallback
                 }
-            }
 
-            // 压一层，保证字压得住。深色底上就是压暗、浅色底上就是提亮 ——
-            // 用底色本身来压，两种方向都自然。
-            theme.background.opacity(0.30)
+                // 压一层，保证字压得住。深色底上就是压暗、浅色底上就是提亮 ——
+                // 用底色本身来压，两种方向都自然。
+                theme.background.opacity(0.30)
+
+                // 顶部（状态栏 / 刘海）再单独压一道：那一带的字是系统画的，
+                // 没有自己的底色，不压就会和封面糊在一起。
+                LinearGradient(
+                    colors: [theme.background.opacity(0.62), .clear],
+                    startPoint: .top,
+                    endPoint: .center
+                )
+                .allowsHitTesting(false)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            // 裁回屏幕 —— 放大那 1.45 倍溢出来的部分不能留在外面
+            .clipped()
         }
+        // ⚠️ 这条**必须**在 `GeometryReader` 上：加在里面的 ZStack 上，
+        //    `geo.size` 仍是扣掉安全区之后的高度，顶部照样会缺那一条。
         .ignoresSafeArea()
+    }
+
+    /// 没封面 / 还在下载时的那层底色。
+    private var backdropFallback: some View {
+        LinearGradient(
+            colors: [theme.accent.opacity(0.55), theme.background],
+            startPoint: .top,
+            endPoint: .bottom
+        )
     }
 
     // MARK: - 内容
@@ -890,20 +960,43 @@ struct PlayerView: View {
 
     /// 把正在听的歌**分享给 AI** —— 用户点名要的「分享就是分享给 AI」。
     ///
-    /// 走 `together.send` 这条路而不是自己拼一条消息：
-    /// 它会把这句话同时写进**正式聊天记录**（关掉播放器之后这段不会凭空消失），
-    /// 还带着"正在听什么"一起交给模型，让 ta 真的接着这首歌聊。
+    /// ## 一次动作 = 两条气泡（2026-12 用户点名改的）
+    /// 以前只往对话里塞一句「我在听《X》」，聊天记录里**没有卡片**、
+    /// 模型也只知道歌名。现在：
+    /// 1. `SongShare.make` 做一份**完整快照**（歌名 / 歌手 / 专辑 / 时长 /
+    ///    当前进度 / 此刻这一句 / **整首歌词**）—— 组装只在这一处；
+    /// 2. `SongShareStore.append` 把**卡片**和**那句文本**一起落进聊天记录
+    ///    （同一动作、顺序固定：先卡片后文本）；
+    /// 3. `together.send(..., share:echoUser:false)` 让 ta 就着这份完整信息回一句 ——
+    ///    `echoUser: false` 是因为那句文本已经由第 2 步写过了。
+    ///
+    /// ⚠️ 没在一起听就先开起来：否则 `together.send` 手上没有模型配置，
+    ///    这张卡片和那句话只会躺在聊天记录里，ta 永远不会回。
     private func shareCurrentToAI() {
         guard let track = player.current else { return }
         BlackBox.tap("播放器 · 分享给 AI")
-        let text = "我在听《\(track.title)》"
-            + (track.artist.isEmpty ? "" : " - \(track.artist)")
-            + "，跟我聊聊这首歌"
-        say("已分享给\(Pronoun.current)")
-        // 没在一起听就先开起来 —— 否则 `together.send` 手上没有模型配置，
-        // 这句话会石沉大海（只剩聊天记录里一行，ta 永远不会回）。
+
+        let share = SongShare.make(
+            track: track,
+            progress: player.progress,
+            duration: player.duration,
+            lyric: player.lyric,
+            currentLine: player.currentLyricLine
+        )
+
         if !together.active { startTogether() }
-        Task { await together.send(text) }
+        say("已分享给\(Pronoun.current)")
+
+        // 卡片 + 文本：同一个动作落两条（先卡片后文本，顺序不能反）。
+        SongShareStore.append(share)
+
+        if together.active {
+            Task { await together.send(share.caption, share: share, echoUser: false) }
+        } else {
+            // 没有 API Key / 没开一起听：卡片和那句文本照样留在聊天里
+            // （这是"看得见"的部分），只是 ta 这次不会回。
+            say("已分享到聊天里（要填 API Key \(Pronoun.current)才会回）")
+        }
     }
 
     // MARK: - 一起听
@@ -921,9 +1014,33 @@ struct PlayerView: View {
         startTogether()
     }
 
-    private func startTogether() {
+    /// 找歌面板收起来之后：**先看是不是受邀进来的**，再退回那个出厂开关。
+    ///
+    /// ⚠️ 这一路以前只有 `autoStartTogether()`，于是"受邀 + 当时没歌"那一次
+    ///    永远开不了（开关关着就更不用说）。受邀是用户点过「一起听」的，
+    ///    优先级高于那个开关。
+    private func onSearchDismissed() {
+        let invited = pendingInviteStart
+        pendingInviteStart = false
+        guard !together.active, player.current != nil else { return }
+        if invited {
+            startTogether(force: true)
+        } else {
+            autoStartTogether()
+        }
+    }
+
+    /// 开始一起听。
+    ///
+    /// - Parameter force: 用户**刚刚点了「一起听」**（受邀接受）时为 true ——
+    ///   那一瞬间就是最明确的同意，不受「放歌就一起听」那个开关约束。
+    ///   其余入口（进播放器自动开始、底部那颗按钮）都是 false。
+    private func startTogether(force: Bool = false) {
         guard !together.active else { return }
-        guard settings.isConfigured else { return }
+        guard settings.isConfigured else {
+            if force { say("要填了 API Key \(Pronoun.current)才会说话") }
+            return
+        }
 
         together.start(
             persona: persona,

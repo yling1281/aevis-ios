@@ -41,27 +41,78 @@ object V2 {
     // 和 Views/GlassComponents.swift 的 `AEGlass`（本文件旧注释引用的
     // `DesignSystem/V2.swift` 并不存在）。逐条对齐这两处，别再写魔法数。
     // ─────────────────────────────────────────────────────────────────────
-    /** 底色：对齐 iOS AE.bgLight #F7F5F0 / bgDark #141416（旧值偏黄偏灰）。*/
-    val bgLight = Color(0xFFF7F5F0)
-    val bgDark = Color(0xFF141416)
+    // ─────────────────────────────────────────────────────────────────────
+    // 2026-12-17 照壳重做（docs/mempan_shell_SPEC.md §4 / §6.4）：色值换成
+    // 竞品「忆伴」Theme.陪伴 浅色 token —— 暖米白纸底 + 纯白 1dp 描边卡 +
+    // 鼠尾草绿主色 + 深墨蓝文字。只换 token 数值，不改任何业务。
+    // ─────────────────────────────────────────────────────────────────────
+    /** 底色 #F7F6F3（暖米白纸感）。*/
+    val bgLight = Color(0xFFF7F6F3)
+    val bgDark = Color(0xFF141A26)
     val cardLight = Color(0xFFFFFFFF)
-    val cardDark = Color(0xFF1E2028)     // = iOS AE.card 深色
-    val wellLight = Color(0xFFEAEDF4)    // = iOS AE.accentSoft 浅色
-    val wellDark = Color(0xFF2B3346)     // = iOS AE.accentSoft 深色
-    /** 米白底上的细分割线 */
-    val lineLight = Color(0xFFEDE6D9)
-    val lineDark = Color(0xFF3A404E)     // = iOS AE.cardStroke 深色
-    val alert = Color(0xFFE5484D)
+    val cardDark = Color(0xFF1C2433)
+    val wellLight = Color(0xFFEAF0E4)    // = mpBrandGreenSoft 软绿底
+    val wellDark = Color(0xFF243329)
+    /** 纸面细分割线 #EEECE6（= mpDividerSurface）。*/
+    val lineLight = Color(0xFFEEECE6)
+    val lineDark = Color(0xFF283143)
+    val alert = Color(0xFFE5484D)        // = mpDangerRed（不变）
 
-    /** 主强调色：对齐 iOS AE.accent —— 深墨靛蓝（浅）/ 提亮蓝（深），2026-11-22「去掉旧紫」。*/
-    val accent = Color(0xFF2F3A56)          // = iOS AE.accent 浅色 / accentDeep 实底
-    val accentDark = Color(0xFFA9B7D8)      // = iOS AE.accent 深色提亮
-    val accentLift = Color(0xFF4A5676)      // = iOS AE.accentLift 高光
-    /** 白字按钮固定深底（iOS AE.accentDeep：改浅会毁掉对比度）。*/
-    val accentDeep = Color(0xFF2F3A56)
+    /** 主强调色：鼠尾草绿 #5E7E5E（= mpBrandGreen）。*/
+    val accent = Color(0xFF5E7E5E)
+    val accentDark = Color(0xFF6B8F6B)   // 夜版提亮
+    val accentLift = Color(0xFF6E916E)   // 高光
+    /** 深绿 #3E7A48（= mpBrandGreenDeep：软绿按钮文字 / 描边）。*/
+    val accentDeep = Color(0xFF3E7A48)
 
     /** 历史 token：iOS AE.brandPurple #9B8AF0，仅为兼容旧引用保留；登录页 2026-11-22 已「去柔紫」，改走 V2.accent，勿再用于登录页。*/
     val brandPurple = Color(0xFF9B8AF0)
+
+    // ---------- mempan 壳补齐的语义 token（原 V2 没有的）----------
+    /** 卡片 1dp 描边 #EEEBE4（= mpCardStroke）。*/
+    val cardStroke = Color(0xFFEEEBE4)
+    val brandSoft = Color(0xFFEAF0E4)          // 软绿底（胶囊 / 弱按钮）
+    val brandSoftPressed = Color(0xFFDCE6D4)   // 软绿按下
+    val brandPressed = Color(0xFF547054)       // 主绿按下
+    val buttonPlain = Color(0xFFF2F0EB)        // 次级按钮底
+    val buttonPlainPressed = Color(0xFFE7E4DD)
+    val buttonDisabled = Color(0xFFE8E6E0)
+    val searchSurface = Color(0xFFEEECE6)      // 搜索框底 / pill
+    val rowPressed = Color(0xFFF3F1EB)
+    val navPressed = Color(0xFFF3F1EB)
+    val hint = Color(0xFF898F9B)
+    val textPrimary = Color(0xFF1E2D45)        // 主文字（深墨蓝）
+    val textSecondary = Color(0xFF656B77)
+    val chevron = Color(0xFFC6CAD0)            // 行尾箭头
+    val dangerSoft = Color(0xFFFDECEC)
+    val dangerStroke = Color(0xFFF5B5B7)
+    val warn = Color(0xFFA86500)
+    // 聊天
+    val chatReceived = Color(0xFFF1F3F6)
+    val chatReceivedText = Color(0xFF1E2D45)
+    val chatSent = Color(0xFF1E2D45)
+    val chatSentText = Color(0xFFFFFFFF)
+    val chatInputBar = Color(0xFFFFFFFF)
+    val chatInputField = Color(0xFFF1F2F5)
+    val chatInputHint = Color(0xFF878C95)
+    val chatTimePill = Color(0x951E2D45)
+    val chatAsideText = Color(0xFF71767A)
+    val chatAsideSentText = Color(0xFF456140)
+    // 用量条三档
+    val usageTrack = Color(0xFFEDECE8)
+    val usageFillLow = Color(0xFF9DC4F8)
+    val usageFillMid = Color(0xFFF3C98B)
+    val usageFillHigh = Color(0xFFF6B8B0)
+    // 半窗 / 分段控件
+    val sheetGrip = Color(0xFFD6D9DE)
+    val segmentTrack = Color(0xFFEDEBE5)
+    val segmentThumb = Color(0xFFFFFFFF)
+    // 登录页专属（= Theme.陪伴.Auth）
+    val authPage = Color(0xFFF8F7F3)
+    val authField = Color(0xFFEFEFEA)
+    val authFieldBorder = Color(0xFFD8DADD)
+    // 会员徽章
+    val badgeSurface = Color(0xFF1E2D45)
 
     /** 六支气泡预设色，顺序与 iOS 完全一致（气泡是可换色功能，保留）。*/
     val accentPalette = listOf(
@@ -73,30 +124,32 @@ object V2 {
         Color(0xFF669E33)  // 绿
     )
 
-    // 圆角分档：对齐 iOS AE + AEGlass（28 大卡 / 20 常规卡+气泡 / 14 按钮）
-    val cardRadius = 20.dp       // = iOS AE.cardRadius（常规卡）
-    val heroCardRadius = 28.dp   // = iOS AEGlass.cardRadius（用量卡/大卡）
-    val bubbleRadius = 20.dp     // = iOS AEGlass.bubbleRadius
-    val buttonRadius = 14.dp     // = iOS AE.buttonRadius
-    val rowRadius = 18.dp
-    /** 卡片描边：iOS AEGlass.strokeOpacity=0（参考图无描边，靠材质+极淡阴影分离）。*/
-    val strokeLight = Color(0x00000000)
-    val strokeDark = Color(0x00000000)
-    val gutter = 18.dp
+    // 圆角分档（mempan §4.2）：卡 16 / 大卡 24 / 气泡 18 / 按钮 16 / 行 16
+    val radiusSm = 8.dp
+    val radiusMd = 12.dp
+    val cardRadius = 16.dp       // = mempan radius_lg
+    val heroCardRadius = 24.dp   // = mempan radius_xl（半窗顶 / 大卡）
+    val bubbleRadius = 18.dp     // = background_chat_received 圆角
+    val buttonRadius = 16.dp     // = background_auth_primary_button
+    val rowRadius = 16.dp        // = background_row_top/bottom
+    /** 卡片 1dp 描边（mempan 是纸质描边卡，不是无描边阴影卡）。*/
+    val strokeLight = Color(0xFFEEEBE4)
+    val strokeDark = Color(0xFF252E40)
+    val gutter = 16.dp           // = mempan page_margin
     val cardPad = 18.dp
     val rowHeight = 64.dp
     val iconBox = 38.dp
     val iconRadius = 13.dp
     val sectionGap = 14.dp
 
-    // 字号：对齐 iOS AE（title17 / body15 / caption11 / sectionTitle16 / heroTitle34）
-    val display = 34.sp          // = iOS AE.heroTitle（页面大标题）
-    val title = 17.sp            // = iOS AE.title（旧 20 偏大，安卓观感的来源之一）
-    val sectionTitle = 16.sp     // = iOS AE.sectionTitle
-    val body = 15.sp             // = iOS AE.body（已对齐）
-    val sub = 13.5.sp
-    val tiny = 12.sp
-    val micro = 11.sp            // = iOS AE.caption
+    // 字号（mempan text_* 表：display 28 / title 17 / sectionTitle 16 / body 15 / sub 13）
+    val display = 28.sp          // = mempan text_display_lg
+    val title = 17.sp            // = mempan text_title
+    val sectionTitle = 16.sp     // = mempan text_button
+    val body = 15.sp             // = mempan text_body
+    val sub = 13.sp              // = mempan text_secondary
+    val tiny = 12.sp             // = mempan text_footnote
+    val micro = 11.sp            // = mempan text_caption
 }
 
 @Composable
@@ -112,29 +165,32 @@ fun AevisTheme(content: @Composable () -> Unit) {
     // 跟随系统时要读系统的值；另外两档固定。读 `isSystemInDarkTheme()` 放在外面，
     // 这样系统在后台切深/浅时，「跟随系统」这一档也会跟着变。
     // 2026-12-12 用户拍板：暗色模式整个掐掉，App 只跑浅色。
-    // 原来的判定保留在注释里，以后要恢复直接放开：
-    //   val systemDark = isSystemInDarkTheme()
-    //   val dark = when (mode) {
-    //       ThemePrefs.LIGHT -> false
-    //       ThemePrefs.DARK -> true
-    //       else -> systemDark
-    //   }
-    @Suppress("UNUSED_VARIABLE")
     val systemDark = isSystemInDarkTheme()
     val dark = false
     val scheme0 = if (dark) {
-        // 深色主色用提亮蓝（iOS AE.accent dark=#A9B7D8），否则深墨蓝在深底上看不清
+        // 深色主色用提亮绿（mempan night mpBrandGreen #6B8F6B）
         darkColorScheme(
-            primary = V2.accentDark, background = V2.bgDark, surface = V2.cardDark,
-            onBackground = Color(0xFFF2F1EC), onSurface = Color(0xFFF2F1EC),
-            surfaceVariant = V2.wellDark, outline = V2.lineDark
+            primary = V2.accentDark, onPrimary = Color(0xFF10141C),
+            secondary = V2.accentDark, tertiary = V2.accentDark,
+            background = V2.bgDark, surface = V2.cardDark,
+            onBackground = Color(0xFFE8ECF4), onSurface = Color(0xFFE8ECF4),
+            onSurfaceVariant = Color(0xFF8A93A6),
+            surfaceVariant = V2.wellDark, outline = V2.lineDark,
+            outlineVariant = V2.strokeDark, error = V2.alert
         )
     } else {
-        // 浅色：米白底 + 纯白卡片 + 深墨字（对齐 iOS AE.textPrimary #1C2231）
+        // 浅色：暖米白底 + 纯白卡 + 深墨蓝文字（mempan #F7F6F3 / #FFFFFF / #1E2D45）
         lightColorScheme(
-            primary = V2.accent, background = V2.bgLight, surface = V2.cardLight,
-            onBackground = Color(0xFF1C2231), onSurface = Color(0xFF1C2231),
-            surfaceVariant = V2.wellLight, outline = V2.lineLight
+            primary = V2.accent, onPrimary = Color.White,
+            primaryContainer = V2.brandSoft, onPrimaryContainer = V2.accentDeep,
+            secondary = V2.accent, onSecondary = Color.White,
+            secondaryContainer = V2.brandSoft, onSecondaryContainer = V2.accentDeep,
+            tertiary = V2.accentDeep, onTertiary = Color.White,
+            background = V2.bgLight, surface = V2.cardLight,
+            onBackground = V2.textPrimary, onSurface = V2.textPrimary,
+            onSurfaceVariant = V2.textSecondary,
+            surfaceVariant = V2.wellLight, outline = V2.lineLight,
+            outlineVariant = V2.cardStroke, error = V2.alert
         )
     }
 

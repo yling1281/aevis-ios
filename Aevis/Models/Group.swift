@@ -25,6 +25,12 @@ import Foundation
 /// 以后给群加字段（群头像、公告…）时，旧存档缺 key 也不会整份读崩。
 /// 这是本项目的硬规矩（见 `Contact` / `Persona` / `HerApp` 各自的注释）。
 struct ChatGroup: Codable, Identifiable, Equatable {
+    /// 群里最多几个人。参考截图里写的就是「选择 12 个以内」。
+    ///
+    /// ⚠️ 这个上限**同时**写在 `GroupStore` 的三处（建群 / 改成员 / 加成员）——
+    ///    常量只在这里定义一次，别在界面里再写一遍 12。
+    static let memberLimit = 12
+
     var id: UUID = UUID()
     /// 群名。空的时候界面上给个占位，别留一行空白。
     var name: String = ""
@@ -32,10 +38,32 @@ struct ChatGroup: Codable, Identifiable, Equatable {
     var memberIDs: [UUID] = []
     var createdAt: Date = Date()
 
+    /// 群公告（≤300 字，成员都能看到 —— 见 `GroupChatService.systemPrompt`）。
+    var announcement: String = ""
+
+    /// 群头像（用户从相册挑的那张）。nil = 默认的"两个小人"图标。
+    ///
+    /// ⚠️ 直接存进 JSON（base64）。群最多 12 个人、头像最多几十 KB，
+    ///    跟聊天记录的体量比可以忽略；换成"存文件 + 存文件名"反而多一套
+    ///    迁移时要照顾的失败路径（文件丢了 ⇒ 头像永久空白）。
+    var avatarData: Data? = nil
+
+    /// 群公告的字数上限。界面上的计数器和这里的裁剪用同一个数。
+    static let announcementLimit = 300
+
     /// 界面上显示的名字。没起名字时给个占位。
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "未命名群聊" : trimmed
+    }
+
+    /// 成员名字拼出来的名字 —— **群名留空时用它**（参考截图的行为：
+    /// 群名不填，自动变成「季焚时、左见、load」）。
+    static func joinedName(_ names: [String]) -> String {
+        let clean = names
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return clean.joined(separator: "、")
     }
 
     /// 成员个数（界面「N 个成员」用）。
@@ -51,14 +79,24 @@ struct ChatGroup: Codable, Identifiable, Equatable {
         name = (try? container.decodeIfPresent(String.self, forKey: .name)).flatMap { $0 } ?? ""
         memberIDs = (try? container.decodeIfPresent([UUID].self, forKey: .memberIDs)).flatMap { $0 } ?? []
         createdAt = (try? container.decodeIfPresent(Date.self, forKey: .createdAt)).flatMap { $0 } ?? Date()
+        // ⭐ 2026-12 新增：老存档没有这两个 key，缺了就是默认值（不会读崩）。
+        announcement = (try? container.decodeIfPresent(String.self, forKey: .announcement)).flatMap { $0 } ?? ""
+        avatarData = (try? container.decodeIfPresent(Data.self, forKey: .avatarData)).flatMap { $0 }
     }
 
     /// 显式给一个空构造 —— 有了手写的 `init(from:)` 之后，
     /// 编译器**不再自动合成**逐一赋值的 `init()`，所以自己补一个。
-    init(id: UUID = UUID(), name: String = "", memberIDs: [UUID] = [], createdAt: Date = Date()) {
+    init(id: UUID = UUID(),
+         name: String = "",
+         memberIDs: [UUID] = [],
+         createdAt: Date = Date(),
+         announcement: String = "",
+         avatarData: Data? = nil) {
         self.id = id
         self.name = name
         self.memberIDs = memberIDs
         self.createdAt = createdAt
+        self.announcement = announcement
+        self.avatarData = avatarData
     }
 }

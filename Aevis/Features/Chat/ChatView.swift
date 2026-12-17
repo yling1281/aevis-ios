@@ -53,6 +53,18 @@ struct ChatView: View {
     @State private var showDialer = false
     @State private var sendTask: Task<Void, Never>?
     @State private var didLaunchTest = false
+    /// 群表。**必须 observe** —— 否则在群设置里改名 / 换头像 / 删群之后，
+    /// 聊天页的顶栏还是旧名字（`activeGroup` 是现算的，但视图不会因为
+    /// `GroupStore` 变了而重绘）。
+    @ObservedObject private var groups = GroupStore.shared
+    /// 进来的时候是不是群聊。用来判断"群被删了"要不要自动退出
+    /// （不能用 `activeGroup == nil` 直接判：一对一聊天里它本来就是 nil）。
+    @State private var wasGroupChat = false
+    /// 顶上那颗「群设置」打开的那一页。存**群本身**而不是 id：
+    /// 群设置里改名/换头像后要立刻反映到这一页，存 id 还得再查一次。
+    @State private var groupForSettings: ChatGroup?
+    /// 顶栏「更多 → 清空聊天记录」的二次确认。
+    @State private var confirmClearGroup = false
 
     /// 设置 / 朋友圈 / 一起听 / 通话这几个面板提到了**根视图**上 ——
     /// 聊天页现在是二级页面，截图自检要在它还没出现时就打开那些面板。
@@ -89,10 +101,18 @@ struct ChatView: View {
         GroupStore.shared.group(for: chat.currentContactID)
     }
 
-    /// 顶栏那行小字：群显示成员数，单人显示「正在输入…/在线」。
+    /// 顶栏的状态小字：群显示成员数，单人显示「正在输入…/在线」。
+    /// 视觉上不再画出来（参考图是一颗单行胶囊），但读屏和"点开后的第一句话"还用它。
     private var headerSubtitle: String {
         if let group = activeGroup { return "\(group.memberCount) 个成员" }
         return statusText
+    }
+
+    /// 左上胶囊里的字：群名 / 对方名字（参考截图里就是对方的备注名）。
+    private var headerTitle: String {
+        if let group = activeGroup { return group.displayName }
+        let name = persona.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "聊天" : name
     }
 
     private var canSend: Bool {
@@ -129,6 +149,10 @@ struct ChatView: View {
                         }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                    // ⭐ 一起听的**歌词浮条**（2026-12 用户点名要的）：
+                    //   从播放器退回聊天页之后，这一条要留着 —— 当前那句歌词
+                    //   随进度滚动，点一下能回到播放器。没在一起听时它什么都不画。
+                    ListenLyricBar()
                     composer
                 }
                 // 面板和输入栏**共用**这一层背景，而且一直铺到屏幕最下沿 ——
@@ -158,11 +182,19 @@ struct ChatView: View {
                 showMorePanel = true
             }
             #endif
+            wasGroupChat = activeGroup != nil
             drainBridgeInbox()
             // 录屏扩展在另一个进程里攒着文字，进聊天页先拉一次 ——
             // 这样你刚看完抖音回来问她，她就已经知道了。
             ScreenCompanion.shared.refreshFromExtension()
             runLaunchTestIfNeeded()
+        }
+        // 群被删了（在群设置里删的、或者别处删的）—— 退回会话列表。
+        // 不这么做的话，页面上还留着这个群的聊天记录，而"当前会话"已经
+        // 指向一个不存在的群：再发一句话就落进一个没人认领的 id 里。
+        .onChange(of: groups.groups.count) { _, _ in
+            guard wasGroupChat, activeGroup == nil else { return }
+            dismiss()
         }
         // 一开始打字就把「更多」面板收掉 —— 微信也是这个行为
         .onChange(of: composerFocused) { _, focused in
@@ -224,6 +256,24 @@ struct ChatView: View {
             PersonaSheet()
                 .environmentObject(personaStore)
                 .environmentObject(settings)
+        }
+        // 群设置（群名 / 群头像 / 成员 / 群公告 / 清空 / 删群）。
+        // ⚠️ 用 `fullScreenCover` 而不是 `.sheet`：这一页上已经挂着 6 个 sheet，
+        //    本项目实测「同视图多个 sheet 只认最后一个」；群设置又是整页形态
+        //    （自己带顶栏和返回），用全屏呈现正好。
+        .fullScreenCover(item: $groupForSettings) { group in
+            GroupSettingsView(groupID: group.id)
+        }
+        // 顶栏「更多 → 清空聊天记录」的二次确认
+        .confirmationDialog("清空这个群的聊天记录？",
+                            isPresented: $confirmClearGroup,
+                            titleVisibility: .visible) {
+            Button("清空", role: .destructive) {
+                if let group = activeGroup { chat.clear(for: group.id) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("群里所有消息都会消失，这个操作不能撤销。")
         }
         // 顶栏那个电话按钮 —— 直接进通话页。
         //
@@ -321,108 +371,123 @@ struct ChatView: View {
 
     // MARK: - 顶部
     //
-    // 和底部输入栏**用同一种材质** —— 之前上面是渐隐模糊、下面是实底，
-    // 两条颜色不一样，看着别扭（用户说的「上面颜色统一一下」）。
+    // 2026-12 按参考截图改成**完全自绘**：
+    //   · 左上「‹ 名字」磨砂胶囊（点它返回）；
+    //   · 右上两颗圆形磨砂按钮（单人是电话 / 资料，群是群设置 / 更多）。
+    //
+    // ⚠️ 这一条**不在 ScrollView 里**（body 里是 `VStack { header; messageList }`），
+    //    所以下滑时它固定在顶部不动。系统导航栏在 body 里已经 `.toolbar(.hidden)`。
+    // ⚠️ 不要再往这里贴 `Rectangle().fill(.bar)`：参考图那层顶栏是"透"的，
+    //    只有按钮/胶囊有磨砂，整条底不铺材质。
 
     private var header: some View {
-        HStack(spacing: 11) {
-            // 微信那样：最左边一个返回箭头（聊天页现在是二级页面了）
+        HStack(spacing: 10) {
             Button {
                 dismiss()
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.aevis(17, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 32, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            // ⭐ 2026-10-04：头像也可以点 —— 点它进「TA 的资料」。
-            //    用户习惯"点对方的头像看资料"，右上角那个人像按钮之外再补这一下。
-            Button {
-                composerFocused = false
-                // 2026-11-14 用户：「选择人物…都是在对方的头像那里点下对方的头像，
-                // 然后再弹出就是列表，让我们再去选」——
-                // 以前点一下直接跳「TA 的资料」，没有"选"这一步。
-                // 现在先弹一个列表，资料只是其中一项。
-                if activeGroup == nil { showAvatarMenu = true }
-            } label: {
-                if let group = activeGroup {
-                    GroupAvatarBadge(size: settings.simpleMode ? 48 : 44,
-                                     memberCount: group.memberCount)
-                } else {
-                    AevisAvatar(size: settings.simpleMode ? 48 : 44, seed: persona.avatarSeed)
+                HStack(spacing: 6) {
+                    IcChevron(color: .primary, size: 12)
+                    Text(headerTitle)
+                        .font(.aevis(15.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let group = activeGroup {
+                        Text("\(group.memberCount)")
+                            .font(.aevis(11))
+                            .foregroundStyle(V2.dim(0.42))
+                    } else if isSending {
+                        // 「正在输入」不再占一行字，缩成胶囊里一颗呼吸的小点。
+                        Circle()
+                            .fill(settings.accentColor)
+                            .frame(width: 6, height: 6)
+                    }
                 }
+                .padding(.horizontal, 15)
+                .frame(height: 40)
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(activeGroup?.displayName ?? persona.name)
-                    .font(.aevis(settings.simpleMode ? 18 : 16, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Text(headerSubtitle)
-                    .font(.aevis(settings.simpleMode ? 13 : 11.5))
-                    .foregroundStyle(.secondary)
-            }
+            .aevisGlassCapsule()
+            .accessibilityLabel("返回")
+            // 「正在输入… / 3 个成员」不再占一行字（参考图的顶栏就是一颗胶囊），
+            // 但状态信息不能丢 —— 交给读屏；视觉上用胶囊里那颗小点表示。
+            .accessibilityValue(headerTitle + " · " + headerSubtitle)
 
             Spacer(minLength: 8)
 
-            // ⭐ 群聊没有「打电话给某个人」和「人设资料」—— 这两个按钮只在单人聊天里显示。
-            if activeGroup == nil {
+            HStack(spacing: 10) {
+                if let group = activeGroup {
+                    // 群聊：群设置（成员/群名/公告都在一起）+ 更多
+                    AevisCircleButton(label: "群设置", action: {
+                        composerFocused = false
+                        groupForSettings = group
+                    }) {
+                        IcPeople(color: .primary, size: 18)
+                    }
 
-            // 打电话 —— 用户 2026-10-01：
-            // 「就是右上角，你要就是有一个让他打电话。如果点了让他打电话，
-            //   你就自动手机退出去，就自动回到主界面，然后他就灵动岛就直接来了个电话」。
-            //
-            // ⚠️ 能做的和不能做的（别在别处再写一遍，就记这儿）：
-            //    · **不能**：App 自己退回主界面。iOS 没有公开 API
-            //      （`ShortcutBridge.goHome()` 那条是系统内部选择器，不敢在这条路上用 ——
-            //       万一下一版系统把它摘了，用户点"打电话"就是两个 App 一起卡住）。
-            //      所以这里不替用户按 Home，字面意思那一步做不到，就没做。
-            //
-            // 🔴 **2026-10-01 改法**：原来点它先弹一个"用苹果界面 / 用自己界面"的
-            //    对话框。探针真机测出**苹果那套界面在侧载包上弹不出来**（签名没带
-            //    通话资格）之后，那个选项就是**明知不通还摆着** —— 老板点了它只会
-            //    看到"进了自己的通话页、灵动岛没动静"，还以为坏了。
-            //
-            //    现在**直接进通话页**，一条路。要不要弹那句解释，交给
-            //    `CallService.start()` 里的结果说话（见 `showDialer` 的 alert）。
-            Button {
-                composerFocused = false
-                settings.systemCallUI = true
-                router.startCall()
-            } label: {
-                Image(systemName: "phone.fill")
-                    .font(.aevis(15, weight: .medium))
-                    .foregroundStyle(settings.accentColor)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Rectangle())
-            }
-            .aevisGlass(cornerRadius: 20)
-            .accessibilityLabel("打电话给\(persona.name.isEmpty ? "TA" : persona.name)")
+                    Menu {
+                        Button {
+                            groupForSettings = group
+                        } label: {
+                            Label("群设置", systemImage: "person.2")
+                        }
+                        Button {
+                            groupForSettings = group
+                        } label: {
+                            Label("群公告", systemImage: "megaphone")
+                        }
+                        Button(role: .destructive) {
+                            confirmClearGroup = true
+                        } label: {
+                            Label("清空聊天记录", systemImage: "trash")
+                        }
+                        Button {
+                            dismiss()
+                        } label: {
+                            Label("退出群聊页面", systemImage: "arrow.left")
+                        }
+                    } label: {
+                        IcEllipsis(color: .primary, size: 17)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Circle())
+                            .aevisGlassCircle()
+                    }
+                } else {
+                    // 单人：打电话 / TA 的资料（跟以前一样，只换了皮肤）
+                    //
+                    // ⚠️ 能做的和不能做的（别在别处再写一遍，就记这儿）：
+                    //    · **不能**：App 自己退回主界面（iOS 没有公开 API）。
+                    // 🔴 2026-10-01 真机实测：苹果那套来电界面在侧载包上弹不出来
+                    //    （签名没带 `aps-environment`），所以这里**直接进通话页**，
+                    //    失败原因交给 `SystemCall.lastFailure` 那个 alert 说。
+                    AevisCircleButton(label: "打电话", action: {
+                        composerFocused = false
+                        settings.systemCallUI = true
+                        router.startCall()
+                    }) {
+                        IcPhone(color: settings.accentColor, size: 17)
+                    }
 
-            // ⚠️ 这里以前是**全局设置**按钮 —— 用户明确说过不对：
-            // 「打开这个人的右上角，为什么跟设置一样的？联系人右上角应该是给对方
-            //  改头像、姓名、人设、背景图之类的呀」。现在开的是「TA 的资料」。
-            Button {
-                composerFocused = false
-                showPersona = true
-            } label: {
-                Image(systemName: "person.crop.circle")
-                    .font(.aevis(16, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Rectangle())
-            }
-            .aevisGlass(cornerRadius: 20)
+                    // ⚠️ 这里以前是**全局设置**按钮 —— 用户明确说过不对：
+                    // 「打开这个人的右上角，为什么跟设置一样的？联系人右上角应该是给对方
+                    //  改头像、姓名、人设、背景图之类的呀」。
+                    //
+                    // 2026-12：顶栏改成参考图那样（左边只有「‹ 名字」，没有头像），
+                    // 所以"点对方头像先弹一个列表"的那条路挪到这颗圆按钮上 ——
+                    // 列表里仍然是「听点东西 / 一起听 / 看资料」，资料只是其中一项
+                    // （2026-11-14 用户：「先弹出列表，让我们再去选」）。
+                    AevisCircleButton(label: "和 TA 一起", action: {
+                        composerFocused = false
+                        showAvatarMenu = true
+                    }) {
+                        IcPerson(color: .primary, size: 18)
+                    }
+                }
             }
         }
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 10)
-        // 和底部那条同一种材质，颜色统一
-        .background(Rectangle().fill(.bar).ignoresSafeArea(edges: .top))
     }
 
     // MARK: - 消息列表
@@ -442,7 +507,9 @@ struct ChatView: View {
             showAiAvatar: settings.showAiAvatar,
             // 界面密度：只改留白，不改字号（字号是另一组开关）
             density: settings.densityScale,
-            theme: settings.chatTheme
+            theme: settings.chatTheme,
+            // 「聊天配置 → 气泡字号」：改完立刻生效（settings 是本视图的 EnvironmentObject）
+            fontSize: settings.bubbleFontSize
         )
     }
 
@@ -485,23 +552,38 @@ struct ChatView: View {
                         if group == nil, message.id == workAnchor {
                             workBlock
                         }
+                        // ⭐ 每一条都套「进场上浮 + 淡入」，但**只播一次** ——
+                        //    回去翻历史不会重播（`BubbleEntrance` 里那个 id 闸门）。
                         if message.kind == .call {
                             // 通话记录 —— 微信那种居中的一行小字，**不是气泡**。
                             // 做成气泡会让人以为她真发过这么一句话。
                             CallRecordBubble(text: message.text)
+                                .aevisBubbleEntrance(message.id)
                                 .id(message.id)
                         } else if message.kind == .transfer, let info = message.transfer {
                             // 转账 / 红包 —— 微信那种带图标的卡片。点开看详情。
                             TransferBubble(info: info, isMine: message.role == .user) {
                                 transferDetail = message
                             }
+                            .aevisBubbleEntrance(message.id)
                             .id(message.id)
                         } else if message.kind == .herPhone {
                             // ⭐ 她的小手机：她在自己手机上动了一下（打开了某个 App）。
                             //   画成一张小卡片，气质跟旁边的转账卡一致。
                             HerPhoneBubble(appName: message.herAppName ?? "",
                                            action: message.herAction ?? message.text)
+                                .aevisBubbleEntrance(message.id)
                                 .id(message.id)
+                        } else if message.kind == .songShare, let share = message.song {
+                            // ⭐ 我分享了正在听的一首歌（2026-12）：一张歌卡。
+                            //    紧跟着的那条文本消息是普通气泡，走下面的分支 ——
+                            //    两条是同一个动作产生的（见 `SongShareStore`）。
+                            SongCardBubble(share: share,
+                                           isMine: message.role == .user) {
+                                router.showPlayer = true
+                            }
+                            .aevisBubbleEntrance(message.id)
+                            .id(message.id)
                         } else {
                             let member = message.speakerID.flatMap { memberFaces[$0] }
                             MessageBubble(
@@ -513,6 +595,7 @@ struct ChatView: View {
                                 speakerSeed: member?.seed,
                                 speakerImage: member?.image
                             )
+                            .aevisBubbleEntrance(message.id)
                             .id(message.id)
                             // 长按气泡：重新生成 / 复制（用户 2026-11-12：「重新生成也没有」）
                             .contextMenu {
@@ -656,21 +739,33 @@ struct ChatView: View {
         VStack(spacing: 12) {
             AevisOrb()
                 .scaleEffect(0.72)
-            Text("\(Pronoun.spaced(persona.pronoun))在这儿。")
-                .font(.aevis(settings.simpleMode ? 19 : 17, weight: .medium))
-                .foregroundStyle(.primary)
-            if settings.isConfigured {
-                Text("说点什么开始吧。TA 能看时间、翻日历、记提醒、算数、读写剪贴板。")
+            if let group = activeGroup {
+                // 群聊的空状态：别用"某个人在这儿"，那群是空的，容易让人以为进错了。
+                Text(group.displayName)
+                    .font(.aevis(settings.simpleMode ? 19 : 17, weight: .medium))
+                    .foregroundStyle(.primary)
+                Text("群里 \(group.memberCount) 个角色。发一句话，他们会挨个回你。")
                     .font(.aevis(settings.simpleMode ? 15 : 13.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 20)
             } else {
-                Text("还差一步：右上角设置 →「模型」，填上你的 API Key，TA 才会说话。")
-                    .font(.aevis(settings.simpleMode ? 15 : 13.5))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
+                Text("\(Pronoun.spaced(persona.pronoun))在这儿。")
+                    .font(.aevis(settings.simpleMode ? 19 : 17, weight: .medium))
+                    .foregroundStyle(.primary)
+                if settings.isConfigured {
+                    Text("说点什么开始吧。TA 能看时间、翻日历、记提醒、算数、读写剪贴板。")
+                        .font(.aevis(settings.simpleMode ? 15 : 13.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 20)
+                } else {
+                    Text("还差一步：右上角设置 →「模型」，填上你的 API Key，TA 才会说话。")
+                        .font(.aevis(settings.simpleMode ? 15 : 13.5))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
             }
         }
         .padding(.top, 30)
@@ -686,7 +781,7 @@ struct ChatView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
-                .aevisGlass(cornerRadius: 14)
+                .aevisGlass(cornerRadius: AevisRadius.inner)
             Spacer(minLength: 30)
         }
     }
@@ -755,7 +850,7 @@ struct ChatView: View {
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)
                     .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: AevisRadius.chip, style: .continuous)
                             .fill(Color.primary.opacity(0.05))
                     )
             }
@@ -1041,7 +1136,7 @@ struct ChatView: View {
                 .font(.aevis(20, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: 52, height: 52)
-                .aevisGlass(cornerRadius: 16)
+                .aevisGlass(cornerRadius: AevisRadius.tile)
             Text(title)
                 .font(.aevis(11))
                 .foregroundStyle(.secondary)
@@ -1051,7 +1146,12 @@ struct ChatView: View {
     }
 
     private var placeholder: String {
-        persona.name.isEmpty ? "说点什么…" : "和 \(persona.name) 说点什么…"
+        // 群里不写某个人的名字 —— 那句话是发给整群的，写"和 XX 说点什么"会让人
+        // 以为是私聊（2026-12 群聊上线时补的）。
+        if let group = activeGroup {
+            return "在「\(group.displayName)」里说点什么…"
+        }
+        return persona.name.isEmpty ? "说点什么…" : "和 \(persona.name) 说点什么…"
     }
 
     // MARK: - 快捷指令送来的信号
@@ -1169,6 +1269,13 @@ struct ChatView: View {
         // 位置 / 电量 / 步数 / 天气这些是**用户主动用快捷指令喂进来的**，
         // 跟「长期记忆」不是一回事，所以不受上面那个开关影响。
         context.append(contentsOf: AmbientContext.shared.digest())
+        // ⭐ 一起听的状态（2026-12 用户点名：「AI 侧要能读到当前在一起听 +
+        //    当前这句歌词」）。这一行由 `ListenTogetherService.liveStateLine` 统一拼，
+        //    跟聊天页底部那条歌词浮条**同一个来源** —— 用户看到的和模型知道的不会错位。
+        //    没在一起听时是 nil，等于没加。
+        if let live = ListenTogetherService.shared.liveStateLine {
+            context.append(live)
+        }
         let remember = settings.memoryEnabled
         let shouldSpeak = settings.speakerEnabled
         let ttsConfig = settings.tts

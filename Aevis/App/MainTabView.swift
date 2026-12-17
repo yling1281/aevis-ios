@@ -186,8 +186,10 @@ struct MainTabView: View {
         //
         // ⚠️ 打电话**单独走一张更大的「来电卡」**（见 `IncomingCallCard`）：
         //    它在任何页面都会盖上来，因为"ta打过来"这件事不该因为你正好不在
-        //    聊天页就消失。另外两种（看屏幕 / 一起听）还是用这条小条 ——
-        //    它们本来就是"顺手提一下"，不需要那么大张旗鼓。
+        //    聊天页就消失。
+        // ⚠️ 一起听（2026-12）**也改成一张完整的卡**（见 `ListenInviteCard`）：
+        //    接受之后整屏播放器会盖上来，用那条小条撑不起这个动作 ——
+        //    用户点完会一脸茫然"刚才那个去哪了"。剩下「看屏幕」还是用小条。
         .overlay(alignment: .top) {
             if let request = companionRequest.pending {
                 if request.kind == .call {
@@ -195,6 +197,21 @@ struct MainTabView: View {
                         reason: request.reason,
                         persona: personaStore.persona,
                         onAccept: { accept(request.kind) },
+                        onDecline: { companionRequest.decline() }
+                    )
+                    .padding(.top, 4)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(45)
+                } else if request.kind == .listenTogether {
+                    ListenInviteCard(
+                        reason: request.reason,
+                        persona: personaStore.persona,
+                        song: request.song,
+                        onAccept: {
+                            // 先收卡、再进房间（跟下面那条同一个规矩）。
+                            companionRequest.accept()
+                            accept(request.kind)
+                        },
                         onDecline: { companionRequest.decline() }
                     )
                     .padding(.top, 4)
@@ -393,7 +410,12 @@ struct MainTabView: View {
         case .call:
             router.startCall()
         case .listenTogether:
-            router.showPlayer = true
+            // ⚠️ **不能只 `showPlayer = true`**（2026-12 改）：用户设的
+            //    「放歌就一起听」开关可能是关的，那样点了「一起听」只会
+            //    打开播放器、一起听却永远不开始 —— 看起来就是"点了没反应"。
+            //    `startListenTogether()` 会置一次性标志，`PlayerView` 读到就
+            //    强制开始（见 `AppRouter.listenInviteAccepted`）。
+            router.startListenTogether()
         case .screenShare:
             router.settingsFocus = "companion"
             router.showSettings = true

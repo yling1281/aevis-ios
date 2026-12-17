@@ -94,21 +94,68 @@ enum CompanionTools {
 
     // MARK: - 一起听
 
+    /// ta **主动邀请**一起听（2026-12 用户点名：「AI 能主动发起一起听」）。
+    ///
+    /// ## 现在的行为
+    /// 调一次 → `CompanionRequest.pending = .listenTogether`（带上"此刻在放的那首"）
+    /// → 根视图弹一张**「TA 想和你一起听」**的卡（`ListenInviteCard`）
+    /// → 用户点「一起听」→ `AppRouter.startListenTogether()` → 播放器 + 强制开始。
+    ///
+    /// ## 需要后端配合的那一段（接口契约定在这里，别在客户端硬编造）
+    /// 现在整条链路**全在本机**：邀请是模型在一次对话里提出的，卡片只活到用户点掉为止。
+    /// 要让它变成"真的从服务端推过来"，约定的接口是：
+    /// ```
+    /// POST /api/v1/music/listen/invite        // ta 发起邀请
+    ///   入参：{ peer_id, song: {song_id, title, artist, album, duration},
+    ///           reason, expires_in }            // expires_in 秒，默认 300
+    ///   出参：{ invite_id, expires_at }
+    ///
+    /// POST /api/v1/music/listen/invite/accept  // 用户点了接受
+    ///   入参：{ invite_id, device, at }          // at = 客户端本地时间戳
+    ///   出参：{ ok, room_id, started_at, song }  // room_id 之后用来上报"唱到哪"
+    ///
+    /// POST /api/v1/music/listen/state          // 一起听期间的心跳（每 15~30 秒）
+    ///   入参：{ room_id, song_id, progress, lyric_line, playing }
+    ///   出参：{ ok, next_lyric_hint? }
+    ///
+    /// GET  /api/v1/music/listen/state?room_id=  // 拉一次当前状态（回到前台补状态用）
+    ///   出参：{ room_id, song_id, progress, lyric_line, playing, peer_online }
+    /// ```
+    /// ⚠️ 这四条**目前都不存在** —— 客户端也没调。落地时要做的只有两件事：
+    ///    ① `listenTool` 里发完本地申请后，把同一条 payload 也 POST 上去；
+    ///    ② `ListenTogetherService.reviveAfterBackground()` 里按 `room_id` 补一次 GET。
     private static var listenTool: DeviceTool {
         DeviceTool(
             name: "ask_to_listen_together",
             title: "想和你一起听歌",
             description: """
             你想和用户**一起听歌**（他放歌的时候你会跟着歌词说话，像在旁边一起听）。
-            他提到想听歌、或者你说到某首歌想一起听时用。
+            他提到想听歌、或者你自己想说「一起听会儿吧」时用。
 
-            ⚠️ 不是立刻开始，界面上会出现一条申请，他点了才进一起听。
+            ⚠️ 不是立刻开始：界面上会出现一张「TA 想和你一起听」的卡，
+            **他点了「一起听」才算开始**。所以调用之后说「来一起听」，
+            绝对不要说「我已经在听了」。
             """,
             parameters: reasonParameter
         ) { args in
             let reason = (args["reason"] as? String) ?? ""
-            await MainActor.run { CompanionRequest.shared.ask(.listenTogether, reason: reason) }
-            return "一起听的申请已经发出去了，正在等他点同意。"
+            // ⚠️ 整段必须在主 actor 上：`MusicPlayer` / `CompanionRequest` 都是
+            //    主线程隔离的（见 `MusicPlayer` 开头那段说明）。
+            let hasSong = await MainActor.run { () -> Bool in
+                let player = MusicPlayer.shared
+                let song = player.current.map {
+                    SongShare.make(track: $0,
+                                   progress: player.progress,
+                                   duration: player.duration,
+                                   lyric: player.lyric,
+                                   currentLine: player.currentLyricLine)
+                }
+                CompanionRequest.shared.ask(.listenTogether, reason: reason, song: song)
+                return song != nil
+            }
+            return hasSong
+                ? "一起听的邀请已经发出去了，界面上出现了「TA 想和你一起听」，正在等他点。"
+                : "一起听的邀请已经发出去了，不过这边现在没在放歌 —— 他点同意之后要先挑一首。"
         }
     }
 }

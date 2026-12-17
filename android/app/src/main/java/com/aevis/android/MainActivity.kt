@@ -103,6 +103,10 @@ class MainActivity : ComponentActivity() {
         I18n.init(this)
         enableEdgeToEdge()
         Api.init(this)
+        // 2026-12-13：本机数据按账号隔离。**必须在任何读盘之前**跑：
+        // 记下「升级前是哪个账号」，并把老的无后缀数据复制进它的账号目录 / 键。
+        // 未登录时什么都不做（见 AccountScope.migrateIfNeeded 的三条保险）。
+        runCatching { com.aevis.android.core.AccountScope.onAppStart(this) }
         // 1.1.107：聊天页「我方」气泡头像走 AvatarStore。之前漏了 init，导致
         // ctxRef 为 null，渲染每条我方消息时 AvatarStore.file("me") 直接空指针闪退。
         com.aevis.android.core.AvatarStore.init(this)
@@ -534,6 +538,8 @@ class MainActivity : ComponentActivity() {
             com.aevis.android.core.AppBootstrap.refreshNow()
             com.aevis.android.core.AppBootstrap.start()
         }
+        // 2026-12-14：回前台/冷启动先向服务端拉一次主动消息（有未读就写本地会话+角标/横幅）。
+        runCatching { com.aevis.android.core.ProactiveHint.requestRefresh() }
         // 2026-12-11：回前台顺手静默预拉一次重内容（广场/表情，节流 5 分钟；缓存空则立刻拉）。
         // 只是后台写缓存，不弹任何 UI。
         runCatching { com.aevis.android.core.SilentSync.warmStart() }
@@ -546,6 +552,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         runCatching { com.aevis.android.core.CloudSync.foreground("onResume") }
+        // 有些机型只走 onResume：这里也敲一次主动消息拉取（内部 500ms 节流）
+        runCatching { com.aevis.android.core.ProactiveHint.requestRefresh() }
     }
 
     /**

@@ -98,17 +98,15 @@ fun V2Card(
     val shape = squircle(V2.cardRadius)
     val skin = appSkin()
     val fill = skin?.cardFill ?: MaterialTheme.colorScheme.surface
+    // 2026-12-17 照壳（mempan `background_card`）：**1dp 描边纸质卡、无阴影** ——
+    // 原来是「无描边 + 极淡阴影」，换壳后改成暖白卡 + #EEEBE4 细描边。
+    val stroke = skin?.cardStroke ?: V2.cardStroke
     Column(
         modifier
             .fillMaxWidth()
-            // iOS AEGlass 阴影：黑 0.05、blur 22、y 9，只做分离感，不是投影
-            .shadow(elevation = 3.dp, shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.05f),
-                spotColor = Color.Black.copy(alpha = 0.05f))
             .clip(shape)
             .background(fill)
-            // 无描边：iOS AEGlass.strokeOpacity = 0。skin 模式靠 cardFill 的
-            // 半透明提亮区分层级，不再补那圈亮边。
+            .border(1.dp, stroke, shape)
             .padding(pad),
         content = content
     )
@@ -421,14 +419,25 @@ fun Shell(onSignOut: () -> Unit) {
     // 2026-11-15 用户：「发现页的话就没必要了」→ 去掉，只留三个
     // 2026-11-25：chat flag 关时隐藏「聊天」tab；主页 + 我永远在。
     val chatTabOn = Api.featureEnabled("chat")
-    val tabs = remember(flagVer, chatTabOn) {
+    // 2026-12-17 照壳（mempan `MainActivity` 5 tab）：主页 / 聊天 / 动态 / 音乐 / 设置。
+    // · 聊天、音乐受现有云端功能开关控制 —— 关掉就整格不出现，不留空白；
+    // · 动态：后端 `aevis_feature_def.py` 没有 moments 开关，属于本地功能，常驻；
+    // · 设置：原「我」tab，入口位置对齐 mempan 底栏最后一格。
+    val musicTabOn = Api.featureEnabled("music")
+    val tabs = remember(flagVer, chatTabOn, musicTabOn) {
         buildList {
             add(Tab("home", "主页"))
             if (chatTabOn) add(Tab("chat", "聊天"))
-            add(Tab("me", "我"))
+            add(Tab("moments", "动态"))
+            if (musicTabOn) add(Tab("music", "音乐"))
+            add(Tab("settings", "设置"))
         }
     }
     var idx by remember { mutableIntStateOf(0) }
+    // 开关中途变化导致 tab 数量变化时，别让下标越界落到空分支
+    val tabIdx = idx.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+    val homeTabIdx = tabs.indexOfFirst { it.id == "home" }.coerceAtLeast(0)
+    val chatTabIdx = tabs.indexOfFirst { it.id == "chat" }
     // 二级页面（2026-11-14）：商城 / 浏览器 / 站内信 / 关于。
     // 之前这些东西全是 Toast，用户：「你啥也不行」。
     var page by remember { mutableStateOf<String?>(null) }
@@ -602,38 +611,71 @@ fun Shell(onSignOut: () -> Unit) {
     }
 
     // ---------- 133：主动消息（横幅 / 角标）----------
-    // 只轮询「用户开了主动唤醒」的角色；当前正打开的那个会话交给 ChatScreen 自己插消息，
-    // 这里跳过 —— 否则同一条会进两次。
+    // 2026-12-14：不再傻等 3 分钟 —— bootstrap 每 2 秒带回服务端「有主动消息未读」指令
+    // （ProactiveHint.seq 变化），这里看到新指令立刻去拉 /v1/proactive/pending；
+    // 没指令时保持 3 分钟兜底；未读还没 ack 成功就每 15 秒重试一次。
+    // 当前正打开的那个会话也照常拉：写完盘后自增 Api.convExternalTick，让 ChatScreen
+    // 重新读盘（和悬浮窗写盘同一套机制），未读清零、不弹横幅。
     val bannerQueue = remember { androidx.compose.runtime.mutableStateListOf<BannerItem>() }
     LaunchedEffect(Unit) {
+        var lastSeq = -1L
+        var lastPollAt = 0L
         while (true) {
-            val openPid = page?.let {
-                if (it.startsWith("chat:")) it.removePrefix("chat:") else null
-            }
-            val targets = com.aevis.android.core.LocalPersonaStore.all()
-                .filter { com.aevis.android.core.ChatPrefs.proactiveOn(it.id) }
-            targets.forEach { p ->
-                if (openPid == p.id) return@forEach
-                val items = withContext(Dispatchers.IO) { Api.proactivePending(p.id) }
-                if (items.isEmpty()) return@forEach
-                withContext(Dispatchers.IO) {
-                    val conv = Api.loadConv(p.id).toMutableList()
-                    items.forEach {
-                        conv.add(Api.Msg(role = "assistant", content = it.text, proactive = true))
+            val nowMs = System.currentTimeMillis()
+            val seqNow = com.aevis.android.core.ProactiveHint.seq
+            val hinted = seqNow != lastSeq
+            val retry = com.aevis.android.core.ProactiveHint.unread > 0 &&
+                nowMs - lastPollAt >= 15_000L
+            if (hinted || retry || nowMs - lastPollAt >= 3 * 60 * 1000L) {
+                lastSeq = seqNow
+                lastPollAt = nowMs
+                val openPid = page?.let {
+                    if (it.startsWith("chat:")) it.removePrefix("chat:") else null
+                }
+                val targets = com.aevis.android.core.LocalPersonaStore.all()
+                    .filter {
+                        com.aevis.android.core.ChatPrefs.proactiveOn(it.id) ||
+                            com.aevis.android.core.ProactiveHint.hasPid(it.id)
                     }
-                    Api.saveConv(p.id, conv)
-                    Api.proactiveAck(items.map { it.id })
-                }
-                com.aevis.android.core.ChatPrefs.bumpProactiveUnread(p.id, items.size)
-                if (com.aevis.android.core.ChatPrefs.msgBanner &&
-                    bannerQueue.size < 3 && items.isNotEmpty()
-                ) {
-                    bannerQueue.add(
-                        BannerItem(p.id, p.name, p.avatar, items.first().text)
-                    )
+                // 服务端有未读、但本机已经没有这个人设（被删/换机）的角色：拉出来直接 ack 掉，
+                // 否则服务端 unread 永远 >0，bootstrap 每 2 秒都在催。
+                val localIds = targets.map { it.id }.toSet()
+                com.aevis.android.core.ProactiveHint.pids()
+                    .filter { it.isNotBlank() && it !in localIds }
+                    .forEach { pid ->
+                        val orphan = withContext(Dispatchers.IO) { Api.proactivePending(pid) }
+                        if (orphan.isNotEmpty()) {
+                            withContext(Dispatchers.IO) { Api.proactiveAck(orphan.map { it.id }) }
+                        }
+                    }
+                targets.forEach { p ->
+                    val items = withContext(Dispatchers.IO) { Api.proactivePending(p.id) }
+                    if (items.isEmpty()) return@forEach
+                    withContext(Dispatchers.IO) {
+                        val conv = Api.loadConv(p.id).toMutableList()
+                        items.forEach {
+                            conv.add(Api.Msg(role = "assistant", content = it.text, proactive = true))
+                        }
+                        Api.saveConv(p.id, conv)
+                        Api.proactiveAck(items.map { it.id })
+                    }
+                    if (openPid == p.id) {
+                        // 正开着这个会话：通知聊天页重新读盘，不弹横幅/角标
+                        runCatching { Api.convExternalTick.intValue++ }
+                        com.aevis.android.core.ChatPrefs.clearProactiveUnread(p.id)
+                    } else {
+                        com.aevis.android.core.ChatPrefs.bumpProactiveUnread(p.id, items.size)
+                        if (com.aevis.android.core.ChatPrefs.msgBanner &&
+                            bannerQueue.size < 3 && items.isNotEmpty()
+                        ) {
+                            bannerQueue.add(
+                                BannerItem(p.id, p.name, p.avatar, items.first().text)
+                            )
+                        }
+                    }
                 }
             }
-            kotlinx.coroutines.delay(3 * 60 * 1000L)
+            kotlinx.coroutines.delay(1_000L)
         }
     }
 
@@ -738,7 +780,7 @@ fun Shell(onSignOut: () -> Unit) {
 
     /** Dock 切 tab 同理：先让按压和胶囊动效走完再换内容。*/
     fun tabLater(i: Int) {
-        if (navLock || i == idx) return
+        if (navLock || i == tabIdx) return
         navLock = true
         val mine = ++navSeq
         scope.launch {
@@ -822,13 +864,13 @@ fun Shell(onSignOut: () -> Unit) {
                                 // 2026-11-24「Dock 怪怪的」：非玻璃模式下也用语义磨砂底，
                                 // 跟弹窗/卡片一套质感，不再是突兀的一条实色胶囊。
                                 .background(dockSkin?.barFill ?: frostedSheetColor())
+                                // 照壳：白底/磨砂 + 1dp 暖灰描边（#EEEBE4）
                                 .border(
-                                    if (dockSkin == null) 0.5.dp else 1.dp,
-                                    dockSkin?.cardStroke
-                                        ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                    1.dp,
+                                    dockSkin?.cardStroke ?: V2.cardStroke,
                                     squircle(33.dp)
                                 )
-                                .padding(horizontal = 8.dp)
+                                .padding(horizontal = 6.dp)
                         ) {
                             val itemW: Dp = maxWidth / tabs.size
                             // 2026-11-24：指示器改"稳一点"的滑动 —— 原来的果冻
@@ -842,22 +884,15 @@ fun Shell(onSignOut: () -> Unit) {
                                 ),
                                 label = "dockPos"
                             )
-                            Box(
-                                Modifier
-                                    .offset { androidx.compose.ui.unit.IntOffset((itemW * pos).roundToPx(), 0) }
-                                    .width(itemW)
-                                    .fillMaxHeight()
-                                    .padding(horizontal = 5.dp, vertical = 9.dp)
-                                    .clip(squircle(24.dp))
-                                    .background(V2.accent.copy(alpha = 0.15f))
-                            )
-
+                            // 2026-12-17 照壳：选中指示块不再是淡紫透明胶囊，
+                            // 改成 mempan `background_nav_indicator` —— 底部 1.5~2dp 圆头绿短下划线，
+                            // 仍然跟着 `pos` 在两格之间滑动（保留原果冻位移）。
                             Row(
                                 Modifier.fillMaxSize(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 tabs.forEachIndexed { i, t ->
-                                    val on = idx == i
+                                    val on = tabIdx == i
                                     val tint = if (on) V2.accent
                                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
                                     // 2026-11-24：选中放大收敛到 1.08、阻尼调高，
@@ -873,48 +908,71 @@ fun Shell(onSignOut: () -> Unit) {
                                     Box(
                                         // 切 tab 也等按压走完（tabLater）：先让图标/胶囊的
                                         // 动效起步，再换内容，不然切 tab 是"瞬移"
-                                        Modifier.weight(1f).fillMaxHeight().tapable { tabLater(i) },
+                                        Modifier.weight(1f).fillMaxHeight()
+                                            // 底下留给 2dp 绿色短下划线
+                                            .padding(bottom = 11.dp)
+                                            .tapable { tabLater(i) },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Row(
-                                            Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                        // 照壳 mempan 底栏：图标在上、文案在下（5 格都带字），
+                                        // 选中 = 鼠尾草绿 + SemiBold，未选中 = onSurface 42%
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
                                         ) {
                                             Box(Modifier.graphicsLayer {
                                                 scaleX = iconScale; scaleY = iconScale
                                             }) {
-                                                // 「我」tab 的未读小红点（只一个点，不显示数字）
-                                                if (t.id == "me" && com.aevis.android.core.InboxBadge.hasUnread) {
+                                                // 「设置」tab（原「我」）的未读小红点
+                                                if (t.id == "settings" && com.aevis.android.core.InboxBadge.hasUnread) {
                                                     Box(
                                                         Modifier.align(Alignment.TopEnd)
-                                                            .offset(x = 3.dp, y = (-1).dp)
+                                                            .offset(x = 4.dp, y = (-2).dp)
                                                             .size(6.dp)
                                                             .clip(CircleShape)
                                                             .background(V2.alert)
                                                     )
                                                 }
                                                 when (t.id) {
+                                                    "home" -> IcHome(tint, 22.dp)
                                                     "chat" -> IcChat(tint, 22.dp)
-                                                    "contacts" -> IcPeople(tint, 22.dp)
-                                                    "discover" -> IcCompass(tint, 22.dp)
-                                                    else -> IcPerson(tint, 22.dp)
+                                                    "moments" -> IcMoments(tint, 22.dp)
+                                                    "music" -> IcMusic(tint, 22.dp)
+                                                    else -> IcGear(tint, 22.dp)
                                                 }
                                             }
-                                            // 只有选中项带文字（窄屏 + 大字体时不撑爆）
-                                            if (on) {
-                                                Spacer(Modifier.width(6.dp))
-                                                Text(
-                                                    tr(t.title),
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = tint,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                tr(t.title),
+                                                fontSize = 11.sp,
+                                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = tint,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
                                     }
                                 }
+                            }
+
+                            // 选中项底部的绿色短下划线（mempan navigation indicator）
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .offset {
+                                        androidx.compose.ui.unit.IntOffset(
+                                            (itemW * pos).roundToPx(), 0
+                                        )
+                                    }
+                                    .width(itemW)
+                                    .padding(bottom = 7.dp),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                Box(
+                                    Modifier.width(20.dp).height(2.dp)
+                                        .clip(RoundedCornerShape(1.dp))
+                                        .background(V2.accent)
+                                )
                             }
                         }
                     }
@@ -926,7 +984,7 @@ fun Shell(onSignOut: () -> Unit) {
                         OfflineBar(Modifier.align(Alignment.BottomCenter))
                     }
                     AnimatedContent(
-                        targetState = idx,
+                        targetState = tabIdx,
                         transitionSpec = {
                             // 2026-12-12：用户「切换的那些动效，我们都感觉好怪怪的」——
                             // 之前的 1/12 宽横移被否掉了。改成**零位移**的淡 + 微缩放，
@@ -957,19 +1015,20 @@ fun Shell(onSignOut: () -> Unit) {
                           )
                       ) {
                         PageBackdrop {
-                        when (i) {
+                        // 2026-12-17 照壳：按 tab id 分发（不再按下标 —— 开关会让下标漂移）
+                        when (tabs.getOrNull(i)?.id) {
                             // 所有"点了就跳"的入口都走 goLater：等按压的果冻弹回来再推页
-                            // （用户原话是点通知时的观感，所以「我」页这几行尤其要对）
-                            0 -> HomeTab(
+                            // （用户原话是点通知时的观感，所以首页/设置页这几行尤其要对）
+                            "home" -> HomeTab(
                                 onOpenPage = { goLater(it) },
                                 // 「查看全部 N 个 →」跳到聊天 tab（首页自己切不了 tab）
-                                onOpenChatList = { tabLater(1) },
+                                onOpenChatList = { if (chatTabIdx >= 0) tabLater(chatTabIdx) },
                                 chatTabOn = chatTabOn,
                                 bottomInset = dockHeight
                             )
-                            1 -> ChatTab(
-                                // 「去人设广场」必须跳 `plaza`（标题「人设广场」），
-                                // 别跳 `mall` —— 那是「商城」的入口，点了「去广场」看到「商城」是同一类错位
+                            // 「去人设广场」必须跳 `plaza`（标题「人设广场」），
+                            // 别跳 `mall` —— 那是「商城」的入口，点了「去广场」看到「商城」是同一类错位
+                            "chat" -> ChatTab(
                                 onFindMore = { goLater("plaza") },
                                 onOpenChat = { pid -> goLater("chat:" + pid) },
                                 onCreatePersona = { goLater("personanew") },
@@ -981,7 +1040,18 @@ fun Shell(onSignOut: () -> Unit) {
                                     goLater("groupprofile:" + gid)
                                 }
                             )
-
+                            // 动态：原二级页 `moments` 升为一级 tab（asTab 去掉返回键、标题「动态」）；
+                            // 页内返回箭头（若有）回主页 tab，二级页路由 `page="moments"` 仍可直达。
+                            "moments" -> MomentsScreen(
+                                onBack = { tabLater(homeTabIdx) },
+                                asTab = true
+                            )
+                            // 音乐：原二级页 `music` 升为一级 tab；顶栏返回回主页 tab，
+                            // 二级页路由 `page="music"` 仍可直达（SubPageHost 未动）。
+                            "music" -> MusicScreen(
+                                onBack = { tabLater(homeTabIdx) }
+                            )
+                            // 设置：原「我」tab 内容（账号 / 配置 / 系统 分组卡）直接复用
                             else -> MeTab(
                                 onSignOut = onSignOut,
                                 onOpenInbox = { goLater("inbox") },
@@ -1217,7 +1287,7 @@ fun Shell(onSignOut: () -> Unit) {
     // 133：应用内新消息横幅（浮在最上层，不抢焦点）
     MessageBannerHost(bannerQueue) { pid ->
         com.aevis.android.core.ChatPrefs.clearProactiveUnread(pid)
-        tabLater(1)
+        if (chatTabIdx >= 0) tabLater(chatTabIdx)
         goLater("chat:" + pid)
     }
 
@@ -1849,8 +1919,22 @@ private fun HomeTab(
     // 2026-12-12（Phase 2）：回前台重拉云端数据的信号。**先读值再当 key**，
     // 不能写成 `LaunchedEffect(CloudSync.epoch.intValue)` 里再去读（那样不会重组）。
     val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
+    // 2026-12-13：账号变化信号。换账号后首页的昵称 / 头像 / 墨点 / 好友列表都要重读，
+    // 否则 B 登录第一眼看到的是 A 的名字和余额（本地缓存现在都按账号分，重读就是 B 的）。
+    val scopeTick = com.aevis.android.core.AccountScope.epoch
 
-    LaunchedEffect(syncEpoch) {
+    LaunchedEffect(scopeTick) {
+        me = Api.cachedMe()
+        val w0 = runCatching { com.aevis.android.core.ColdCache.loadWallet(homeCtx) }.getOrNull()
+        points = w0?.points ?: -1
+        member = w0?.member
+        quota = runCatching { com.aevis.android.core.ColdCache.loadQuota(homeCtx) }.getOrNull()
+        persons = withContext(Dispatchers.IO) {
+            runCatching { PersonaLib.localList() }.getOrElse { emptyList() }
+        }
+    }
+
+    LaunchedEffect(syncEpoch, scopeTick) {
         // ⚠️ 刷新失败一律**不写 state**（保留上一次的值）：用户最不能接受的是「刷一下变空白」。
         runCatching { Api.me() }.getOrNull()?.let { m ->
             me = m
@@ -2506,8 +2590,11 @@ private fun ChatTab(
     // 用户要求「广场只浏览，下载才进我的」，所以这里只该有
     // **下载到本地的 + 我自己创建的**，广场上没下载的一个都不该出现。
     // 1.1.120：订阅本地人设版本 —— 编辑页改完名字/头像回到列表，标题和头像立刻重读。
+    // 2026-12-13：再订阅「账号变化」—— A 退出 / B 登录后，这里必须**重新从本机读**，
+    // 否则列表里还挂着 A 的会话（本地数据已按账号分键，重读拿到的就是 B 那份）。
     val personaStoreVer = LocalPersonaStore.version
-    LaunchedEffect(personaStoreVer) {
+    val scopeTick = com.aevis.android.core.AccountScope.epoch
+    LaunchedEffect(personaStoreVer, scopeTick) {
         groups = GroupStore.all()
         list = withContext(Dispatchers.IO) {
             runCatching { PersonaLib.localList() }.getOrElse { emptyList() }
@@ -2603,7 +2690,9 @@ private fun ChatTab(
         // 会话顺序信号（2026-12-12）：saveConv 每写一次 ++，下面 mixed 和「最后一句」都靠它破缓存。
         // ⚠️ 必须加进 remember 的 key，否则聊完回来 persons/groups/q 都没变 → 缓存命中 → 顺序冻住。
         val orderTick = ConvOrderTick.value
-        val mixed = remember(persons, groups, q, sortTick, orderTick) {
+        // 2026-12-13：`scopeTick` 也要进 key —— 两个账号人设列表都为空时 persons/groups 相等，
+        // 光靠它们破不了缓存，列表会保留上一个账号的排序和预览。
+        val mixed = remember(persons, groups, q, sortTick, orderTick, scopeTick) {
             val out = ArrayList<ChatListRow>()
             // 删过的会话（2026-12-12）：读一次就够，别每行都解一遍 JSON
             val dead = Api.deletedConvPids().toSet()
@@ -3466,7 +3555,8 @@ private fun MeTab(
             .verticalScroll(rememberScrollState())
     ) {
         // 2026-12-12：右上角「刷新」—— 手动重拉云端数据（Header 本来就有 trailing 槽，没改布局）。
-        Header("我", trailing = {
+        // 2026-12-17 照壳：底栏最后一格是「设置」（原「我」），标题跟着换
+        Header("设置", trailing = {
             Box(
                 Modifier.size(34.dp).clip(CircleShape)
                     .background(ink.copy(alpha = 0.045f))
@@ -3676,7 +3766,8 @@ private fun MeGroupLabel(text: String) {
 /** 分组卡片：跟 `V2Card` 同材质，只有圆角按「我」页的规格收到 18dp。*/
 @Composable
 private fun MeCard(content: @Composable ColumnScope.() -> Unit) {
-    val shape = squircle(18.dp)
+    // 照壳：圆角 16 + 1dp 暖灰描边（#EEEBE4），与 V2Card 同一套纸质卡材质
+    val shape = squircle(V2.cardRadius)
     val skin = appSkin()
     Column(
         Modifier.fillMaxWidth()
@@ -3684,9 +3775,8 @@ private fun MeCard(content: @Composable ColumnScope.() -> Unit) {
             .clip(shape)
             .background(skin?.cardFill ?: MaterialTheme.colorScheme.surface)
             .border(
-                if (skin == null) 0.5.dp else 1.dp,
-                skin?.cardStroke
-                    ?: MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                1.dp,
+                skin?.cardStroke ?: V2.cardStroke,
                 shape
             ),
         content = content

@@ -43,3 +43,8 @@ android/replay_pid*.log
 android/.kotlin/
 android/_*.log
 *.bak-*
+
+# 节点运维脚本与构建产物（2026-12-17 加入：814 文件 / 1.03GB，含凭据，绝不入库）
+build_user/
+_bk/
+snapshot/

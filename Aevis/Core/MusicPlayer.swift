@@ -531,10 +531,22 @@ final class MusicPlayer: NSObject, ObservableObject {
     }
 
     /// 唱到第几句了。没有就是 nil。
+    ///
+    /// ## 为什么要**提前**一点（2026-12 用户点名）
+    /// 用户原话：「歌词高亮慢半拍，听到的时候字还没到位置」。
+    ///
+    /// 这不是时间轴错了，是**动效本身要时间**：滚到下一行要 0.28 秒、
+    /// 字号从 15 变 18 再叠一层，等眼睛看见的时候已经唱过去半个字了。
+    /// 所以比较时用 `progress + lookAhead` —— 等于把整条歌词轴**整体提前**一点点。
+    ///
+    /// 0.25 秒是"刚好跟手"的那一档：再小还是慢、再大就会在上一句还没唱完时
+    /// 抢先跳到下一句。用户要调就改这一个常量（0.1~0.5 之间都合理）。
+    static let lyricLookAhead: Double = 0.25
+
     var lyricCursor: Int? {
         let lines = lyricLines
         guard !lines.isEmpty else { return nil }
-        return lines.lastIndex(where: { $0.time <= progress + 0.2 })
+        return lines.lastIndex(where: { $0.time <= progress + Self.lyricLookAhead })
     }
 
     /// 当前这一句歌词（去掉时间轴）。ta可以就着这句吐槽。

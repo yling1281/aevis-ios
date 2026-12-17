@@ -42,6 +42,10 @@ object DiaryStore {
     private fun prefs(): android.content.SharedPreferences? =
         ctxRef?.getSharedPreferences(P, Context.MODE_PRIVATE)
 
+    /** 2026-12-13：日记按账号分（`rows#<key>`）—— A 的日记不该出现在 B 的日记本里。*/
+    private fun rowsKey(): String =
+        ctxRef?.let { AccountScope.pkey(it, "rows") } ?: "rows"
+
     private fun today() = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
         .format(java.util.Date())
 
@@ -65,7 +69,7 @@ object DiaryStore {
     }
 
     fun list(pid: String? = null, kind: String = "day"): List<Entry> {
-        val raw = prefs()?.getString("rows", "") ?: return emptyList()
+        val raw = prefs()?.getString(rowsKey(), "") ?: return emptyList()
         if (raw.isBlank()) return emptyList()
         val out = ArrayList<Entry>()
         runCatching {
@@ -99,7 +103,7 @@ object DiaryStore {
                     .put("content", it.content).put("at", it.at)
             )
         }
-        prefs()?.edit()?.putString("rows", arr.toString())?.apply()
+        prefs()?.edit()?.putString(rowsKey(), arr.toString())?.apply()
     }
 
     fun has(pid: String, date: String, kind: String): Boolean =

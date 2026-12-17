@@ -26,6 +26,14 @@ object ColdCache {
      */
     private const val TTL_S = 24L * 3600
 
+    /**
+     * 2026-12-13：额度 / 余额 / 会员态是**账号的钱**，缓存槽必须按账号分。
+     *
+     * 商品目录是公开的，不分（换账号价格的一样）。
+     * 老的裸槽（`cold_quota_v1`）留着不管 —— 一天 TTL，下一次预拉就补到新槽里了。
+     */
+    private fun k(ctx: Context, base: String): String = AccountScope.pkey(ctx, base)
+
     /** 后台预拉所有数据（在 IO 线程调用）。单项失败不影响其它项。*/
     fun prefetch(ctx: Context) {
         // 广场 + 表情
@@ -114,12 +122,12 @@ object ColdCache {
                 .put("est_messages", q.estMessages)
                 // 2026-11-27：额度按 token 讲，冷启动也要能显示「约 N 万 token」
                 .put("tokens_left", q.tokensLeft).put("pack_pct", q.packPct).toString()
-            CacheSig.put(ctx, K_QUOTA, payload, TTL_S)
+            CacheSig.put(ctx, k(ctx, K_QUOTA), payload, TTL_S)
         }
     }
 
     fun loadQuota(ctx: Context): Api.QuotaState? {
-        val raw = CacheSig.get(ctx, K_QUOTA) ?: return null
+        val raw = CacheSig.get(ctx, k(ctx, K_QUOTA)) ?: return null
         return runCatching {
             val o = JSONObject(raw)
             Api.QuotaState(
@@ -144,12 +152,12 @@ object ColdCache {
                         .put("plan_end", m.planEnd).put("week_start", m.weekStart)
                 )
             }
-            CacheSig.put(ctx, K_WALLET, o.toString(), TTL_S)
+            CacheSig.put(ctx, k(ctx, K_WALLET), o.toString(), TTL_S)
         }
     }
 
     fun loadWallet(ctx: Context): Api.Wallet? {
-        val raw = CacheSig.get(ctx, K_WALLET) ?: return null
+        val raw = CacheSig.get(ctx, k(ctx, K_WALLET)) ?: return null
         return runCatching {
             val o = JSONObject(raw)
             val m = o.optJSONObject("member")

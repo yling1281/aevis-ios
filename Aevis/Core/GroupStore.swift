@@ -48,14 +48,23 @@ final class GroupStore: ObservableObject {
 
     /// 建一个群。
     ///
-    /// - 名字去首尾空白；成员去重、并且**至少要 2 个人**（一个 AI 的群不叫群聊）。
+    /// - 名字去首尾空白；**留空就用成员名字拼**（参考截图的行为：
+    ///   群名不填 ⇒ 群里直接叫「季焚时、左见、load」）。拼出来还是空
+    ///   （成员都没起名字）才用「未命名群聊」。
+    /// - 成员去重、**至少 2 个人**（一个 AI 的群不叫群聊）、**最多 12 个**。
     /// - 不满足条件时返回 `nil`，界面据此提示，别静默失败。
+    ///
+    /// - Parameter fallbackName: 群名留空时用来拼名字的成员名（按 `memberIDs` 顺序）。
+    ///   由调用方（`NewGroupView`）从 `PersonaStore` 取好传进来 ——
+    ///   `GroupStore` 不认识人设，别在这里再引一层依赖。
     @discardableResult
-    func create(name: String, memberIDs: [UUID]) -> ChatGroup? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    func create(name: String, memberIDs: [UUID], fallbackName: [String] = []) -> ChatGroup? {
         var seen = Set<UUID>()
         let members = memberIDs.filter { seen.insert($0).inserted }
-        guard !trimmed.isEmpty, members.count >= 2 else { return nil }
+        guard members.count >= 2, members.count <= ChatGroup.memberLimit else { return nil }
+
+        var trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { trimmed = ChatGroup.joinedName(fallbackName) }
 
         let group = ChatGroup(name: trimmed, memberIDs: members)
         groups.append(group)
@@ -63,15 +72,55 @@ final class GroupStore: ObservableObject {
         return group
     }
 
-    /// 改一个群（名字 / 成员）。成员同样去重、至少 2 个；不合法就原样不动。
+    /// 改一个群（名字 / 成员 / 公告 / 头像）。成员同样去重、2…12 个；不合法就原样不动。
+    ///
+    /// ⚠️ 名字允许留空 —— 空名字在界面上会退回「成员名拼接」/「未命名群聊」，
+    ///    比"改名字时清空了就保存不了"友好。
     func update(_ group: ChatGroup) {
         var next = group
         next.name = next.name.trimmingCharacters(in: .whitespacesAndNewlines)
         var seen = Set<UUID>()
         next.memberIDs = next.memberIDs.filter { seen.insert($0).inserted }
-        guard !next.name.isEmpty, next.memberIDs.count >= 2 else { return }
+        guard next.memberIDs.count >= 2,
+              next.memberIDs.count <= ChatGroup.memberLimit else { return }
         guard let index = groups.firstIndex(where: { $0.id == next.id }) else { return }
         groups[index] = next
+        save()
+    }
+
+    /// 加成员（群设置里的「加成员」）。超出上限的部分直接丢掉，返回真正加进去几个。
+    @discardableResult
+    func addMembers(_ ids: [UUID], to groupID: UUID) -> Int {
+        guard let index = groups.firstIndex(where: { $0.id == groupID }) else { return 0 }
+        var group = groups[index]
+        var existing = Set(group.memberIDs)
+        var added = 0
+        for id in ids where !existing.contains(id) {
+            guard group.memberIDs.count < ChatGroup.memberLimit else { break }
+            group.memberIDs.append(id)
+            existing.insert(id)
+            added += 1
+        }
+        guard added > 0 else { return 0 }
+        groups[index] = group
+        save()
+        return added
+    }
+
+    /// 改群公告（超 300 字按 300 裁 —— 界面上也有计数器，两边口径一致）。
+    func setAnnouncement(_ text: String, for groupID: UUID) {
+        guard let index = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        let clipped = String(text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .prefix(ChatGroup.announcementLimit))
+        guard groups[index].announcement != clipped else { return }
+        groups[index].announcement = clipped
+        save()
+    }
+
+    /// 换群头像（传 nil 就是恢复默认图标）。
+    func setAvatar(_ data: Data?, for groupID: UUID) {
+        guard let index = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        groups[index].avatarData = data
         save()
     }
 

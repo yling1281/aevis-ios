@@ -128,36 +128,16 @@ struct ShopView: View {
     }
 
     // MARK: 顶栏
+    //
+    // 2026-12：换成全 App 统一的自绘磨砂顶栏（`AevisTopBar`）——
+    // 左上「‹ 商城」胶囊、右边不放按钮。参考图里二级页都是这个形态。
+    // 它不在 `ScrollView` 里，所以往下滑的时候钉在顶部。
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Button {
-                dismiss()
-            } label: {
-                // 2026-11-13 用户：「返回键有点怪怪的」——
-                // 原来是一个 36×36 的圆底 + 一根箭头，跟系统返回键不是一个东西，
-                // 而且圆底和左边的 18pt 留白没对齐。改成 iOS 原生的「‹ 返回」。
-                HStack(spacing: 2) {
-                    Image(systemName: "chevron.left")
-                        .font(.aevis(16, weight: .semibold))
-                    Text("返回").font(.aevis(16))
-                }
-                .foregroundStyle(V2.accent)
-                .frame(height: 36)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("商城").font(.aevis(22, weight: .bold))
-                Text("人设 · 表情包 · 音色").font(.aevis(11.5)).foregroundStyle(V2.dim(0.42))
-            }
-            Spacer()
-        }
-        .padding(.horizontal, V2.gutter)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
+        AevisTopBar(title: "商城",
+                    subtitle: "人设 · 表情包 · 音色",
+                    backTitle: "商城",
+                    onBack: { dismiss() })
     }
 
     // MARK: 搜索
@@ -262,13 +242,16 @@ struct ShopView: View {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
                                     GridItem(.flexible(), spacing: 12)],
                           spacing: 14) {
-                    ForEach(filteredPersonas) { p in
+                    // 2026-12：进场不再是「数字往上跳」那种，改成跟其他页一致的
+                    // 「微微上浮 + 淡入」，按格子顺序 30ms 一个错开。
+                    ForEach(Array(filteredPersonas.enumerated()), id: \.element.id) { index, p in
                         NavigationLink {
                             ShopPersonaDetail(persona: p)
                         } label: {
                             ShopPersonaCard(persona: p)
                         }
                         .buttonStyle(.plain)
+                        .aevisStagger(index)
                     }
                 }
                 .padding(.horizontal, V2.gutter)
@@ -291,13 +274,14 @@ struct ShopView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 12) {
-                    ForEach(filteredPacks) { pack in
+                    ForEach(Array(filteredPacks.enumerated()), id: \.element.id) { index, pack in
                         Button {
                             openPack = pack
                         } label: {
                             ShopPackCard(pack: pack)
                         }
                         .buttonStyle(.plain)
+                        .aevisStagger(index)
                     }
                 }
                 .padding(.horizontal, V2.gutter)
@@ -322,7 +306,7 @@ struct ShopView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    ForEach(voices) { v in
+                    ForEach(Array(voices.enumerated()), id: \.element.id) { index, v in
                         ShopVoiceRow(
                             voice: v,
                             selected: settings.ttsVoice == v.id,
@@ -330,6 +314,7 @@ struct ShopView: View {
                             onPreview: { preview(v) },
                             onSelect: { settings.ttsVoice = v.id }
                         )
+                        .aevisStagger(index)
                     }
                 }
                 .padding(.horizontal, V2.gutter)

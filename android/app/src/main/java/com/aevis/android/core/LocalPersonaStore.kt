@@ -23,6 +23,13 @@ object LocalPersonaStore {
     private const val K = "items"
     private var sp: android.content.SharedPreferences? = null
 
+    /** 2026-12-13：键要按账号分（`items#<账号>`），所以得留着 Context。*/
+    private var ctxRef: android.content.Context? = null
+
+    /** 本账号的键：`items#<key>`。Context 还没 init 时退化成裸键（此时也读不到数据）。*/
+    private fun itemsKey(): String =
+        ctxRef?.let { AccountScope.pkey(it, K) } ?: K
+
     /**
      * **改动版本号**（1.1.120）：本地库是 SharedPreferences，不是 State/Flow，
      * 写完盘 UI 不会自己重组 —— 以前「改完人名/头像，返回列表还是旧的」就是这个原因。
@@ -34,6 +41,7 @@ object LocalPersonaStore {
         private set
 
     fun init(ctx: Context) {
+        ctxRef = ctx.applicationContext
         sp = ctx.getSharedPreferences(F, Context.MODE_PRIVATE)
         // 首次启动：把广场里"看起来是我自己的"清掉 —— 之前 bug 把全站人设灌进来了。
         // 用版本号标记，只清一次，别把用户真下载的删掉。
@@ -55,7 +63,7 @@ object LocalPersonaStore {
     )
 
     private fun readAll(): MutableList<Item> {
-        val raw = sp?.getString(K, "") ?: ""
+        val raw = sp?.getString(itemsKey(), "") ?: ""
         if (raw.isBlank()) return mutableListOf()
         return try {
             val arr = JSONArray(raw)
@@ -94,7 +102,7 @@ object LocalPersonaStore {
                     .put("updatedAt", it.updatedAt)
             )
         }
-        sp?.edit()?.putString(K, arr.toString())?.apply()
+        sp?.edit()?.putString(itemsKey(), arr.toString())?.apply()
     }
 
     fun all(): List<Item> = readAll().sortedByDescending { it.updatedAt }

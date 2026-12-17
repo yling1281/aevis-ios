@@ -38,30 +38,34 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                if let activeFocus {
-                    // 「我」那一页点进来的**直达模式**：只显示那一张卡。
-                    // 否则用户为了改一项，还要在 20 多张卡里再找一遍。
-                    card(activeFocus)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                } else {
-                    VStack(alignment: .leading, spacing: 22) {
-                        ForEach(sections) { section in
-                            sectionView(section)
+            VStack(spacing: 0) {
+                // 2026-12：设置页（用户眼里的「工具」页）也换成自绘磨砂顶栏。
+                // 左上胶囊写着这一页的名字，点它关掉；不在滚动区里 ⇒ 下滑时固定。
+                AevisTopBar(backTitle: "设置", onBack: { dismiss() })
+
+                ScrollView {
+                    if let activeFocus {
+                        // 「我」那一页点进来的**直达模式**：只显示那一张卡。
+                        // 否则用户为了改一项，还要在 20 多张卡里再找一遍。
+                        card(activeFocus)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .aevisStagger(0)
+                    } else {
+                        VStack(alignment: .leading, spacing: 22) {
+                            ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+                                sectionView(section)
+                                    // 每组错开 40ms 上浮淡入（进页动效）
+                                    .aevisStagger(index, step: 0.04)
+                            }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
                 }
             }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
-            }
+            .v2Page()
+            .toolbar(.hidden, for: .navigationBar)
             .confirmationDialog(
                 "清空所有对话记录？",
                 isPresented: $showClearConfirm,
@@ -115,7 +119,9 @@ struct SettingsView: View {
             CardSection(id: "her", title: "\(Pronoun.current)",
                         keys: ["persona", "voice", "memory", "moments", "proactive"]),
             CardSection(id: "chat", title: "聊天",
-                        keys: ["myprofile", "bubbles", "emoji", "chat"]),
+                        // ⭐ `chatconfig` 排在最前：气泡颜色 / 字号 / 头像开关
+                        //    现在集中在那**一页**里（2026-12 的「聊天配置」）。
+                        keys: ["chatconfig", "myprofile", "bubbles", "emoji", "chat"]),
             CardSection(id: "look", title: "外观",
                         keys: ["appearance"]),
             CardSection(id: "brain", title: "模型与联网",
@@ -148,6 +154,7 @@ struct SettingsView: View {
     private func card(_ key: String) -> some View {
         switch key {
         case "persona": personaCard
+        case "chatconfig": chatConfigCard
         case "myprofile": MyProfileCard()
         case "bubbles": BubbleSettingsCard()
         case "emoji": EmojiCard()
@@ -243,6 +250,53 @@ struct SettingsView: View {
     }
 
     // MARK: - ta
+
+    /// 「聊天配置」入口卡 —— 一个二级页的入口，不是设置项本身。
+    ///
+    /// 用户 2026-12：「气泡颜色、字号、显不显示对方头像，放到聊天配置里」。
+    /// 三样东西散在「气泡」「外观」两张卡里，改一项要来回跳；现在收成一页。
+    private var chatConfigCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            cardTitle("聊天配置")
+
+            NavigationLink {
+                ChatConfigView()
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(settings.accentColor)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: AevisRadius.chip, style: .continuous)
+                                .fill(settings.accentColor.opacity(0.12))
+                        )
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("气泡颜色 · 字号 · 头像")
+                            .font(.aevis(15.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text("当前字号 \(String(format: "%.1f", settings.bubbleFontSize)) pt"
+                             + (settings.showAiAvatar ? " · 显示对方头像" : " · 不显示对方头像"))
+                            .font(.aevis(12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .aevisGlass(cornerRadius: 20)
+    }
 
     private var personaCard: some View {
         VStack(alignment: .leading, spacing: 0) {

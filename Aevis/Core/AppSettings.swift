@@ -386,6 +386,8 @@ final class AppSettings: ObservableObject {
         static let aiBubble = "aevis.aiBubble"
         static let showMyAvatar = "aevis.showMyAvatar"
         static let showAiAvatar = "aevis.showAiAvatar"
+        /// ⭐ 气泡字号（2026-12「聊天配置」里的那一档）。以前是写死的 15.5/17.5。
+        static let bubbleFontSize = "aevis.bubbleFontSize"
         static let cornerScale = "aevis.cornerScale"
         static let tintStrength = "aevis.tintStrength"
         static let fontColorIndex = "aevis.fontColorIndex"
@@ -855,6 +857,16 @@ final class AppSettings: ObservableObject {
     /// 聊天里显不显示 ta 的头像。
     @Published var showAiAvatar: Bool {
         didSet { UserDefaults.standard.set(showAiAvatar, forKey: Key.showAiAvatar) }
+    }
+
+    /// 聊天气泡的字号（pt）。**「聊天配置」里可以直接拖**，立刻生效。
+    ///
+    /// 范围定在 13~19：
+    /// - 12 以下中文在气泡里挤成一条，读起来累；
+    /// - 20 以上一屏只放得下两三条，聊天页会变成"翻页看字"。
+    /// 简易模式不再走它（那个模式有自己的一套更大的字号），见 `MessageBubble`。
+    @Published var bubbleFontSize: Double {
+        didSet { UserDefaults.standard.set(bubbleFontSize, forKey: Key.bubbleFontSize) }
     }
 
     /// 圆角系数。1.0 是默认，可大可小。
@@ -1708,11 +1720,15 @@ final class AppSettings: ObservableObject {
         ttsAPIKey = Keychain.get(Key.ttsKeychain) ?? ""
         useGlass = defaults.object(forKey: Key.useGlass) as? Bool ?? true
         glassStyle = GlassStyle(rawValue: defaults.string(forKey: Key.glassStyle) ?? "") ?? .standard
-        // 出厂状态：我的气泡实心跟着主题色；ta的气泡玻璃。都能改。
+        // 出厂状态：我的气泡实心跟着主题色；ta 的气泡**实心、跟卡片同色**
+        // （`colorIndex == -2`）。2026-12 用户说气泡「有点透透的」——
+        // 玻璃那档在浅色背景上几乎能看见后面的字，跟旁边的卡片不是一套东西。
+        // 老用户存过的选择一律不动。
         myBubble = Self.loadLook(forKey: Key.myBubble) ?? BubbleLook(style: .solid, colorIndex: -1)
-        aiBubble = Self.loadLook(forKey: Key.aiBubble) ?? BubbleLook(style: .glass, colorIndex: -1)
+        aiBubble = Self.loadLook(forKey: Key.aiBubble) ?? BubbleLook(style: .solid, colorIndex: -2)
         showMyAvatar = defaults.object(forKey: Key.showMyAvatar) as? Bool ?? true
         showAiAvatar = defaults.object(forKey: Key.showAiAvatar) as? Bool ?? true
+        bubbleFontSize = defaults.object(forKey: Key.bubbleFontSize) as? Double ?? 15.5
         cornerScale = defaults.object(forKey: Key.cornerScale) as? Double ?? 1.0
         tintStrength = defaults.object(forKey: Key.tintStrength) as? Double ?? 1.0
         fontColorIndex = defaults.object(forKey: Key.fontColorIndex) as? Int ?? 0
@@ -2033,8 +2049,20 @@ final class AppSettings: ObservableObject {
         return Self.fontColorPalette[index]
     }
 
-    /// 一侧气泡该用哪个颜色。colorIndex 为负就跟随主题色。
+    /// 一侧气泡该用哪个颜色。
+    ///
+    /// - `-2`：**跟卡片同色**（浅色下是卡片白、深色下是卡片黑）——
+    ///   2026-12 起的出厂值，目的是让气泡和列表卡片是同一套材料；
+    /// - `-1`：跟随主题色；
+    /// - `>= 0`：`bubblePalette` 的下标。
     func bubbleColor(_ look: BubbleLook) -> Color {
+        if look.colorIndex == -2 {
+            return Color(UIColor { trait in
+                trait.userInterfaceStyle == .dark
+                    ? UIColor(red: 0.118, green: 0.114, blue: 0.149, alpha: 1) // #1E1D26
+                    : UIColor(red: 1, green: 1, blue: 1, alpha: 1)
+            })
+        }
         guard look.colorIndex >= 0 else { return accentColor }
         let index = min(look.colorIndex, Self.bubblePalette.count - 1)
         return Self.bubblePalette[index]
@@ -2042,6 +2070,7 @@ final class AppSettings: ObservableObject {
 
     /// 给人看的颜色名，界面上标一下当前选的是哪个。
     func bubbleColorName(_ look: BubbleLook) -> String {
+        if look.colorIndex == -2 { return "跟卡片同色" }
         guard look.colorIndex >= 0 else { return "跟随主题色" }
         let index = min(look.colorIndex, Self.bubbleColorNames.count - 1)
         return Self.bubbleColorNames[index]

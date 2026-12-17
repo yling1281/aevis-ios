@@ -43,7 +43,9 @@ final class CompanionRequest: ObservableObject {
             switch self {
             case .call: return "接听"
             case .screenShare: return "让\(Pronoun.current)看"
-            case .listenTogether: return "网易云"
+            // 以前这儿写的是「网易云」—— 那不是"同意"，那是个 App 名，
+            // 用户根本不知道点了会发生什么（2026-12 改）。
+            case .listenTogether: return "一起听"
             }
         }
 
@@ -62,6 +64,12 @@ final class CompanionRequest: ObservableObject {
         /// ta自己写的理由（一句话）。空着就不显示。
         var reason: String
         var at = Date()
+        /// ⭐ 一起听那张卡要显示「听哪首」（2026-12）。
+        ///
+        /// ta 邀请时如果这边正在放歌，就把那一刻的歌曲快照带上 ——
+        /// 卡片上能看见封面和歌名，用户点「一起听」进的就是**这一首**。
+        /// 没在放歌 / 不是一起听 → nil，卡片退回纯文字那种。
+        var song: SongShare? = nil
     }
 
     /// 现在挂着的那条申请。
@@ -76,7 +84,10 @@ final class CompanionRequest: ObservableObject {
     private init() {}
 
     /// ta提出申请。
-    func ask(_ kind: Kind, reason: String) {
+    ///
+    /// - Parameter song: 一起听专用 —— 此刻正在放的歌（`SongShare` 快照）。
+    ///   别的用途传 nil（默认），卡片跟以前一样只有一句话。
+    func ask(_ kind: Kind, reason: String, song: SongShare? = nil) {
         guard pending == nil else { return }
 
         // 你刚说过"不用"，隔几秒又弹一次，那就是骚扰了。
@@ -87,7 +98,8 @@ final class CompanionRequest: ObservableObject {
 
         pending = Item(
             kind: kind,
-            reason: reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            reason: reason.trimmingCharacters(in: .whitespacesAndNewlines),
+            song: song
         )
     }
 

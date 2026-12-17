@@ -26,6 +26,8 @@ struct BubbleTheme {
     var density: Double = 1.0
     /// 聊天主题：微信风走原来的 `AevisBubble`，iMessage 风走独立渲染。
     var theme: ChatTheme = .wechat
+    /// 气泡字号（「聊天配置 → 气泡字号」）。以前写死 15.5，现在可调。
+    var fontSize: Double = 15.5
 }
 
 /// 一通电话留下的记录 —— 微信那种**居中、淡淡的一行小字**。
@@ -86,7 +88,10 @@ struct MessageBubble: View {
     private var look: BubbleLook { isUser ? theme.myLook : theme.aiLook }
     private var color: Color { isUser ? theme.myColor : theme.aiColor }
 
-    private var bubbleFontSize: CGFloat { simpleMode ? 17.5 : 15.5 }
+    /// 字号跟着「聊天配置 → 气泡字号」走（简易模式另有自己的一套：更大、更松）。
+    private var bubbleFontSize: CGFloat {
+        simpleMode ? 17.5 : CGFloat(theme.fontSize)
+    }
     private var horizontalPadding: CGFloat { (simpleMode ? 16 : 14) * CGFloat(theme.density) }
     private var verticalPadding: CGFloat { (simpleMode ? 13 : 10) * CGFloat(theme.density) }
     // 2026-11-13 用户：「对话的头像能不能变大一点」——
@@ -94,8 +99,9 @@ struct MessageBubble: View {
     private var avatarSize: CGFloat { simpleMode ? 38 : 34 }
 
     /// 基础圆角再乘两层系数：全局的 + 这一侧自己的。
+    /// 基数走 `AevisRadius.bubble`（18），不再写裸数字。
     private var bubbleCorner: CGFloat {
-        let base: CGFloat = simpleMode ? 20 : 18
+        let base: CGFloat = simpleMode ? 20 : AevisRadius.bubble
         let scaled = theme.cornerScale * look.cornerScale
         return max(6, base * CGFloat(scaled))
     }
@@ -454,7 +460,7 @@ struct ChatMemberFace {
     var image: UIImage?
 }
 
-/// 群聊顶栏那个头像：两个小人的图标 + 成员数。
+/// 群聊顶栏那个头像：两个小人的图标 + 成员数；**群主换过头像就显示那张图**。
 ///
 /// 为什么不复用 `AevisAvatar(source: .ai)`：那个在没有上传图时会**退回当前联系人
 /// 的头像**，用在群上就成了"顶着某一个人的脸当群头像"，不对。
@@ -462,15 +468,26 @@ struct GroupAvatarBadge: View {
     @ObservedObject private var settings = AppSettings.shared
     var size: CGFloat = 36
     var memberCount: Int = 0
+    /// 群自己的头像（「群设置 → 群头像 → 从相册选一张」）。nil = 默认图标。
+    var image: UIImage? = nil
 
+    /// 头像图解码只做一次（每个 size 一个），别在 body 里反复 `UIImage(data:)`。
     var body: some View {
         ZStack {
-            Circle().fill(settings.accentColor.opacity(0.18))
-            Image(systemName: "person.2.fill")
-                .font(.aevis(size * 0.42, weight: .semibold))
-                .foregroundStyle(settings.accentColor)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    // ⚠️ `clipped` 不能省 —— 见 `AevisAvatar` 里那段（头像溢出到圆外）
+                    .clipped()
+            } else {
+                Circle().fill(settings.accentColor.opacity(0.18))
+                IcPeople(color: settings.accentColor, size: size * 0.48)
+            }
         }
         .frame(width: size, height: size)
+        .clipShape(Circle())
         .overlay(
             Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.6)
         )

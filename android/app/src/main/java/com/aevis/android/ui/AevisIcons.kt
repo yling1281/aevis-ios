@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -138,6 +139,104 @@ fun IcScan(color: Color, dim: Dp = 18.dp) {
             moveTo(w - pad, w * 0.62f); lineTo(w - pad, w - pad); lineTo(w * 0.62f, w - pad)
         }
         drawPath(p, color, style = sw)
+    }
+}
+
+// MARK: - 主页（小房子，猫耳屋顶）—— 照壳 5 Tab 底栏用（自绘，非拷贝）
+@Composable
+fun IcHome(color: Color, dim: Dp = 22.dp) {
+    Canvas(Modifier.size(dim)) {
+        val w = size.width
+        val sw = Ic_Stroke(w * 0.075f)
+        val roof = Path().apply {
+            moveTo(w * 0.12f, w * 0.50f)
+            lineTo(w * 0.24f, w * 0.26f)
+            lineTo(w * 0.38f, w * 0.36f)
+            lineTo(w * 0.50f, w * 0.18f)
+            lineTo(w * 0.62f, w * 0.36f)
+            lineTo(w * 0.76f, w * 0.26f)
+            lineTo(w * 0.88f, w * 0.50f)
+        }
+        drawPath(roof, color, style = sw)
+        val body = Path().apply {
+            moveTo(w * 0.22f, w * 0.50f)
+            lineTo(w * 0.22f, w * 0.84f)
+            lineTo(w * 0.78f, w * 0.84f)
+            lineTo(w * 0.78f, w * 0.50f)
+        }
+        drawPath(body, color, style = sw)
+        val door = Path().apply {
+            moveTo(w * 0.42f, w * 0.84f)
+            lineTo(w * 0.42f, w * 0.66f)
+            cubicTo(w * 0.42f, w * 0.58f, w * 0.58f, w * 0.58f, w * 0.58f, w * 0.66f)
+            lineTo(w * 0.58f, w * 0.84f)
+        }
+        drawPath(door, color, style = sw)
+    }
+}
+
+// MARK: - 动态（星球 + 轨道，朋友圈）—— 照壳 5 Tab 底栏用（自绘）
+@Composable
+fun IcMoments(color: Color, dim: Dp = 22.dp) {
+    Canvas(Modifier.size(dim)) {
+        val w = size.width
+        val sw = Ic_Stroke(w * 0.075f)
+        drawCircle(color, w * 0.21f, Offset(w * 0.50f, w * 0.50f), style = sw)
+        // 两条轨道弧（只看左右两段，像行星环）
+        drawOval(
+            color = color,
+            topLeft = Offset(w * 0.08f, w * 0.36f),
+            size = Size(w * 0.84f, w * 0.28f),
+            style = sw
+        )
+    }
+}
+
+// MARK: - 音乐（双八分音符）—— 照壳 5 Tab 底栏用（自绘）
+@Composable
+fun IcMusic(color: Color, dim: Dp = 22.dp) {
+    Canvas(Modifier.size(dim)) {
+        val w = size.width
+        val sw = Ic_Stroke(w * 0.075f)
+        drawCircle(color, w * 0.115f, Offset(w * 0.30f, w * 0.74f), style = sw)
+        drawCircle(color, w * 0.115f, Offset(w * 0.70f, w * 0.64f), style = sw)
+        val p = Path().apply {
+            moveTo(w * 0.41f, w * 0.74f)
+            lineTo(w * 0.41f, w * 0.28f)
+            lineTo(w * 0.81f, w * 0.18f)
+            lineTo(w * 0.81f, w * 0.64f)
+        }
+        drawPath(p, color, style = sw)
+        // 两道横梁，看起来像双联音符
+        val beam = Path().apply {
+            moveTo(w * 0.41f, w * 0.40f)
+            lineTo(w * 0.81f, w * 0.30f)
+        }
+        drawPath(beam, color, style = sw)
+    }
+}
+
+// MARK: - 设置（齿轮）—— 照壳 5 Tab 底栏用（自绘）
+@Composable
+fun IcGear(color: Color, dim: Dp = 22.dp) {
+    Canvas(Modifier.size(dim)) {
+        val w = size.width
+        val sw = Ic_Stroke(w * 0.075f)
+        drawCircle(color, w * 0.30f, Offset(w * 0.50f, w * 0.50f), style = sw)
+        drawCircle(color, w * 0.11f, Offset(w * 0.50f, w * 0.50f), style = sw)
+        // 8 根齿
+        for (k in 0 until 8) {
+            val a = Math.toRadians(k * 45.0)
+            val c = kotlin.math.cos(a).toFloat()
+            val s = kotlin.math.sin(a).toFloat()
+            drawLine(
+                color = color,
+                start = Offset(w * (0.5f + 0.31f * c), w * (0.5f + 0.31f * s)),
+                end = Offset(w * (0.5f + 0.42f * c), w * (0.5f + 0.42f * s)),
+                strokeWidth = w * 0.075f,
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
 

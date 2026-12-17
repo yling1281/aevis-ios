@@ -94,7 +94,7 @@ private fun relTime(ts: Long): String {
 }
 
 @Composable
-fun MomentsScreen(onBack: () -> Unit) {
+fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
     val ctx = LocalContext.current
     val ink = MaterialTheme.colorScheme.onSurface
     val scope = rememberCoroutineScope()
@@ -115,16 +115,21 @@ fun MomentsScreen(onBack: () -> Unit) {
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
     ) {
-        // 顶栏
+        // 顶栏（2026-12-17 照壳：asTab 作为一级 tab 时无返回键、标题「动态」；
+        // 二级页路由 `moments` 仍保持「朋友圈」+ 返回箭头）
         Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(50)).tapable { onBack() },
-                contentAlignment = Alignment.Center
-            ) { Text("‹", fontSize = 26.sp, color = ink.copy(alpha = 0.75f)) }
-            Text("朋友圈", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            if (!asTab) {
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(50)).tapable { onBack() },
+                    contentAlignment = Alignment.Center
+                ) { Text("‹", fontSize = 26.sp, color = ink.copy(alpha = 0.75f)) }
+            } else {
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(if (asTab) "动态" else "朋友圈", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             if (aiBusy) {
                 Text("正在写…", fontSize = 12.sp, color = ink.copy(alpha = 0.4f))

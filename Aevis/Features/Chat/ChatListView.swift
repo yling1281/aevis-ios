@@ -1,9 +1,15 @@
 import SwiftUI
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 /// 会话列表 —— 微信的第一个 tab。
 ///
 /// 点一行就进那个人的聊天页。因为 `ChatView` 读的是「当前联系人」，
 /// 所以在推页面之前先把人切过去。
+///
+/// 2026-12：顶栏换成自绘磨砂（`AevisTopBar`），跟聊天页/群设置页同一套。
 struct ChatListView: View {
     @EnvironmentObject private var personaStore: PersonaStore
     @ObservedObject private var chat = ChatStore.shared
@@ -20,11 +26,15 @@ struct ChatListView: View {
     @ObservedObject private var groups = GroupStore.shared
     /// 加号菜单里的「新建群聊」—— 用 overlay 呈现，不用第三个 `.sheet`。
     @State private var creatingGroup = false
+    /// 长按群那一行 → 群设置。**全屏呈现而不是推页面**：
+    /// 这里在 `NavigationStack` 里，推页面会把 `path` 搞乱（群 id 和联系人 id 同型）。
+    @State private var groupSettingsID: UUID?
 
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                V2TopBar(title: "聊天", subtitle: "点一个人就进对话") {
+                // 自绘顶栏：一级页是大标题 + 右边一颗加号；不在滚动区里，所以固定。
+                AevisTopBar(title: "聊天", subtitle: "点一个人就进对话") {
                     addMenu
                 }
 
@@ -63,6 +73,14 @@ struct ChatListView: View {
             //    这里再写一遍"扫到之后怎么办"，改口径时一定会漏一个入口。
             PairScanView()
         }
+        // 群设置。⚠️ 用 `fullScreenCover`：这一页上已经挂着三个 `.sheet`
+        //（新建联系人 / 扫码 / 配对），本项目实测「同视图多个 sheet 只认最后一个」。
+        .fullScreenCover(item: Binding(
+            get: { groupSettingsID.map(GroupIDBox.init) },
+            set: { groupSettingsID = $0?.id }
+        )) { box in
+            GroupSettingsView(groupID: box.id)
+        }
         // 新建群聊：**用 overlay、不加第三个 `.sheet`** ——
         // 本视图上已经挂着两个 `.sheet`（新建联系人 / 配对），本项目实测
         // 「同一个视图叠多个 `.sheet` 只认最后一个」，再叠第三个会静默失效。
@@ -70,7 +88,7 @@ struct ChatListView: View {
         // 那几处同一个理由）。
         .overlay {
             if creatingGroup {
-                GroupEditorView(onClose: { creatingGroup = false })
+                NewGroupView(onClose: { creatingGroup = false })
                     .transition(.move(edge: .bottom))
                     .zIndex(50)
             }
@@ -86,7 +104,7 @@ struct ChatListView: View {
         }
     }
 
-    /// 右上角那颗加号（2026-11-01 重画：从工具栏搬进大标题栏，v2 的页面不再用系统导航栏）。
+    /// 右上角那颗加号（2026-12：换成顶栏里的圆形磨砂按钮，图标照样自绘）。
     private var addMenu: some View {
         Menu {
             // ⚠️ 这里**只能有一个「扫一扫」**。
@@ -113,10 +131,10 @@ struct ChatListView: View {
             }
             .disabled(!QRScannerView.isAvailable)
         } label: {
-            // 自绘加号，不用 SF Symbols（各系统版本字形会变）
-            IcPlus(color: V2.accent, size: 17)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(V2.soft(0.13)))
+            IcPlus(color: V2.accent, size: 16)
+                .frame(width: 40, height: 40)
+                .contentShape(Circle())
+                .aevisGlassCircle()
         }
     }
 
@@ -134,11 +152,21 @@ struct ChatListView: View {
                                 groupRow(group)
                             }
                             .buttonStyle(.plain)
+                            // 长按 → 群设置。删除群在群设置页里（二次确认也在那边），
+                            // 列表上不放"一按就删"的入口。
+                            .contextMenu {
+                                Button {
+                                    groupSettingsID = group.id
+                                } label: {
+                                    Label("群设置", systemImage: "person.2")
+                                }
+                            }
                             if i < groups.groups.count - 1 {
                                 V2Divider(leading: 74)
                             }
                         }
                     }
+                    .aevisStagger(0)
                 }
 
                 V2Card {
@@ -155,6 +183,7 @@ struct ChatListView: View {
                         }
                     }
                 }
+                .aevisStagger(groups.groups.isEmpty ? 0 : 1)
             }
             .padding(.horizontal, V2.gutter)
             .padding(.bottom, 18)
@@ -177,12 +206,15 @@ struct ChatListView: View {
 
     private func groupRow(_ group: ChatGroup) -> some View {
         HStack(spacing: 12) {
-            GroupAvatarBadge(size: 46, memberCount: group.memberCount)
+            GroupAvatarBadge(size: 46,
+                             memberCount: group.memberCount,
+                             image: groupImage(group))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(group.displayName)
                     .font(.aevis(15.5, weight: .medium))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
                 Text(groupPreview(group))
                     .font(.aevis(13))
                     .foregroundStyle(V2.dim(0.45))
@@ -198,6 +230,12 @@ struct ChatListView: View {
         .padding(.horizontal, V2.gutter)
         .padding(.vertical, 12 * CGFloat(settings.densityScale))
         .contentShape(Rectangle())
+    }
+
+    /// 群头像：存的是原始图片数据，这里解一次给 `GroupAvatarBadge`。
+    private func groupImage(_ group: ChatGroup) -> UIImage? {
+        guard let data = group.avatarData else { return nil }
+        return ImageDecodeCache.image(for: data)
     }
 
     /// 群的预览行：有发言人就带上名字（「A：…」），跟微信一样。
@@ -267,100 +305,8 @@ struct ChatListView: View {
     }
 }
 
-
-/// 新建群聊：起个名字 + 从通讯录里勾至少 2 个人。
-///
-/// ⚠️ 它是用 **`.overlay`** 从 `ChatListView` 弹出来的，**不是 `.sheet`** ——
-///    那个视图上已经有两个 sheet 了，本项目实测「同视图多个 sheet 只认最后一个」。
-///    所以这个编辑器自己**完整**带一层 `NavigationStack` + 取消 / 创建按钮，
-///    因为它不是 sheet、没有系统给的关闭手势。
-struct GroupEditorView: View {
-    @ObservedObject private var personaStore = PersonaStore.shared
-
-    /// 关掉自己（由父视图切开关）。
-    var onClose: () -> Void
-
-    @State private var name = ""
-    @State private var selected: Set<UUID> = []
-    @State private var errorText: String?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("群名") {
-                    TextField("给这个群起个名字", text: $name)
-                }
-                Section("群成员（至少选 2 个）") {
-                    if personaStore.contacts.isEmpty {
-                        Text("通讯录里还没有联系人。先去「通讯录」加一个，再回来建群。")
-                            .font(.aevis(14))
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(personaStore.contacts) { contact in
-                        Button {
-                            toggle(contact.id)
-                        } label: {
-                            HStack(spacing: 12) {
-                                AevisAvatar(size: 36,
-                                            seed: contact.persona.avatarSeed,
-                                            image: personaStore.avatar(for: contact.id))
-                                Text(contact.displayName)
-                                    .font(.aevis(15))
-                                    .foregroundStyle(.primary)
-                                Spacer(minLength: 8)
-                                Image(systemName: selected.contains(contact.id)
-                                      ? "checkmark.circle.fill" : "circle")
-                                    .font(.aevis(18))
-                                    .foregroundStyle(selected.contains(contact.id)
-                                                     ? AppSettings.shared.accentColor
-                                                     : Color.secondary)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                if let errorText {
-                    Section {
-                        Text(errorText)
-                            .font(.aevis(13))
-                            .foregroundStyle(.red)
-                    }
-                }
-            }
-            .navigationTitle("新建群聊")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("取消") { onClose() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("创建") { create() }
-                        .disabled(!canCreate)
-                }
-            }
-        }
-    }
-
-    private var canCreate: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selected.count >= 2
-    }
-
-    private func toggle(_ id: UUID) {
-        if selected.contains(id) {
-            selected.remove(id)
-        } else {
-            selected.insert(id)
-        }
-    }
-
-    private func create() {
-        // 按通讯录顺序取，保证发言顺序稳定（不是 Set 的随机序）。
-        let members = personaStore.contacts.map { $0.id }.filter { selected.contains($0) }
-        guard GroupStore.shared.create(name: name, memberIDs: members) != nil else {
-            errorText = "名字不能空，而且至少要选 2 个成员。"
-            return
-        }
-        onClose()
-    }
+/// `sheet(item:)` 要一个 `Identifiable`，而 `UUID` 本身不是。
+/// 单独包一层，免得为了"用 id 弹 sheet"把 `ChatGroup` 复制成状态（会读到旧的群名/群公告）。
+private struct GroupIDBox: Identifiable {
+    let id: UUID
 }

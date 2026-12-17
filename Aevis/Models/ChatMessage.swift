@@ -35,6 +35,16 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         ///    （反向不成立：含 `.herPhone` 的**新存档**用**老版本** App 读会解不出来 ——
         ///     这是"新功能往前加"无法避免的，所以别改现有 4 个 case 的名字。）
         case herPhone
+        /// ⭐ 我分享了一首正在听的歌（2026-12 用户要的「卡片 + 文本」）。
+        ///
+        /// 卡片本身画在 `SongCardBubble` 里，**内容在 `song` 字段**；
+        /// `text` 留给模型看（`SongShare.modelContext`：歌名 / 歌手 / 专辑 /
+        /// 时长 / 进度 / 整首歌词），这样 ta 真的知道这首歌唱的是什么。
+        ///
+        /// ⚠️ 和 `.herPhone` 一样**新增 case 是安全的**：`Kind` 是 `String` 原始值的
+        ///    `Codable`，老存档里没这个值、新存档多一个值都不影响解码。
+        ///    别改上面那 5 个 case 的名字。
+        case songShare
     }
 
     /// 转账 / 红包这一条的内容。
@@ -110,6 +120,12 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     /// `nil` = 非群聊消息 / 老存档。
     var speakerName: String? = nil
 
+    /// 分享的那首歌的完整快照。只有 `kind == .songShare` 才有。
+    ///
+    /// ⚠️ 可选 + 有默认值：老存档里没有这个键，缺了就是 nil（跟 `transfer` /
+    ///    `imageData` / `source` 一个套路），**不会读崩**。
+    var song: SongShare? = nil
+
     /// 转账那条消息**给模型看的那句人话**。
     ///
     /// 气泡本身是画出来的（读 `transfer`），这句话只负责两件事：
@@ -135,6 +151,9 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         // ⭐ 小手机那条也要发：让她"记得自己刚在手机上干了什么"，
         //   这样对话才有真实感（人话已经在 `text` 里）。
         if kind == .herPhone { return true }
+        // ⭐ 分享的歌要发 —— 而且**发的必须是完整的**那份
+        //   （`SongShare.modelContext`，见 `ChatStore.appendSongShare`）。
+        if kind == .songShare { return !text.isEmpty }
         return kind == .text && !text.isEmpty
     }
 
@@ -159,6 +178,12 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         if kind == .herPhone {
             let action = herAction?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return action.isEmpty ? "[小手机]" : "[小手机] 她\(action)"
+        }
+        // ⭐ 分享的歌：列表里显示成 `[一起听] 《晴天》- 周杰伦`。
+        //    用 `song.caption` 而不是 `text` —— `text` 那份是给模型的完整上下文，
+        //    里面带整首歌词，塞进会话列表会是一大坨。
+        if kind == .songShare {
+            return "[一起听] \(song?.caption ?? "一首歌")"
         }
         if imageData != nil { return "[图片]" }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)

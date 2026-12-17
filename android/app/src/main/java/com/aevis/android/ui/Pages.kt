@@ -2382,6 +2382,14 @@ fun MusicScreen(onBack: () -> Unit) {
         var ncLogged by remember { mutableStateOf(NeteaseAuth.loggedIn(ctx)) }
         var showNcLogin by remember { mutableStateOf(false) }
 
+        // 2026-12-13：账号一变，网易云登录态也得重读 —— 换账号后这里显示的是
+        // **新账号绑的网易云号**（没绑就是「未登录」），不会挂着上一个账号的昵称。
+        val ncScopeTick = com.aevis.android.core.AccountScope.epoch
+        LaunchedEffect(ncScopeTick) {
+            ncLogged = NeteaseAuth.loggedIn(ctx)
+            ncName = NeteaseAuth.nickName(ctx)
+        }
+
         if (showNcLogin) {
             NeteaseLoginDialog(
                 onClose = { showNcLogin = false },

@@ -159,6 +159,24 @@ object AppBootstrap {
         val data = Api.bootstrap(v) ?: return false
         lastOkAt = System.currentTimeMillis()
         val nv = data.optString("v")
+        // 2026-12-14：服务端「有主动消息未读」指令。带登录态时服务端每次（含
+        // changed:false）都会附 `proactive:{unread, latest, items}`；收到 unread>0
+        // 就更新 ProactiveHint，主界面的轮询循环立刻去拉 /v1/proactive/pending。
+        data.optJSONObject("proactive")?.let { h ->
+            val u = h.optInt("unread", 0)
+            if (u > 0) {
+                val pids = ArrayList<String>()
+                h.optJSONArray("items")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val pid = arr.optJSONObject(i)?.optString("persona_id").orEmpty()
+                        if (pid.isNotEmpty()) pids.add(pid)
+                    }
+                }
+                ProactiveHint.onHint(u, h.optLong("latest", 0L), pids)
+            } else {
+                ProactiveHint.clear()
+            }
+        }
         // 服务端没变化时只回 {v, changed:false}，别把整份快照覆盖成一行
         if (!data.optBoolean("changed", true)) {
             if (nv.isNotEmpty() && nv != v) {
@@ -308,5 +326,60 @@ object AppBootstrap {
             if (s.isNotEmpty()) out.add(s)
         }
         return out
+    }
+}
+
+/**
+ * 2026-12-14：服务端「有主动消息」指令（随 2 秒一次的 `/v1/app/bootstrap` 下发）。
+ *
+ * 后端生成端在服务器写好 `proactive_msg` 后，`bootstrap` 给带登录态的请求附一个
+ * `proactive:{unread, latest, items}`。这里只存「有没有新未读」：
+ * - [seq] 每次出现**新的 latest** 就 +1 → 主界面轮询循环立刻去拉 pending；
+ * - [unread] 仍 > 0 说明还没 ack 成功 → 循环每 15 秒兜底重试一次。
+ * 服务端回了 unread=0 就 [clear]。
+ */
+object ProactiveHint {
+    @Volatile var unread: Int = 0
+        private set
+    @Volatile var latest: Long = 0L
+        private set
+    @Volatile var seq: Long = 0L
+        private set
+    /** 有未读的角色 id（服务端 hint.items[].persona_id）——本地 pref 没记到也能拉到。 */
+    @Volatile private var pids: List<String> = emptyList()
+
+    fun hasPid(pid: String): Boolean = pids.contains(pid)
+    fun pids(): List<String> = pids
+
+    @Synchronized
+    fun onHint(u: Int, latestId: Long, pidList: List<String> = emptyList()) {
+        if (u <= 0) { clear(); return }
+        unread = u
+        if (pidList.isNotEmpty()) pids = pidList
+        if (latestId != latest) {
+            latest = latestId
+            seq++
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        unread = 0
+        latest = 0L
+        pids = emptyList()
+    }
+
+    @Volatile private var lastReqAt = 0L
+
+    /**
+     * 冷启动 / 回前台（MainActivity.onStart/onResume）主动敲一下：主界面循环
+     * 看到 seq 变了就立刻去拉 pending（500ms 内合并多次调用，onStart+onResume 不双拉）。
+     */
+    @Synchronized
+    fun requestRefresh() {
+        val now = System.currentTimeMillis()
+        if (now - lastReqAt < 500L) return
+        lastReqAt = now
+        seq++
     }
 }

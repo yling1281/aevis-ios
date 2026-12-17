@@ -243,4 +243,61 @@ object HotConfig {
     fun pointsRate(): Int =
         runCatching { texts()?.optInt("pointsRate", 100) }
             .getOrNull()?.takeIf { it > 0 } ?: 100
+
+    // ------------------------------------------------------------------ 模型 logo
+    // 2026-12-12：用户「模型 logo 都说了对应模型用对应模型真实的 logo」。
+    // 契约（后端 `GET /v1/app/hotcfg` 的 `assets` 段）：
+    //   "assets": { "models": { "<modelId>": {"url": "https://…/logos/<id>.png", "ver": 1} } }
+    // · 整段缺失 / 字段缺失 / JSON 异常 → 返回**空 map**（客户端走本地自绘兜底），绝不抛异常；
+    // · `ver` 只用于缓存失效（同 url 换 ver 要重下），不参与界面逻辑。
+    // ⚠️ 只做解析，不在这里下载图片 —— 下载 / 缓存见 `core/ModelLogoStore.kt`。
+
+    /** 一个模型 logo 的远端描述（`assets.models[id]`）。*/
+    data class ModelAsset(val url: String, val ver: Int = 1)
+
+    /** 读 `assets.models`；没配 / 解析失败返回空 map。*/
+    fun modelAssets(): Map<String, ModelAsset> {
+        val o = runCatching {
+            payload()?.optJSONObject("assets")?.optJSONObject("models")
+        }.getOrNull() ?: return emptyMap()
+        val out = HashMap<String, ModelAsset>()
+        runCatching {
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val id = keys.next().trim()
+                if (id.isEmpty()) continue
+                // 兼容两种写法：{"url":…,"ver":1} 或直接给 url 字符串
+                val item = o.opt(id)
+                val url: String
+                val ver: Int
+                if (item is JSONObject) {
+                    url = item.optString("url").orEmpty()
+                    ver = item.optInt("ver", 1)
+                } else {
+                    url = item?.toString().orEmpty()
+                    ver = 1
+                }
+                if (url.isBlank()) continue
+                out[id] = ModelAsset(url = url, ver = ver.coerceAtLeast(1))
+            }
+        }
+        return out
+    }
+
+    /**
+     * 取某模型的 logo 描述：**先精确 id**，再按厂商前缀最长匹配
+     * （后台只配一条 `deepseek` 时，`deepseek-v4-flash` 也能命中）。
+     */
+    fun modelAsset(id: String): ModelAsset? {
+        if (id.isBlank()) return null
+        val all = modelAssets()
+        if (all.isEmpty()) return null
+        all[id]?.let { return it }
+        // 大小写不敏感地再找一遍（后端可能配 `DeepSeek-Flash`）
+        all.entries.firstOrNull { it.key.equals(id, ignoreCase = true) }?.let { return it.value }
+        return all.entries
+            .filter { it.key.length < id.length && id.startsWith(it.key, ignoreCase = true) }
+            .maxByOrNull { it.key.length }
+            ?.value
+    }
 }

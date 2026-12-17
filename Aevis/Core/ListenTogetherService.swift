@@ -63,6 +63,32 @@ final class ListenTogetherService: ObservableObject {
         MusicPlayer.shared.current.map { $0.display } ?? "还没放歌"
     }
 
+    /// 「此刻你们正一起听什么、唱到哪一句」—— **一行**，给模型和界面共用。
+    ///
+    /// ## 为什么要有它（2026-12 用户点名）
+    /// 用户要的是：「退出一起听页之后，聊天里还留着一条歌词浮条，
+    /// **AI 侧也要能读到『当前在一起听 + 当前这句歌词』这个状态**」。
+    ///
+    /// 以前这个状态只在播放器内部（`MusicPlayer.currentLyricLine`）算，
+    /// 聊天页拼提示词时压根不知道你们在听歌 —— 于是回到聊天页问「这首歌怎么样」，
+    /// ta 一脸茫然。现在聊天页把这一行塞进背景资料（见 `ChatView.send`），
+    /// 界面上那条浮条也读它，两处口径**同一份**。
+    ///
+    /// 没在放歌 / 没在一起听 → nil（聊天页就不用塞了）。
+    var liveStateLine: String? {
+        guard active, let track = MusicPlayer.shared.current else { return nil }
+        let line = MusicPlayer.shared.currentLyricLine ?? ""
+        var text = "你们此刻正**一起听歌**：《\(track.title)》"
+        if !track.artist.isEmpty { text += " - \(track.artist)" }
+        if line.isEmpty {
+            text += "（这一会儿没有歌词，可能是前奏或纯音乐）"
+        } else {
+            text += "，刚唱到「\(line)」这一句"
+        }
+        text += "。用户此刻可能不在播放器里，但歌还在放、你们还在一起听。"
+        return text
+    }
+
     // MARK: - 开始 / 结束
 
     func start(persona: Persona, config: LLMConfig, memory: [String]) {
@@ -74,6 +100,7 @@ final class ListenTogetherService: ObservableObject {
         self.memory = memory
         herLines = []
         lyricCount = 0
+        lastLineSeen = ""
         lastSpokeAt = Date.distantPast
         active = true
         statusLine = nil
@@ -89,6 +116,7 @@ final class ListenTogetherService: ObservableObject {
         cancellable = nil
         stopHeartbeat()
         lyricCount = 0
+        lastLineSeen = ""
         // 「结束一起听」= 这一场散了，口头聊的那些也清掉。
         // ⚠️ 只是**界面上**清掉 —— 两边的话都已经进了正式聊天记录
         //    （见 `send`），所以什么都不会丢。
@@ -123,6 +151,30 @@ final class ListenTogetherService: ObservableObject {
         heartbeat = nil
     }
 
+    /// 回到前台时把「一起听」这套东西重新拉起来（2026-12）。
+    ///
+    /// ## 它修的是哪两个"静默掉线"
+    /// 1. **心跳计时器**：`Timer` 在 App 进后台时会被系统挂起，理论上回前台会续上，
+    ///    但只要在后台期间被内存回收 / 计时器被 invalidate，回来就永远不响了 ——
+    ///    表现是「还在听，ta 再也没说过话」，而且**一句报错都没有**。
+    /// 2. **音频会话**：回来那一下可能被别人（来电 / Siri / 别的播放器）改掉，
+    ///    不改回来，锁屏控件是空的、甚至歌停了。`AudioSession.reassertIfPlaying()`
+    ///    只保证"在放就重新声明"，这里再补一次「还在放就确保真的在放」。
+    ///
+    /// 由 `RootView` 的 `scenePhase == .active` 那条路调（跟 `AudioSession` 同一处）。
+    func reviveAfterBackground() {
+        guard active else { return }
+        if heartbeat == nil { startHeartbeat() }
+        // 观察歌词的那条订阅也可能在后台被断（很少见，但重建一次很便宜）。
+        if cancellable == nil { observeLyrics() }
+        // 歌还在放 → 把会话抢回来。
+        // ⚠️ **故意不自动 `resume()`**：用户可能就是在后台自己停的，
+        //    回来被"自己又响了"吓一跳比掉线更糟。只保证"还在放的那条路不被打断"。
+        if MusicPlayer.shared.current != nil, MusicPlayer.shared.isPlaying {
+            AudioSession.activateForPlayback()
+        }
+    }
+
     private func heartbeatTick() {
         guard active, autoSpeakEnabled else { return }
         // 没歌、暂停、正在想、正在打字回你 —— 都不插嘴。
@@ -148,24 +200,42 @@ final class ListenTogetherService: ObservableObject {
 
     // MARK: - 跟着歌词走
 
+    /// 上一句"看见过"的歌词。用来判断**是不是换了新的一句**。
+    ///
+    /// ⚠️ 这个变量是 2026-12 那条状态同步修复的核心，见 `observeLyrics`。
+    private var lastLineSeen = ""
+
+    /// 盯着"唱到哪一句"。
+    ///
+    /// ## 2026-12 修的真 bug
+    /// 以前订阅的是 `MusicPlayer.$lyric` —— 那是**整份歌词文本**，
+    /// 而它一首歌只变**一次**（歌词拉到的时候）。于是 `lyricCount` 一首歌只加 1，
+    /// 「每 3 句说一次」实际变成了「每 3 首说一次」：放着同一首歌，
+    /// ta 要么整场一声不吭、要么只在切歌那一瞬间冒一句 ——
+    /// 用户看到的就是「一起听没生效 / ta 不知道我听到哪儿了」。
+    ///
+    /// 现在改成订阅进度（0.5 秒一跳），自己按 `currentLyricLine` **去重**：
+    /// 只有真的换了一句才算"一句"。这条同时给 item 4 供数据 ——
+    /// 聊天页那条歌词浮条和 `liveStateLine` 读的都是同一个 `currentLyricLine`。
     private func observeLyrics() {
         cancellable?.cancel()
-        cancellable = MusicPlayer.shared.$lyric
-            .sink { [weak self] line in
-                // ⚠️ 必须跳一次。`receive(on: .main)` 只保证**运行时**在主线程，
-                // 编译器不认 —— `.sink` 的闭包不是 `@MainActor` 隔离的，
+        cancellable = MusicPlayer.shared.$progress
+            .sink { [weak self] _ in
+                // ⚠️ 必须跳一次。`.sink` 的闭包不是 `@MainActor` 隔离的，
                 // 直接在这里读 `self.active` 这些属性，
                 // Swift 会报「main actor-isolated property cannot be accessed
                 // from outside of the actor」（build-61 就死在这上面）。
-                Task { @MainActor in self?.handleLyric(line) }
+                Task { @MainActor in self?.handleLyricTick() }
             }
     }
 
-    /// 收到一句新歌词。**跑在主 actor 上**（上面那个 `Task` 负责跳进来）。
-    private func handleLyric(_ line: String) {
+    /// 进度动了一下 —— 看看是不是换了一句新歌词。**跑在主 actor 上**。
+    private func handleLyricTick() {
         guard active else { return }
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else { return }
+        let line = (MusicPlayer.shared.currentLyricLine ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.count >= 2, line != lastLineSeen else { return }
+        lastLineSeen = line
 
         lyricCount += 1
         // 形态选择器删掉之后这里没有分支了 —— ta**永远**参与。
@@ -174,7 +244,7 @@ final class ListenTogetherService: ObservableObject {
         guard lyricCount % max(1, linesPerComment) == 0 else { return }
         guard Date().timeIntervalSince(lastSpokeAt) >= minimumGap else { return }
 
-        Task { await react(to: trimmed) }
+        Task { await react(to: line) }
     }
 
     /// ta接着这一句歌词说一句。
@@ -279,7 +349,13 @@ final class ListenTogetherService: ObservableObject {
     ///    "现在几点了"，在这儿也得能做。少给一份工具就是"假装完成"的温床。
     /// 3. **带上"正在听什么"**。不然ta不知道自己在什么场景里说话，
     ///    回出来的话跟歌完全没关系，那就不叫一起听了。
-    func send(_ raw: String) async {
+    ///
+    /// ## 分享一首歌时（2026-12 加的 `share` / `echoUser`）
+    /// 「分享给 AI」是**一次动作产生两条气泡**：卡片 + 文本（见 `SongShareStore`）。
+    /// 卡片那条已经由 `SongShareStore.append` 落进 `ChatStore`，所以这里
+    /// 传 `echoUser: false`，**别再把这句文本写第二遍**；
+    /// `share` 则把「歌名 / 歌手 / 专辑 / 时长 / 进度 / 整首歌词」整段喂给模型。
+    func send(_ raw: String, share: SongShare? = nil, echoUser: Bool = true) async {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // 上一条还在吐字 —— 不排队，直接说要等（排队会把ta的话憋成两段）
@@ -290,7 +366,11 @@ final class ListenTogetherService: ObservableObject {
         let prior = chatLines.filter { !$0.text.isEmpty }
 
         chatLines.append(Line(mine: true, text: text))
-        ChatStore.shared.append(ChatMessage(role: .user, text: text))
+        // `echoUser == false` = 这条已经由调用方（`SongShareStore`）写进聊天记录了，
+        // 再 append 一次就会变成两句一模一样的「《歌名》- 歌手」。
+        if echoUser {
+            ChatStore.shared.append(ChatMessage(role: .user, text: text))
+        }
         trimChat()
 
         guard !config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -309,15 +389,20 @@ final class ListenTogetherService: ObservableObject {
         let trackLine = MusicPlayer.shared.current.map { $0.display } ?? "一首歌"
         let lyric = MusicPlayer.shared.currentLyricLine ?? "（还没到歌词）"
 
+        // 分享的那首歌要把**完整信息**带上（含整首歌词）。
+        // 只给「正在听《X》」的话，ta 只能顺着歌名瞎聊 —— 用户点名不要那种。
+        let shareBlock = share.map { "\n\n" + $0.modelContext } ?? ""
+
         var history = prior.map {
             ChatMessage(role: $0.mine ? .user : .assistant, text: $0.text)
         }
         history.append(ChatMessage(role: .user, text: """
-        你们正在一起听歌，歌是「\(trackLine)」，刚唱到「\(lyric)」。
+        你们正在一起听歌，歌是「\(trackLine)」，刚唱到「\(lyric)」。\(shareBlock)
         对方刚跟你说：「\(text)」
 
         就像面对面聊天那样回他一句。短一点（15 个字以内），
         直接说内容，不要引号，不要解释，不要加动作描写。
+        如果真的用上了歌词里的内容，说人话就行，别把时间轴念出来。
         """))
 
         var collected = ""
