@@ -22,11 +22,11 @@ import Foundation
 
 enum UpdateManifest {
 
-    /// 与 `Info.plist` / pbxproj 的真实值一致：`com.aevis.app`。
+    /// 与 `Info.plist` / pbxproj 的真实值一致：`com.aevis.ios`。
     /// 运行时优先取 `Bundle.main.bundleIdentifier`（分渠道包改 bundle id 时不用改代码），
     /// 取不到才落这个常量（脚本 / 测试环境没有 Bundle 时）。
     static var bundleIdentifier: String {
-        Bundle.main.bundleIdentifier ?? "com.aevis.app"
+        Bundle.main.bundleIdentifier ?? "com.aevis.ios"
     }
 
     /// 国内直链根（西安节点）。plist 里的 `software-package` 也指向这里 ——

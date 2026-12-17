@@ -347,8 +347,8 @@ jobs:
           set -eux
           mkdir -p shots
           for MODE in chat list login settings creator; do
-            xcrun simctl terminate "$DEV" com.aevis.app 2>/dev/null || true
-            xcrun simctl launch "$DEV" com.aevis.app -demo "$MODE"
+            xcrun simctl terminate "$DEV" com.aevis.ios 2>/dev/null || true
+            xcrun simctl launch "$DEV" com.aevis.ios -demo "$MODE"
             sleep 7
             xcrun simctl io "$DEV" screenshot "shots/ios-$MODE.png"
           done
