@@ -34,7 +34,7 @@ final class VoIPCallCenter: NSObject, ObservableObject {
     private var meta: [UUID: (name: String, handle: String)] = [:]
 
     /// 来电 payload 里的角色（接听后 `CallSession` 用它显示头像 / 名字）。
-    @Published private(set) var incomingPersona: Persona = Persona(id: "", name: "Aevis", avatar: "")
+    @Published private(set) var incomingPersona: Persona = Persona(id: "", name: "Aevis", avatar: "", persona: "")
 
     private override init() {
         let cfg = CXProviderConfiguration(localizedName: "Aevis")
@@ -63,7 +63,7 @@ final class VoIPCallCenter: NSObject, ObservableObject {
         meta[uuid] = (name, handle)
         activeCallUUID = uuid
         callerName = name
-        incomingPersona = Persona(id: personaID, name: name, avatar: avatar)
+        incomingPersona = Persona(id: personaID, name: name, avatar: avatar, persona: "")
 
         let update = CXCallUpdate()
         update.localizedCallerName = name

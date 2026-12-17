@@ -25,7 +25,7 @@ final class CallSession: NSObject, ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
-    @Published private(set) var persona: Persona = Persona(id: "", name: "Aevis", avatar: "")
+    @Published private(set) var persona: Persona = Persona(id: "", name: "Aevis", avatar: "", persona: "")
     @Published private(set) var captions: [Caption] = []
     @Published private(set) var connectedAt: Date?
     @Published private(set) var speaking = false      // 对方正在说
@@ -70,7 +70,7 @@ final class CallSession: NSObject, ObservableObject {
         self.statusText = ""
         if persona.id.isEmpty {
             // 从 CallKit 来电进来的（没有 persona 对象）：用 id 兜底
-            self.persona = Persona(id: "", name: persona.name, avatar: persona.avatar)
+            self.persona = Persona(id: "", name: persona.name, avatar: persona.avatar, persona: "")
         }
         try? audio.setCategory(.playAndRecord, mode: .voiceChat,
                                options: [.allowBluetooth, .defaultToSpeaker])
@@ -187,8 +187,11 @@ final class CallSession: NSObject, ObservableObject {
         let model = UserDefaults.standard.string(forKey: "aevisModel_\(persona.id)") ?? ""
         let cp = APIClient.ChatPersona(id: persona.id, name: persona.name,
                                       relation: persona.relation, personality: persona.persona)
+        let callContext = "你现在正在和用户通电话（语音通话）：用口语化、短句回复，像电话里说话那样；"
+            + "不要输出 Markdown、列表、括号动作或表情符号；每次只回两三句话，别长篇大论。"
         let turn = try await APIClient.sendChatTurn(
-            token: token, model: model, messages: history, persona: cp, env: nil)
+            token: token, model: model, messages: history, persona: cp, env: nil,
+            systemExtra: callContext)
         history.append(["role": "assistant", "content": turn.reply])
         return turn.reply
     }
