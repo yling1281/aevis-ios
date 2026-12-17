@@ -52,6 +52,29 @@ jobs:
           xcodebuild -version
           sw_vers
 
+      # App Store Connect 要求 iOS 26 SDK（Xcode 26+）才允许上传
+      - name: Select Xcode 26
+        run: |
+          set -eux
+          echo "--- /Applications 里的 Xcode ---"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          PICK=""
+          for p in /Applications/Xcode_26*.app; do
+            [ -d "$p" ] || continue
+            PICK="$p"          # 取字典序最后一个（26.3 > 26.2 > 26.1）
+          done
+          if [ -z "$PICK" ] && [ -d /Applications/Xcode.app ]; then
+            V=$(defaults read /Applications/Xcode.app/Contents/Info CFBundleShortVersionString 2>/dev/null || echo "")
+            case "$V" in 26.*) PICK=/Applications/Xcode.app ;; esac
+          fi
+          if [ -z "$PICK" ]; then
+            echo "::error::runner 上没有 Xcode 26，无法满足 App Store SDK 要求"; exit 1
+          fi
+          sudo xcode-select -s "$PICK/Contents/Developer"
+          echo "::notice::使用 $PICK"
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
       - name: Import signing certificate
         env:
           CERT_KEY_B64: ${{ secrets.IOS_CERT_KEY_BASE64 }}
