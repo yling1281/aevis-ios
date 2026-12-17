@@ -54,6 +54,12 @@ final class PushCenter: NSObject, ObservableObject, UNUserNotificationCenterDele
         UserDefaults.standard.set(true, forKey: askedKey)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             Task { @MainActor in self.authorized = granted }
+            // 2026-12-17：授权后向 APNs 注册，拿 device token（PushCenter 之前只有本地通知）
+            if granted {
+                DispatchQueue.main.async {
+                    UIApplication.shared.registerForRemoteNotifications()
+                }
+            }
         }
     }
 
@@ -151,9 +157,26 @@ final class AevisAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         PushCenter.shared.install()
+        // CallKit + PushKit：注册 VoIP 推送（系统来电界面）
+        VoIPCallCenter.shared.start()
         // BGAppRefreshTask 必须在 didFinishLaunching 返回前注册。
         BackgroundRefresh.register()
         BackgroundRefresh.schedule()
         return true
+    }
+
+    // MARK: - 远程推送
+
+    /// APNs device token：上报后端（/v1/push/register, kind=apns）。
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        VoIPCallCenter.shared.registerAPNsToken(hex)
+    }
+
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        // 模拟器 / 无网络 / 描述文件不带 aps-environment 时会走这里，打印方便排查
+        print("[push] APNs 注册失败:", error.localizedDescription)
     }
 }

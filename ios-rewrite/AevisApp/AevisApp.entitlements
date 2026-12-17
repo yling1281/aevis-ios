@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- APNs：描述文件里是 aps-environment=production（App Store / TestFlight） -->
+	<key>aps-environment</key>
+	<string>production</string>
+	<!-- HealthKit 能力（App ID 已开 HEALTHKIT，描述文件已包含） -->
+	<key>com.apple.developer.healthkit</key>
+	<true/>
+</dict>
+</plist>

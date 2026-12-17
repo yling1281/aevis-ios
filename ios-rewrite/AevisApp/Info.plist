@@ -73,10 +73,15 @@
 	<string>用于发送语音消息</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>用于把你的语音转成文字</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>用于读取你的步数、心率、睡眠等健康数据来生成健康摘要</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>用于写入你的健康数据（如经期记录）</string>
 	<!-- 无声音频后台保活：侧载 unsigned IPA，不进 App Store；播的是全 0 PCM，听不到声音 -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>voip</string>
 	</array>
 	<!-- 音乐灵动岛（Live Activity）：不开这个键 Activity.request 直接失败，退到桌面就没有卡片 -->
 	<key>NSSupportsLiveActivities</key>
