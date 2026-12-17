@@ -4,8 +4,9 @@ name: Build & Upload to TestFlight
 # 与 build-ipa-rewrite.yml（未签名包）完全独立，互不影响。
 #
 # 需要的 GitHub Secrets：
-#   IOS_CERT_P12_BASE64         distribution.p12 的 base64
-#   IOS_CERT_PASSWORD           p12 密码
+#   IOS_CERT_KEY_BASE64         distribution.key (PEM) 的 base64
+#   IOS_CERT_CER_BASE64         distribution-cert.pem 的 base64
+#   IOS_CERT_PASSWORD           p12 导出密码（CI 内用 LibreSSL 现场打包）
 #   IOS_PROFILE_APP_BASE64      主 App 描述文件 base64
 #   ASC_KEY_P8_BASE64           App Store Connect API Key (.p8) base64
 #   ASC_KEY_ID                  Key ID（10 位）
@@ -14,6 +15,7 @@ name: Build & Upload to TestFlight
 # 触发：打 tag release-tf-* 或在 Actions 页面手动 Run workflow
 #
 # 2026-12-17：小组件（AevisMusicWidget）已从工程移除，单 target 出包。
+# 2026-12-17：证书改用 key+cer 现场打包 —— python 生成的 PBES2 p12 被 macOS security 拒。
 
 on:
   push:
@@ -48,16 +50,29 @@ jobs:
 
       - name: Import signing certificate
         env:
-          CERT_B64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          CERT_KEY_B64: ${{ secrets.IOS_CERT_KEY_BASE64 }}
+          CERT_CER_B64: ${{ secrets.IOS_CERT_CER_BASE64 }}
           CERT_PASS: ${{ secrets.IOS_CERT_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "$CERT_B64" || { echo "::error::缺 IOS_CERT_P12_BASE64"; exit 1; }
+          test -n "$CERT_KEY_B64" || { echo "::error::缺 IOS_CERT_KEY_BASE64"; exit 1; }
+          test -n "$CERT_CER_B64" || { echo "::error::缺 IOS_CERT_CER_BASE64"; exit 1; }
 
           KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
           KEYCHAIN_PASS="$(uuidgen)"
 
-          echo "$CERT_B64" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          echo "$CERT_KEY_B64" | base64 --decode > "$RUNNER_TEMP/dist.key"
+          echo "$CERT_CER_B64" | base64 --decode > "$RUNNER_TEMP/dist.cer"
+
+          # python cryptography 生成的 p12 是 PBES2/AES 格式，
+          # macOS 的 security import 会报 MAC verification failed。
+          # 用 macOS 自带 LibreSSL 现场重打包为旧格式（3DES + SHA1）。
+          /usr/bin/openssl pkcs12 -export \
+            -inkey "$RUNNER_TEMP/dist.key" \
+            -in "$RUNNER_TEMP/dist.cer" \
+            -out "$RUNNER_TEMP/dist.p12" \
+            -passout "pass:$CERT_PASS"
+
           security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
@@ -148,8 +163,7 @@ jobs:
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Aevis.xcarchive" \
             -exportOptionsPlist ExportOptions.plist \
-            -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates 2>&1 | tee export.log
+            -exportPath "$RUNNER_TEMP/export" 2>&1 | tee export.log
 
           ls -lR "$RUNNER_TEMP/export"
           IPA=$(find "$RUNNER_TEMP/export" -name '*.ipa' | head -1)
