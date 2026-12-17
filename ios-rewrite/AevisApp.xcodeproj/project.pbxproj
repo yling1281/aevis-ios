@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A40000000000000000000005 /* CallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000005 /* CallView.swift */; };
+		A40000000000000000000004 /* CallSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000004 /* CallSession.swift */; };
+		A40000000000000000000003 /* MiniMaxVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000003 /* MiniMaxVoice.swift */; };
 		A40000000000000000000002 /* VoIPCallCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000002 /* VoIPCallCenter.swift */; };
 		A30000000000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000001 /* Assets.xcassets */; };
 		A1AC0000000000000000A001 /* AccountScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1AC0000000000000000A001 /* AccountScope.swift */; };
@@ -291,6 +294,9 @@
 		C30000000000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B40000000000000000000001 /* AevisApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AevisApp.entitlements; sourceTree = "<group>"; };
 		B40000000000000000000002 /* VoIPCallCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoIPCallCenter.swift; sourceTree = "<group>"; };
+		B40000000000000000000003 /* MiniMaxVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniMaxVoice.swift; sourceTree = "<group>"; };
+		B40000000000000000000004 /* CallSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSession.swift; sourceTree = "<group>"; };
+		B40000000000000000000005 /* CallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -339,6 +345,8 @@
 		D10000000000000000000003 /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				B40000000000000000000004 /* CallSession.swift */,
+				B40000000000000000000003 /* MiniMaxVoice.swift */,
 				B40000000000000000000002 /* VoIPCallCenter.swift */,
 				B1AC0000000000000000A001 /* AccountScope.swift */,
 				B10000000000000000000002 /* APIClient.swift */,
@@ -396,6 +404,7 @@
 		D10000000000000000000005 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				B40000000000000000000005 /* CallView.swift */,
 				B10000000000000000000005 /* LoginView.swift */,
 				B1000000000000000000004B /* PairLoginView.swift */,
 				B10000000000000000000006 /* ChatListView.swift */,
@@ -730,6 +739,9 @@
 				A10000000000000000000D03 /* PluginRegistry.swift in Sources */,
 				A10000000000000000000D04 /* PluginHostView.swift in Sources */,
 				A10000000000000000000D05 /* PluginStoreView.swift in Sources */,
+				A40000000000000000000005 /* CallView.swift in Sources */,
+				A40000000000000000000004 /* CallSession.swift in Sources */,
+				A40000000000000000000003 /* MiniMaxVoice.swift in Sources */,
 				A40000000000000000000002 /* VoIPCallCenter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -799,7 +811,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 142;
+				CURRENT_PROJECT_VERSION = 143;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -825,7 +837,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 142;
+				CURRENT_PROJECT_VERSION = 143;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;

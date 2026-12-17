@@ -30,6 +30,8 @@ struct MainTabView: View {
     /// 统一深链（2026-12-13）：`aevis://shop|chat|activity|member|me|notice` 都从这里出票，
     /// 本视图只负责「把票落到下面这些既有的 @State 上」，不另造导航栈。
     @ObservedObject private var deepLink = DeepLinkRouter.shared
+    /// 语音通话（2026-12-17）
+    @ObservedObject private var call = CallSession.shared
 
     @State private var selected: Int = 0
     @State private var showShop = false
@@ -161,6 +163,24 @@ struct MainTabView: View {
             .environmentObject(session)
             .transition(AEMotion.pagePopTransition)
             .zIndex(2)
+        }
+        // 语音通话（2026-12-17）：整页 / 小气泡
+        if call.phase != .idle && !call.minimized {
+            CallView()
+                .transition(.opacity)
+                .zIndex(3)
+        }
+        if call.minimized {
+            VStack {
+                HStack {
+                    Spacer()
+                    CallBubbleView()
+                }
+                Spacer()
+            }
+            .padding(.top, 60)
+            .padding(.trailing, 14)
+            .zIndex(4)
         }
         }
         .animation(AEMotion.pageAnimation, value: showPlaza)

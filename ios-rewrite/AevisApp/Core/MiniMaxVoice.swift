@@ -1,0 +1,203 @@
+import Foundation
+
+/// MiniMax 语音（用户自填 API Key）+ 音色克隆。
+///
+/// 2026-12-17 用户口径：「打电话需要让用户填 MiniMax，克隆那个也要接上」。
+/// 配置存 UserDefaults（设置页「语音通话」里填 key / group；model / voice 有默认值）。
+/// 填了 key + group → 直连 MiniMax（花用户自己的额度）；
+/// 没填 → 落回我们服务端 `/v1/tts/speech`（服务端那把 key，官方系统音色）。
+enum MiniMaxVoice {
+
+    private static let kKey = "aevisMiniMaxKey"
+    private static let kGroup = "aevisMiniMaxGroup"
+    private static let kModel = "aevisMiniMaxModel"
+    private static let kVoice = "aevisMiniMaxVoice"
+
+    static var apiKey: String {
+        get { UserDefaults.standard.string(forKey: kKey) ?? "" }
+        set { UserDefaults.standard.set(
+            newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: kKey) }
+    }
+    static var groupId: String {
+        get { UserDefaults.standard.string(forKey: kGroup) ?? "" }
+        set { UserDefaults.standard.set(
+            newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: kGroup) }
+    }
+    static var model: String {
+        get {
+            let v = (UserDefaults.standard.string(forKey: kModel) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return v.isEmpty ? "speech-02-hd" : v
+        }
+        set { UserDefaults.standard.set(
+            newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: kModel) }
+    }
+    static var voiceId: String {
+        get {
+            let v = (UserDefaults.standard.string(forKey: kVoice) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return v.isEmpty ? "female-shaonv" : v
+        }
+        set { UserDefaults.standard.set(
+            newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: kVoice) }
+    }
+    static var directConfigured: Bool { !apiKey.isEmpty && !groupId.isEmpty }
+
+    static let defaultVoice = "female-shaonv"
+
+    // MARK: - TTS
+
+    /// 合成语音（mp3 字节）。voice 为空时用设置里的音色。
+    static func synth(text: String, voice: String? = nil, token: String? = nil) async throws -> Data {
+        let v = (voice ?? voiceId).trimmingCharacters(in: .whitespacesAndNewlines)
+        if directConfigured {
+            return try await directSynth(text: text, voice: v.isEmpty ? defaultVoice : v)
+        }
+        return try await serverSynth(text: text, voice: v.isEmpty ? defaultVoice : v, token: token)
+    }
+
+    private static func baseURL(group: String) -> URL {
+        let g = group.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? group
+        return URL(string: "https://api.minimax.chat/v1/t2a_v2?GroupId=\(g)")!
+    }
+
+    private static func directSynth(text: String, voice: String) async throws -> Data {
+        var req = URLRequest(url: baseURL(group: groupId), timeoutInterval: 60)
+        req.httpMethod = "POST"
+        req.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "model": model,
+            "text": String(text.prefix(1200)),
+            "stream": false,
+            "voice_setting": ["voice_id": voice, "speed": 1.0, "vol": 1.0, "pitch": 0],
+            "audio_setting": ["sample_rate": 32000, "bitrate": 128000, "format": "mp3"],
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            throw VoiceError(message: "MiniMax TTS 失败（HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)）")
+        }
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if let br = json["base_resp"] as? [String: Any],
+           let code = br["status_code"] as? Int, code != 0 {
+            let msg = (br["status_msg"] as? String) ?? "MiniMax 拒绝"
+            throw VoiceError(message: "MiniMax：\(msg)")
+        }
+        guard let d = json["data"] as? [String: Any],
+              let hex = d["audio"] as? String,
+              let bytes = hexData(hex), !bytes.isEmpty else {
+            throw VoiceError(message: "MiniMax 没返回音频")
+        }
+        return bytes
+    }
+
+    private static func serverSynth(text: String, voice: String, token: String?) async throws -> Data {
+        let base = APIClient.activeLine.base
+        guard let url = URL(string: base + "/v1/tts/speech") else {
+            throw VoiceError(message: "线路暂不可用")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 60)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token, !token.isEmpty {
+            req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": "", "voice": voice, "input": text, "response_format": "mp3",
+        ])
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            throw VoiceError(message: "语音服务没开通（HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)）")
+        }
+        return data
+    }
+
+    private static func hexData(_ hex: String) -> Data? {
+        var out = Data(capacity: hex.count / 2)
+        var idx = hex.startIndex
+        while idx < hex.endIndex {
+            let next = hex.index(idx, offsetBy: 2, limitedBy: hex.endIndex) ?? hex.endIndex
+            guard let b = UInt8(hex[idx..<next], radix: 16) else { return nil }
+            out.append(b)
+            idx = next
+        }
+        return out
+    }
+
+    // MARK: - 音色克隆（MiniMax voice_clone）
+    //
+    // 流程：上传一段人声样本 → 拿 file_id → 用 file_id 克隆出 voice_id。
+    // 两者都要 GroupId + Bearer key（用户自填的）。
+    // 克隆出的 voice_id 之后直接填进设置里的「音色 ID」用。
+
+    /// 上传人声样本，返回 `file_id`。
+    static func uploadSample(fileURL: URL) async throws -> String {
+        guard directConfigured else { throw VoiceError(message: "先填 MiniMax API Key 和 GroupId") }
+        let boundary = "----aevis" + UUID().uuidString
+        var body = Data()
+        func add(_ s: String) { body.append(s.data(using: .utf8)!) }
+        add("--\(boundary)\r\n")
+        add("Content-Disposition: form-data; name=\"purpose\"\r\n\r\n")
+        add("voice_clone\r\n")
+        add("--\(boundary)\r\n")
+        add("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileURL.lastPathComponent)\"\r\n")
+        add("Content-Type: audio/mpeg\r\n\r\n")
+        body.append((try Data(contentsOf: fileURL)))
+        add("\r\n--\(boundary)--\r\n")
+
+        let g = groupId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? groupId
+        guard let url = URL(string: "https://api.minimax.chat/v1/files/upload?GroupId=\(g)") else {
+            throw VoiceError(message: "上传地址无效")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 120)
+        req.httpMethod = "POST"
+        req.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if let fid = json["file_id"] as? String, !fid.isEmpty { return fid }
+        // 有些版本包在 data 里
+        if let d = json["data"] as? [String: Any], let fid = d["file_id"] as? String, !fid.isEmpty {
+            return fid
+        }
+        let msg = ((json["base_resp"] as? [String: Any])?["status_msg"] as? String) ?? "上传失败"
+        throw VoiceError(message: "样本上传失败：\(msg)")
+    }
+
+    /// 用 file_id 克隆音色，返回新的 voice_id。
+    static func cloneVoice(fileID: String, voiceID: String, text: String = "你好呀，我是你的伙伴。") async throws -> String {
+        guard directConfigured else { throw VoiceError(message: "先填 MiniMax API Key 和 GroupId") }
+        let g = groupId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? groupId
+        guard let url = URL(string: "https://api.minimax.chat/v1/voice_clone?GroupId=\(g)") else {
+            throw VoiceError(message: "克隆地址无效")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 120)
+        req.httpMethod = "POST"
+        req.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "file_id": fileID,
+            "voice_id": voiceID,
+            "text": text,
+            "model": model,
+        ])
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+            let msg = ((json["base_resp"] as? [String: Any])?["status_msg"] as? String) ?? "HTTP \(http.statusCode)"
+            throw VoiceError(message: "克隆失败：\(msg)")
+        }
+        if let br = json["base_resp"] as? [String: Any],
+           let code = br["status_code"] as? Int, code != 0 {
+            throw VoiceError(message: "克隆失败：\((br["status_msg"] as? String) ?? "MiniMax 拒绝")")
+        }
+        return voiceID
+    }
+}
+
+struct VoiceError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}

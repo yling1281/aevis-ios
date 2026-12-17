@@ -906,6 +906,16 @@ struct ChatView: View {
             Spacer(minLength: 0)
 
             // 菜单 → 角色设置整页（原 `.ellipsis.circle` 的行为原样保留）
+            // 语音通话（2026-12-17）：点一下直接拨给这个角色
+            ChatTopCircleButton(action: {
+                CallSession.shared.start(persona: livePersona)
+            }) {
+                Image(systemName: "phone.fill")
+                    .font(.ae(size: 16, weight: .semibold))
+                    .foregroundStyle(AE.textPrimary)
+            }
+            .accessibilityLabel("语音通话")
+
             ChatTopCircleButton(action: { showSettings = true }) {
                 Image(systemName: "line.3.horizontal")
                     .font(.ae(size: 16, weight: .semibold))

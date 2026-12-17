@@ -313,6 +313,13 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
             hairline
+            NavigationLink {
+                MiniMaxVoiceSettingsView()
+            } label: {
+                rowLabel(icon: "phone.badge.waveform", title: "语音通话 · MiniMax")
+            }
+            .buttonStyle(.plain)
+            hairline
             NavigationLink(value: SettingsSection.data) {
                 rowLabel(icon: "externaldrive", title: "存储配置")
             }

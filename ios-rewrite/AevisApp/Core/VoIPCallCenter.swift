@@ -33,6 +33,9 @@ final class VoIPCallCenter: NSObject, ObservableObject {
     private let callController = CXCallController()
     private var meta: [UUID: (name: String, handle: String)] = [:]
 
+    /// 来电 payload 里的角色（接听后 `CallSession` 用它显示头像 / 名字）。
+    @Published private(set) var incomingPersona: Persona = Persona(id: "", name: "Aevis", avatar: "")
+
     private override init() {
         let cfg = CXProviderConfiguration(localizedName: "Aevis")
         cfg.supportsVideo = false
@@ -55,10 +58,12 @@ final class VoIPCallCenter: NSObject, ObservableObject {
 
     // MARK: - 来电
 
-    func reportIncoming(name: String, handle: String, uuid: UUID) {
+    func reportIncoming(name: String, handle: String, uuid: UUID,
+                        personaID: String = "", avatar: String = "") {
         meta[uuid] = (name, handle)
         activeCallUUID = uuid
         callerName = name
+        incomingPersona = Persona(id: personaID, name: name, avatar: avatar)
 
         let update = CXCallUpdate()
         update.localizedCallerName = name
@@ -130,8 +135,27 @@ extension VoIPCallCenter: PKPushRegistryDelegate {
             ?? name
         let uuidStr = (d["uuid"] as? String) ?? (d["call_id"] as? String) ?? ""
         let uuid = UUID(uuidString: uuidStr) ?? UUID()
-        reportIncoming(name: name, handle: handle, uuid: uuid)
+        let pid = (d["persona_id"] as? String) ?? (d["personaId"] as? String) ?? ""
+        let avatar = (d["avatar"] as? String) ?? (d["avatar_url"] as? String) ?? ""
+        reportIncoming(name: name, handle: handle, uuid: uuid, personaID: pid, avatar: avatar)
         completion()
+    }
+}
+
+// MARK: - 通话状态（给 CallSession 用）
+
+extension VoIPCallCenter {
+    /// CallSession 接通/挂断时调：把系统侧的通话状态同步掉。
+    func markConnected(name: String) {
+        // 来电（已经在 CallKit 里）由 CXAnswerCallAction 接管；拨出时没有 CallKit 通话，这里不用建
+    }
+
+    func markEnded() {
+        guard let uuid = activeCallUUID else { return }
+        activeCallUUID = nil
+        callerName = ""
+        let action = CXEndCallAction(call: uuid)
+        callController.request(CXTransaction(action: action), completion: { _ in })
     }
 }
 
