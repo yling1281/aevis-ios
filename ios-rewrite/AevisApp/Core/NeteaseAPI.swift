@@ -2600,16 +2600,38 @@ struct NeteaseMusicProvider: MusicSourceProvider {
     var isAvailable: Bool { true }
 
     func search(keyword: String, limit: Int) async throws -> [MusicTrack] {
-        let songs = try await NeteaseAPI.search(keyword: keyword, limit: limit)
-        return songs.map { song in
-            MusicTrack(id: String(song.id),
-                       name: song.name,
-                       artists: song.artist.isEmpty ? [] : song.artist.components(separatedBy: "/"),
-                       album: song.album,
-                       cover: song.cover,
-                       durationMs: song.durationMs,
-                       source: .netease)
+        var directError: Error?
+        do {
+            let songs = try await NeteaseAPI.search(keyword: keyword, limit: limit)
+            if !songs.isEmpty {
+                return songs.map { song in
+                    MusicTrack(id: String(song.id),
+                               name: song.name,
+                               artists: song.artist.isEmpty ? [] : song.artist.components(separatedBy: "/"),
+                               album: song.album,
+                               cover: song.cover,
+                               durationMs: song.durationMs,
+                               source: .netease)
+                }
+            }
+        } catch {
+            directError = error
         }
+        // 2026-12-17 备用路线（零砚指定）：主直连失败/空结果时走 api.bugpk.com/api/163_music 的
+        // 公开搜索接口（只兜底搜索/歌词这类元数据；它的播放链接只是 outer/url 公开外链，实测拿不到音频，不兜底 songURL）。
+        if let rows = await NeteaseBackup.search(keyword: keyword, limit: limit), !rows.isEmpty {
+            return rows.map { song in
+                MusicTrack(id: String(song.id),
+                           name: song.name,
+                           artists: song.artist.isEmpty ? [] : song.artist.components(separatedBy: "/"),
+                           album: song.album,
+                           cover: song.cover,
+                           durationMs: song.durationMs,
+                           source: .netease)
+            }
+        }
+        if let directError { throw directError }
+        return []
     }
 
     func songURL(id: String, quality: String?) async throws -> URL {
@@ -2619,7 +2641,15 @@ struct NeteaseMusicProvider: MusicSourceProvider {
 
     func lyric(id: String) async throws -> String {
         guard let numeric = Int64(id) else { throw MusicSourceError.unsupported("网易云歌曲 id 无效") }
-        return try await NeteaseAPI.lyric(id: numeric)
+        do {
+            let text = try await NeteaseAPI.lyric(id: numeric)
+            if !text.isEmpty { return text }
+        } catch {
+            if let backup = await NeteaseBackup.lyric(id: numeric), !backup.isEmpty { return backup }
+            throw error
+        }
+        if let backup = await NeteaseBackup.lyric(id: numeric), !backup.isEmpty { return backup }
+        return ""
     }
 
     func loginState() async throws -> MusicLoginState {
@@ -2640,6 +2670,57 @@ struct NeteaseMusicProvider: MusicSourceProvider {
 
     func submitCookie(_ cookie: String) async throws -> MusicLoginState {
         throw MusicSourceError.unsupported("网易云请从现有登录入口登录")
+    }
+}
+
+/// 网易云备用路线：`https://api.bugpk.com/api/163_music`（第三方公益接口，GET 无鉴权）。
+/// 2026-12-17 实测：`type=search&s=<词>` → `data.songs[{id,name,artists,album,picUrl,duration}]`；
+/// `type=lyric&id=<id>` → `data.lrc`；`type=song&id=` → 歌名/歌手/专辑。
+/// ⚠ 它的 `type=url` 永远只回 `music.163.com/song/media/outer/url?id=<id>.mp3` 公开外链
+/// （实测 5 首全是 721B 的 `{"code":-462}` 验证页，不是音频）→ 只当搜索/歌词的兜底，不碰播放地址。
+enum NeteaseBackup {
+    static let base = "https://api.bugpk.com/api/163_music"
+
+    private static func getJSON(_ query: String) async -> [String: Any]? {
+        guard let url = URL(string: base + "?" + query) else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj
+    }
+
+    static func search(keyword: String, limit: Int) async -> [NeteaseSong]? {
+        guard !keyword.isEmpty else { return nil }
+        let q = "type=search&s=" + MusicDirectParse.queryEncode(keyword)
+        guard let obj = await getJSON(q),
+              let data = obj["data"] as? [String: Any],
+              let songs = data["songs"] as? [[String: Any]] else { return nil }
+        let out: [NeteaseSong] = songs.prefix(max(0, limit)).compactMap { row in
+            let idText = MusicDirectParse.string(row["id"])
+            guard let id = Int64(idText), id > 0 else { return nil }
+            let name = MusicDirectParse.string(row["name"])
+            guard !name.isEmpty else { return nil }
+            let coverText = MusicDirectParse.string(row["picUrl"])
+            return NeteaseSong(id: id,
+                               name: name,
+                               artist: MusicDirectParse.string(row["artists"]),
+                               album: MusicDirectParse.string(row["album"]),
+                               durationMs: Int64(MusicDirectParse.int(row["duration"])),
+                               cover: coverText.isEmpty ? nil : URL(string: coverText),
+                               fee: 0)
+        }
+        return out
+    }
+
+    static func lyric(id: Int64) async -> String? {
+        let q = "type=lyric&id=" + String(id)
+        guard let obj = await getJSON(q),
+              let data = obj["data"] as? [String: Any] else { return nil }
+        let lrc = MusicDirectParse.string(data["lrc"])
+        return lrc.isEmpty ? nil : lrc
     }
 }
 
