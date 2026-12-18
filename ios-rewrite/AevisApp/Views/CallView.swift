@@ -200,6 +200,7 @@ struct MiniMaxVoiceSettingsView: View {
     @State private var cloneVoiceID = ""
     @State private var cloning = false
     @State private var previewing = false
+    @State private var demoAudioURL = ""
     @State private var previewPlayer: AVAudioPlayer?
     @State private var showAudioPicker = false
 
@@ -742,5 +743,42 @@ struct VoicePickView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             if playingVoice == id { playingVoice = "" }
         }
+    }
+}
+
+/// 聊天里的通话记录气泡（微信那种）：文字「已取消 / 通话时长 mm:ss」+ 电话图标。
+/// 点一下 = 直接再打一通（`CallSession.start`）。
+/// 底色跟着用户的「我的气泡颜色」（不再写死绿色）。
+struct CallRecordBubble: View {
+    let info: CallRecordInfo
+    let mine: Bool
+    var onTap: () -> Void
+
+    private var bg: Color {
+        let hex = UserDefaults.standard.string(forKey: ChatCfgKey.myColor) ?? ChatCfgKey.myColorDefault
+        return Color(aevisHex: hex)
+    }
+
+    private var fg: Color {
+        let hex = UserDefaults.standard.string(forKey: ChatCfgKey.myColor) ?? ChatCfgKey.myColorDefault
+        return ChatView.isDarkHex(hex) ? .white : Color.hex(0x1E2D45)
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                Text(info.status)
+                    .font(.ae(size: 15, weight: .medium))
+                    .foregroundStyle(fg)
+                Image(systemName: "phone.fill")
+                    .font(.ae(size: 14, weight: .semibold))
+                    .foregroundStyle(fg.opacity(0.8))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("通话记录，点按重拨")
     }
 }

@@ -1033,6 +1033,21 @@ struct HomeView: View {
         "plug": "plugins"
     ]
 
+    /// 2026-12-18：服务宫格入口 → 功能开关（关掉后该入口不显示；未列出的 key 默认放行）。
+    private static func serviceFeatureAllowed(_ key: String) -> Bool {
+        switch key {
+        case "shop": return AevisHosts.featureEnabled("shop")
+        case "member": return AevisHosts.featureEnabled("member")
+        case "plaza": return AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")
+        case "emojiPack": return AevisHosts.featureEnabled("stickers")
+        case "deepseekImport": return AevisHosts.featureEnabled("chat")
+        case "plugins": return AevisHosts.featureEnabled("plugins")
+        case "activity": return AevisHosts.featureEnabled("activity")
+        case "promo": return AevisHosts.featureEnabled("growth")
+        default: return true
+        }
+    }
+
     /// 底栏 tab 专用的 key：这些功能已经在底部胶囊里，不该在「服务」宫格里再出现一遍。
     /// 后台模板下发了也直接跳过 —— 重复一格还点不动，只会让人以为功能丢了。
     private static let tabOnlyKeys: Set<String> = [
