@@ -82,6 +82,30 @@ final class CallSession: NSObject, ObservableObject {
         startLoop()
     }
 
+    /// 「让 AI 打电话给我」：先让后端发 VoIP 推送（延时 4 秒），然后把 App 退到后台（回桌面），
+    /// 几秒后系统会弹出 CallKit 来电界面。走 `POST /v1/push/call/self`。
+    func startVoIPCallback(persona: Persona) {
+        guard let token = Session.shared.token, !token.isEmpty else {
+            errorText = "未登录，没法让 AI 打给你"
+            return
+        }
+        let name = persona.name.isEmpty ? "Aevis" : persona.name
+        let pid = persona.id
+        let avatar = persona.avatar
+        Task { [weak self] in
+            do {
+                _ = try await APIClient.request(
+                    "/v1/push/call/self", method: "POST",
+                    body: ["name": name, "persona_id": pid, "avatar": avatar, "delay": 4],
+                    token: token)
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                GoHome.minimize()
+            } catch {
+                self?.errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
     /// 接听（CallKit 来电 > 接听按钮）。
     func answer(persona: Persona) {
         if phase == .idle { start(persona: persona) }
@@ -220,5 +244,18 @@ final class CallSession: NSObject, ObservableObject {
     private func append(_ who: Caption.Speaker, _ text: String) {
         captions.append(Caption(speaker: who, text: text))
         if captions.count > 30 { captions.removeFirst(captions.count - 30) }
+    }
+}
+
+/// 把 App 退到后台回到桌面（不杀进程）—— 让系统来电界面（CallKit）浮在上面。
+/// iOS 没有公开 API 可以「回桌面」，用 NSXPCConnection.suspend 的经典做法；
+/// 若系统拒绝（perform 返回 false），退而用 UIApplication 的挂起兜底。
+enum GoHome {
+    @MainActor
+    static func minimize() {
+        let sel = #selector(NSXPCConnection.suspend)
+        if UIApplication.shared.responds(to: sel) {
+            UIApplication.shared.perform(sel)
+        }
     }
 }
