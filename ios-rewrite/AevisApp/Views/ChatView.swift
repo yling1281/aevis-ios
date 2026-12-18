@@ -880,6 +880,28 @@ struct ChatView: View {
         }
     }
 
+    /// 「不定时打电话」开关：读 `/v1/push/autocall/self` 当前值 → 取反 → 写回。
+    private func toggleAutocall() {
+        guard let token = session.token, !token.isEmpty else {
+            chatToast = "请先登录"
+            return
+        }
+        Task {
+            do {
+                let cur = try await APIClient.request("/v1/push/autocall/self", token: token)
+                let d = (cur["data"] as? [String: Any]) ?? cur
+                let now = !((d["enabled"] as? Bool) ?? false)
+                _ = try await APIClient.request("/v1/push/autocall/self", method: "POST",
+                                                body: ["enabled": now], token: token)
+                await MainActor.run {
+                    chatToast = now ? "已开启：AI 会不定时给你打电话" : "已关闭：不定时来电"
+                }
+            } catch {
+                await MainActor.run { chatToast = "开关失败：\(error.localizedDescription)" }
+            }
+        }
+    }
+
     // MARK: - 顶栏（2026-12-14 按用户参考图自绘）
     //
     // 参考图口径（用户原话）：「人家的上面和下面，左边的是表情包按钮（快捷）」。
@@ -930,6 +952,11 @@ struct ChatView: View {
                     CallSession.shared.startVoIPCallback(persona: livePersona)
                 } label: {
                     Label("让 AI 打电话给我（系统来电）", systemImage: "phone.arrow.up.right")
+                }
+                Button {
+                    toggleAutocall()
+                } label: {
+                    Label("不定时打电话（开/关）", systemImage: "phone.and.signal.meter")
                 }
             } label: {
                 Image(systemName: "line.3.horizontal")
