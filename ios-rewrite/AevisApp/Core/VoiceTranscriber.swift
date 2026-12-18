@@ -43,9 +43,9 @@ enum VoiceTranscriber {
         request.shouldReportPartialResults = false
         request.taskHint = .dictation
         // 端上识别可用就别上传给苹果：录音文件本来就在本机，隐私上更干净，也不吃网速。
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
+        // 2026-12-18：用户反馈「打电话语音识别老是不准」——端上中文识别（iOS 本地模型）准确率
+        // 明显低于苹果听写服务。这里改成优先走苹果服务端识别（联网时），只有拿不到网络才退回端上。
+        request.requiresOnDeviceRecognition = false
 
         return await withCheckedContinuation { (cont: CheckedContinuation<String, Never>) in
             let once = ResumeOnce(cont)

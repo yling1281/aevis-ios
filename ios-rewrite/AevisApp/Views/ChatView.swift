@@ -121,7 +121,6 @@ struct ChatView: View {
 
     // MARK: - 右上角三点 → 角色设置整页（2026-12-11 起不再有半屏二级菜单）
     @State private var showSettings = false
-    @State private var showCallMenu = false
     @State private var showEditProfile = false
     @State private var showCreatePersona = false
     @State private var showRename = false
@@ -907,24 +906,15 @@ struct ChatView: View {
             Spacer(minLength: 0)
 
             // 菜单 → 角色设置整页（原 `.ellipsis.circle` 的行为原样保留）
-            // 语音通话（2026-12-17）：点一下弹菜单 —— App 内直接通话 / 让 AI 打电话给我
-            ChatTopCircleButton(action: { showCallMenu = true }) {
+            // 语音通话（2026-12-18）：点一下直接进我们自己的 App 内通话页面（不走菜单、不等系统来电）
+            ChatTopCircleButton(action: {
+                CallSession.shared.start(persona: livePersona)
+            }) {
                 Image(systemName: "phone.fill")
                     .font(.ae(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
             }
             .accessibilityLabel("语音通话")
-            .confirmationDialog("怎么打这通电话？", isPresented: $showCallMenu, titleVisibility: .visible) {
-                Button("在 App 内直接通话") {
-                    CallSession.shared.start(persona: livePersona)
-                }
-                Button("让 AI 打电话给我（回桌面接听）") {
-                    CallSession.shared.startVoIPCallback(persona: livePersona)
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("「让 AI 打电话给我」会先退到桌面，几秒后弹出系统来电。")
-            }
 
             ChatTopCircleButton(action: { showSettings = true }) {
                 Image(systemName: "line.3.horizontal")

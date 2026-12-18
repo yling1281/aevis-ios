@@ -201,10 +201,25 @@ final class CallSession: NSObject, ObservableObject {
             r.isMeteringEnabled = true
             recorder = r
             r.record()
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            // 2026-12-18：不再固定录 5 秒（会把一句话拦腰切断 → 识别不准）。
+            // 改成：最多 12 秒，检测到「说过话 + 后面静音 1 秒」就提前停。
+            var speechAt: Date?
+            let deadline = Date().addingTimeInterval(12)
+            while r.isRecording && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                r.updateMeters()
+                let level = r.averagePower(forChannel: 0)
+                if level > -38 {
+                    if speechAt == nil { speechAt = Date() }
+                } else if let s = speechAt, Date().timeIntervalSince(s) > 1.0 {
+                    break
+                }
+            }
             r.stop()
             recorder = nil
-            return (try? FileManager.default.attributesOfItem(atPath: url.path)) == nil ? nil : url
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+            return size > 2000 ? url : nil
         } catch {
             errorText = "录音失败：\(error.localizedDescription)"
             return nil
