@@ -782,3 +782,107 @@ struct CallRecordBubble: View {
         .accessibilityLabel("通话记录，点按重拨")
     }
 }
+
+/// 角色设置 → AI 工具权限：给 AI 的各项能力单独开关（默认关，开了才允许）。
+struct AIToolsSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Tool: Identifiable {
+        let key: String
+        let title: String
+        let detail: String
+        let icon: String
+        var id: String { key }
+    }
+
+    private let tools: [Tool] = [
+        Tool(key: "device", title: "设备信息", detail: "型号、系统版本、电量（只读）", icon: "iphone"),
+        Tool(key: "clipboard", title: "剪贴板", detail: "读取你复制的文字 / 写入剪贴板", icon: "doc.on.clipboard"),
+        Tool(key: "calculator", title: "计算器", detail: "让 AI 帮你算数", icon: "plus.forwardslash.minus"),
+        Tool(key: "calendarRead", title: "查询日历", detail: "读取你的日历事件", icon: "calendar"),
+        Tool(key: "calendarWrite", title: "创建日历", detail: "往日历里加日程", icon: "calendar.badge.plus"),
+        Tool(key: "location", title: "当前位置", detail: "获取定位（需要定位权限）", icon: "location"),
+        Tool(key: "weather", title: "天气", detail: "查当前 / 未来天气", icon: "cloud.sun"),
+        Tool(key: "remindersRead", title: "查询提醒", detail: "读取系统提醒事项", icon: "checklist"),
+        Tool(key: "remindersWrite", title: "创建提醒", detail: "往提醒事项里加一条", icon: "plus.circle"),
+        Tool(key: "logs", title: "日志 / 日记", detail: "读写 App 内的日记与记录", icon: "book"),
+        Tool(key: "localNotify", title: "本地提醒", detail: "让 AI 帮你设定时本地通知", icon: "bell"),
+        Tool(key: "health", title: "健康摘要", detail: "步数 / 心率 / 睡眠摘要喂给 AI", icon: "heart.text.square"),
+    ]
+
+    @AppStorage("aevisAITool_device") private var t_device = false
+    @AppStorage("aevisAITool_clipboard") private var t_clipboard = false
+    @AppStorage("aevisAITool_calculator") private var t_calculator = false
+    @AppStorage("aevisAITool_calendarRead") private var t_calendarRead = false
+    @AppStorage("aevisAITool_calendarWrite") private var t_calendarWrite = false
+    @AppStorage("aevisAITool_location") private var t_location = false
+    @AppStorage("aevisAITool_weather") private var t_weather = false
+    @AppStorage("aevisAITool_remindersRead") private var t_remindersRead = false
+    @AppStorage("aevisAITool_remindersWrite") private var t_remindersWrite = false
+    @AppStorage("aevisAITool_logs") private var t_logs = false
+    @AppStorage("aevisAITool_localNotify") private var t_localNotify = false
+    @AppStorage("aevisAITool_health") private var t_health = false
+
+    private func binding(for key: String) -> Binding<Bool> {
+        switch key {
+        case "device": return $t_device
+        case "clipboard": return $t_clipboard
+        case "calculator": return $t_calculator
+        case "calendarRead": return $t_calendarRead
+        case "calendarWrite": return $t_calendarWrite
+        case "location": return $t_location
+        case "weather": return $t_weather
+        case "remindersRead": return $t_remindersRead
+        case "remindersWrite": return $t_remindersWrite
+        case "logs": return $t_logs
+        case "localNotify": return $t_localNotify
+        case "health": return $t_health
+        default: return .constant(false)
+        }
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    AEBackPill(title: "AI 工具权限") { dismiss() }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 2)
+
+                Text("每个权限单独开关；开了 AI 才能用对应的工具，没开的会被拒绝。默认全部关闭。")
+                    .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
+
+                ForEach(tools) { tool in
+                    HStack(spacing: 12) {
+                        Image(systemName: tool.icon)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(AE.accent)
+                            .frame(width: 30, height: 30)
+                            .background(AE.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tool.title)
+                                .font(.ae(size: 14.5, weight: .semibold))
+                                .foregroundStyle(AE.textPrimary)
+                            Text(tool.detail)
+                                .font(.ae(size: 11.5))
+                                .foregroundStyle(AE.textSecondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 6)
+                        Toggle("", isOn: binding(for: tool.key))
+                            .labelsHidden()
+                            .tint(AE.accentDeep)
+                            .scaleEffect(0.85)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .glassCard(cornerRadius: 14, tintOpacity: 0.10)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 40)
+        }
+        .appBackground()
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}

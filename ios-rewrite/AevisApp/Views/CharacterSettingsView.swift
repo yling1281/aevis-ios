@@ -520,6 +520,16 @@ struct CharacterSettingsView: View {
                           tint: Color.hex(0x7A5BC4))
             }
             .buttonStyle(.plain)
+
+            NavigationLink {
+                AIToolsSettingsView()
+            } label: {
+                entryTile(icon: "wrench.and.screwdriver",
+                          title: "AI 工具权限",
+                          sub: "剪贴板 · 日历 · 提醒 · 健康",
+                          tint: Color.hex(0x3E8E6E))
+            }
+            .buttonStyle(.plain)
         }
     }
 

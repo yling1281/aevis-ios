@@ -143,5 +143,11 @@
 	<true/>
 	<key>UIUserInterfaceStyle</key>
 	<string>Light</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Aevis 需要访问 Apple Music，以便搜索和播放你订阅的音乐。</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Aevis 需要访问日历，以便让 AI 帮你查询或创建日程。</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Aevis 需要访问提醒事项，以便让 AI 帮你查询或创建提醒。</string>
 </dict>
 </plist>
