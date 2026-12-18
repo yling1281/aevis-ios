@@ -337,7 +337,17 @@ final class PluginBridge: NSObject, WKScriptMessageHandler {
             reject(callbackId, "invalid_url")
             return
         }
-        let allowed = installed.manifest.domains.contains { $0.lowercased() == host }
+        // 2026-12-18：manifest.domains 支持通配（*.music.163.com / *.126.net）——
+        // 之前只认精确匹配，云音乐插件（domains 里全是 *.）所有 net.fetch 都被 domain_not_allowed 拒了。
+        let allowed = installed.manifest.domains.contains { rule in
+            let r = rule.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            if r == host { return true }
+            if r.hasPrefix("*.") {
+                let suffix = String(r.dropFirst(1))   // ".music.163.com"
+                return host.hasSuffix(suffix) && host.count > suffix.count
+            }
+            return false
+        }
         guard allowed else {
             reject(callbackId, "domain_not_allowed", "插件未声明域名 \(host)")
             return
