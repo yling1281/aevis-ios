@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 // MARK: - 聊天配置（2026-12-11 新建，照用户给的竞品截图逐项落地）
 //
@@ -37,6 +38,9 @@ struct ChatConfigView: View {
     /// 复用全局保活键 `aevisKeepAlive`：真正被 `BackgroundKeepAlive` / ProactiveCenter 读取的就是它，
     /// 和设置页「后台保持在线」是同一个开关（两边操作互相可见）。
     @AppStorage("aevisKeepAlive") private var keepAlive = true
+    @AppStorage(ChatCfgKey.bubbleBgImage) private var bubbleBgImage = ""
+    @AppStorage(ChatCfgKey.bubbleAccessory) private var bubbleAccessory = ""
+    @State private var bgPickerItem: PhotosPickerItem?
 
     /// 正在选颜色的行（nil = 不弹）。
     @State private var colorTarget: ColorTarget?
@@ -238,7 +242,122 @@ struct ChatConfigView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            divider
+
+            // 2026-12-18：气泡模板（一套 = 对方色 + 我方色）+ 自定义底图 + 小配件
+            VStack(alignment: .leading, spacing: 8) {
+                Text("气泡模板")
+                    .font(.ae(size: 13.5))
+                    .foregroundStyle(AE.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(Self.templates, id: \.name) { tp in
+                            Button {
+                                peerColorHex = tp.peer
+                                myColorHex = tp.mine
+                            } label: {
+                                VStack(spacing: 4) {
+                                    HStack(spacing: 2) {
+                                        Circle().fill(Color(aevisHex: tp.peer)).frame(width: 16, height: 16)
+                                        Circle().fill(Color(aevisHex: tp.mine)).frame(width: 16, height: 16)
+                                    }
+                                    Text(tp.name).font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.35)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            divider
+
+            PhotosPicker(selection: $bgPickerItem, matching: .images) {
+                HStack(spacing: 8) {
+                    Text("自定义气泡底图")
+                        .font(.ae(size: 14.5)).foregroundStyle(AE.textPrimary)
+                    Spacer(minLength: 8)
+                    Text(bubbleBgImage.isEmpty ? "未设置" : "已设置")
+                        .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
+                    chevron
+                }
+                .frame(height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onChange(of: bgPickerItem) { _ in saveBubbleBg() }
+
+            if !bubbleBgImage.isEmpty {
+                divider
+                Button {
+                    bubbleBgImage = ""
+                    bubbleBgImageFile().map { try? FileManager.default.removeItem(at: $0) }
+                } label: {
+                    HStack { Text("清除气泡底图").font(.ae(size: 14.5)).foregroundStyle(.red); Spacer() }
+                        .frame(height: 40).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            divider
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("小配件（气泡角上的小装饰）")
+                    .font(.ae(size: 13.5)).foregroundStyle(AE.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        Button { bubbleAccessory = "" } label: {
+                            Text("无").font(.ae(size: 13)).foregroundStyle(
+                                bubbleAccessory.isEmpty ? AE.accent : AE.textSecondary)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 10)
+                                    .fill(Color.white.opacity(bubbleAccessory.isEmpty ? 0.6 : 0.3)))
+                        }.buttonStyle(.plain)
+                        ForEach(Self.accessories, id: \.self) { e in
+                            Button { bubbleAccessory = e } label: {
+                                Text(e).font(.system(size: 22))
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(RoundedRectangle(cornerRadius: 10)
+                                        .fill(Color.white.opacity(bubbleAccessory == e ? 0.6 : 0.3)))
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    static let templates: [(name: String, peer: String, mine: String)] = [
+        ("默认", "#F1EFF4", "#2F3A56"),
+        ("奶油", "#F3E7DA", "#E8913F"),
+        ("薄荷", "#E9F3E6", "#3E8E6E"),
+        ("樱粉", "#FBEAEF", "#E05C86"),
+        ("天蓝", "#E7EEF9", "#3E6BB5"),
+        ("暗夜", "#2B2F3A", "#5B4B8A"),
+    ]
+
+    static let accessories: [String] = ["✨", "💗", "🐾", "🎀", "⭐", "🌸"]
+
+    /// 保存照片选择器的底图到 Documents/aevis-bubble-bg.jpg。
+    private func saveBubbleBg() {
+        guard let item = bgPickerItem else { return }
+        Task {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self),
+                      let img = UIImage(data: data),
+                      let jpg = img.jpegData(compressionQuality: 0.8) else { return }
+                let url = bubbleBgImageFile()
+                if let url { try? jpg.write(to: url) }
+                await MainActor.run { bubbleBgImage = "aevis-bubble-bg.jpg" }
+            } catch { }
+        }
+    }
+
+    private func bubbleBgImageFile() -> URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("aevis-bubble-bg.jpg")
     }
 
     /// 实时预览：浅色对方气泡 + 深色我方气泡，颜色/样式跟着上面的选择走。
@@ -559,6 +678,10 @@ enum ChatCfgKey {
     static let parenDim = "aevisChatParenDim"
     /// 头像显示 0 双方 / 1 只角色 / 2 都不显示
     static let avatarMode = "aevisChatAvatarMode"
+    /// 自定义气泡底图文件名（存 Documents/ 下）；空 = 不用底图
+    static let bubbleBgImage = "aevisChatBubbleBgImage"
+    /// 气泡小配件（emoji 字符串）；空 = 不加
+    static let bubbleAccessory = "aevisChatBubbleAccessory"
 
     /// ChatView 现存旧键：同步写入，保证上面两个开关**当前就生效**。
     static let legacyParenDim = "annotDim"

@@ -500,6 +500,16 @@ struct CharacterSettingsView: View {
             .buttonStyle(.plain)
 
             proactiveTile
+
+            NavigationLink {
+                AutoCallSettingsView()
+            } label: {
+                entryTile(icon: "phone.and.signal.meter",
+                          title: "不定时打电话",
+                          sub: "频率 · 时间段 · 开关",
+                          tint: Color.hex(0x2C9FD8))
+            }
+            .buttonStyle(.plain)
         }
     }
 

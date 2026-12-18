@@ -157,6 +157,11 @@ struct ChatView: View {
     /// 「+」面板里的「气泡」→ 独立玻璃设置面板
     @State private var showBubbleSheet = false
     @AppStorage("aevisAutoTranslate") private var autoTranslate = false
+    // 2026-12-18：气泡主题（颜色 / 模板 / 自定义底图 / 小配件）—— 读 ChatConfigView 里设的键
+    @AppStorage(ChatCfgKey.peerColor) private var peerColorHex = ChatCfgKey.peerColorDefault
+    @AppStorage(ChatCfgKey.myColor) private var myColorHex = ChatCfgKey.myColorDefault
+    @AppStorage(ChatCfgKey.bubbleBgImage) private var bubbleBgImage = ""
+    @AppStorage(ChatCfgKey.bubbleAccessory) private var bubbleAccessory = ""
     // MARK: - 长按菜单真实化（2026-12-16）
     /// 输入栏上方的「引用条」：长按引用后带出，发送时写进 `Msg.quote*`；nil = 没在引用。
     @State private var pendingQuote: QuoteRef?
@@ -931,50 +936,33 @@ struct ChatView: View {
             Spacer(minLength: 0)
 
             // 菜单 → 角色设置整页（原 `.ellipsis.circle` 的行为原样保留）
-            // 语音通话（2026-12-18）：点一下直接进我们自己的 App 内通话页面（不走菜单、不等系统来电）
-            ChatTopCircleButton(action: {
-                CallSession.shared.start(persona: livePersona)
-            }) {
+            // 语音通话（2026-12-18，用户口径）：
+            //   · 电话图标 → 弹出选择：App 内直接通话 / 让 AI 给我打电话（系统来电）
+            //   · 三横线 → 直接进「角色设置」（不定时打电话在角色设置里）
+            ChatTopCircleButton(action: { showCallMenu = true }) {
                 Image(systemName: "phone.fill")
                     .font(.ae(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
             }
             .accessibilityLabel("语音通话")
-
-            // 2026-12-18：三横线改成菜单 —— 角色设置 / 让 AI 打电话给我（走系统来电 CallKit）
-            Menu {
-                Button {
-                    showSettings = true
-                } label: {
-                    Label("角色设置", systemImage: "slider.horizontal.3")
+            .confirmationDialog("怎么打这通电话？", isPresented: $showCallMenu, titleVisibility: .visible) {
+                Button("在 App 内直接通话") {
+                    CallSession.shared.start(persona: livePersona)
                 }
-                Button {
+                Button("让 AI 打电话给我（系统来电）") {
                     CallSession.shared.startVoIPCallback(persona: livePersona)
-                } label: {
-                    Label("让 AI 打电话给我（系统来电）", systemImage: "phone.arrow.up.right")
                 }
-                Button {
-                    toggleAutocall()
-                } label: {
-                    Label("不定时打电话（开/关）", systemImage: "phone.and.signal.meter")
-                }
-            } label: {
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("「让 AI 打电话给我」会退到桌面，几秒后弹出系统来电。")
+            }
+
+            ChatTopCircleButton(action: { showSettings = true }) {
                 Image(systemName: "line.3.horizontal")
                     .font(.ae(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
-                    .frame(width: 40, height: 40)
-                    .background {
-                        ZStack {
-                            Circle().fill(.ultraThinMaterial)
-                            Circle().fill(Color.white.opacity(0.45))
-                        }
-                    }
-                    .overlay { Circle().stroke(Color.white.opacity(0.55), lineWidth: 1) }
-                    .clipShape(Circle())
-                    .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 2)
-                    .contentShape(Circle())
             }
-            .accessibilityLabel("更多")
+            .accessibilityLabel("角色设置")
         }
         // 2026-12-14：胶囊从 56 收到 46、右边少一颗按钮，上下留白跟着收一点。
         .padding(.horizontal, 14)
@@ -2536,12 +2524,51 @@ struct ChatView: View {
                 // 气泡（2026-11-25 二次校准，按用户参考图定妆）：
                 // 底 white.opacity(0.70)（暗色 0.62 深灰），圆角 20 连续圆角，**无描边**。
                 // 参考图的气泡上没有高光框 —— 之前那圈白描边撤掉了（`AEGlass.strokeOpacity` 统一控制）。
-                .background(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
-                    .fill(bubbleFill(mine: mine)))
+                .foregroundStyle(bubbleTextColor(mine: mine))
+                .background {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
+                            .fill(bubbleFill(mine: mine))
+                        if !bubbleBgImage.isEmpty, let img = bubbleBgUIImage() {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .clipShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+                        }
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    if !bubbleAccessory.isEmpty {
+                        Text(bubbleAccessory)
+                            .font(.system(size: 16))
+                            .offset(x: 10, y: -10)
+                    }
+                }
                 .modifier(BubblePressFeedback())
                 .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
         }
+    }
+
+    /// 2026-12-18：气泡颜色改成用户选的（ChatConfigView @AppStorage 那两把键），
+    /// 并按底色明暗自动选文字色（深底白字 / 浅底深字）。底图 + 小配件在下面两个函数里。
+    private func bubbleTextColor(mine: Bool) -> Color {
+        Self.isDarkHex(mine ? myColorHex : peerColorHex) ? .white : Color(hex: 0x1E2D45)
+    }
+
+    private func bubbleBgUIImage() -> UIImage? {
+        guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        return UIImage(contentsOfFile: dir.appendingPathComponent(bubbleBgImage).path)
+    }
+
+    static func isDarkHex(_ hex: String) -> Bool {
+        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count >= 6, let v = UInt32(s.prefix(6), radix: 16) else { return false }
+        let r = Double((v >> 16) & 0xFF) / 255.0
+        let g = Double((v >> 8) & 0xFF) / 255.0
+        let b = Double(v & 0xFF) / 255.0
+        return 0.299 * r + 0.587 * g + 0.114 * b < 0.55
     }
 
     /// 气泡底色：半透明，让全屏背景透上来（数值见 `AEGlass`，参考图定妆 0.70 / 0.62）。
@@ -2549,16 +2576,8 @@ struct ChatView: View {
     /// - 对方：中性半透白 / 深灰。
     /// 两边都不超过 0.72 不透明度 —— 再高就变成实心板，背景等于没了。
     private func bubbleFill(mine: Bool) -> Color {
-        if mine {
-            return Color.adaptive(
-                dark: Color.hex(0x2E3A57).opacity(0.68),
-                light: Color.white.opacity(AEGlass.bubbleFillOpacity)
-            )
-        }
-        return Color.adaptive(
-            dark: Color.hex(0x232630).opacity(AEGlass.bubbleDarkFillOpacity),
-            light: Color.white.opacity(AEGlass.bubbleFillOpacity)
-        )
+        // 2026-12-18：用户自己选的气泡色（模板/自定义颜色都在 ChatConfigView 里设）
+        return Color(aevisHex: mine ? myColorHex : peerColorHex)
     }
 
     // MARK: - 发给模型的正文（分享卡片要展开）
