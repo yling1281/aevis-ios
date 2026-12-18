@@ -930,7 +930,10 @@ struct HomeView: View {
         // 一旦按开关判断，后台下发的 flags 里查不到就等于 false，入口会直接消失（「和工具一样」的处理）。
         // 想隐藏的话，后台在 `hotcfg.homeUi.services` 里不下发 music 这个 key 即可
         // （云端下发列表时是白名单语义，没列的就不显示）。
-        items.append(HomeEntry(key: "music", label: "音乐", color: Color.hex(0xE15C6B)))
+        // 2026-12-18：音乐也受功能开关控制（审核期要关掉）
+        if AevisHosts.featureEnabled("music") {
+            items.append(HomeEntry(key: "music", label: "音乐", color: Color.hex(0xE15C6B)))
+        }
         // 2026-12-13 用户：「专门做了一个东西叫活动」—— 邀请好友收进活动页做子页，
         // 主页只留一个「活动」入口，避免宫格里出现两个意思相近的格子。
         if AevisHosts.featureEnabledOrTrue("activity") {
@@ -1044,6 +1047,7 @@ struct HomeView: View {
         case "plugins": return AevisHosts.featureEnabled("plugins")
         case "activity": return AevisHosts.featureEnabled("activity")
         case "promo": return AevisHosts.featureEnabled("growth")
+        case "music": return AevisHosts.featureEnabled("music")
         default: return true
         }
     }
