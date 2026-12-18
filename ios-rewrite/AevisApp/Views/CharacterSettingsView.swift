@@ -982,6 +982,14 @@ struct CharacterSettingsView: View {
                             .foregroundStyle(AE.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
+                        // 2026-12-18：供应商名（后端 /v1/llm/models 下发 provider，云控可改）
+                        if !m.provider.isEmpty {
+                            Text(m.provider)
+                                .font(.ae(size: 9.5, weight: .medium))
+                                .foregroundStyle(AE.textSecondary)
+                                .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                .background(AE.textSecondary.opacity(0.12), in: Capsule())
+                        }
                         // 「官方直连」标记（2026-12-13）：用户要求只用官方直连，行上必须看得出来
                         if m.isOfficialDirect {
                             Text("官方直连")
@@ -1781,6 +1789,8 @@ fileprivate struct ModelOption: Identifiable {
     let id: String
     let label: String
     let note: String
+    /// 供应商名（/v1/llm/models 下发；云控可改）。
+    let provider: String
     /// `per_call` / `per_token`；后端新字段 `billingMode` 优先，老字段 `billing` 兜底。
     let billingMode: String
     /// 人话计费说明（如「按次 10 墨点/次」），后端没给就空。
@@ -1877,6 +1887,7 @@ fileprivate struct ModelOption: Identifiable {
         let nm = memString(r["name"])
         label = lab.isEmpty ? (nm.isEmpty ? rawID : nm) : lab
         note = memString(r["note"])
+        provider = memString(r["provider"])
         let bm = memString(r["billingMode"])
         let b = memString(r["billing"])
         billingMode = bm.isEmpty ? b : bm
@@ -1898,6 +1909,7 @@ fileprivate struct ModelOption: Identifiable {
         id = m.id
         label = m.label
         note = m.note
+        provider = ""
         billingMode = m.billing
         billingText = ""
         modes = []

@@ -222,6 +222,7 @@ struct MiniMaxVoiceSettingsView: View {
         }
         .appBackground()
         .toolbar(.hidden, for: .navigationBar)
+        .hidesCapsuleDock()
         .fileImporter(isPresented: $showAudioPicker, allowedContentTypes: [.audio]) { result in
             if case .success(let url) = result { pickAudio(url) }
         }
@@ -583,6 +584,7 @@ struct AutoCallSettingsView: View {
         }
         .appBackground()
         .toolbar(.hidden, for: .navigationBar)
+        .hidesCapsuleDock()
         .task { await load() }
     }
 
@@ -696,6 +698,7 @@ struct VoicePickView: View {
         }
         .appBackground()
         .toolbar(.hidden, for: .navigationBar)
+        .hidesCapsuleDock()
         .task { await load() }
     }
 
@@ -884,5 +887,6 @@ struct AIToolsSettingsView: View {
         }
         .appBackground()
         .toolbar(.hidden, for: .navigationBar)
+        .hidesCapsuleDock()
     }
 }
