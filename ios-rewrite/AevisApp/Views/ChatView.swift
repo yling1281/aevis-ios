@@ -3369,6 +3369,17 @@ struct ChatView: View {
             withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
             return
         }
+
+        // 2026-12-18：违禁词（本地先查，云端再查一次）。云控 app_censor_enabled 可关。
+        if (UserDefaults.standard.object(forKey: "aevisCensorEnabled") as? Bool ?? true) {
+            let words = UserDefaults.standard.stringArray(forKey: "aevisCensorWords") ?? []
+            let low = text.lowercased()
+            if let hit = words.first(where: { !$0.isEmpty && low.contains($0.lowercased()) }) {
+                errorKind = .retry
+                withAnimation { error = "消息包含违禁词「\(hit)」，发不出去。" }
+                return
+            }
+        }
         // 离线只读骨架（2026-12-01）：网络层已经会拦住写操作，这里提前拦一次是为了
         // 不让输入框先被清空、再弹一句"发送失败"——用户会以为字丢了。
         // 用 `NetState` 而不是 `AppGate.requireOnline`：这条路径在非 MainActor 上下文里，

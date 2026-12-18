@@ -269,6 +269,9 @@ enum AevisHosts {
         }
         // features 空对象 = 保留旧开关；lines 有值才继续。
         let parsedFeatures = parseFeatures(json)
+        // 2026-12-18：违禁词云控（发消息前本地先查；服务端还会再查一次；云控可关）
+        if let cw = json["censorWords"] as? [String] { UserDefaults.standard.set(cw, forKey: "aevisCensorWords") }
+        if let ce = json["censorEnabled"] as? Bool { UserDefaults.standard.set(ce, forKey: "aevisCensorEnabled") }
         let features = parsedFeatures ?? loadFeatures()
         // 内置 ∪ 云端一起探：排序要 RTT，自动换线要 busy，共用一份实测结果。
         await probeAndRecord(merge(builtIn: APIClient.bootstrapLines, cloud: parsed))
