@@ -728,6 +728,9 @@ struct ChatView: View {
         }
         // 2026-12-13：在音乐页「分享这首歌」里点了这个角色 —— 卡片已经落盘，
         // 这里把会话重新读进来，再让 TA 就着这张卡片回一条（用户要的「卡片 + 一条消息」）。
+        .onReceive(NotificationCenter.default.publisher(for: .aevisCallRecorded)) { _ in
+            msgs = LocalStore.load(pid: persona.id)
+        }
         .onReceive(NotificationCenter.default.publisher(for: MusicShareInbox.arrived)) { note in
             guard (note.userInfo?["pid"] as? String) == persona.id else { return }
             msgs = LocalStore.load(pid: persona.id)
@@ -1636,6 +1639,7 @@ struct ChatView: View {
     static func isPendingAssistant(_ m: Msg) -> Bool {
         m.role == "assistant"
             && m.invite.isEmpty
+            && m.call.isEmpty
             && m.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -2458,6 +2462,12 @@ struct ChatView: View {
             // 语音条（2026-12-14）：点一下播放 / 暂停；文件丢了给一句 toast，不假装能播。
             VoiceBubble(message: m, mine: mine, fontSize: fontSize) {
                 chatToast = "语音文件不在了（可能已被清理）"
+            }
+            .modifier(BubblePressFeedback())
+            .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
+        } else if !m.call.isEmpty, let rec = CallRecordInfo.decode(m.call) {
+            CallRecordBubble(info: rec, mine: mine) {
+                CallSession.shared.start(persona: livePersona)
             }
             .modifier(BubblePressFeedback())
             .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))

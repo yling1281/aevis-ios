@@ -114,6 +114,8 @@ final class CallSession: NSObject, ObservableObject {
 
     /// 挂断。
     func end() {
+        let dur = connectedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
+        let pid = persona.id
         loopTask?.cancel()
         loopTask = nil
         recorder?.stop()
@@ -128,6 +130,23 @@ final class CallSession: NSObject, ObservableObject {
         statusText = ""
         VoIPCallCenter.shared.markEnded()
         try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
+        if !pid.isEmpty { recordCall(pid: pid, seconds: dur) }
+    }
+
+    /// 通话记录气泡：挂断后往聊天里插一条「已取消 📞 / 通话时长 mm:ss」，点它可以直接再打。
+    private func recordCall(pid: String, seconds: Int) {
+        let status = seconds < 2 ? "已取消" : String(format: "通话时长 %02d:%02d", seconds / 60, seconds % 60)
+        let info = CallRecordInfo(status: status, seconds: seconds)
+        guard let data = try? JSONEncoder().encode(info),
+              let raw = String(data: data, encoding: .utf8) else { return }
+        var msgs = LocalStore.load(pid: pid)
+        var m = Msg(role: "assistant", content: status)
+        m.call = raw
+        m.ts = Date().timeIntervalSince1970
+        m.skip = true   // 不喂给模型
+        msgs.append(m)
+        LocalStore.save(pid: pid, msgs: msgs)
+        NotificationCenter.default.post(name: .aevisCallRecorded, object: pid)
     }
 
     func toggleMute() { muted.toggle() }
@@ -273,4 +292,21 @@ enum GoHome {
             UIApplication.shared.perform(sel)
         }
     }
+}
+
+/// 通话记录气泡的数据（存 Msg.call，JSON）。
+struct CallRecordInfo: Codable {
+    var status: String
+    var seconds: Int
+
+    static func decode(_ raw: String) -> CallRecordInfo? {
+        guard let d = raw.data(using: .utf8),
+              let v = try? JSONDecoder().decode(CallRecordInfo.self, from: d) else { return nil }
+        return v
+    }
+}
+
+extension Notification.Name {
+    /// 通话结束写了一条记录气泡 → 聊天页收到后重新读本地消息。
+    static let aevisCallRecorded = Notification.Name("aevisCallRecorded")
 }

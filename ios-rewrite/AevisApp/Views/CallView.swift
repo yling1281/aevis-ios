@@ -222,3 +222,31 @@ struct MiniMaxVoiceSettingsView: View {
         .navigationTitle("语音通话")
     }
 }
+
+/// 聊天里的通话记录气泡（微信那种）：绿色气泡 + 文字「已取消 / 通话时长 mm:ss」+ 电话图标。
+/// 点一下 = 直接再打一通（`CallSession.start`）。
+struct CallRecordBubble: View {
+    let info: CallRecordInfo
+    let mine: Bool
+    var onTap: () -> Void
+
+    private var bg: Color { Color(red: 0.55, green: 0.86, blue: 0.45) }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                Text(info.status)
+                    .font(.ae(size: 15, weight: .medium))
+                    .foregroundStyle(Color.black.opacity(0.85))
+                Image(systemName: "phone.fill")
+                    .font(.ae(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.black.opacity(0.75))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("通话记录，点按重拨")
+    }
+}

@@ -252,6 +252,8 @@ struct Msg: Identifiable, Codable, Equatable {
     /// `ListenInviteMarkup.split` 剥出来写进这里；后端字段还没上线，
     /// 本地触发入口见 `ChatView.askListenInvite(_:)`（歌卡长按）。
     var invite: String = ""
+    /// 通话记录气泡（2026-12-18）：JSON 串 {status, seconds}；空串 = 普通消息。
+    var call: String = ""
 
     // MARK: - 语音消息（2026-12-14）
     //
@@ -295,6 +297,7 @@ struct Msg: Identifiable, Codable, Equatable {
         case ts = "t"
         case music = "mu"
         case invite = "iv"
+        case call = "cl"
         case audio = "au"
         case duration = "du"
         case isVoice = "v"
@@ -325,6 +328,7 @@ struct Msg: Identifiable, Codable, Equatable {
         ts = try c.decodeIfPresent(Double.self, forKey: .ts) ?? 0
         music = try c.decodeIfPresent(String.self, forKey: .music) ?? ""
         invite = try c.decodeIfPresent(String.self, forKey: .invite) ?? ""
+        call = try c.decodeIfPresent(String.self, forKey: .call) ?? ""
         // 语音（2026-12-14）：老数据没有这三个键 → 按「不是语音」处理，不整条丢
         audio = try c.decodeIfPresent(String.self, forKey: .audio) ?? ""
         duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 0
@@ -370,6 +374,7 @@ enum LocalStore {
             m.music = row["mu"] as? String ?? ""
             // AI 一起听邀请卡（2026-12-14）：老行没有 `iv`，空串即普通消息
             m.invite = row["iv"] as? String ?? ""
+            m.call = row["cl"] as? String ?? ""
             // 语音（2026-12-14）：`au` 相对路径 / `du` 时长 / `v` = "1"。老行三个键都没有。
             m.audio = row["au"] as? String ?? ""
             m.duration = (row["du"] as? NSNumber)?.doubleValue
@@ -398,6 +403,7 @@ enum LocalStore {
             if !m.music.isEmpty { row["mu"] = m.music }
             // 邀请卡载荷（JSON 串）；同样只在是邀请卡时才出现这个键
             if !m.invite.isEmpty { row["iv"] = m.invite }
+            if !m.call.isEmpty { row["cl"] = m.call }
             // 语音（2026-12-14）：只有语音消息才写这三个键，普通消息保持老格式干净
             if m.isVoice {
                 row["v"] = "1"
