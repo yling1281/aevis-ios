@@ -1,5 +1,9 @@
 import SwiftUI
 import AVFoundation
+import UserNotifications
+import CoreLocation
+import EventKit
+import HealthKit
 import UniformTypeIdentifiers
 
 /// 语音通话整页（通话中全屏显示）。
@@ -789,6 +793,7 @@ struct CallRecordBubble: View {
 /// 角色设置 → AI 工具权限：给 AI 的各项能力单独开关（默认关，开了才允许）。
 struct AIToolsSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var permTip = ""
 
     private struct Tool: Identifiable {
         let key: String
@@ -873,13 +878,19 @@ struct AIToolsSettingsView: View {
                                 .lineLimit(2)
                         }
                         Spacer(minLength: 6)
-                        Toggle("", isOn: binding(for: tool.key))
+                        Toggle("", isOn: toggleBinding(for: tool.key))
                             .labelsHidden()
                             .tint(AE.accentDeep)
                             .scaleEffect(0.85)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .glassCard(cornerRadius: 14, tintOpacity: 0.10)
+                }
+                if !permTip.isEmpty {
+                    Text(permTip)
+                        .font(.ae(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .padding(.top, 2)
                 }
             }
             .padding(.horizontal, 18)
@@ -888,5 +899,116 @@ struct AIToolsSettingsView: View {
         .appBackground()
         .toolbar(.hidden, for: .navigationBar)
         .hidesCapsuleDock()
+    }
+
+    private func title(for key: String) -> String {
+        tools.first(where: { $0.key == key })?.title ?? key
+    }
+
+    private func setTool(_ key: String, _ on: Bool) {
+        if !on {
+            binding(for: key).wrappedValue = false
+            permTip = ""
+            return
+        }
+        Task { @MainActor in
+            let ok = await AIToolPermission.request(key)
+            if ok {
+                binding(for: key).wrappedValue = true
+                permTip = ""
+            } else {
+                binding(for: key).wrappedValue = false
+                permTip = "「\(title(for: key))」系统权限未开启，请到系统设置里允许后重试。"
+            }
+        }
+    }
+
+    private func toggleBinding(for key: String) -> Binding<Bool> {
+        Binding(get: { binding(for: key).wrappedValue },
+                set: { v in setTool(key, v) })
+    }
+}
+
+/// 2026-12-18：AI 工具开关打开时真正去申请系统权限（HealthKit / 日历 / 提醒 / 定位 / 通知）。
+enum AIToolPermission {
+    @MainActor
+    static func request(_ key: String) async -> Bool {
+        switch key {
+        case "health":
+            guard HKHealthStore.isHealthDataAvailable() else { return false }
+            let store = HKHealthStore()
+            var types: Set<HKObjectType> = []
+            if let step = HKObjectType.quantityType(forIdentifier: .stepCount) { types.insert(step) }
+            if let hr = HKObjectType.quantityType(forIdentifier: .heartRate) { types.insert(hr) }
+            if let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) { types.insert(sleep) }
+            if let energy = HKObjectType.quantityType(forIdentifier: .activeEnergyBurned) { types.insert(energy) }
+            if let hrv = HKObjectType.quantityType(forIdentifier: .heartRateVariabilitySDNN) { types.insert(hrv) }
+            guard !types.isEmpty else { return false }
+            do {
+                try await store.requestAuthorization(toShare: [], read: types)
+                return true
+            } catch { return false }
+
+        case "calendarRead", "calendarWrite":
+            let s = EKEventStore()
+            if #available(iOS 17.0, *) {
+                do { return try await s.requestFullAccessToEvents() } catch { return false }
+            }
+            return await withCheckedContinuation { c in
+                s.requestAccess(to: .event) { ok, _ in c.resume(returning: ok) }
+            }
+
+        case "remindersRead", "remindersWrite":
+            let s = EKEventStore()
+            if #available(iOS 17.0, *) {
+                do { return try await s.requestFullAccessToReminders() } catch { return false }
+            }
+            return await withCheckedContinuation { c in
+                s.requestAccess(to: .reminder) { ok, _ in c.resume(returning: ok) }
+            }
+
+        case "location", "weather":
+            return await LocationPermission.request()
+
+        case "localNotify":
+            do {
+                return try await UNUserNotificationCenter.current()
+                    .requestAuthorization(options: [.alert, .sound, .badge])
+            } catch { return false }
+
+        default:
+            // 设备信息 / 剪贴板 / 计算器 / 日志 没有单独的 iOS 系统权限
+            return true
+        }
+    }
+}
+
+/// 定位权限（系统弹窗）的 async 包装。
+final class LocationPermission: NSObject, CLLocationManagerDelegate {
+    static let shared = LocationPermission()
+    private let lm = CLLocationManager()
+    private var cont: CheckedContinuation<Bool, Never>?
+
+    private override init() {
+        super.init()
+        lm.delegate = self
+    }
+
+    @MainActor
+    static func request() async -> Bool {
+        let st = shared.lm.authorizationStatus
+        if st == .authorizedWhenInUse || st == .authorizedAlways { return true }
+        if st == .denied || st == .restricted { return false }
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            shared.cont = c
+            shared.lm.requestWhenInUseAuthorization()
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let st = manager.authorizationStatus
+        guard st != .notDetermined else { return }
+        cont?.resume(returning: st == .authorizedWhenInUse || st == .authorizedAlways)
+        cont = nil
     }
 }
