@@ -68,6 +68,9 @@ enum PluginRegistry {
         defer { try? fm.removeItem(at: temp) }
 
         try extract(zip, to: temp)
+        // 2026-12-17：很多本地 zip 是「包一层文件夹」的（myplugin/manifest.json）——
+        // 先摊平到 temp 根，否则 findManifest / entry / 安装目录全对不上 → 本地安装报 manifest 错。
+        flattenSingleTopFolder(in: temp)
         let manifest = try findManifest(in: temp)
         let resolvedID = manifest.id.isEmpty ? item.id : manifest.id
         let safeResolvedID = try safeName(resolvedID)
@@ -303,6 +306,27 @@ enum PluginRegistry {
 
     private static func safeNameOrFallback(_ raw: String) -> String {
         (try? safeName(raw)) ?? "unknown"
+    }
+
+    /// zip 只有一个顶层目录、且 manifest 在那个目录里 → 把它的内容摊到 root 根。
+    private static func flattenSingleTopFolder(in root: URL) {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: root.appendingPathComponent("manifest.json").path),
+              !fm.fileExists(atPath: root.appendingPathComponent("plugin.json").path),
+              let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]),
+              items.count == 1 else { return }
+        let top = items[0]
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: top.path, isDirectory: &isDir), isDir.boolValue else { return }
+        guard fm.fileExists(atPath: top.appendingPathComponent("manifest.json").path)
+                || fm.fileExists(atPath: top.appendingPathComponent("plugin.json").path) else { return }
+        let kids = (try? fm.contentsOfDirectory(at: top, includingPropertiesForKeys: nil)) ?? []
+        for k in kids {
+            let dst = root.appendingPathComponent(k.lastPathComponent)
+            try? fm.removeItem(at: dst)
+            try? fm.moveItem(at: k, to: dst)
+        }
+        try? fm.removeItem(at: top)
     }
 
     private static func findManifest(in root: URL) throws -> PluginManifest {

@@ -32,6 +32,8 @@ final class CallSession: NSObject, ObservableObject {
     @Published private(set) var listening = false     // 正在听我说话
     @Published private(set) var muted = false
     @Published private(set) var statusText = ""
+    /// 当前阶段：正在听 / 识别中 / 思考中 / MiniMax 合成中 / 播放中
+    @Published private(set) var stage = ""
     @Published private(set) var errorText = ""
     @Published var minimized = false
 
@@ -134,9 +136,11 @@ final class CallSession: NSObject, ObservableObject {
 
     private func turn() async {
         guard phase == .connected else { return }
+        stage = "正在听你说…"
         listening = true
         let url = await recordChunk()
         listening = false
+        stage = "识别中…"
         guard let url else { return }
         defer { try? FileManager.default.removeItem(at: url) }
         let text = (await VoiceTranscriber.transcribe(url: url, token: Session.shared.token))
@@ -144,12 +148,15 @@ final class CallSession: NSObject, ObservableObject {
         guard !text.isEmpty, phase == .connected else { return }
         append(.me, text)
         do {
+            stage = "思考中…"
             let reply = try await ask(text)
             guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             append(.them, reply)
+            stage = "MiniMax 合成语音…"
             speaking = true
             defer { speaking = false }
             try await speak(reply)
+            stage = "正在听你说…"
         } catch {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
@@ -198,6 +205,7 @@ final class CallSession: NSObject, ObservableObject {
 
     private func speak(_ text: String) async throws {
         let data = try await MiniMaxVoice.synth(text: text, voice: nil, token: Session.shared.token)
+        stage = "播放中…"
         guard phase == .connected else { return }
         let p = try AVAudioPlayer(data: data)
         player = p

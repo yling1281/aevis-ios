@@ -52,6 +52,7 @@ struct CallView: View {
 
     private var statusText: String {
         if !call.errorText.isEmpty { return call.errorText }
+        if !call.stage.isEmpty { return call.stage }
         if call.speaking { return "对方正在说话…" }
         if call.listening { return "正在听你说…" }
         if call.muted { return "已静音" }

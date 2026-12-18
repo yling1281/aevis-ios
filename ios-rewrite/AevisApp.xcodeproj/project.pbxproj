@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A40000000000000000000006 /* TestFlightUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000006 /* TestFlightUpdate.swift */; };
 		A40000000000000000000005 /* CallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000005 /* CallView.swift */; };
 		A40000000000000000000004 /* CallSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000004 /* CallSession.swift */; };
 		A40000000000000000000003 /* MiniMaxVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000003 /* MiniMaxVoice.swift */; };
@@ -297,6 +298,7 @@
 		B40000000000000000000003 /* MiniMaxVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniMaxVoice.swift; sourceTree = "<group>"; };
 		B40000000000000000000004 /* CallSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSession.swift; sourceTree = "<group>"; };
 		B40000000000000000000005 /* CallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
+		B40000000000000000000006 /* TestFlightUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFlightUpdate.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -345,6 +347,7 @@
 		D10000000000000000000003 /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				B40000000000000000000006 /* TestFlightUpdate.swift */,
 				B40000000000000000000004 /* CallSession.swift */,
 				B40000000000000000000003 /* MiniMaxVoice.swift */,
 				B40000000000000000000002 /* VoIPCallCenter.swift */,
@@ -739,6 +742,7 @@
 				A10000000000000000000D03 /* PluginRegistry.swift in Sources */,
 				A10000000000000000000D04 /* PluginHostView.swift in Sources */,
 				A10000000000000000000D05 /* PluginStoreView.swift in Sources */,
+				A40000000000000000000006 /* TestFlightUpdate.swift in Sources */,
 				A40000000000000000000005 /* CallView.swift in Sources */,
 				A40000000000000000000004 /* CallSession.swift in Sources */,
 				A40000000000000000000003 /* MiniMaxVoice.swift in Sources */,
@@ -811,7 +815,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 143;
+				CURRENT_PROJECT_VERSION = 144;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -837,7 +841,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 143;
+				CURRENT_PROJECT_VERSION = 144;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;

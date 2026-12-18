@@ -67,7 +67,8 @@ struct UpdateSheet: View {
             build: build,
             notes: info.notes,
             force: info.force,
-            hasOTA: info.hasOTA
+            hasOTA: info.hasOTA,
+            isTestFlight: TestFlightUpdate.isTestFlightBuild
         )
         do {
             let url = try UpdatePageBuilder.write(content)

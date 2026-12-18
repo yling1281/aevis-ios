@@ -142,6 +142,11 @@ final class AppUpdateCenter: ObservableObject {
     /// 现在的行为：系统浏览器打开 IPA 直链（西安国内节点），文件下完后用户丢进
     /// 全能签 / 爱思 自己签。一个字都不多问。
     func openInstall() {
+        // 2026-12-17：TestFlight 安装的包 → 直接跳 TestFlight 更新，不再下 IPA
+        if TestFlightUpdate.isTestFlightBuild {
+            TestFlightUpdate.open()
+            return
+        }
         let ipa = (latest?.ipaURL.isEmpty == false) ? (latest?.ipaURL ?? "") : QualifiedSignLauncher.fallbackIPAURL
         QualifiedSignLauncher.download(ipa)
     }

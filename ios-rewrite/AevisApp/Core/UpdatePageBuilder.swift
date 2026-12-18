@@ -41,6 +41,8 @@ enum UpdatePageBuilder {
         var force: Bool
         /// 走 OTA（系统安装页）还是走全能签，只影响底部那行小字
         var hasOTA: Bool
+        /// TestFlight 安装的包：点更新跳 TestFlight
+        var isTestFlight: Bool = false
     }
 
     // MARK: - 目录 / 路径
@@ -171,7 +173,9 @@ enum UpdatePageBuilder {
         // 2026-12-13 第二次改：用户真机实测「更新的不行」，拍板**直接下载 IPA**。
         // 全能签 / itms-services 那两级已经撤掉（见 `AppUpdate.openInstall`），
         // 所以文案只讲一件事：点一下 → 浏览器下载 → 丢进签名工具。
-        let hint = "点下方按钮直接用浏览器下载安装包（国内节点），下完用全能签等签名工具导入安装。"
+        let hint = content.isTestFlight
+            ? "点下方按钮会打开 TestFlight，在那里把 Aevis 更新到最新版本。"
+            : "点下方按钮直接用浏览器下载安装包（国内节点），下完用全能签等签名工具导入安装。"
 
         var html = template
         html = html.replacingOccurrences(of: "__CURRENT__", with: escape(content.currentVersion))

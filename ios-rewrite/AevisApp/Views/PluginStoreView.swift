@@ -977,10 +977,12 @@ struct PluginCreatorView: View {
             let pathName = url.lastPathComponent
             let name = pathName.isEmpty ? fallbackName : pathName
             let saved = try PluginDevKitFile.save(data, filename: name)
-            let savedName = saved.lastPathComponent
             await MainActor.run {
                 downloading = ""
-                showTip("已下载到「文件」App › 我的 iPhone › Aevis › PluginDevKit › \(savedName)")
+                // 2026-12-17 用户口径：下载完弹系统分享面板，让用户自己「存储到文件」。
+                // App 自己的 Documents 目录在「文件」App 里不保证可见，走分享最稳。
+                FileShareSheet.present(saved)
+                showTip("已下载 \(name)，点「存储到文件」保存")
             }
         } catch {
             await MainActor.run {
@@ -1983,5 +1985,25 @@ enum PluginInstalledIcon {
         let std = (file.path as NSString).standardizingPath
         guard std.hasPrefix(base.path + "/") else { return nil }
         return UIImage(contentsOfFile: std)
+    }
+}
+
+/// 系统分享面板（UIActivityViewController）——用于「下载 → 存储到文件」。
+enum FileShareSheet {
+    @MainActor
+    static func present(_ url: URL) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first,
+              let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first,
+              let root = window.rootViewController else { return }
+        var top = root
+        while let p = top.presentedViewController { top = p }
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = top.view
+            pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+            pop.permittedArrowDirections = []
+        }
+        top.present(vc, animated: true)
     }
 }
