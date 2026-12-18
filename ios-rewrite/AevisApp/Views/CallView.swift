@@ -305,55 +305,41 @@ struct MiniMaxVoiceSettingsView: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 10)
                     .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
             }.buttonStyle(.plain)
-            if cloneURL != nil {
-                Button {
-                    playOriginal()
-                } label: {
-                    Text("试听原音频")
-                        .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
-                }.buttonStyle(.plain)
-            }
             if !cloneText.isEmpty {
                 Text("识别到的文字（可改）")
                     .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
                 TextField("音频里的文字", text: $cloneText)
                     .padding(10).background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
-                Text("先试听上面的原音频，确认没问题再点克隆：
-MiniMax 那边克隆时扣 ¥9.9；我们这边扣 ¥1 手续费（100 墨点）。")
+                Text("点「克隆并试听」：MiniMax 先生成一个试听音频（只按字数计费，不扣 9.9）。试听满意后再点「使用」——那时 MiniMax 才扣 ¥9.9，我们另收 ¥1 手续费。")
                     .font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
                 Button {
                     startClone()
                 } label: {
-                    Text(cloning ? "扣费/克隆中…" : "确认并开始克隆（MiniMax ¥9.9）")
+                    Text(cloning ? "克隆中…" : "克隆并试听")
                         .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
                         .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
                 }.buttonStyle(.plain).disabled(cloning)
             }
             if !cloneVoiceID.isEmpty {
-                HStack {
-                    Button {
-                        previewSound(action: "试听")
-                    } label: {
-                        Text(previewing ? "试听中…" : "试听克隆音色")
-                            .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity).padding(.vertical, 10)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
-                    }.buttonStyle(.plain).disabled(previewing)
-                }
-                Text("试听这个克隆出来的声音。点「使用」就生效。")
+                Button {
+                    playDemo()
+                } label: {
+                    Text(previewing ? "播放中…" : "试听克隆音色")
+                        .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
+                }.buttonStyle(.plain).disabled(previewing)
+                Text("试听不扣 9.9。满意后点「使用」：先扣 1 元手续费（100 墨点），再用这个音色首次合成（MiniMax 这时才扣 ¥9.9）。")
                     .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
                 Button {
-                    voice = cloneVoiceID; MiniMaxVoice.voiceId = cloneVoiceID
-                    toast = "已使用克隆音色"
+                    activateClonedVoice()
                 } label: {
-                    Text("使用这个音色")
+                    Text("使用这个音色（¥1 手续费 + MiniMax ¥9.9）")
                         .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color.hex(0x2F3A56)))
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).disabled(cloning)
             }
             if !toast.isEmpty { Text(toast).font(.ae(size: 12)).foregroundStyle(AE.textSecondary) }
         }
@@ -398,23 +384,20 @@ MiniMax 那边克隆时扣 ¥9.9；我们这边扣 ¥1 手续费（100 墨点）
             return
         }
         cloning = true
-        let token = Session.shared.token
+        let sample = cloneText
         Task {
-            do {
-                // 我们这边的 1 元手续费（100 墨点）；MiniMax 那边的 9.9 元由它自己在克隆时扣
-                _ = try await APIClient.request("/v1/voice/clone/fee", method: "POST", body: [:], token: token)
-            } catch {
-                await MainActor.run { toast = "手续费扣款失败：\(error.localizedDescription)"; cloning = false }
-                return
-            }
             do {
                 let fileID = try await MiniMaxVoice.uploadSample(fileURL: url)
                 let vid = "aevis_clone_" + String(Int(Date().timeIntervalSince1970))
-                _ = try await MiniMaxVoice.cloneVoice(fileID: fileID, voiceID: vid, text: cloneText)
+                let res = try await MiniMaxVoice.cloneVoice(fileID: fileID, voiceID: vid, sampleText: sample)
                 await MainActor.run {
                     cloneVoiceID = vid
-                    toast = "克隆成功，先试听一下"
+                    demoAudioURL = res.demoAudio
+                    toast = res.demoAudio.isEmpty ? "已克隆，可点「试听克隆音色」" : "克隆成功，正在试听…"
                     cloning = false
+                }
+                if !res.demoAudio.isEmpty {
+                    playDemo()
                 }
             } catch {
                 await MainActor.run { toast = "克隆失败：\(error.localizedDescription)"; cloning = false }
@@ -422,12 +405,50 @@ MiniMax 那边克隆时扣 ¥9.9；我们这边扣 ¥1 手续费（100 墨点）
         }
     }
 
-    /// 试听用户上传原音频（不花钱）。
-    private func playOriginal() {
-        guard let url = cloneURL else { return }
-        previewPlayer?.stop()
-        previewPlayer = try? AVAudioPlayer(contentsOf: url)
-        previewPlayer?.play()
+    /// 试听克隆音色：播放 MiniMax 返回的 demo_audio（不触发 9.9 克隆费）。
+    private func playDemo() {
+        guard !demoAudioURL.isEmpty else {
+            // 没有 demo 链接才退回：用克隆音色合成一句（注意会触发 MiniMax 首次 T2A = 9.9）
+            previewSound(action: "试听")
+            return
+        }
+        guard let url = URL(string: demoAudioURL) else { return }
+        previewing = true
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data, let player = try? AVAudioPlayer(data: data) else { return }
+            DispatchQueue.main.async {
+                previewPlayer = player
+                player.play()
+                previewing = false
+            }
+        }.resume()
+    }
+
+    /// 「使用」：先扣 ¥1 手续费（100 墨点）→ 用克隆音色做一次 T2A（触发 MiniMax 9.9）→ 保存为当前音色。
+    private func activateClonedVoice() {
+        guard !cloneVoiceID.isEmpty, !cloning else { return }
+        cloning = true
+        let token = Session.shared.token
+        let vid = cloneVoiceID
+        Task {
+            do {
+                _ = try await APIClient.request("/v1/voice/clone/fee", method: "POST", body: [:], token: token)
+            } catch {
+                await MainActor.run { toast = "手续费扣款失败：\(error.localizedDescription)"; cloning = false }
+                return
+            }
+            do {
+                _ = try await MiniMaxVoice.synth(text: "你好呀，我是你的伙伴。", voice: vid, token: token)
+                await MainActor.run {
+                    voice = vid
+                    MiniMaxVoice.voiceId = vid
+                    toast = "已启用克隆音色"
+                    cloning = false
+                }
+            } catch {
+                await MainActor.run { toast = "启用失败：\(error.localizedDescription)"; cloning = false }
+            }
+        }
     }
 
     private func previewSound(action: String) {

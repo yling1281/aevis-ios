@@ -167,8 +167,18 @@ enum MiniMaxVoice {
         throw VoiceError(message: "样本上传失败：\(msg)")
     }
 
-    /// 用 file_id 克隆音色，返回新的 voice_id。
-    static func cloneVoice(fileID: String, voiceID: String, text: String = "你好呀，我是你的伙伴。") async throws -> String {
+    struct CloneResult {
+        let voiceID: String
+        /// MiniMax 返回的**试听音频链接**（demo_audio）—— 用它试听，不触发每音色克隆费。
+        let demoAudio: String
+    }
+
+    /// 用 file_id 克隆音色。传 text（预览文本）+ model 时 MiniMax 会返回 demo_audio 试听链接；
+    /// 按 MiniMax 文档：这种「预览试听」只按字数收 T2A 费用，**不会激活克隆音色、也不扣 9.9 的每音色克隆费**
+    /// —— 9.9 是在这个 voice_id 第一次真正用于 T2A 合成时才扣。
+    static func cloneVoice(fileID: String, voiceID: String,
+                           sampleText: String = "",
+                           previewText: String = "你好呀，我是你的伙伴。今天想聊点什么？") async throws -> CloneResult {
         guard directConfigured else { throw VoiceError(message: "先填 MiniMax API Key 和 GroupId") }
         let g = groupId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? groupId
         guard let url = URL(string: "https://api.minimax.chat/v1/voice_clone?GroupId=\(g)") else {
@@ -178,12 +188,21 @@ enum MiniMaxVoice {
         req.httpMethod = "POST"
         req.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "file_id": fileID,
+        var body: [String: Any] = [
+            "file_id": Int(fileID) ?? fileID,
             "voice_id": voiceID,
-            "text": text,
+            "text": previewText,
             "model": model,
-        ])
+            "need_noise_reduction": false,
+            "need_volume_normalization": false,
+            "aigc_watermark": false,
+        ]
+        let st = sampleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !st.isEmpty {
+            body["text_validation"] = String(st.prefix(200))
+            body["accuracy"] = 0.6
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await URLSession.shared.data(for: req)
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
@@ -194,7 +213,8 @@ enum MiniMaxVoice {
            let code = br["status_code"] as? Int, code != 0 {
             throw VoiceError(message: "克隆失败：\((br["status_msg"] as? String) ?? "MiniMax 拒绝")")
         }
-        return voiceID
+        let demo = (json["demo_audio"] as? String) ?? ""
+        return CloneResult(voiceID: voiceID, demoAudio: demo)
     }
 }
 
