@@ -1,4 +1,6 @@
 import SwiftUI
+import AVFoundation
+import UniformTypeIdentifiers
 
 /// 语音通话整页（通话中全屏显示）。
 ///
@@ -185,83 +187,235 @@ struct CallBubbleView: View {
 
 /// 设置页里的「语音通话 · MiniMax」配置区（API Key / GroupId / 音色 ID + 克隆）。
 struct MiniMaxVoiceSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
     @State private var key = MiniMaxVoice.apiKey
     @State private var group = MiniMaxVoice.groupId
     @State private var model = MiniMaxVoice.model
     @State private var voice = MiniMaxVoice.voiceId
+    @State private var voices: [(id: String, name: String, tag: String)] = []
+    @State private var loadingVoices = false
     @State private var toast = ""
+    @State private var cloneURL: URL?
+    @State private var cloneText = ""
+    @State private var cloneVoiceID = ""
     @State private var cloning = false
+    @State private var previewing = false
+    @State private var previewPlayer: AVAudioPlayer?
+    @State private var showAudioPicker = false
 
     var body: some View {
-        Form {
-            Section {
-                SecureField("MiniMax API Key", text: $key)
-                TextField("GroupId", text: $group)
-                TextField("模型（默认 speech-02-hd）", text: $model)
-                TextField("音色 ID（默认 female-shaonv）", text: $voice)
-            } header: {
-                Text("MiniMax（打电话发语音用）")
-            } footer: {
-                Text("填了 Key + GroupId 就走你自己的 MiniMax 额度；不填走服务端默认音色。")
-            }
-            Section {
-                Button {
-                    MiniMaxVoice.apiKey = key
-                    MiniMaxVoice.groupId = group
-                    MiniMaxVoice.model = model
-                    MiniMaxVoice.voiceId = voice
-                    toast = "已保存"
-                } label: {
-                    Text("保存").frame(maxWidth: .infinity)
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    AEBackPill(title: "语音通话 · MiniMax") { dismiss() }
+                    Spacer(minLength: 0)
                 }
+                .padding(.top, 2)
+
+                apiCard
+                cloneCard
+                voiceListCard
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 40)
+        }
+        .appBackground()
+        .toolbar(.hidden, for: .navigationBar)
+        .fileImporter(isPresented: $showAudioPicker, allowedContentTypes: [.audio]) { result in
+            if case .success(let url) = result { pickAudio(url) }
+        }
+    }
+
+    private var apiCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("MiniMax 配置")
+                .font(.ae(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            SecureField("MiniMax API Key", text: $key)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(10).background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+            TextField("GroupId", text: $group)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .padding(10).background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+            TextField("模型（默认 speech-02-hd）", text: $model)
+                .padding(10).background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+            Text("打电话的语音只走你自己的 MiniMax Key（不再用服务端 key，省我们的费用）。")
+                .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
+            Button {
+                MiniMaxVoice.apiKey = key; MiniMaxVoice.groupId = group
+                MiniMaxVoice.model = model
+                toast = "已保存"
+            } label: {
+                Text("保存").font(.ae(size: 14, weight: .semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
+            }.buttonStyle(.plain)
+        }
+        .padding(14).glassCard(cornerRadius: 16, tintOpacity: 0.12)
+    }
+
+    private var voiceListCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("我的音色")
+                    .font(.ae(size: 15, weight: .semibold)).foregroundStyle(AE.textPrimary)
+                Spacer()
+                Button { loadVoices() } label: {
+                    Text(loadingVoices ? "获取中…" : "获取音色")
+                        .font(.ae(size: 13, weight: .semibold)).foregroundStyle(AE.accent)
+                }.buttonStyle(.plain)
+            }
+            if voices.isEmpty {
+                Text("点「获取音色」拉取 MiniMax 系统音色；点一个就选中并保存。")
+                    .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
+            }
+            ForEach(voices, id: \.id) { v in
+                Button {
+                    voice = v.id; MiniMaxVoice.voiceId = v.id
+                } label: {
+                    HStack {
+                        Text(v.name).font(.ae(size: 14)).foregroundStyle(AE.textPrimary)
+                        if !v.tag.isEmpty {
+                            Text(v.tag).font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
+                        }
+                        Spacer()
+                        if voice == v.id {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(AE.accent)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }.buttonStyle(.plain)
             }
             if !toast.isEmpty {
-                Section { Text(toast).foregroundStyle(.secondary) }
+                Text(toast).font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
             }
         }
-        .navigationTitle("语音通话")
+        .padding(14).glassCard(cornerRadius: 16, tintOpacity: 0.12)
+    }
+
+    private var cloneCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("克隆音色")
+                .font(.ae(size: 15, weight: .semibold)).foregroundStyle(AE.textPrimary)
+            Button {
+                showAudioPicker = true
+            } label: {
+                Text(cloneURL == nil ? "选择音频样本" : "重新选择音频")
+                    .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
+            }.buttonStyle(.plain)
+            if !cloneText.isEmpty {
+                Text("识别到的文字（可改）")
+                    .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
+                TextField("音频里的文字", text: $cloneText)
+                    .padding(10).background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                Button {
+                    startClone()
+                } label: {
+                    Text(cloning ? "克隆中…" : "克隆并试听")
+                        .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
+                }.buttonStyle(.plain).disabled(cloning)
+            }
+            if !cloneVoiceID.isEmpty {
+                HStack {
+                    Button {
+                        previewSound(action: "试听")
+                    } label: {
+                        Text(previewing ? "试听中…" : "试听克隆音色")
+                            .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
+                    }.buttonStyle(.plain).disabled(previewing)
+                }
+                Text("试听不扣 9.9；确认使用后再扣。")
+                    .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
+                Button {
+                    voice = cloneVoiceID; MiniMaxVoice.voiceId = cloneVoiceID
+                    toast = "已使用克隆音色（¥9.9 结算接口待接入）"
+                } label: {
+                    Text("确认使用这个音色（¥9.9）")
+                        .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.hex(0x2F3A56)))
+                }.buttonStyle(.plain)
+            }
+            if !toast.isEmpty { Text(toast).font(.ae(size: 12)).foregroundStyle(AE.textSecondary) }
+        }
+        .padding(14).glassCard(cornerRadius: 16, tintOpacity: 0.12)
+    }
+
+    private func loadVoices() {
+        guard !loadingVoices else { return }
+        loadingVoices = true
+        Task {
+            defer { Task { @MainActor in loadingVoices = false } }
+            do {
+                let d = try await APIClient.request("/v1/tts/voices")
+                let data = (d["data"] as? [String: Any]) ?? d
+                let arr = (data["voices"] as? [[String: Any]]) ?? []
+                let list = arr.compactMap { x -> (String, String, String)? in
+                    guard let id = x["id"] as? String, let n = x["name"] as? String else { return nil }
+                    return (id, n, (x["tag"] as? String) ?? "")
+                }
+                await MainActor.run { voices = list }
+            } catch {
+                await MainActor.run { toast = "获取音色失败：\(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private func pickAudio(_ url: URL) {
+        cloneURL = url
+        cloneText = ""
+        cloneVoiceID = ""
+        let token = Session.shared.token
+        Task {
+            let text = await VoiceTranscriber.transcribe(url: url, token: token)
+            await MainActor.run { cloneText = text }
+        }
+    }
+
+    private func startClone() {
+        guard let url = cloneURL, !cloneText.isEmpty, !cloning else { return }
+        cloning = true
+        Task {
+            do {
+                let fileID = try await MiniMaxVoice.uploadSample(fileURL: url)
+                let vid = "aevis_clone_" + String(Int(Date().timeIntervalSince1970))
+                _ = try await MiniMaxVoice.cloneVoice(fileID: fileID, voiceID: vid, text: cloneText)
+                await MainActor.run {
+                    cloneVoiceID = vid
+                    toast = "克隆成功，先试听一下"
+                    cloning = false
+                }
+            } catch {
+                await MainActor.run { toast = "克隆失败：\(error.localizedDescription)"; cloning = false }
+            }
+        }
+    }
+
+    private func previewSound(action: String) {
+        guard !cloneVoiceID.isEmpty, !previewing else { return }
+        previewing = true
+        Task {
+            do {
+                let data = try await MiniMaxVoice.synth(text: "你好呀，我是你的伙伴。今天想聊点什么？",
+                                                        voice: cloneVoiceID, token: Session.shared.token)
+                await MainActor.run {
+                    previewPlayer = try? AVAudioPlayer(data: data)
+                    previewPlayer?.play()
+                    previewing = false
+                }
+            } catch {
+                await MainActor.run { toast = "试听失败：\(error.localizedDescription)"; previewing = false }
+            }
+        }
     }
 }
 
-/// 聊天里的通话记录气泡（微信那种）：绿色气泡 + 文字「已取消 / 通话时长 mm:ss」+ 电话图标。
-/// 点一下 = 直接再打一通（`CallSession.start`）。
-struct CallRecordBubble: View {
-    let info: CallRecordInfo
-    let mine: Bool
-    var onTap: () -> Void
-
-    /// 2026-12-18：跟着用户的「我的气泡颜色」，不再写死绿色（用户：「气泡让用户自由选颜色」）。
-    private var bg: Color {
-        let hex = UserDefaults.standard.string(forKey: ChatCfgKey.myColor) ?? ChatCfgKey.myColorDefault
-        return Color(aevisHex: hex)
-    }
-
-    private var fg: Color {
-        let hex = UserDefaults.standard.string(forKey: ChatCfgKey.myColor) ?? ChatCfgKey.myColorDefault
-        return ChatView.isDarkHex(hex) ? .white : Color.hex(0x1E2D45)
-    }
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 8) {
-                Text(info.status)
-                    .font(.ae(size: 15, weight: .medium))
-                    .foregroundStyle(fg)
-                Image(systemName: "phone.fill")
-                    .font(.ae(size: 14, weight: .semibold))
-                    .foregroundStyle(fg.opacity(0.8))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("通话记录，点按重拨")
-    }
-}
-
-/// 角色设置 → 不定时打电话：开关 + 频率（最短/最长间隔）+ 时间段。
-/// 读写 `GET/POST /v1/push/autocall/self`（按登录账号存）。
 struct AutoCallSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var enabled = false

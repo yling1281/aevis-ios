@@ -47,13 +47,14 @@ enum MiniMaxVoice {
 
     // MARK: - TTS
 
-    /// 合成语音（mp3 字节）。voice 为空时用设置里的音色。
+    /// 合成语音（mp3 字节）。**只用用户自己的 MiniMax Key**，不再回落我们服务端。
+    /// 2026-12-18 用户：「后台的 minimax 是要扣费的」→ 没自己填 key 就不发语音，直接报错提示去设置。
     static func synth(text: String, voice: String? = nil, token: String? = nil) async throws -> Data {
         let v = (voice ?? voiceId).trimmingCharacters(in: .whitespacesAndNewlines)
-        if directConfigured {
-            return try await directSynth(text: text, voice: v.isEmpty ? defaultVoice : v)
+        guard directConfigured else {
+            throw VoiceError(message: "请先在「设置 → 语音通话 · MiniMax」填你自己的 API Key 和 GroupId")
         }
-        return try await serverSynth(text: text, voice: v.isEmpty ? defaultVoice : v, token: token)
+        return try await directSynth(text: text, voice: v.isEmpty ? defaultVoice : v)
     }
 
     private static func baseURL(group: String) -> URL {
