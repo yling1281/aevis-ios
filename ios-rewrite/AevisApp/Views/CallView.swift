@@ -305,15 +305,28 @@ struct MiniMaxVoiceSettingsView: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 10)
                     .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
             }.buttonStyle(.plain)
+            if cloneURL != nil {
+                Button {
+                    playOriginal()
+                } label: {
+                    Text("试听原音频")
+                        .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
+                }.buttonStyle(.plain)
+            }
             if !cloneText.isEmpty {
                 Text("识别到的文字（可改）")
                     .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
                 TextField("音频里的文字", text: $cloneText)
                     .padding(10).background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                Text("先试听上面的原音频，确认没问题再点克隆：
+MiniMax 那边克隆时扣 ¥9.9；我们这边扣 ¥1 手续费（100 墨点）。")
+                    .font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
                 Button {
                     startClone()
                 } label: {
-                    Text(cloning ? "克隆中…" : "克隆并试听")
+                    Text(cloning ? "扣费/克隆中…" : "确认并开始克隆（MiniMax ¥9.9）")
                         .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
                         .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
@@ -330,13 +343,13 @@ struct MiniMaxVoiceSettingsView: View {
                             .background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep))
                     }.buttonStyle(.plain).disabled(previewing)
                 }
-                Text("试听不扣 9.9；确认使用后再扣。")
+                Text("试听这个克隆出来的声音。点「使用」就生效。")
                     .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
                 Button {
                     voice = cloneVoiceID; MiniMaxVoice.voiceId = cloneVoiceID
-                    toast = "已使用克隆音色（¥9.9 结算接口待接入）"
+                    toast = "已使用克隆音色"
                 } label: {
-                    Text("确认使用这个音色（¥9.9）")
+                    Text("使用这个音色")
                         .font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white)
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color.hex(0x2F3A56)))
@@ -380,8 +393,20 @@ struct MiniMaxVoiceSettingsView: View {
 
     private func startClone() {
         guard let url = cloneURL, !cloneText.isEmpty, !cloning else { return }
+        guard MiniMaxVoice.directConfigured else {
+            toast = "先填 MiniMax API Key 和 GroupId"
+            return
+        }
         cloning = true
+        let token = Session.shared.token
         Task {
+            do {
+                // 我们这边的 1 元手续费（100 墨点）；MiniMax 那边的 9.9 元由它自己在克隆时扣
+                _ = try await APIClient.request("/v1/voice/clone/fee", method: "POST", body: [:], token: token)
+            } catch {
+                await MainActor.run { toast = "手续费扣款失败：\(error.localizedDescription)"; cloning = false }
+                return
+            }
             do {
                 let fileID = try await MiniMaxVoice.uploadSample(fileURL: url)
                 let vid = "aevis_clone_" + String(Int(Date().timeIntervalSince1970))
@@ -395,6 +420,14 @@ struct MiniMaxVoiceSettingsView: View {
                 await MainActor.run { toast = "克隆失败：\(error.localizedDescription)"; cloning = false }
             }
         }
+    }
+
+    /// 试听用户上传原音频（不花钱）。
+    private func playOriginal() {
+        guard let url = cloneURL else { return }
+        previewPlayer?.stop()
+        previewPlayer = try? AVAudioPlayer(contentsOf: url)
+        previewPlayer?.play()
     }
 
     private func previewSound(action: String) {
