@@ -43,6 +43,27 @@ enum MiniMaxVoice {
     }
     static var directConfigured: Bool { !apiKey.isEmpty && !groupId.isEmpty }
 
+    // MARK: - 人设级音色（角色设置里「选择声音」）
+    static func voice(forPersona personaID: String) -> String {
+        let v = (UserDefaults.standard.string(forKey: "aevisVoice_" + personaID) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return v.isEmpty ? voiceId : v
+    }
+    static func setVoice(_ v: String, forPersona personaID: String) {
+        UserDefaults.standard.set(v.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  forKey: "aevisVoice_" + personaID)
+    }
+    /// 已克隆的音色 id 列表（本机存，克隆成功/启用时追加）。
+    static var clonedVoices: [String] {
+        get { (UserDefaults.standard.stringArray(forKey: "aevisClonedVoices") ?? []) }
+        set { UserDefaults.standard.set(newValue, forKey: "aevisClonedVoices") }
+    }
+    static func addClonedVoice(_ id: String) {
+        guard !id.isEmpty else { return }
+        var list = clonedVoices
+        if !list.contains(id) { list.append(id); clonedVoices = list }
+    }
+
     static let defaultVoice = "female-shaonv"
 
     // MARK: - TTS

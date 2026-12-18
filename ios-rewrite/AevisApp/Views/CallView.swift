@@ -442,6 +442,7 @@ struct MiniMaxVoiceSettingsView: View {
                 await MainActor.run {
                     voice = vid
                     MiniMaxVoice.voiceId = vid
+                    MiniMaxVoice.addClonedVoice(vid)
                     toast = "已启用克隆音色"
                     cloning = false
                 }
@@ -614,6 +615,132 @@ struct AutoCallSettingsView: View {
             tip = enabled ? "已保存：AI 会按这个频率不定时打给你" : "已保存：不定时来电已关闭"
         } catch {
             tip = "保存失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+/// 角色设置 → 声音：给这个人设选一个音色（MiniMax 系统音色 + 已克隆音色），旁边有试听。
+/// 每人设单独存 `aevisVoice_<personaID>`；通话时 `CallSession.speak` 用这个音色。
+struct VoicePickView: View {
+    let personaID: String
+    let personaName: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var voices: [(id: String, name: String, tag: String)] = []
+    @State private var selected = ""
+    @State private var loading = false
+    @State private var tip = ""
+    @State private var previewPlayer: AVAudioPlayer?
+    @State private var playingVoice = ""
+
+    private static let previewCache = NSMutableDictionary()
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    AEBackPill(title: "声音 · \(personaName.isEmpty ? "角色" : personaName)") { dismiss() }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 2)
+
+                Text("这个人设打电话时用的声音。点一行选中；右边「试听」听一下。")
+                    .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
+
+                if loading && voices.isEmpty {
+                    HStack { ProgressView(); Text("正在获取音色…").font(.ae(size: 13)).foregroundStyle(AE.textSecondary) }
+                }
+                ForEach(voices, id: \.id) { v in
+                    HStack(spacing: 10) {
+                        Button {
+                            selected = v.id
+                            MiniMaxVoice.setVoice(v.id, forPersona: personaID)
+                            tip = "已为「\(personaName.isEmpty ? "角色" : personaName)」选择：\(v.name)"
+                        } label: {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(v.name).font(.ae(size: 14, weight: .semibold))
+                                        .foregroundStyle(AE.textPrimary)
+                                    if !v.tag.isEmpty {
+                                        Text(v.tag).font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
+                                    }
+                                }
+                                Spacer(minLength: 6)
+                                if selected == v.id {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(AE.accent)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            preview(v.id)
+                        } label: {
+                            Text(playingVoice == v.id ? "播放中" : "试听")
+                                .font(.ae(size: 12, weight: .semibold))
+                                .foregroundStyle(AE.accent)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.35)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 8).padding(.horizontal, 12)
+                    .glassCard(cornerRadius: 14, tintOpacity: 0.10)
+                }
+                if !tip.isEmpty {
+                    Text(tip).font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 40)
+        }
+        .appBackground()
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await load() }
+    }
+
+    @MainActor
+    private func load() async {
+        selected = MiniMaxVoice.voice(forPersona: personaID)
+        loading = true
+        defer { loading = false }
+        var list: [(String, String, String)] = []
+        if let d = try? await APIClient.request("/v1/tts/voices") {
+            let data = (d["data"] as? [String: Any]) ?? d
+            let arr = (data["voices"] as? [[String: Any]]) ?? []
+            list = arr.compactMap { x in
+                guard let id = x["id"] as? String, let n = x["name"] as? String else { return nil }
+                return (id, n, (x["tag"] as? String) ?? "")
+            }
+        }
+        for cid in MiniMaxVoice.clonedVoices where !cid.isEmpty {
+            if !list.contains(where: { $0.0 == cid }) { list.append((cid, "我的克隆音色", "克隆")) }
+        }
+        voices = list
+    }
+
+    private func preview(_ voiceID: String) {
+        guard !voiceID.isEmpty else { return }
+        if let cached = Self.previewCache[voiceID] as? Data {
+            play(cached, id: voiceID); return
+        }
+        guard let url = URL(string: APIClient.activeLine.base + "/v1/tts/preview/\(voiceID).mp3") else { return }
+        playingVoice = voiceID
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data, !data.isEmpty else { return }
+            DispatchQueue.main.async {
+                Self.previewCache[voiceID] = data
+                play(data, id: voiceID)
+            }
+        }.resume()
+    }
+
+    private func play(_ data: Data, id: String) {
+        previewPlayer?.stop()
+        previewPlayer = try? AVAudioPlayer(data: data)
+        previewPlayer?.play()
+        playingVoice = id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if playingVoice == id { playingVoice = "" }
         }
     }
 }

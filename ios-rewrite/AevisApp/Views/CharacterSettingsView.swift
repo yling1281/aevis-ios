@@ -510,6 +510,16 @@ struct CharacterSettingsView: View {
                           tint: Color.hex(0x2C9FD8))
             }
             .buttonStyle(.plain)
+
+            NavigationLink {
+                VoicePickView(personaID: persona.id, personaName: persona.name)
+            } label: {
+                entryTile(icon: "waveform",
+                          title: "声音",
+                          sub: "选择音色 · 试听",
+                          tint: Color.hex(0x7A5BC4))
+            }
+            .buttonStyle(.plain)
         }
     }
 

@@ -262,7 +262,7 @@ final class CallSession: NSObject, ObservableObject {
     }
 
     private func speak(_ text: String) async throws {
-        let data = try await MiniMaxVoice.synth(text: text, voice: nil, token: Session.shared.token)
+        let data = try await MiniMaxVoice.synth(text: text, voice: MiniMaxVoice.voice(forPersona: persona.id), token: Session.shared.token)
         stage = "播放中…"
         guard phase == .connected else { return }
         let p = try AVAudioPlayer(data: data)
