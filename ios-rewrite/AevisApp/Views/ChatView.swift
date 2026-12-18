@@ -916,12 +916,35 @@ struct ChatView: View {
             }
             .accessibilityLabel("语音通话")
 
-            ChatTopCircleButton(action: { showSettings = true }) {
+            // 2026-12-18：三横线改成菜单 —— 角色设置 / 让 AI 打电话给我（走系统来电 CallKit）
+            Menu {
+                Button {
+                    showSettings = true
+                } label: {
+                    Label("角色设置", systemImage: "slider.horizontal.3")
+                }
+                Button {
+                    CallSession.shared.startVoIPCallback(persona: livePersona)
+                } label: {
+                    Label("让 AI 打电话给我（系统来电）", systemImage: "phone.arrow.up.right")
+                }
+            } label: {
                 Image(systemName: "line.3.horizontal")
                     .font(.ae(size: 16, weight: .semibold))
                     .foregroundStyle(AE.textPrimary)
+                    .frame(width: 40, height: 40)
+                    .background {
+                        ZStack {
+                            Circle().fill(.ultraThinMaterial)
+                            Circle().fill(Color.white.opacity(0.45))
+                        }
+                    }
+                    .overlay { Circle().stroke(Color.white.opacity(0.55), lineWidth: 1) }
+                    .clipShape(Circle())
+                    .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 2)
+                    .contentShape(Circle())
             }
-            .accessibilityLabel("角色设置")
+            .accessibilityLabel("更多")
         }
         // 2026-12-14：胶囊从 56 收到 46、右边少一颗按钮，上下留白跟着收一点。
         .padding(.horizontal, 14)
