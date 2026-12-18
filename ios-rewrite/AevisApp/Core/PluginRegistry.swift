@@ -85,6 +85,10 @@ enum PluginRegistry {
         }
 
         let final = installDir(id: safeResolvedID, version: resolvedVersion)
+        // 2026-12-18：先建父目录 Plugins/<id>/ —— 否则首次装一个插件时 moveItem 会报
+        // 「无法移动…因为群组不存在，或者文件夹根本不存在」（父目录不存在）。
+        try fm.createDirectory(at: final.deletingLastPathComponent(),
+                               withIntermediateDirectories: true)
         if fm.fileExists(atPath: final.path) { try? fm.removeItem(at: final) }
         try fm.moveItem(at: temp, to: final)
 
