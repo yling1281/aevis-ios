@@ -285,16 +285,19 @@ struct SettingsView: View {
             // push 之后：进 → 系统右进左退；返回 → 向右滑出；跟手返回交给系统 interactive pop。
             // `showsOwnHeader: false`：顶栏交给系统导航栏，否则页内自绘的那颗 chevron 会和
             // 系统返回键叠成两个（`MemberView` 默认仍自绘，商城/主页那条覆盖链不受影响）。
-            NavigationLink {
-                MemberView(showsOwnHeader: false)
-                    .environmentObject(session)
-                    .hidesCapsuleDock()
-                    .toolbar(.hidden, for: .tabBar)
-            } label: {
-                rowLabel(icon: "drop.fill", title: "我的\(HotConfig.pointsName())", value: pointsText)
+            // 2026-12-18：审核期关充值 —— shop 开关关了就连「我的墨点」入口一起藏掉
+            if AevisHosts.featureEnabled("shop") {
+                NavigationLink {
+                    MemberView(showsOwnHeader: false)
+                        .environmentObject(session)
+                        .hidesCapsuleDock()
+                        .toolbar(.hidden, for: .tabBar)
+                } label: {
+                    rowLabel(icon: "drop.fill", title: "我的\(HotConfig.pointsName())", value: pointsText)
+                }
+                .buttonStyle(.plain)
+                hairline
             }
-            .buttonStyle(.plain)
-            hairline
             NavigationLink(value: SettingsSection.security) {
                 rowLabel(icon: "person.badge.key", title: "账号与安全")
             }

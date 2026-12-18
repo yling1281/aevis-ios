@@ -981,6 +981,8 @@ struct HomeView: View {
             let base = defaults.first(where: { $0.key == Self.normalizedServiceKey(svc.key) })
                 ?? defaults.first(where: { !svc.label.isEmpty && $0.label == svc.label })
             let key = base?.key ?? Self.normalizedServiceKey(svc.key)
+            // 2026-12-18：后台 homeUi 白名单里配着也要看功能开关 —— 开关关了入口就藏（审核期间关商城/会员）。
+            if !Self.serviceFeatureAllowed(key) { continue }
             // 底栏已有的功能（聊天 / 设置 / 我的…）不进服务宫格：
             // 本地没有这一项、它又是 tab key，就是后台配多了，直接丢掉，不补占位格。
             if base == nil, Self.tabOnlyKeys.contains(key) { continue }
