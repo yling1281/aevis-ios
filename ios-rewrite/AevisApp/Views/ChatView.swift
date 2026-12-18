@@ -121,6 +121,7 @@ struct ChatView: View {
 
     // MARK: - 右上角三点 → 角色设置整页（2026-12-11 起不再有半屏二级菜单）
     @State private var showSettings = false
+    @State private var showCallMenu = false
     @State private var showEditProfile = false
     @State private var showCreatePersona = false
     @State private var showRename = false
@@ -2553,7 +2554,7 @@ struct ChatView: View {
     /// 2026-12-18：气泡颜色改成用户选的（ChatConfigView @AppStorage 那两把键），
     /// 并按底色明暗自动选文字色（深底白字 / 浅底深字）。底图 + 小配件在下面两个函数里。
     private func bubbleTextColor(mine: Bool) -> Color {
-        Self.isDarkHex(mine ? myColorHex : peerColorHex) ? .white : Color(hex: 0x1E2D45)
+        Self.isDarkHex(mine ? myColorHex : peerColorHex) ? .white : Color.hex(0x1E2D45)
     }
 
     private func bubbleBgUIImage() -> UIImage? {

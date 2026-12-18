@@ -238,7 +238,7 @@ struct CallRecordBubble: View {
 
     private var fg: Color {
         let hex = UserDefaults.standard.string(forKey: ChatCfgKey.myColor) ?? ChatCfgKey.myColorDefault
-        return ChatView.isDarkHex(hex) ? .white : Color(hex: 0x1E2D45)
+        return ChatView.isDarkHex(hex) ? .white : Color.hex(0x1E2D45)
     }
 
     var body: some View {
