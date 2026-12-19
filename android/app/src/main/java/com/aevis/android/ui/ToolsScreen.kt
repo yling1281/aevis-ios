@@ -102,7 +102,7 @@ internal fun saveGlobalTools(ctx: Context, m: Map<String, Boolean>) {
 internal fun globalToolsOnCount(ctx: Context): Int = loadGlobalTools(ctx).count { it.value }
 
 @Composable
-fun ToolsScreen(onBack: () -> Unit) {
+fun ToolsScreen(onBack: () -> Unit, onOpenQQ: () -> Unit = {}) {
     BackHandler { onBack() }
     val dark = isDarkTheme()
     val ink = MaterialTheme.colorScheme.onSurface
@@ -289,6 +289,34 @@ fun ToolsScreen(onBack: () -> Unit) {
                                 ) { v -> setTool(t.id, v) }
                             }
                         }
+                    }
+                }
+                // ---------- 2026-12-19 QQ 入口（照 iOS ToolsView.qqCard）----------
+                Text(
+                    tr("QQ"), fontSize = V2.sub, fontWeight = FontWeight.Medium,
+                    color = ink.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(start = V2.gutter, top = 18.dp, bottom = 7.dp)
+                )
+                GlassSurface(
+                    dark = dark,
+                    modifier = Modifier.padding(horizontal = V2.gutter),
+                    corner = 18.dp
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().tapable { onOpenQQ() }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("QQ 绑定 · 机器人设置"), fontSize = V2.body, color = ink)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                tr("扫码绑定 QQ、六位码确认、机器人设置"),
+                                fontSize = 10.5.sp, lineHeight = 15.sp,
+                                color = ink.copy(alpha = 0.42f)
+                            )
+                        }
+                        Text("›", fontSize = 18.sp, color = ink.copy(alpha = 0.3f))
                     }
                 }
             }

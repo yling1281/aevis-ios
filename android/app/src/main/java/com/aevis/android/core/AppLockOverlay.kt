@@ -26,6 +26,7 @@ object AppLockOverlay {
     private var root: FrameLayout? = null
     private var wm: WindowManager? = null
     private var serviceRef: AccessibilityService? = null
+    private var msgView: TextView? = null
 
     fun show(service: AccessibilityService, l: AppLock.Locked) {
         val now = System.currentTimeMillis()
@@ -80,13 +81,15 @@ object AppLockOverlay {
         card.addView(title)
 
         val msg = TextView(service).apply {
-            text = "敢背着🐶乱跑？老实待着等🐶过去收拾你。"
+            // 默认占位；真实的「接管」台词由 AI 每次现写（见 AevisAccessibilityService）
+            text = "先回去，我还没让你打开这个。"
             textSize = 13f
             setTextColor(Color.parseColor("#6B7183"))
             gravity = Gravity.CENTER
             setPadding(0, (8 * d).toInt(), 0, (18 * d).toInt())
         }
         card.addView(msg)
+        msgView = msg
 
         val back = TextView(service).apply {
             text = "回到桌面"
@@ -134,5 +137,12 @@ object AppLockOverlay {
         root = null
         wm = null
         serviceRef = null
+        msgView = null
+    }
+
+    /** AI 现写好的台词回来之后替换占位文案（主线程更新）。*/
+    fun setMessage(text: String) {
+        val v = msgView ?: return
+        runCatching { v.post { v.text = text } }
     }
 }

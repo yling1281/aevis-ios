@@ -1574,7 +1574,8 @@ private fun SubPageHost(
         // 2026-12-11：页内「可用工具」那行跳全局工具页（工具不分机器人）
         route == "qqbind" -> QQBindScreen(onBack = back, onOpenTools = { go("tools") })
         // 2026-12-11：全局「工具」（所有角色 + QQ 回复统一生效）
-        route == "tools" -> ToolsScreen(onBack = back)
+        route == "tools" -> ToolsScreen(onBack = back, onOpenQQ = { go("qqbind") })
+        route == "qqbind" -> QQBindScreen(onBack = back, onOpenTools = { go("tools") })
         route == "checkin" -> FeatureGate("growth", back) { CheckinScreen(onBack = back) }
         route == "recharge" -> FeatureGate("member", back) { RechargeScreen(onBack = back) }
         route.startsWith("chat:") -> FeatureGate("chat", back) {

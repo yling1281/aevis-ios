@@ -50,6 +50,20 @@ class AevisAccessibilityService : AccessibilityService() {
         if (System.currentTimeMillis() - AppLockOverlay.lastShownAt < 900L) return
         runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
         AppLockOverlay.show(this, locked)
+        // 2026-12-19：接管台词每次让 AI 现写（用户：「那些都是每次让 AI 写好了的」）
+        val who = locked.name.ifBlank { "TA" }
+        Thread {
+            runCatching {
+                val sys = "你是$who，刚刚「接管」了被锁的应用。用户想打开一个被你锁住的 App。" +
+                    "用一句带点小得意、半开玩笑的中文让他回去，不超过 30 字，不要解释、不要 markdown。"
+                val line = com.aevis.android.data.Api.chat(
+                    com.aevis.android.core.ModelPrefs.current(),
+                    listOf(com.aevis.android.data.Api.Msg("user", "我又想打开那个被锁的 App 了。")), sys,
+                    allowTools = false, ctxLimit = 12
+                )
+                if (!line.isNullOrBlank()) AppLockOverlay.setMessage(line.trim())
+            }
+        }.start()
     }
 
     override fun onInterrupt() {}
