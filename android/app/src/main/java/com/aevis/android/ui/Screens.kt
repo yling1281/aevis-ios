@@ -2375,18 +2375,18 @@ private fun HomeTab(
             })
             serviceItems.add(HomeServiceItem("tools", tr("工具"), R.drawable.ic_set_sliders, dog = DogIcon.Tools) { onOpenPage("tools") })
             if (Api.featureEnabled("growth")) {
-                serviceItems.add(HomeServiceItem("promo", tr("宣传活动"), R.drawable.ic_row_bolt) { onOpenPage("promotion") })
+                serviceItems.add(HomeServiceItem("promo", tr("宣传活动"), R.drawable.ic_row_bolt, dog = DogIcon.Promo) { onOpenPage("promotion") })
             }
             if (Api.featureEnabled("invite")) {
                 serviceItems.add(HomeServiceItem("invite", tr("邀请好友"), R.drawable.ic_row_addfriend, dog = DogIcon.Invite) { onOpenPage("invite") })
             }
             // —— Android 独有（iOS 无对应页，但功能仍要可达）——
-            serviceItems.add(HomeServiceItem("diary", tr("日记"), R.drawable.ic_row_diary) { onOpenPage("diary") })
+            serviceItems.add(HomeServiceItem("diary", tr("日记"), R.drawable.ic_row_diary, dog = DogIcon.variant("diary")) { onOpenPage("diary") })
             if (Api.featureEnabled("modelStatus"))
-                serviceItems.add(HomeServiceItem("models", tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
-            serviceItems.add(HomeServiceItem("cloud", tr("云空间"), R.drawable.ic_row_layers) { onOpenPage("cloud") })
-            serviceItems.add(HomeServiceItem("font", tr("字体"), R.drawable.ic_row_emoji) { onOpenPage("font") })
-            serviceItems.add(HomeServiceItem("more", tr("更多"), R.drawable.ic_row_status) { onOpenPage("settingsmore") })
+                serviceItems.add(HomeServiceItem("models", tr("模型"), R.drawable.ic_row_chart, dog = DogIcon.variant("models")) { onOpenPage("models") })
+            serviceItems.add(HomeServiceItem("cloud", tr("云空间"), R.drawable.ic_row_layers, dog = DogIcon.variant("cloud")) { onOpenPage("cloud") })
+            serviceItems.add(HomeServiceItem("font", tr("字体"), R.drawable.ic_row_emoji, dog = DogIcon.variant("font")) { onOpenPage("font") })
+            serviceItems.add(HomeServiceItem("more", tr("更多"), R.drawable.ic_row_status, dog = DogIcon.variant("more")) { onOpenPage("settingsmore") })
             HomeIconGrid(applyHomeUi(serviceItems))
         }
         }

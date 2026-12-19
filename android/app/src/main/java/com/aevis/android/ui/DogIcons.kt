@@ -83,8 +83,60 @@ enum class DogIcon {
     /** 邀请（信封）*/
     Invite,
 
+    /** 宣传活动（礼物盒，脸同样上移）—— 对齐 iOS DogIcons.swift */
+    Promo,
+
+    /** 未知入口兜底（圆气泡 + 三个点，没有狗脸）—— 对齐 iOS */
+    Chat,
+
     /** 头像占位（渐变圆底 + 狗脸）*/
-    Avatar
+    Avatar;
+
+    companion object {
+        /**
+         * 2026-12-19：key → 狗头（跟 iOS `DogIcon.variant(forKey:)` 同一张映射表）。
+         * 云端/本地下发一个没有专门图标的入口时，用它拿一个**稳定**的狗头：
+         * 先按精确 key，再按关键词，最后按 key 的稳定哈希从池子里挑。
+         */
+        fun variant(key: String): DogIcon {
+            val k = key.trim().lowercase()
+            val exact = mapOf(
+                "shop" to Shop, "mall" to Shop, "store" to Shop,
+                "member" to Member, "vip" to Member,
+                "plaza" to Plaza, "square" to Plaza,
+                "qq" to Qq, "group" to Qq, "qqgroup" to Qq,
+                "tools" to Tools, "tool" to Tools, "toolbox" to Tools,
+                "emojipack" to Emoji, "emoji" to Emoji, "sticker" to Emoji,
+                "stickers" to Emoji,
+                "invite" to Invite, "referral" to Invite,
+                "promo" to Promo, "growth" to Promo, "activity" to Promo,
+                "campaign" to Promo,
+                "deepseekimport" to ImportDeepSeek, "importds" to ImportDeepSeek,
+                "dsimport" to ImportDeepSeek, "import" to ImportDeepSeek,
+                "music" to Music, "netease" to Music, "cloudmusic" to Music
+            )
+            exact[k]?.let { return it }
+            val keywords = listOf(
+                "music" to Music, "audio" to Music, "voice" to Music, "song" to Music,
+                "emoji" to Emoji, "sticker" to Emoji, "face" to Emoji,
+                "shop" to Shop, "mall" to Shop, "order" to Shop, "goods" to Shop,
+                "vip" to Member, "member" to Member, "crown" to Member,
+                "tool" to Tools, "util" to Tools, "skill" to Tools,
+                "invite" to Invite, "friend" to Invite, "mail" to Invite,
+                "letter" to Invite,
+                "promo" to Promo, "growth" to Promo, "gift" to Promo,
+                "activity" to Promo,
+                "import" to ImportDeepSeek, "deepseek" to ImportDeepSeek,
+                "chat" to Chat, "msg" to Chat, "message" to Chat, "im" to Chat,
+                "plaza" to Plaza, "persona" to Plaza, "role" to Plaza,
+                "square" to Plaza
+            )
+            for ((needle, icon) in keywords) if (k.contains(needle)) return icon
+            val pool = listOf(Chat, Promo, Tools, Invite, Music, Shop, Member, Emoji)
+            // Java/Kotlin 的 String.hashCode 是稳定的（iOS 那边才需要用自写稳定哈希）
+            return pool[(k.hashCode() and 0x7fffffff) % pool.size]
+        }
+    }
 }
 
 // ------------------------------------------------------------------ 调色板
@@ -394,6 +446,37 @@ private fun DrawScope.drawDog(icon: DogIcon, p: DogPalette) {
             drawCircle(ink, 42f, Offset(48f, 48f), style = stroke())
             withTransform({ scale(0.86f, 0.86f, Offset(48f, 48f)) }) {
                 dogFace(p)
+            }
+        }
+
+        // 11 宣传活动：礼物盒（盒身 64×30 + 紫缎带 + 藕粉蝴蝶结），脸缩 0.78、上移 —— 对齐 iOS promo
+        DogIcon.Promo -> {
+            withTransform({
+                scale(0.78f, 0.78f, Offset(48f, 48f))
+                translate(0f, -7.7f)
+            }) { dogFace(p) }
+            drawRoundRect(
+                color = face, topLeft = Offset(16f, 58f), size = Size(64f, 30f),
+                cornerRadius = CornerRadius(5f, 5f), style = Fill
+            )
+            drawRoundRect(
+                color = ink, topLeft = Offset(16f, 58f), size = Size(64f, 30f),
+                cornerRadius = CornerRadius(5f, 5f), style = stroke()
+            )
+            drawLine(p.purple, Offset(48f, 58f), Offset(48f, 88f), strokeWidth = 4.2f)
+            drawOval(p.blush, topLeft = Offset(38f, 62f), size = Size(10f, 8f))
+            drawOval(p.blush, topLeft = Offset(48f, 62f), size = Size(10f, 8f))
+        }
+
+        // 12 未知入口兜底：圆气泡 + 三个点（没有狗脸，圆轮廓）—— 对齐 iOS chat
+        DogIcon.Chat -> {
+            drawOval(face, topLeft = Offset(10f, 12f), size = Size(76f, 62f))
+            drawOval(ink, topLeft = Offset(10f, 12f), size = Size(76f, 62f), style = stroke())
+            for (i in 0 until 3) {
+                drawOval(
+                    p.purple,
+                    topLeft = Offset(30f + i * 13f, 38f), size = Size(9f, 9f)
+                )
             }
         }
     }
