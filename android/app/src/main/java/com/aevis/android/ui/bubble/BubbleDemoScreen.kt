@@ -61,8 +61,8 @@ fun BubbleDemoScreen(
             color = Color(0xFF1E2D45)
         )
         Text(
-            text = "圆角 ${b.cornerRadiusDp.toInt()}dp · 尾巴 ${b.tailWidthDp.toInt()}dp · " +
-                "玻璃 ${if (b.glassEnabled) "开" else "关"} · 描边 ${b.strokeWidthDp}dp",
+            text = "圆角 ${b.radiusDp.toInt()}dp · " +
+                "玻璃 ${if (b.glassEnabled) "开" else "关"} · 内边距 ${b.paddingHDp.toInt()}/${b.paddingVDp.toInt()}dp",
             fontSize = 12.sp,
             color = Color(0xFF7A8494)
         )
@@ -100,7 +100,7 @@ fun BubbleDemoScreen(
         DemoRow(
             isMine = false,
             text = "这一条用 DIY 底图，确认按气泡形状裁切后的压暗效果",
-            theme = theme.copy(bubble = b.copy(tintOpacity = 0.25f)),
+            theme = theme.copy(bubble = b.copy(imageTintOpacity = 0.25f)),
             base = demoBaseBitmap()
         )
 
@@ -150,19 +150,17 @@ private fun DemoRow(
                 )
             }
             // 前景：文字，内边距与画笔的内部矩形一致
+            val fontSize = 15f
             Text(
                 text = text,
-                fontSize = b.fontSizeSp.sp,
-                lineHeight = (b.fontSizeSp * b.lineSpacing).sp,
+                fontSize = fontSize.sp,
+                lineHeight = (fontSize * b.lineHeight).sp,
                 color = Color(
-                    if (isMine) AColor.parseColor(b.mineTextColor)
-                    else AColor.parseColor(b.textColor)
+                    BubblePainter.parseColor(if (isMine) b.selfTextColor else b.textColor)
                 ),
                 modifier = Modifier.padding(
-                    start = (b.paddingHDp + if (isMine) 0f else b.tailWidthDp).dp,
-                    end = (b.paddingHDp + if (isMine) b.tailWidthDp else 0f).dp,
-                    top = b.paddingVDp.dp,
-                    bottom = b.paddingVDp.dp
+                    horizontal = b.paddingHDp.dp,
+                    vertical = b.paddingVDp.dp
                 )
             )
         }

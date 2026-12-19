@@ -72,6 +72,9 @@ import com.aevis.android.core.BackgroundStore
 import com.aevis.android.core.ChatPrefs
 import com.aevis.android.core.LocalPersonaStore
 import com.aevis.android.data.Api
+import com.aevis.android.ui.bubble.BubblePainter
+import com.aevis.android.ui.bubble.BubbleTheme
+import com.aevis.android.ui.bubble.BubbleThemeRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -216,6 +219,16 @@ fun ChatScreen(
 
     // 角色级外观设置：uiVersion 变了就重组，设置页改完返回立刻生效。
     val uiVer = ChatPrefs.uiVersion
+    // 2026-12-19：气泡主题走 iOS / Android 共用的 /v1/theme/bubble（按角色取覆盖）。
+    // 进聊天页先吃本地缓存 → 后台拉网络 → 失败保持默认，不阻塞聊天。
+    var bubbleTheme by remember(pid) { mutableStateOf(BubbleThemeRepository.cached(pid)) }
+    LaunchedEffect(pid) {
+        bubbleTheme = withContext(Dispatchers.IO) {
+            runCatching { BubbleThemeRepository.loadBlocking(ctx, pid) }
+                .getOrElse { BubbleThemeRepository.cached(pid) }
+        }
+    }
+    val th = bubbleTheme.bubble
     // 气泡排版（2026-12-12）：默认档 15sp 太挤 —— 拉到 15.5sp，行高固定 ×1.55（≈24sp），
     // 再给 0.2sp 字距。用户自己选过 13.5 / 17 两档的**保持原值**，只调默认档；
     // 行高一律按新系数（1.45 让中英混排贴在一起）。
@@ -223,7 +236,10 @@ fun ChatScreen(
         val base = ChatPrefs.msgFontSpOf(pid)
         if (base == 15f) 15.5f else base
     }
-    val lineSp = remember(pid, uiVer) { fontSp * 1.55f }
+    // 行高：用户自己存过主题就按协议的 lineHeight，否则沿用聊天页的 1.55 系数。
+    val lineSp = remember(pid, uiVer, th.lineHeight, bubbleTheme.source) {
+        fontSp * (if (bubbleTheme.source == "user") th.lineHeight else 1.55f)
+    }
     val annotDim = remember(pid, uiVer) { ChatPrefs.annotDimOf(pid) }
     val avatarMode = remember(pid, uiVer) { ChatPrefs.avatarModeOf(pid) }
     val enterSend = remember(pid, uiVer) { ChatPrefs.enterSendOf(pid) }
@@ -231,7 +247,10 @@ fun ChatScreen(
     val bubbleStyle = ChatPrefs.bubbleStyle.coerceIn(0, 2)
     val avatarSize = ChatPrefs.avatarSize.dp.coerceIn(28.dp, 48.dp)
     val bubbleGap = ChatPrefs.gap.dp
-    val widthPct = ChatPrefs.bubbleWidthPct / 100f
+    // 最大宽度：用户没改过本地宽度（默认 72）时用主题协议的 maxWidthRatio。
+    val widthPct = remember(uiVer, th.maxWidthRatio) {
+        if (ChatPrefs.bubbleWidthPct == 72) th.maxWidthRatio else ChatPrefs.bubbleWidthPct / 100f
+    }
     // 逐字气泡（2026-12-11）：设置页的「逐字显示 / 逐字速度」以前没有任何消费者，
     // 现役聊天页必须订阅 uiVersion 才能改完返回立刻生效（setter 已补 ++）。
     val typewriterOn = remember(uiVer) { ChatPrefs.typewriter }
@@ -256,26 +275,29 @@ fun ChatScreen(
     fun bubbleFill(mine: Boolean): Color {
         val custom = if (mine) ChatPrefs.mineBubble else ChatPrefs.aiBubble
         if (bubbleIsCustom(mine)) return Color(custom)
-        return when {
-            mine && dark -> Color(0xFF3A4770)           // 深色我方：比旧 0x2E3A57 亮一档，别糊成一坨黑
-            mine -> Color(0xFF2F3A56)                   // 浅色我方：品牌靛蓝实色（不透明）
-            dark -> Color(0xFF262A36)                   // 深色对方：深灰实色
-            else -> Color.White.copy(alpha = 0.86f)     // 浅色对方：白玻璃
-        }
+        // 2026-12-19：主题协议（colors.bg / colors.selfBg + glass.enabled/opacity）
+        val base = Color(BubblePainter.parseColor(if (mine) th.selfBgColor else th.bgColor))
+        return if (th.glassEnabled) base.copy(alpha = base.alpha * th.glassOpacity.coerceIn(0f, 1f))
+        else base
     }
 
     /** 气泡描边：默认底色才描（对方侧），自定义色不描 —— 免得框住用户自己选的颜色。*/
     fun bubbleBorder(mine: Boolean): Color {
-        if (bubbleIsCustom(mine) || mine) return Color.Transparent
-        return if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.55f)
+        if (bubbleIsCustom(mine)) return Color.Transparent
+        return Color(BubblePainter.parseColor(if (mine) th.selfBorderColor else th.borderColor, 0))
     }
 
     /**
      * 文字颜色**跟着气泡底色走**（以前是一个全局 `bubbleText`，深色底上也会写深灰，
      * 括号内心 OS 用 `dimInk` 更是直接看不见）。浅底 → 深字，深底 → 白字。
      */
-    fun bubbleTextFor(mine: Boolean): Color =
-        if (bubbleFill(mine).luminance() > 0.55f) Color(0xFF1C2231) else Color.White
+    fun bubbleTextFor(mine: Boolean): Color {
+        if (!bubbleIsCustom(mine)) {
+            val tc = BubblePainter.parseColor(if (mine) th.selfTextColor else th.textColor, 0)
+            if (tc != 0) return Color(tc)
+        }
+        return if (bubbleFill(mine).luminance() > 0.55f) Color(0xFF1C2231) else Color.White
+    }
 
     // ---------- 语音两步式（2026-12-04，照 iOS 交互）----------
     // 点 mic 切模式 → 输入框整块换成「按住 说话」→ 只有在这个大按钮上长按才开录；
@@ -522,9 +544,12 @@ fun ChatScreen(
         else RoundedCornerShape(14.dp, 14.dp, 14.dp, 5.dp)
         2 -> if (mine) RoundedCornerShape(10.dp, 10.dp, 4.dp, 10.dp)
         else RoundedCornerShape(10.dp, 10.dp, 10.dp, 4.dp)
-        else -> if (mine) RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)
-        else RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp)
+        // 2026-12-19：默认档跟主题协议的 bubble.radius（四角同半径）
+        else -> RoundedCornerShape(th.radiusDp.dp)
     }
+    // 内边距同样跟协议走（默认档）；用户手动选了 1/2 档形状时仍用聊天页老口径。
+    val bubblePadH = if (bubbleStyle == 0) th.paddingHDp.dp else 14.dp
+    val bubblePadV = if (bubbleStyle == 0) th.paddingVDp.dp else 10.dp
 
     Box(Modifier.fillMaxSize()) {
         BackgroundStore.renderBg(
@@ -680,7 +705,7 @@ fun ChatScreen(
                                     .clip(shape)
                                     .background(bubbleFill(mine))
                                     .border(1.dp, bubbleBorder(mine), shape)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    .padding(horizontal = bubblePadH, vertical = bubblePadV)
                             ) {
                                 if (m.img.isNotBlank()) {
                                     EmojiImage(

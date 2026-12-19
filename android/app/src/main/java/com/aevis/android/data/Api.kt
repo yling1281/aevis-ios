@@ -6005,4 +6005,32 @@ object Api {
             minReadSec = d.optInt("minReadSec", 0).coerceIn(0, 120)
         )
     }.getOrNull()
+
+    // ---------------- 2026-12-19：气泡主题（与 iOS 共用的五段协议） ----------------
+    // 接口：GET/PUT /v1/theme/bubble（?characterId= / body.characterId）、POST /v1/theme/bubble/reset
+    // 返回 data 直接是五段主题 JSON（bubble/motion/dock/back/transition + source）。
+
+    fun themeBubbleGet(characterId: String = ""): JSONObject? = runCatching {
+        val q = if (characterId.isNotBlank())
+            "?characterId=" + URLEncoder.encode(characterId, "UTF-8") else ""
+        val (code, j) = get("/v1/theme/bubble$q", token())
+        if (code <= 0 || code >= 400) return@runCatching null
+        j.optJSONObject("data") ?: j
+    }.getOrNull()
+
+    fun themeBubblePut(patch: JSONObject, characterId: String = ""): JSONObject? = runCatching {
+        val body = JSONObject(patch.toString())
+        if (characterId.isNotBlank()) body.put("characterId", characterId)
+        val (code, j) = call("PUT", "/v1/theme/bubble", body, token())
+        if (code <= 0 || code >= 400) return@runCatching null
+        j.optJSONObject("data") ?: j
+    }.getOrNull()
+
+    fun themeBubbleReset(characterId: String = ""): JSONObject? = runCatching {
+        val body = JSONObject()
+        if (characterId.isNotBlank()) body.put("characterId", characterId)
+        val (code, j) = post("/v1/theme/bubble/reset", body, token())
+        if (code <= 0 || code >= 400) return@runCatching null
+        j.optJSONObject("data") ?: j
+    }.getOrNull()
 }
