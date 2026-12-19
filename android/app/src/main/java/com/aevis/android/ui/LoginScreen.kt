@@ -124,6 +124,20 @@ fun LoginScreen(onDone: () -> Unit) {
             return
         }
         working = true
+        // 2026-12-19：手机上 QQ 不支持 SSO（SDK 只会弹「请下载最新版 QQ」）→ 回退网页授权
+        if (!com.aevis.android.core.QQAuth.isSsoSupported(act)) {
+            scope.launch {
+                val (url, e) = withContext(Dispatchers.IO) { Api.qqAuthUrl() }
+                working = false
+                if (url.isEmpty()) {
+                    note = e.ifEmpty { "暂时拿不到 QQ 登录地址，请稍后再试" }
+                    noteBad = true
+                } else {
+                    openAuth(url)
+                }
+            }
+            return
+        }
         // 2026-12-19：原生 QQ SDK 直跳 QQ（不再走浏览器）；没装 QQ 时 SDK 自弹网页登录
         val started = com.aevis.android.core.QQAuth.login(act) { res ->
             if (res.accessToken.isNotEmpty()) {

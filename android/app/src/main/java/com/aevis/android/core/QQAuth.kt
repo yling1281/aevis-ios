@@ -55,6 +55,17 @@ object QQAuth {
         override fun onWarning(code: Int) {}
     }
 
+    /**
+     * 2026-12-19：手机上的 QQ 是否支持 SSO（SDK 判断）。false 时 SDK 会弹「请下载最新版 QQ」，
+     * 这时我们回退到网页授权（Api.qqAuthUrl + CustomTabs），不再让用户卡死。
+     */
+    fun isSsoSupported(activity: Activity): Boolean = runCatching {
+        Tencent.setIsPermissionGranted(true, android.os.Build.MODEL)
+        val authority = activity.packageName + ".fileprovider"
+        val tencent = Tencent.createInstance(APP_ID, activity.applicationContext, authority)
+        tencent.isSupportSSOLogin(activity)
+    }.getOrDefault(false)
+
     /** 拉起 QQ 授权；返回 false 表示 SDK 初始化/启动失败。回调在主线程。 */
     fun login(activity: Activity, onResult: (Result) -> Unit): Boolean = runCatching {
         pending = onResult
