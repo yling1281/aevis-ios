@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,7 +20,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -33,7 +40,11 @@ import com.aevis.android.core.I18n.tr
  * 入口：登录页右上角「帮助」；登录后：设置 → 软件设置 → 帮助与文档。
  */
 @Composable
-fun HelpScreen(onBack: () -> Unit) {
+fun HelpScreen(
+    onBack: () -> Unit,
+    onOpenRegister: (() -> Unit)? = null,
+    onOpenReset: (() -> Unit)? = null
+) {
     val ctx = LocalContext.current
     var legal by remember { mutableStateOf<String?>(null) }
 
@@ -70,19 +81,36 @@ fun HelpScreen(onBack: () -> Unit) {
             )
             Spacer(Modifier.height(14.dp))
 
+            // 2026-12-19：帮助页也给「忘记密码 / 注册账号」入口（带模糊 + 弹跳入场）
+            if (onOpenReset != null || onOpenRegister != null) {
+                HelpSectionLabel(tr("账号"))
+                BounceBlurIn {
+                    V2Card(pad = 0.dp) {
+                        if (onOpenReset != null) {
+                            HelpRow(tr("忘记密码"), tr("手机号 + 短信验证码重置")) { onOpenReset() }
+                        }
+                        if (onOpenReset != null && onOpenRegister != null) HelpDivider()
+                        if (onOpenRegister != null) {
+                            HelpRow(tr("注册账号"), tr("手机号 + 短信验证码")) { onOpenRegister() }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+
             HelpSectionLabel(tr("常见问题"))
             V2Card(pad = 0.dp) {
                 HelpFaq(tr("怎么开始聊天？"),
                     tr("主页 → 服务 →「人设广场」挑一个角色下载（或自己创建），点它就能进对话。"))
                 HelpDivider()
                 HelpFaq(tr("怎么登录 / 注册？"),
-                    tr("登录只支持 QQ 扫码；注册在登录页点「注册」，填写邮箱、密码和邮箱验证码。"))
+                    tr("登录支持手机号/邮箱 + 密码，或 QQ 登录；注册在登录页点「注册」，填写手机号、密码和短信验证码。"))
                 HelpDivider()
-                HelpFaq(tr("收不到邮箱验证码？"),
-                    tr("先看垃圾邮件；60 秒后可点「重新发送」；再确认邮箱有没有写错。"))
+                HelpFaq(tr("收不到短信验证码？"),
+                    tr("先确认手机号有没有写错；60 秒后可点「重新发送」；被频控时稍等一会再试。"))
                 HelpDivider()
                 HelpFaq(tr("忘记密码 / 换手机怎么办？"),
-                    tr("登录用 QQ 扫码即可。换手机想带聊天记录：设置 → 数据管理 → 导出聊天记录，再在新手机「导入聊天记录」。"))
+                    tr("登录页点「忘记密码？」，用注册手机号收短信验证码改密码。换手机想带聊天记录：设置 → 数据管理 → 导出聊天记录，再在新手机导入。"))
                 HelpDivider()
                 HelpFaq(tr("额度、墨点是什么？"),
                     tr("主页「本周用量」显示本周额度；墨点是单独的计费单位，可在商城充值或查看余额。"))
@@ -180,4 +208,36 @@ private fun HelpDivider() {
 
 private fun helpOpenUrl(ctx: Context, url: String) {
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+}
+
+
+/**
+ * 模糊 + 弹跳的入场动效（2026-12-19）：
+ * 从轻微缩小(0.90)、透明、10dp 模糊 → 啪地弹到原尺寸（spring 带一点点回弹）。
+ * 用于帮助页的「忘记密码 / 注册账号」选项。
+ */
+@Composable
+internal fun BounceBlurIn(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val scale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.90f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        label = "bounceScale"
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(200), label = "bounceAlpha"
+    )
+    val blur by animateDpAsState(
+        targetValue = if (entered) 0.dp else 10.dp,
+        animationSpec = tween(220), label = "bounceBlur"
+    )
+    Box(
+        modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            this.alpha = alpha
+        }.blur(blur, BlurredEdgeTreatment.Unbounded)
+    ) { content() }
 }

@@ -180,7 +180,11 @@ fun LoginScreen(onDone: () -> Unit) {
         return
     }
     if (showHelp) {
-        HelpScreen(onBack = { showHelp = false })
+        HelpScreen(
+            onBack = { showHelp = false },
+            onOpenRegister = { showHelp = false; showRegister = true },
+            onOpenReset = { showHelp = false; showReset = true }
+        )
         return
     }
     if (showReset) {
