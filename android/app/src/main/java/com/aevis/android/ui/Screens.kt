@@ -1540,6 +1540,8 @@ private fun SubPageHost(
         )
         // 2026-12-19：帮助二级页（App 内常见问题 / 客服 / 协议），不再跳浏览器 support.html
         route == "help" -> HelpScreen(onBack = back)
+        route == "minimax" -> MiniMaxVoiceScreen(onBack = back)
+        route == "changes" -> ChangeLogScreen(onBack = back)
         // 2026-12-19：锁 APP（无障碍 + 悬浮接管窗）
         route == "applock" -> AppLockScreen(onBack = back)
         // 隐私政策 / 用户协议 / 第三方 SDK 清单（2026-12-03）
@@ -3539,26 +3541,22 @@ private fun MeTab(
                 )
             }
             MeDivider()
+            MeRow(R.drawable.ic_set_person, "个人信息", tr("昵称、头像、账号")) {
+                onOpenAccount()
+            }
+            MeDivider()
             MeRow(R.drawable.ic_set_person, "个人资料", tr("头像、昵称、简介、会员")) {
                 onOpenAccount()
             }
             MeDivider()
-            // 「我的墨点」：名字取自热配置 texts.pointsName，右值就是余额数字
-            MeRow(
-                R.drawable.ic_points, tr("我的%s", pointsName),
-                sub = if (balance == null) tr("正在读取…") else tr("当前余额"),
-                value = NativeCore.formatPointsSafe(balance?.toLong()),
-                onClick = { onOpenRecharge() }
-            )
-            MeDivider()
-            MeRow(R.drawable.ic_set_shield, "第三方账号", tr("微信 / QQ / 邮箱绑定与解绑")) {
-                onOpenPage("account")
+            MeRow(R.drawable.ic_set_shield, "账号与安全", tr("登录方式、绑定与安全")) {
+                onOpenPage("wxbind")
             }
         }
 
-        // ---------- 组 2：偏好设置（2026-12-19 照壳忆伴 settingsPage 三组：偏好设置 / 数据管理 / 软件设置） ----------
+        // ---------- 组 2：配置（2026-12-19 照 iOS 设置页：账号 / 配置 / 系统） ----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("偏好设置")
+        MeGroupLabel("配置")
         MeCard {
             // 聊天配置：聊天模式/回复风格都在**角色设置**里，所以优先直接进角色设置；
             // 本地还没有任何角色时退到「聊天外观」页（那里也能调气泡/字号/背景）。
@@ -3569,8 +3567,16 @@ private fun MeTab(
                 onOpenPage(if (pid.isNullOrBlank()) "chatlook" else "roleset:$pid")
             }
             MeDivider()
-            MeRow(R.drawable.ic_set_sliders, "主题配置", tr("主题、背景、弹窗")) {
-                onOpenPage("settings2")
+            MeRow(R.drawable.ic_set_sliders, "语音通话 · Minimax", tr("通话音色、音色克隆")) {
+                onOpenPage("minimax")
+            }
+            MeDivider()
+            MeRow(R.drawable.ic_set_sliders, "主题与背景", tr("主题、背景、弹窗")) {
+                onOpenPage("chatbg")
+            }
+            MeDivider()
+            MeRow(R.drawable.ic_set_sliders, "外观与显示", tr("动效、显示")) {
+                onOpenPage("settings")
             }
             MeDivider()
             MeRow(R.drawable.ic_set_sliders, "工具", tr("所有角色 + QQ 回复统一生效")) {
@@ -3578,7 +3584,7 @@ private fun MeTab(
             }
             MeDivider()
             MeRow(
-                R.drawable.ic_bell, "通知",
+                R.drawable.ic_bell, "通知与推送",
                 // 未读条数写在副标题里就够，右侧只留 chevron（不然数字会重复两遍）
                 if (unread > 0) tr("%d 条未读", unread) else tr("没有新消息"),
                 onClick = { onOpenInbox() }
@@ -3626,11 +3632,17 @@ private fun MeTab(
 
         // ---------- 组 4：软件设置 ----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("软件设置")
+        MeGroupLabel("系统")
         MeCard {
             MeRow(R.drawable.ic_set_monitor, "服务器", tr("线路延迟、模型成功率")) {
                 onOpenPage("serverstatus")
             }
+            MeDivider()
+            MeRow(R.drawable.ic_info, "关于", tr("版本与协议")) { onOpenAbout() }
+            MeDivider()
+            MeRow(R.drawable.ic_info, "下载最新安装包", tr("检查更新")) { onOpenAbout() }
+            MeDivider()
+            MeRow(R.drawable.ic_info, "记录", tr("更新记录")) { onOpenPage("changes") }
             MeDivider()
             // 2026-12-19：帮助二级页（常见问题 / 客服 / 协议），App 内自带，不再跳浏览器
             MeRow(R.drawable.ic_info, "帮助与文档", tr("常见问题、客服联系方式")) {
@@ -3641,8 +3653,6 @@ private fun MeTab(
             MeRow(R.drawable.ic_set_shield, "锁 APP", tr("被锁应用打开就退出并提示")) {
                 onOpenPage("applock")
             }
-            MeDivider()
-            MeRow(R.drawable.ic_info, "关于 Aevis", tr("版本与协议")) { onOpenAbout() }
             MeDivider()
             // 合规清单（2026-12-03 起在 App 内 WebView 渲染）
             MeRow(R.drawable.ic_shield, "第三方 SDK 清单", tr("用了哪些 SDK、各自能关能开")) {
