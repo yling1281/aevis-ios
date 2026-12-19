@@ -2162,8 +2162,9 @@ private fun HomeTab(
         V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)) {
             // 标题行 + 两个入口胶囊
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("用量额度"), fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    color = ink.copy(alpha = 0.55f))
+                // 2026-12-19 照壳忆伴 usageTitle：15sp 主文字（原来 13sp 次文字）
+                Text(tr("用量额度"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    color = ink)
                 Icon(
                     painterResource(R.drawable.ic_chevron), null,
                     tint = ink.copy(alpha = 0.35f), modifier = Modifier.size(14.dp)
@@ -2312,7 +2313,21 @@ private fun HomeTab(
                         fontSize = V2.sub, fontWeight = FontWeight.SemiBold,
                         color = pointAccentColor()
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(8.dp))
+                    // 2026-12-19 照壳忆伴 usageRecharge：「去充值」软绿小按钮
+                    if (Api.featureEnabled("member")) {
+                        Box(
+                            Modifier.clip(CircleShape).background(V2.brandSoft)
+                                .tapable { onOpenPage("recharge") }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                tr("去充值"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                                color = V2.accentDeep
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                    }
                     Icon(
                         painterResource(R.drawable.ic_chevron_right), null,
                         tint = ink.copy(alpha = 0.3f), modifier = Modifier.size(14.dp)
