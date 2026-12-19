@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 
@@ -89,7 +90,9 @@ object BubblePainter {
         tail: Tail = if (isMine) Tail.END else Tail.START
     ) {
         val shape = path(size, theme, isMine, density, tail)
-        val canvas = scope.drawContext.canvas
+        // DrawScope 的 canvas 是 Compose 包装类型，自绘 Path/Paint 用的是 Android 原生类，
+        // 必须取 nativeCanvas，否则 Path/Paint 类型对不上（build 234 后编译失败的原因）。
+        val canvas = scope.drawContext.canvas.nativeCanvas
 
         // 1) 底色 / DIY 底图
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
