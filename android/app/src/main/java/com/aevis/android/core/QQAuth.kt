@@ -70,6 +70,8 @@ object QQAuth {
     /** MainActivity.onActivityResult 转发。 */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         if (pending == null) return
+        // 2026-12-19：只接 QQ 登录的 requestCode（11101），别的回调不转给 SDK（避免被当成取消）
+        if (requestCode != 11101) return
         runCatching { Tencent.onActivityResultData(requestCode, resultCode, data, listener) }
     }
 }
