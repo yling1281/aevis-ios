@@ -279,6 +279,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        // 2026-12-19：QQ 原生登录（QQ SDK 回调）
+        runCatching { com.aevis.android.core.QQAuth.onActivityResult(requestCode, resultCode, data) }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

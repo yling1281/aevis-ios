@@ -1,6 +1,7 @@
 package com.aevis.android.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -39,6 +40,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun RegisterScreen(onBack: () -> Unit, onDone: () -> Unit) {
     val ctx = LocalContext.current
+    BackHandler { onBack() }
     val ink = MaterialTheme.colorScheme.onSurface
     val secondary = ink.copy(alpha = 0.55f)
     val tertiary = ink.copy(alpha = 0.38f)

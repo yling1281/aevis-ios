@@ -1,5 +1,6 @@
 package com.aevis.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -32,6 +33,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun ResetPasswordScreen(onBack: () -> Unit, onDone: () -> Unit) {
+    BackHandler { onBack() }
     val ink = MaterialTheme.colorScheme.onSurface
     val secondary = ink.copy(alpha = 0.55f)
     val accent = V2.accent

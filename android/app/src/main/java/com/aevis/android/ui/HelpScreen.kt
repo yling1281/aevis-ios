@@ -1,5 +1,6 @@
 package com.aevis.android.ui
 
+import androidx.activity.compose.BackHandler
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -47,6 +48,11 @@ fun HelpScreen(
 ) {
     val ctx = LocalContext.current
     var legal by remember { mutableStateOf<String?>(null) }
+
+    // 2026-12-19：系统返回 —— 协议页先退回帮助，帮助页再退回上一层
+    BackHandler {
+        if (legal != null) legal = null else onBack()
+    }
 
     if (legal != null) {
         val k = legal!!

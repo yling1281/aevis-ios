@@ -1,6 +1,7 @@
 package com.aevis.android.ui
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
@@ -116,16 +117,42 @@ fun LoginScreen(onDone: () -> Unit) {
         }
         note = null
         noteBad = false
+        val act = ctx.findActivityOrNull()
+        if (act == null) {
+            note = "当前页面不能拉起 QQ 登录"
+            noteBad = true
+            return
+        }
         working = true
-        scope.launch {
-            val (url, e) = withContext(Dispatchers.IO) { Api.qqAuthUrl() }
-            working = false
-            if (url.isEmpty()) {
-                note = e.ifEmpty { "暂时拿不到 QQ 登录地址，请稍后再试" }
-                noteBad = true
+        // 2026-12-19：原生 QQ SDK 直跳 QQ（不再走浏览器）；没装 QQ 时 SDK 自弹网页登录
+        val started = com.aevis.android.core.QQAuth.login(act) { res ->
+            if (res.accessToken.isNotEmpty()) {
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) {
+                        runCatching { Api.qqLogin(res.accessToken, res.openid) }
+                            .getOrElse { AuthResult(false, "网络异常，检查一下网络再试") }
+                    }
+                    working = false
+                    if (r.ok) onDone() else {
+                        note = r.msg.ifEmpty { "QQ 登录失败" }
+                        noteBad = true
+                    }
+                }
             } else {
-                openAuth(url)
+                working = false
+                if (res.cancelled) {
+                    note = "已取消 QQ 登录"
+                    noteBad = false
+                } else {
+                    note = res.error.ifEmpty { "QQ 登录失败，请稍后再试" }
+                    noteBad = true
+                }
             }
+        }
+        if (!started) {
+            working = false
+            note = "QQ 登录组件不可用，请稍后再试"
+            noteBad = true
         }
     }
 
@@ -157,9 +184,10 @@ fun LoginScreen(onDone: () -> Unit) {
                     when (mode) {
                         LoginMode.Code ->
                             if (codeSent) Api.loginWithCode(email.trim(), code) else Api.sendLoginCode(email.trim())
-                        LoginMode.Password ->
-                            if (phoneMode) Api.loginPhone(email.trim(), pwd)
-                            else Api.loginPassword(email.trim(), pwd)
+                        LoginMode.Password -> {
+                            val id = email.trim()
+                            if (id.contains("@")) Api.loginPassword(id, pwd) else Api.loginPhone(id, pwd)
+                        }
                     }
                 }.getOrElse { AuthResult(ok = false, msg = "网络异常，检查一下网络再试") }
             }
@@ -186,6 +214,16 @@ fun LoginScreen(onDone: () -> Unit) {
         showReset -> "reset"
         showRegister -> "register"
         else -> "login"
+    }
+    // 2026-12-19 系统返回：二级页（帮助/注册/找回/协议）先返回上一层，不再无反应
+    BackHandler(enabled = page != "login") {
+        when (page) {
+            "legal" -> legal = null
+            "help" -> showHelp = false
+            "reset" -> showReset = false
+            "register" -> showRegister = false
+            else -> { /* login 根页：不拦系统返回 */ }
+        }
     }
     AnimatedContent(
         targetState = page,
@@ -256,27 +294,13 @@ fun LoginScreen(onDone: () -> Unit) {
         Spacer(Modifier.height(26.dp))
 
         // —— 输入区：手机号 / 邮箱 + 密码（2026-12-19：验证码不能登录）——
-        AuthField(R.drawable.ic_login_mail, if (phoneMode) tr("请输入手机号") else tr("请输入邮箱"), email, { email = it },
-            number = phoneMode)
+        AuthField(R.drawable.ic_login_mail, tr("手机号或邮箱"), email, { email = it })
         Spacer(Modifier.height(14.dp))
         AuthField(R.drawable.ic_login_lock, tr("密码"), pwd, { pwd = it }, secret = true, imeDone = true)
         Spacer(Modifier.height(14.dp))
 
-        // —— 切换行：手机号/邮箱 + 去注册 + 忘记密码 ——
+        // —— 去注册 + 忘记密码（不切换：输入框直接支持手机号或邮箱）——
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.tapable(enabled = !working) {
-                    phoneMode = !phoneMode
-                    note = null
-                }, verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(painterResource(R.drawable.ic_login_swap), null, tint = accent,
-                    modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(if (phoneMode) tr("用邮箱登录") else tr("用手机号登录"),
-                    fontSize = 13.5.sp, color = accent)
-            }
-            Spacer(Modifier.width(16.dp))
             Text(
                 tr("没有账号，去注册"),
                 fontSize = 13.5.sp, color = secondary,
@@ -490,4 +514,15 @@ internal fun AuthField(
             }
         )
     }
+}
+
+
+/** Context → Activity（Compose 里拿 Activity 用）。 */
+private fun android.content.Context.findActivityOrNull(): android.app.Activity? {
+    var c: android.content.Context? = this
+    while (c != null) {
+        if (c is android.app.Activity) return c
+        c = (c as? android.content.ContextWrapper)?.baseContext
+    }
+    return null
 }

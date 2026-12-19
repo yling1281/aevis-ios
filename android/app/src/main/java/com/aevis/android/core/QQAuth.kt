@@ -1,0 +1,75 @@
+package com.aevis.android.core
+
+import android.app.Activity
+import com.tencent.tauth.IUiListener
+import com.tencent.tauth.Tencent
+import com.tencent.tauth.UiError
+import org.json.JSONObject
+
+/**
+ * 原生 QQ 登录（2026-12-19）：用 QQ SDK（open_sdk 3.5.20 lite）直接拉起 QQ 授权页，
+ * 授权完由 QQ 回调到 MainActivity.onActivityResult → Tencent.onActivityResultData。
+ * 没装 QQ 时 SDK 自己弹它的网页登录页，不需要我们跳浏览器。
+ *
+ * AppID 与服务端 .env 的 AEVIS_QQ_APP_ID 一致（1906403793）。
+ */
+object QQAuth {
+    private const val APP_ID = "1906403793"
+    private const val SCOPE = "all"
+
+    data class Result(
+        val accessToken: String = "",
+        val openid: String = "",
+        val cancelled: Boolean = false,
+        val error: String = ""
+    )
+
+    private var pending: ((Result) -> Unit)? = null
+
+    private val listener = object : IUiListener {
+        override fun onComplete(response: Any?) {
+            val cb = pending
+            pending = null
+            val obj = response as? JSONObject
+            val token = obj?.optString("access_token") ?: ""
+            val openid = obj?.optString("openid") ?: ""
+            if (token.isNotEmpty() && openid.isNotEmpty()) {
+                cb?.invoke(Result(accessToken = token, openid = openid))
+            } else {
+                cb?.invoke(Result(error = "QQ 授权返回不完整，请重试"))
+            }
+        }
+
+        override fun onError(e: UiError?) {
+            val cb = pending
+            pending = null
+            cb?.invoke(Result(error = e?.errorMessage ?: "QQ 登录失败"))
+        }
+
+        override fun onCancel() {
+            val cb = pending
+            pending = null
+            cb?.invoke(Result(cancelled = true))
+        }
+
+        override fun onWarning(code: Int) {}
+    }
+
+    /** 拉起 QQ 授权；返回 false 表示 SDK 初始化/启动失败。回调在主线程。 */
+    fun login(activity: Activity, onResult: (Result) -> Unit): Boolean = runCatching {
+        pending = onResult
+        val authority = activity.packageName + ".fileprovider"
+        val tencent = Tencent.createInstance(APP_ID, activity.applicationContext, authority)
+        tencent.login(activity, SCOPE, listener)
+        true
+    }.getOrElse {
+        pending = null
+        false
+    }
+
+    /** MainActivity.onActivityResult 转发。 */
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (pending == null) return
+        runCatching { Tencent.onActivityResultData(requestCode, resultCode, data, listener) }
+    }
+}
