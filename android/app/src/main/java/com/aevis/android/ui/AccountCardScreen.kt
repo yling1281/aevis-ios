@@ -40,8 +40,6 @@ import kotlinx.coroutines.withContext
 @Composable
 fun AccountCardScreen(
     onBack: () -> Unit,
-    onOpenCloud: () -> Unit,
-    onOpenLang: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
@@ -335,45 +333,6 @@ fun AccountCardScreen(
                                 .padding(horizontal = V2.gutter, vertical = 9.dp)
                         )
                     }
-                }
-                AccountDivider()
-                // 云备份状态（复用 Api 里的同步结果，失败要看得见）
-                Row(
-                    Modifier.fillMaxWidth().tapable { onOpenCloud() }
-                        .padding(horizontal = V2.gutter, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(tr("云备份"), fontSize = V2.body)
-                    Spacer(Modifier.weight(1f))
-                    val err = Api.lastBackupError
-                    val at = Api.lastBackupOkAt
-                    Text(
-                        when {
-                            err.isNotBlank() -> tr("失败：%s", err)
-                            at > 0L -> tr("上次同步：%s",
-                                java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
-                                    .format(java.util.Date(at)))
-                            else -> tr("还没同步过")
-                        },
-                        fontSize = 11.5.sp,
-                        color = if (err.isNotBlank()) V2.alert else ink.copy(alpha = 0.45f)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("›", fontSize = 18.sp, color = ink.copy(alpha = 0.3f))
-                }
-                AccountDivider()
-                Row(
-                    Modifier.fillMaxWidth().tapable { onOpenLang() }
-                        .padding(horizontal = V2.gutter, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(tr("语言"), fontSize = V2.body)
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        I18n.label(), fontSize = 11.5.sp, color = ink.copy(alpha = 0.45f)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("›", fontSize = 18.sp, color = ink.copy(alpha = 0.3f))
                 }
             }
 

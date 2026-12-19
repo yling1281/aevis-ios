@@ -1562,6 +1562,8 @@ private fun SubPageHost(
             // 2026-12-03：法律文档在 App 内用 WebView(UTF-8) 渲染，不再跳浏览器
             onOpenLegal = { key -> go("legal:" + key) }
         )
+        // 2026-12-19：帮助二级页（App 内常见问题 / 客服 / 协议），不再跳浏览器 support.html
+        route == "help" -> HelpScreen(onBack = back)
         // 隐私政策 / 用户协议 / 第三方 SDK 清单（2026-12-03）
         route.startsWith("legal:") -> {
             val key = route.removePrefix("legal:")
@@ -1614,18 +1616,10 @@ private fun SubPageHost(
         // 个人账号页（2026-11-16，92）：头像+昵称点进来
         route == "account" -> AccountCardScreen(
             onBack = back,
-            onOpenCloud = { go("cloud") },
-            onOpenLang = { go("lang") },
             onSignOut = onSignOut
         )
-        route == "lang" -> LangScreen(onBack = back)
         route == "permission" -> PermissionScreen(onBack = back)
         // 2026-11-15：这几条之前没有分支，点进去就是一片白
-        route == "cloud" -> CloudScreen(onBack = back)
-        route == "settingsmore" -> SettingsMoreScreen(
-            onBack = back,
-            onOpen = { go(it) }
-        )
         // 2026-11-25：社区与活动（增长链接热更新 / 邀请码 / 活动 / 对话日志）
         route == "growth" -> FeatureGate("growth", back) {
             GrowthScreen(onBack = back, onOpenLogs = { go("chatlogs") })
@@ -2384,9 +2378,7 @@ private fun HomeTab(
             serviceItems.add(HomeServiceItem("diary", tr("日记"), R.drawable.ic_row_diary, dog = DogIcon.variant("diary")) { onOpenPage("diary") })
             if (Api.featureEnabled("modelStatus"))
                 serviceItems.add(HomeServiceItem("models", tr("模型"), R.drawable.ic_row_chart, dog = DogIcon.variant("models")) { onOpenPage("models") })
-            serviceItems.add(HomeServiceItem("cloud", tr("云空间"), R.drawable.ic_row_layers, dog = DogIcon.variant("cloud")) { onOpenPage("cloud") })
             serviceItems.add(HomeServiceItem("font", tr("字体"), R.drawable.ic_row_emoji, dog = DogIcon.variant("font")) { onOpenPage("font") })
-            serviceItems.add(HomeServiceItem("more", tr("更多"), R.drawable.ic_row_status, dog = DogIcon.variant("more")) { onOpenPage("settingsmore") })
             HomeIconGrid(applyHomeUi(serviceItems))
         }
         }
@@ -3341,8 +3333,6 @@ private fun MeTab(
     var balance by remember { mutableStateOf<Int?>(null) }
     // 导入预检结果（117 起是"压缩包"，124 起多了「整机搬家 v2」这一种）
     var pendingArchive by remember { mutableStateOf<PendingImport?>(null) }
-    // 清理云备份（2026-11-16）
-    var clearCloud by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -3380,37 +3370,6 @@ private fun MeTab(
                 pendingArchive = holder
             }
         }
-    }
-
-    if (clearCloud) {
-        AlertDialog(
-            onDismissRequest = { clearCloud = false },
-            title = { Text(tr("清理云端备份？")) },
-            text = {
-                Text(
-                    tr("云端那份聊天记录会被删掉，这台设备上的记录不受影响。"),
-                    fontSize = V2.sub, lineHeight = 20.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    clearCloud = false
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) {
-                            runCatching { Api.deleteBackup() }.getOrDefault(false)
-                        }
-                        android.widget.Toast.makeText(
-                            mctx, if (ok) "已清理" else "清理失败",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }) { Text(tr("清理"), color = V2.alert) }
-            },
-            dismissButton = {
-                TextButton(onClick = { clearCloud = false }) { Text(tr("取消")) }
-            },
-            containerColor = MaterialTheme.colorScheme.surface
-        )
     }
 
     // 导入确认（117 / 124）：先报数量，再让用户选「合并 / 覆盖」——默认合并。
@@ -3617,13 +3576,6 @@ private fun MeTab(
             MeRow(R.drawable.ic_set_shield, "第三方账号", tr("微信 / QQ / 邮箱绑定与解绑")) {
                 onOpenPage("account")
             }
-            MeDivider()
-            // 多语言（2026-11-14）：点一下在中文 / English 之间切，选完会记住
-            MeRow(
-                R.drawable.ic_globe, "语言", null,
-                value = I18n.label(),
-                onClick = { I18n.setLang(ctx, if (I18n.lang == "zh") "en" else "zh") }
-            )
         }
 
         // ---------- 组 2：偏好设置（2026-12-19 照壳忆伴 settingsPage 三组：偏好设置 / 数据管理 / 软件设置） ----------
@@ -3672,10 +3624,6 @@ private fun MeTab(
         Spacer(Modifier.height(12.dp))
         MeGroupLabel("数据管理")
         MeCard {
-            MeRow(R.drawable.ic_set_layers, "存储配置", tr("云空间、清理云端备份")) {
-                onOpenPage("cloud")
-            }
-            MeDivider()
             MeRow(R.drawable.ic_permission, "权限控制", tr("通知、相机、麦克风、位置等")) {
                 onOpenPermission()
             }
@@ -3696,10 +3644,6 @@ private fun MeTab(
                     )
                 }
             }
-            MeDivider()
-            MeRow(R.drawable.ic_cloud_off, "清理云备份", tr("只删云端那份，这台设备上的记录不动")) {
-                clearCloud = true
-            }
         }
 
         // ---------- 组 4：软件设置 ----------
@@ -3708,6 +3652,11 @@ private fun MeTab(
         MeCard {
             MeRow(R.drawable.ic_set_monitor, "服务器", tr("线路延迟、模型成功率")) {
                 onOpenPage("serverstatus")
+            }
+            MeDivider()
+            // 2026-12-19：帮助二级页（常见问题 / 客服 / 协议），App 内自带，不再跳浏览器
+            MeRow(R.drawable.ic_info, "帮助与文档", tr("常见问题、客服联系方式")) {
+                onOpenPage("help")
             }
             MeDivider()
             MeRow(R.drawable.ic_info, "关于 Aevis", tr("版本与协议")) { onOpenAbout() }
