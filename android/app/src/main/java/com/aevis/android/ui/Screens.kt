@@ -1540,6 +1540,8 @@ private fun SubPageHost(
         )
         // 2026-12-19：帮助二级页（App 内常见问题 / 客服 / 协议），不再跳浏览器 support.html
         route == "help" -> HelpScreen(onBack = back)
+        // 2026-12-19：锁 APP（无障碍 + 悬浮接管窗）
+        route == "applock" -> AppLockScreen(onBack = back)
         // 隐私政策 / 用户协议 / 第三方 SDK 清单（2026-12-03）
         route.startsWith("legal:") -> {
             val key = route.removePrefix("legal:")
@@ -3632,6 +3634,11 @@ private fun MeTab(
             // 2026-12-19：帮助二级页（常见问题 / 客服 / 协议），App 内自带，不再跳浏览器
             MeRow(R.drawable.ic_info, "帮助与文档", tr("常见问题、客服联系方式")) {
                 onOpenPage("help")
+            }
+            MeDivider()
+            // 2026-12-19：锁 APP（无障碍监听前台包名 → 退回桌面 + 接管悬浮窗）
+            MeRow(R.drawable.ic_set_shield, "锁 APP", tr("被锁应用打开就退出并提示")) {
+                onOpenPage("applock")
             }
             MeDivider()
             MeRow(R.drawable.ic_info, "关于 Aevis", tr("版本与协议")) { onOpenAbout() }

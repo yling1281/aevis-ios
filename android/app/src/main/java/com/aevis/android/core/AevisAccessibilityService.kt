@@ -41,18 +41,28 @@ class AevisAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 不监听任何事件：只做「被点名才动一下」的事，不做常驻监听（省电 + 少权限观感）
+        // 2026-12-19：只处理「锁 App」—— 别的什么都不做（只认窗口切换，不做常驻监听）。
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return
+        val locked = AppLock.isLocked(applicationContext, pkg) ?: return
+        // 先把被锁 App 退回桌面，再弹「接管」悬浮窗（同一时间只弹一次）
+        if (System.currentTimeMillis() - AppLockOverlay.lastShownAt < 900L) return
+        runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+        AppLockOverlay.show(this, locked)
     }
 
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        AppLockOverlay.hide()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         instance = null
+        AppLockOverlay.hide()
         super.onDestroy()
     }
 
