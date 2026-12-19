@@ -82,6 +82,24 @@ object RealityEnv {
     }
 
     /**
+     * 2026-12-19：主页天气胶囊文案 —— 优先「天气 + 温度」（天气 API 的原始数据），
+     * 没有天气就退回城市名；都拿不到返回空串（胶囊不显示，不编造）。
+     */
+    fun weatherChip(): String {
+        val s = snap
+        val desc = s?.desc.orEmpty().trim()
+        val temp = s?.temp.orEmpty().trim()
+        val city = s?.city?.takeIf { it.isNotBlank() } ?: ChatPrefs.city.trim()
+        return when {
+            desc.isNotEmpty() && temp.isNotEmpty() -> "$desc ${temp}℃"
+            desc.isNotEmpty() -> "$desc $city".trim()
+            temp.isNotEmpty() -> "$city ${temp}℃".trim()
+            city.isNotEmpty() -> city
+            else -> ""
+        }
+    }
+
+    /**
      * 后台预热（在 IO 线程调）。过期才真发请求；已经在刷新就直接返回。
      * **永不抛异常、永不阻塞调用方**。
      */

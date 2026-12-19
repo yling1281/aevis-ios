@@ -868,7 +868,7 @@ fun Shell(onSignOut: () -> Unit) {
                     Box(
                         Modifier.fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 28.dp, vertical = 10.dp)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
                             .onGloballyPositioned { co ->
                                 val h = with(dockDensity) { co.size.height.toDp() }
                                 if (h > dockHeight) dockHeight = h
@@ -878,11 +878,12 @@ fun Shell(onSignOut: () -> Unit) {
                         // 不透明的话在照片上就是一个白膏药；玻璃时字/图标仍然有对比基底。
                         val dockSkin = appSkin()
                         BoxWithConstraints(
-                            Modifier.fillMaxWidth()
+                            Modifier
+                                .fillMaxWidth()
                                 .height(dockTheme.heightDp.dp.coerceIn(56.dp, 80.dp))
-                                .clip(squircle(dockTheme.cornerDp.dp))
-                                // 2026-12-19：**玻璃材质** —— 跟 GlassSurface 同一套：
-                                // 背后那张预模糊背景按窗口坐标截一块贴上来，再盖一层半透明膜 + 描边。
+                                // 2026-12-19 回 iOS capsuleDock：整条是**胶囊玻璃**（CircleShape），
+                                // 不是带下划线的矩形条。
+                                .clip(CircleShape)
                                 .onGloballyPositioned { dockGlassPos = it.positionInWindow() }
                                 .drawBehind {
                                     val b = AppBackdropCache.blurred
@@ -900,82 +901,76 @@ fun Shell(onSignOut: () -> Unit) {
                                                 (size.height * sy).toInt().coerceAtLeast(1)
                                             ),
                                             dstOffset = IntOffset.Zero,
-                                            dstSize = IntSize(
-                                                size.width.toInt(), size.height.toInt()
-                                            )
+                                            dstSize = IntSize(size.width.toInt(), size.height.toInt())
                                         )
                                     }
-                                    // 玻璃膜：明色偏白（主题 glassOpacity 控制厚度）
+                                    // 玻璃膜 + 顶部内高光（iOS legacy glass 的同一套观感）
+                                    drawRect(Color.White.copy(alpha = dockTheme.glassOpacity.coerceIn(0.35f, 0.95f)))
                                     drawRect(
-                                        (dockSkin?.barFill ?: Color.White)
-                                            .copy(alpha = dockTheme.glassOpacity.coerceIn(0.35f, 0.95f))
+                                        Brush.verticalGradient(
+                                            listOf(Color.White.copy(alpha = 0.35f), Color.Transparent),
+                                            endY = 18.dp.toPx()
+                                        )
                                     )
                                 }
-                                // 照壳：白底/磨砂 + 1dp 暖灰描边（#EEEBE4）
-                                .border(
-                                    1.dp,
-                                    dockSkin?.cardStroke
-                                        ?: Color(
-                                            com.aevis.android.ui.bubble.BubblePainter.parseColor(
-                                                dockTheme.glassStrokeColor
-                                            )
-                                        ),
-                                    squircle(dockTheme.cornerDp.dp)
-                                )
-                                .padding(horizontal = 6.dp)
+                                .border(1.dp, V2.cardStroke.copy(alpha = 0.9f), CircleShape)
                         ) {
                             val itemW: Dp = maxWidth / tabs.size
-                            // 2026-11-24：指示器改"稳一点"的滑动 —— 原来的果冻
-                            // `scaleY = 2 - sx` 过冲太夸张（用户：「怪怪的」），
-                            // 保留一点弹性但不再纵向压扁变形。
-                            val pos by androidx.compose.animation.core.animateFloatAsState(
-                                targetValue = idx.toFloat(),
-                                animationSpec = androidx.compose.animation.core.spring(
-                                    dampingRatio = 0.7f,
-                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-                                ),
+                            // 选中高亮：一块胶囊在格位之间「滑」过去（iOS matchedGeometryEffect 的等价写法）
+                            val pos by animateFloatAsState(
+                                targetValue = tabIdx.toFloat(),
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
                                 label = "dockPos"
                             )
-                            // 2026-12-17 照壳：选中指示块不再是淡紫透明胶囊，
-                            // 改成 mempan `background_nav_indicator` —— 底部 1.5~2dp 圆头绿短下划线，
-                            // 仍然跟着 `pos` 在两格之间滑动（保留原果冻位移）。
-                            Row(
-                                Modifier.fillMaxSize(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .offset { IntOffset((itemW * pos).roundToPx(), 0) }
+                                    .width(itemW)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                                    .clip(CircleShape)
+                                    .background(V2.accent.copy(alpha = 0.12f))
+                            )
+                            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                 tabs.forEachIndexed { i, t ->
                                     val on = tabIdx == i
                                     val tint = if (on) V2.accent
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
-                                    // 2026-11-24：选中放大收敛到 1.08、阻尼调高，
-                                    // 不再一跳一跳地过冲（"怪怪的"主要就来自这里）
-                                    val iconScale by androidx.compose.animation.core.animateFloatAsState(
-                                        targetValue = if (on) dockTheme.selectedScale.coerceIn(1f, 1.25f) else 1f,
-                                        animationSpec = androidx.compose.animation.core.spring(
-                                            dampingRatio = dockTheme.selectedDamping.coerceIn(0.2f, 1f),
-                                            stiffness = dockTheme.selectedStiffness.coerceAtLeast(50f)
-                                        ),
-                                        label = "iconScale"
-                                    )
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+                                    // iOS DockBounce：点当前这项也要弹（0.84 → spring 回 1）
+                                    val bounce = remember { androidx.compose.animation.core.Animatable(1f) }
+                                    val bscope = rememberCoroutineScope()
                                     Box(
-                                        // 切 tab 也等按压走完（tabLater）：先让图标/胶囊的
-                                        // 动效起步，再换内容，不然切 tab 是"瞬移"
-                                        Modifier.weight(1f).fillMaxHeight()
-                                            // 底下留给 2dp 绿色短下划线
-                                            .padding(bottom = 11.dp)
-                                            .tapable { tabLater(i) },
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .tapable {
+                                                bscope.launch {
+                                                    bounce.snapTo(0.84f)
+                                                    delay(70)
+                                                    bounce.animateTo(
+                                                        1f,
+                                                        androidx.compose.animation.core.spring(
+                                                            dampingRatio = 0.45f,
+                                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                                                        )
+                                                    )
+                                                }
+                                                if (!on) tabLater(i)
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        // 照壳 mempan 底栏：图标在上、文案在下（5 格都带字），
-                                        // 选中 = 鼠尾草绿 + SemiBold，未选中 = onSurface 42%
                                         Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
+                                            Modifier.graphicsLayer {
+                                                scaleX = bounce.value
+                                                scaleY = bounce.value
+                                            },
+                                            horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
                                             Box(Modifier.graphicsLayer {
-                                                scaleX = iconScale; scaleY = iconScale
+                                                scaleX = 1f; scaleY = 1f
                                             }) {
-                                                // 「设置」tab（原「我」）的未读小红点
+                                                // 「设置」tab 的未读小红点
                                                 if (t.id == "settings" && com.aevis.android.core.InboxBadge.hasUnread) {
                                                     Box(
                                                         Modifier.align(Alignment.TopEnd)
@@ -986,17 +981,17 @@ fun Shell(onSignOut: () -> Unit) {
                                                     )
                                                 }
                                                 when (t.id) {
-                                                    "home" -> IcHome(tint, 22.dp)
-                                                    "chat" -> IcChat(tint, 22.dp)
-                                                    "moments" -> IcMoments(tint, 22.dp)
-                                                    "music" -> IcMusic(tint, 22.dp)
-                                                    else -> IcGear(tint, 22.dp)
+                                                    "home" -> IcHome(tint, 20.dp)
+                                                    "chat" -> IcChat(tint, 20.dp)
+                                                    "moments" -> IcMoments(tint, 20.dp)
+                                                    "music" -> IcMusic(tint, 20.dp)
+                                                    else -> IcGear(tint, 20.dp)
                                                 }
                                             }
                                             Spacer(Modifier.height(3.dp))
                                             Text(
                                                 tr(t.title),
-                                                fontSize = 11.sp,
+                                                fontSize = 10.sp,
                                                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                                                 color = tint,
                                                 maxLines = 1,
@@ -1005,26 +1000,6 @@ fun Shell(onSignOut: () -> Unit) {
                                         }
                                     }
                                 }
-                            }
-
-                            // 选中项底部的绿色短下划线（mempan navigation indicator）
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .offset {
-                                        androidx.compose.ui.unit.IntOffset(
-                                            (itemW * pos).roundToPx(), 0
-                                        )
-                                    }
-                                    .width(itemW)
-                                    .padding(bottom = 7.dp),
-                                contentAlignment = Alignment.BottomCenter
-                            ) {
-                                Box(
-                                    Modifier.width(20.dp).height(2.dp)
-                                        .clip(RoundedCornerShape(1.dp))
-                                        .background(V2.accent)
-                                )
                             }
                         }
                     }
@@ -2054,8 +2029,7 @@ private fun HomeTab(
         // 右侧天气胶囊 + 签到按钮（iOS 顶栏那颗日历勾）。mempan 的图标顶栏/资料头/搜索框全部撤掉。
         EnterOnce("home-greeting", 0) {
             val envChip = runCatching {
-                com.aevis.android.core.RealityEnv.envText()
-                    .substringBefore("。").removePrefix("当前环境：")
+                com.aevis.android.core.RealityEnv.weatherChip()
             }.getOrDefault("")
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 6.dp),
