@@ -12,6 +12,12 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Android 16 的 Live Updates（状态栏胶囊）要先有通知权限（13+ 是运行时权限） -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 2026-12-19：AI 来电（全屏来电界面）、不定时来电排期、日历工具权限申请 -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- ============ 权限中心（2026-11-15）============
          这一批是「App 会用到、但必须用户自己在系统里点同意」的权限。
@@ -183,6 +189,26 @@
             android:name=".ui.bubble.BubbleDemoActivity"
             android:exported="true"
             android:label="气泡预览" />
+        <!-- 2026-12-19：AI 通话页（App 内通话 / 系统来电风格） -->
+        <activity
+            android:name=".ui.CallActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.Aevis" />
+        <!-- 不定时来电 / 「让 AI 打电话给我」到点广播 -->
+        <receiver
+            android:name=".call.AutoCallReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".call.AutoCallBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
 </application>
 </manifest>

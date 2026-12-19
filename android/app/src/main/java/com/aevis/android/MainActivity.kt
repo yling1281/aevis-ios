@@ -538,6 +538,8 @@ class MainActivity : ComponentActivity() {
             com.aevis.android.core.AppBootstrap.refreshNow()
             com.aevis.android.core.AppBootstrap.start()
         }
+        // 2026-12-19：把「不定时打电话」的本地排期续上（进程被杀后闹钟丢了就靠这里补）。
+        runCatching { com.aevis.android.call.AutoCallScheduler.resumeIfEnabled(this) }
         // 2026-12-14：回前台/冷启动先向服务端拉一次主动消息（有未读就写本地会话+角标/横幅）。
         runCatching { com.aevis.android.core.ProactiveHint.requestRefresh() }
         // 2026-12-11：回前台顺手静默预拉一次重内容（广场/表情，节流 5 分钟；缓存空则立刻拉）。

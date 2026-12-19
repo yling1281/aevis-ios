@@ -72,6 +72,9 @@ import com.aevis.android.core.BackgroundStore
 import com.aevis.android.core.ChatPrefs
 import com.aevis.android.core.LocalPersonaStore
 import com.aevis.android.data.Api
+import com.aevis.android.call.AutoCallScheduler
+import com.aevis.android.call.CallManager
+import com.aevis.android.call.CallNotifier
 import com.aevis.android.ui.bubble.BubblePainter
 import com.aevis.android.ui.bubble.BubbleTheme
 import com.aevis.android.ui.bubble.BubbleThemeRepository
@@ -213,6 +216,7 @@ fun ChatScreen(
     var loaded by remember(pid) { mutableStateOf(false) }
     var scrollTick by remember(pid) { mutableIntStateOf(0) }
     var stickerOpen by remember(pid) { mutableStateOf(false) }
+    var callMenu by remember(pid) { mutableStateOf(false) }
     var packs by remember(pid) { mutableStateOf<List<Api.EmojiPack>>(emptyList()) }
     var speechHint by remember(pid) { mutableStateOf("") }
     var listening by remember(pid) { mutableStateOf(false) }
@@ -556,6 +560,23 @@ fun ChatScreen(
     val bubblePadH = if (bubbleStyle == 0) th.paddingHDp.dp else 14.dp
     val bubblePadV = if (bubbleStyle == 0) th.paddingVDp.dp else 10.dp
 
+    // 2026-12-19：App 内直拨（头像/名字进通话页，接通后走 CallManager 的识别→回复→TTS 循环）
+    fun startOutgoingNow() {
+        CallManager.start(ctx, pid, charName, charAvatar)
+        CallNotifier.onCallStarting(ctx, charName)
+        runCatching { ctx.startActivity(CallActivity.outgoingIntent(ctx, pid, charName, charAvatar)) }
+    }
+    val callPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok -> if (ok) startOutgoingNow() else err = "未授权麦克风，无法通话" }
+    fun outgoingCall() {
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            callPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else startOutgoingNow()
+    }
+
     Box(Modifier.fillMaxSize()) {
         BackgroundStore.renderBg(
             ctx, ChatPrefs.bgKind, ChatPrefs.bgPreset,
@@ -590,6 +611,9 @@ fun ChatScreen(
                     Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 2026-12-19：电话图标——App 内通话 / 让 AI 打电话给我（对齐 iOS 2.0）
+                    CircleIcon(R.drawable.ic_call_phone, accent) { callMenu = true }
+                    Spacer(Modifier.width(4.dp))
                     CircleIcon(R.drawable.ic_diary, accent) { onOpenDiary(pid) }
                     Spacer(Modifier.width(4.dp))
                     CircleIcon(R.drawable.ic_menu, accent) { onOpenRoleSet(pid) }   // 直接进角色设置整页
@@ -705,33 +729,58 @@ fun ChatScreen(
                         // scaleIn 在长列表里会抖；同一方连发也不动（见 prevSameSide）。
                         BubblePopIn(animate = isNew && !prevSameSide) {
                             val shape = bubbleShape(mine)
-                            Box(
-                                Modifier.widthIn(max = maxBubble)
-                                    .clip(shape)
-                                    .background(bubbleFill(mine))
-                                    .border(1.dp, bubbleBorder(mine), shape)
-                                    .padding(horizontal = bubblePadH, vertical = bubblePadV)
-                            ) {
-                                if (m.img.isNotBlank()) {
-                                    EmojiImage(
-                                        url = m.img,
-                                        modifier = Modifier.size(120.dp),
-                                        radius = V2.bubbleRadius
-                                    )
-                                } else {
-                                    // 正文色跟气泡底色走；括号内心 OS 用同色的 62% 透明
-                                    // （原来是 dimInk，深底上等于隐形）。
-                                    val tc = bubbleTextFor(mine)
+                            if (m.call.isNotEmpty()) {
+                                // 2026-12-19：通话记录气泡（对齐 iOS CallRecordBubble）——点一下重拨
+                                val status = runCatching {
+                                    org.json.JSONObject(m.call).optString("status")
+                                }.getOrNull()?.takeIf { it.isNotBlank() } ?: m.content
+                                Row(
+                                    Modifier.clip(shape)
+                                        .background(bubbleFill(mine))
+                                        .tapable { outgoingCall() }
+                                        .padding(horizontal = bubblePadH, vertical = bubblePadV - 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = chatAnnotated(
-                                            m.content, tc, tc.copy(alpha = 0.62f),
-                                            visibleLen = visibleLen,
-                                            dimEnabled = annotDim
-                                        ),
-                                        fontSize = fontSp.sp,
-                                        lineHeight = lineSp.sp,
-                                        letterSpacing = 0.2.sp
+                                        status, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                        color = bubbleTextFor(mine)
                                     )
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        painterResource(R.drawable.ic_call_phone), null,
+                                        tint = bubbleTextFor(mine).copy(alpha = 0.8f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    Modifier.widthIn(max = maxBubble)
+                                        .clip(shape)
+                                        .background(bubbleFill(mine))
+                                        .border(1.dp, bubbleBorder(mine), shape)
+                                        .padding(horizontal = bubblePadH, vertical = bubblePadV)
+                                ) {
+                                    if (m.img.isNotBlank()) {
+                                        EmojiImage(
+                                            url = m.img,
+                                            modifier = Modifier.size(120.dp),
+                                            radius = V2.bubbleRadius
+                                        )
+                                    } else {
+                                        // 正文色跟气泡底色走；括号内心 OS 用同色的 62% 透明
+                                        // （原来是 dimInk，深底上等于隐形）。
+                                        val tc = bubbleTextFor(mine)
+                                        Text(
+                                            text = chatAnnotated(
+                                                m.content, tc, tc.copy(alpha = 0.62f),
+                                                visibleLen = visibleLen,
+                                                dimEnabled = annotDim
+                                            ),
+                                            fontSize = fontSp.sp,
+                                            lineHeight = lineSp.sp,
+                                            letterSpacing = 0.2.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -870,6 +919,37 @@ fun ChatScreen(
     // 原来那套聊天设置（模式 / 回复方式 / 记忆）仍在角色设置页的「聊天模式」里；
     // 清空会话 / 重命名 / 导出在角色设置页与「我 → 聊天记录」里，聊天内只留这一条主路径。
 
+
+    // ── 电话菜单（2026-12-19，对齐 iOS 2.0：App 内通话 / 让 AI 打电话给我） ──
+    if (callMenu) {
+        ModalBottomSheet(
+            onDismissRequest = { callMenu = false },
+            containerColor = frostedSheetColor()
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = V2.gutter).padding(bottom = 26.dp)) {
+                Text(
+                    "通话", fontSize = V2.title, fontWeight = FontWeight.SemiBold, color = ink,
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
+                Spacer(Modifier.height(4.dp))
+                SheetAction("在 App 内直接通话") {
+                    callMenu = false
+                    outgoingCall()
+                }
+                Spacer(Modifier.height(8.dp))
+                SheetAction("让 AI 打电话给我（约 4 秒后）") {
+                    callMenu = false
+                    AutoCallScheduler.scheduleOneShot(ctx, 4000, pid, charName, charAvatar)
+                    err = "约 4 秒后 AI 会打给你，请回到桌面接听"
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "不定时打电话在「角色设置 → 不定时打电话」里开关。",
+                    fontSize = V2.tiny, color = dimInk
+                )
+            }
+        }
+    }
 
     // ── 表情包半窗（iOS stickerSheet） ────────────────────────────────────
     if (stickerOpen) {

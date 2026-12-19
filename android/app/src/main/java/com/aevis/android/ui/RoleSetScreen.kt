@@ -87,6 +87,11 @@ fun RoleSetScreen(
     var showLogs by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // 2026-12-19：通话 / 音色 / 不定时打电话 / AI 工具权限（对齐 iOS 角色设置）
+    var showMiniMax by remember { mutableStateOf(false) }
+    var showVoicePick by remember { mutableStateOf(false) }
+    var showAutoCall by remember { mutableStateOf(false) }
+    var showAITools by remember { mutableStateOf(false) }
 
     // 主动唤醒：进页读一次本地落盘值（服务端没有 GET pref，只有 POST —— 见 Api.proactivePref）
     var proactiveOn by remember(pid) { mutableStateOf(ChatPrefs.proactiveOn(pid)) }
@@ -381,6 +386,52 @@ fun RoleSetScreen(
 
                 Spacer(Modifier.height(V2.sectionGap))
 
+                // ---------- 通话与工具（2026-12-19，对 iOS 2.0 角色设置）----------
+                RoleSetSectionTitle(tr("通话与工具"))
+                Column(Modifier.padding(horizontal = V2.gutter)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        RoleSetEntryTile(
+                            modifier = Modifier.weight(1f),
+                            icon = R.drawable.ic_call_phone,
+                            tint = Color(0xFF4C9A6A),
+                            title = tr("语音通话 · MiniMax"),
+                            sub = tr("API Key / 音色"),
+                            onClick = { showMiniMax = true }
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        RoleSetEntryTile(
+                            modifier = Modifier.weight(1f),
+                            icon = R.drawable.ic_row_mic,
+                            tint = Color(0xFF7C6BC4),
+                            title = tr("声音"),
+                            sub = tr("给 TA 选音色"),
+                            onClick = { showVoicePick = true }
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        RoleSetEntryTile(
+                            modifier = Modifier.weight(1f),
+                            icon = R.drawable.ic_row_bell,
+                            tint = Color(0xFFE8913F),
+                            title = tr("不定时打电话"),
+                            sub = tr("频率 / 时间段"),
+                            onClick = { showAutoCall = true }
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        RoleSetEntryTile(
+                            modifier = Modifier.weight(1f),
+                            icon = R.drawable.ic_shield,
+                            tint = Color(0xFF4B8BBE),
+                            title = tr("AI 工具权限"),
+                            sub = tr("12 项能力开关"),
+                            onClick = { showAITools = true }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(V2.sectionGap))
+
                 // ---------- 设置 ----------
                 RoleSetSectionTitle(tr("设置"))
                 GlassSurface(
@@ -432,6 +483,11 @@ fun RoleSetScreen(
         if (showLogs) {
             ChatLogScreen(onBack = { showLogs = false })
         }
+        // 2026-12-19：通话 / 音色 / 不定时打电话 / AI 工具权限（全屏覆盖）
+        if (showMiniMax) MiniMaxVoiceScreen(onBack = { showMiniMax = false })
+        if (showVoicePick) VoicePickScreen(pid, persona?.name.orEmpty(), onBack = { showVoicePick = false })
+        if (showAutoCall) AutoCallScreen(onBack = { showAutoCall = false })
+        if (showAITools) AIToolsScreen(onBack = { showAITools = false })
     }
 
     if (showChatSettings) {

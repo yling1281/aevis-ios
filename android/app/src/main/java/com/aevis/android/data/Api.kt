@@ -1375,7 +1375,12 @@ object Api {
          * 「TA 主动找你」的消息（2026-11-16，132）。
          * 落盘写 `"p": "1"`；老数据没有这个键 → 默认 false。
          */
-        val proactive: Boolean = false
+        val proactive: Boolean = false,
+        /**
+         * 通话记录气泡（2026-12-19，对齐 iOS `Msg.call`）：JSON `{"status":"通话时长 00:12","seconds":12}`。
+         * 为空 = 普通消息；非空时聊天页画成「电话图标 + 文字」的通话气泡，点一下重拨。
+         */
+        val call: String = ""
     )
 
     /**
@@ -2799,6 +2804,26 @@ object Api {
         return out
     }
 
+    /** 音色（带 tag），2026-12-19：对齐 iOS 的 `/v1/tts/voices` 解析（data.voices 或 data 数组）。 */
+    data class TtsVoice(val id: String, val name: String, val tag: String = "")
+
+    fun ttsVoiceItems(): List<TtsVoice> {
+        val (code, json) = get("/v1/tts/voices", token())
+        if (code !in 200..299) return emptyList()
+        val arr = json.optJSONArray("data")
+            ?: json.optJSONObject("data")?.optJSONArray("voices")
+            ?: json.optJSONArray("voices")
+            ?: return emptyList()
+        val out = ArrayList<TtsVoice>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").ifBlank { o.optString("voice_id") }
+            if (id.isBlank()) continue
+            out.add(TtsVoice(id, o.optString("name").ifBlank { id }, o.optString("tag")))
+        }
+        return out
+    }
+
     /** 合成语音，返回 mp3 字节。失败返回 null（503 = 还没开通，调用方给一句人话）。*/
     fun ttsSpeech(text: String, voice: String): ByteArray? {
         if (text.isBlank()) return null
@@ -3816,7 +3841,8 @@ object Api {
                     o.optString("w"), o.optString("i"),
                     o.optString("x") == "1",
                     o.optString("q"),
-                    o.optString("p") == "1"
+                    o.optString("p") == "1",
+                    o.optString("call")
                 )
             }
         }.getOrDefault(emptyList())
@@ -3834,6 +3860,8 @@ object Api {
             if (it.quote.isNotEmpty()) o.put("q", it.quote)
             // 主动唤醒来的一条（132），不写 false 省空间
             if (it.proactive) o.put("p", "1")
+            // 通话记录气泡（2026-12-19）
+            if (it.call.isNotEmpty()) o.put("call", it.call)
             arr.put(o)
         }
         prefs().edit().putString(convKey(pid), arr.toString())
@@ -6072,4 +6100,58 @@ object Api {
         if (code <= 0 || code >= 400) return@runCatching null
         j.optJSONObject("data") ?: j
     }.getOrNull()
+
+    // ---------------- 2026-12-19：通话 / 不定时打电话 / 音色 ----------------
+
+    data class AutoCallCfg(
+        val enabled: Boolean = false,
+        val minMinutes: Int = 60,
+        val maxMinutes: Int = 240,
+        val windowStart: Int = 9,
+        val windowEnd: Int = 22,
+        val nextAt: Long = 0L
+    )
+
+    private fun parseAutoCall(d: JSONObject?): AutoCallCfg? {
+        if (d == null) return null
+        val x = d.optJSONObject("data") ?: d
+        return AutoCallCfg(
+            enabled = x.optBoolean("enabled", false),
+            minMinutes = x.optInt("minMinutes", 60),
+            maxMinutes = x.optInt("maxMinutes", 240),
+            windowStart = x.optInt("windowStart", 9),
+            windowEnd = x.optInt("windowEnd", 22),
+            nextAt = x.optLong("nextAt", 0L)
+        )
+    }
+
+    fun autocallSelfGet(): AutoCallCfg? = runCatching {
+        val (code, j) = get("/v1/push/autocall/self", token())
+        if (code <= 0 || code >= 400) return@runCatching null
+        parseAutoCall(j)
+    }.getOrNull()
+
+    fun autocallSelfSet(
+        enabled: Boolean,
+        minMinutes: Int,
+        maxMinutes: Int,
+        windowStart: Int,
+        windowEnd: Int
+    ): AutoCallCfg? = runCatching {
+        val body = JSONObject()
+            .put("enabled", enabled)
+            .put("minMinutes", minMinutes)
+            .put("maxMinutes", maxMinutes)
+            .put("windowStart", windowStart)
+            .put("windowEnd", windowEnd)
+        val (code, j) = post("/v1/push/autocall/self", body, token())
+        if (code <= 0 || code >= 400) return@runCatching null
+        parseAutoCall(j)
+    }.getOrNull()
+
+    /** 音色克隆手续费：1 元 = 100 墨点（后端扣，MiniMax 的 9.9 另算）。成功返回 true。 */
+    fun voiceCloneFee(): Boolean = runCatching {
+        val (code, j) = post("/v1/voice/clone/fee", JSONObject(), token())
+        code in 200..299 && j.optInt("code", 200) == 200
+    }.getOrDefault(false)
 }
