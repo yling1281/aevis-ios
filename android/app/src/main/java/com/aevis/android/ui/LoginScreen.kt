@@ -368,7 +368,7 @@ fun LoginScreen(onDone: () -> Unit) {
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        if (working) tr("处理中…") else tr("QQ 扫码登录"),
+                        if (working) tr("处理中…") else tr("QQ 登录"),
                         fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = ink
                     )
                 }
