@@ -33,19 +33,22 @@ import com.aevis.android.R
 import com.aevis.android.core.I18n.tr
 import com.aevis.android.core.SdkConsent
 import com.aevis.android.data.Api
+import com.aevis.android.data.AuthResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 登录门（2026-12-19 用户要求精简）：
- * - **只留 QQ 扫码登录**：微信 / 微博 / 抖音 / 邮箱验证码 / 密码登录 / 小程序配对码全部撤掉；
- * - 去掉「找回账号」；
- * - 注册做成独立二级页（`RegisterScreen`）；
- * - 右上角「帮助」进真正的 App 内帮助页（`HelpScreen`），不再是浏览器外链。
+ * 登录门（2026-12-19 用户口径修正）：
+ * - **第三方只留 QQ 扫码**（微信 / 微博 / 抖音 / 小程序配对码全部撤掉，也去掉「找回账号」）；
+ * - **邮箱密码登录保留**（并保留验证码登录切换）—— 用户问「邮箱密码呢」；
+ * - 注册是独立二级页（`RegisterScreen`）；
+ * - 右上角「帮助」进 App 内帮助页（`HelpScreen`），不再跳浏览器。
  *
  * 三条不能破的（跟 iOS 一致）：强制登录没有跳过；协议必须自己勾；没勾点登录只提示。
  */
+private enum class LoginMode { Code, Password }
+
 @Composable
 fun LoginScreen(onDone: () -> Unit) {
     val ctx = LocalContext.current
@@ -54,6 +57,11 @@ fun LoginScreen(onDone: () -> Unit) {
     val tertiary = ink.copy(alpha = 0.38f)
     val accent = V2.accent
 
+    var mode by remember { mutableStateOf(LoginMode.Password) }
+    var email by remember { mutableStateOf("") }
+    var pwd by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var codeSent by remember { mutableStateOf(false) }
     var agreed by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -68,7 +76,7 @@ fun LoginScreen(onDone: () -> Unit) {
         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
-    /** 开 QQ 授权页：优先 Custom Tabs（真浏览器窗口，Cookie 跟浏览器共用），没有就 ACTION_VIEW。*/
+    /** 开 QQ 授权页：优先 Custom Tabs，没有就 ACTION_VIEW。*/
     fun openAuth(url: String) {
         val ok = runCatching {
             androidx.browser.customtabs.CustomTabsIntent.Builder()
@@ -102,6 +110,54 @@ fun LoginScreen(onDone: () -> Unit) {
                 noteBad = true
             } else {
                 openAuth(url)
+            }
+        }
+    }
+
+    val sendStep = mode == LoginMode.Code && !codeSent
+    val enabled = when (mode) {
+        LoginMode.Code -> if (codeSent) code.isNotEmpty() else email.trim().isNotEmpty()
+        LoginMode.Password -> email.trim().isNotEmpty() && pwd.isNotEmpty()
+    }
+    val buttonTitle = when {
+        working -> "处理中…"
+        mode == LoginMode.Code -> if (codeSent) "登录" else "发送验证码"
+        else -> "验证并登录"
+    }
+
+    fun primary() {
+        if (working) return
+        note = null
+        noteBad = false
+        if (!agreed) {
+            note = "请先阅读并同意用户协议和隐私政策。"
+            noteBad = true
+            return
+        }
+        if (!enabled || sendStep && email.trim().isEmpty()) return
+        working = true
+        scope.launch {
+            val r: AuthResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    when (mode) {
+                        LoginMode.Code ->
+                            if (codeSent) Api.loginWithCode(email.trim(), code) else Api.sendLoginCode(email.trim())
+                        LoginMode.Password -> Api.loginPassword(email.trim(), pwd)
+                    }
+                }.getOrElse { AuthResult(ok = false, msg = "网络异常，检查一下网络再试") }
+            }
+            working = false
+            if (r.ok) {
+                if (sendStep) {
+                    codeSent = true
+                    note = "验证码已发送，请查收邮箱"
+                    noteBad = false
+                } else {
+                    onDone()
+                }
+            } else {
+                note = r.msg.ifEmpty { "操作失败，请稍后再试" }
+                noteBad = true
             }
         }
     }
@@ -151,56 +207,114 @@ fun LoginScreen(onDone: () -> Unit) {
         // —— 标题 ——
         Text(tr("登录发现更多精彩"), fontSize = 25.sp, fontWeight = FontWeight.SemiBold, color = ink)
         Spacer(Modifier.height(8.dp))
-        Text(tr("使用 QQ 扫码登录；还没有账号可以先注册。"), fontSize = 12.5.sp, color = secondary, lineHeight = 19.sp)
-        Spacer(Modifier.height(30.dp))
+        Text(
+            if (mode == LoginMode.Password) tr("输入邮箱和密码登录；没有账号可以注册。")
+            else tr("验证码会发送到你的邮箱；没有账号可以注册。"),
+            fontSize = 12.5.sp, color = secondary, lineHeight = 19.sp
+        )
+        Spacer(Modifier.height(26.dp))
 
-        // —— 唯一的登录方式：QQ 扫码 ——
-        Box(
-            Modifier.fillMaxWidth()
-                .height(52.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (!working) accent else accent.copy(alpha = 0.45f))
-                .tapable(enabled = !working) { qqLogin() },
-            contentAlignment = Alignment.Center
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(
-                    painterResource(R.drawable.brand_qq), null,
-                    modifier = Modifier.size(26.dp).clip(RoundedCornerShape(7.dp))
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    if (working) tr("处理中…") else tr("QQ 扫码登录"),
-                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White
-                )
+        // —— 输入区（邮箱 + 密码 / 验证码）——
+        when (mode) {
+            LoginMode.Password -> {
+                AuthField(R.drawable.ic_login_mail, tr("请输入邮箱"), email, { email = it })
+                Spacer(Modifier.height(14.dp))
+                AuthField(R.drawable.ic_login_lock, tr("密码"), pwd, { pwd = it }, secret = true, imeDone = true)
+            }
+            LoginMode.Code -> {
+                AuthField(R.drawable.ic_login_mail, tr("请输入邮箱"), email, { email = it })
+                if (codeSent) {
+                    Spacer(Modifier.height(14.dp))
+                    AuthField(R.drawable.ic_login_hash, tr("邮箱里那 6 位数字"), code, { code = it },
+                        number = true, imeDone = true)
+                }
             }
         }
-        if (!qqAllowed) {
-            Spacer(Modifier.height(8.dp))
-            Text(tr("QQ 登录已在「第三方 SDK 清单」里关闭，可到系统设置里重新打开授权。"),
-                fontSize = 11.5.sp, color = tertiary, lineHeight = 17.sp)
-        }
+        Spacer(Modifier.height(14.dp))
 
-        if (note != null) {
-            Spacer(Modifier.height(14.dp))
-            Text(note ?: "", fontSize = 12.5.sp,
-                color = if (noteBad) V2.alert else secondary, lineHeight = 19.sp)
-        }
-
-        Spacer(Modifier.height(18.dp))
+        // —— 切换行：密码/验证码 + 去注册 ——
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("还没有账号？"), fontSize = 13.5.sp, color = secondary)
+            Row(
+                Modifier.tapable(enabled = !working) {
+                    mode = if (mode == LoginMode.Code) LoginMode.Password else LoginMode.Code
+                    codeSent = false
+                    note = null
+                }, verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(painterResource(R.drawable.ic_login_swap), null, tint = accent,
+                    modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(if (mode == LoginMode.Code) "密码登录" else "验证码登录",
+                    fontSize = 13.5.sp, color = accent)
+            }
+            Spacer(Modifier.width(16.dp))
             Text(
-                tr("注册"), fontSize = 13.5.sp, color = accent,
-                fontWeight = FontWeight.Medium,
+                tr("没有账号，去注册"),
+                fontSize = 13.5.sp, color = secondary,
                 modifier = Modifier.tapable(enabled = !working) {
                     note = null
                     showRegister = true
                 }
             )
         }
+        Spacer(Modifier.height(22.dp))
 
-        Spacer(Modifier.height(40.dp))
+        // —— 主按钮 ——
+        Box(
+            Modifier.fillMaxWidth()
+                .height(50.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (enabled && !working) accent else accent.copy(alpha = 0.45f))
+                .tapable(enabled = enabled && !working) { primary() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(buttonTitle, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+        if (note != null) {
+            Spacer(Modifier.height(14.dp))
+            Text(note ?: "", fontSize = 12.5.sp,
+                color = if (noteBad) V2.alert else secondary, lineHeight = 19.sp)
+        }
+
+        Spacer(Modifier.height(28.dp))
+
+        // —— 第三方：只留 QQ 扫码 ——
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(1.dp).background(V2.cardStroke))
+            Text(
+                "  其他登录方式  ", fontSize = 11.5.sp, color = tertiary
+            )
+            Box(Modifier.weight(1f).height(1.dp).background(V2.cardStroke))
+        }
+        Spacer(Modifier.height(16.dp))
+        if (qqAllowed) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, loginHairline(), RoundedCornerShape(14.dp))
+                    .tapable(enabled = !working) { qqLogin() },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painterResource(R.drawable.brand_qq), null,
+                        modifier = Modifier.size(26.dp).clip(RoundedCornerShape(7.dp))
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (working) tr("处理中…") else tr("QQ 扫码登录"),
+                        fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = ink
+                    )
+                }
+            }
+        } else {
+            Text(tr("QQ 登录已在「第三方 SDK 清单」里关闭，可到系统设置里重新打开授权。"),
+                fontSize = 11.5.sp, color = tertiary, lineHeight = 17.sp)
+        }
+
+        Spacer(Modifier.height(24.dp))
 
         // —— 协议（同 iOS：必须自己勾）——
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -229,12 +343,12 @@ fun LoginScreen(onDone: () -> Unit) {
                         modifier = Modifier.tapable { legal = "privacy" })
                 }
                 Spacer(Modifier.height(2.dp))
-                Text(tr("登录即表示你已了解并同意以上条款。"),
+                Text(tr("未注册的邮箱验证通过后将自动创建账号。"),
                     fontSize = 11.sp, color = tertiary)
             }
         }
 
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(30.dp))
         Text(
             tr("登录遇到问题？点右上角「帮助」看常见问题和客服联系方式。"),
             fontSize = 11.5.sp, color = tertiary, lineHeight = 17.sp
@@ -252,7 +366,6 @@ fun loginHairline(): Color = V2.authFieldBorder
 
 /**
  * 登录 / 注册共用的输入卡片：白底 + 1px 暖灰描边 + 16 圆角，左侧图标 18、正文 15.5。
- * 2026-12-19 从私有改 internal，注册页直接复用。
  */
 @Composable
 internal fun AuthField(
@@ -288,7 +401,6 @@ internal fun AuthField(
                 keyboardType = when {
                     secret -> KeyboardType.Password
                     number -> KeyboardType.Number
-                    // 2026-12-13：邮箱框走通用文本键盘（部分国产 ROM 的邮箱键盘打不出 @）
                     else -> KeyboardType.Text
                 },
                 imeAction = if (imeDone) ImeAction.Done else ImeAction.Next
