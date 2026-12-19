@@ -62,8 +62,8 @@ fun RegisterScreen(onBack: () -> Unit, onDone: () -> Unit) {
         }
     }
 
-    val canSend = email.contains("@") && countdown == 0 && !working
-    val canSubmit = email.contains("@") && pwd.length >= 8 &&
+    val canSend = (email.trim().length == 11 && email.trim().startsWith("1")) && countdown == 0 && !working
+    val canSubmit = email.trim().length == 11 && email.trim().startsWith("1") && pwd.length >= 8 &&
         code.trim().length >= 4 && agreed && !working
 
     fun sendCode() {
@@ -73,12 +73,12 @@ fun RegisterScreen(onBack: () -> Unit, onDone: () -> Unit) {
         working = true
         scope.launch {
             val r = withContext(Dispatchers.IO) {
-                runCatching { Api.sendRegisterCode(email.trim()) }
+                runCatching { Api.sendSmsCode(email.trim(), "register") }
                     .getOrElse { AuthResult(ok = false, msg = "网络异常，检查一下网络再试") }
             }
             working = false
             if (r.ok) {
-                note = "验证码已发送，请查收邮箱"
+                note = "验证码已发送，请查收短信"
                 noteBad = false
                 countdown = 60
             } else {
@@ -101,7 +101,7 @@ fun RegisterScreen(onBack: () -> Unit, onDone: () -> Unit) {
         working = true
         scope.launch {
             val r: AuthResult = withContext(Dispatchers.IO) {
-                runCatching { Api.register(email.trim(), pwd, code.trim(), promo) }
+                runCatching { Api.registerPhone(email.trim(), pwd, code.trim(), promo) }
                     .getOrElse { AuthResult(ok = false, msg = "网络异常，检查一下网络再试") }
             }
             working = false
@@ -144,7 +144,7 @@ fun RegisterScreen(onBack: () -> Unit, onDone: () -> Unit) {
         SubPageHeader(tr("创建账号"), onBack)
         Spacer(Modifier.height(4.dp))
         Text(
-            tr("设置密码后，用邮箱验证码完成注册。"),
+            tr("设置密码后，用手机号验证码完成注册。"),
             fontSize = 13.sp, color = secondary, lineHeight = 20.sp
         )
         Spacer(Modifier.height(20.dp))
@@ -157,7 +157,7 @@ fun RegisterScreen(onBack: () -> Unit, onDone: () -> Unit) {
                 .border(1.dp, loginHairline(), RoundedCornerShape(16.dp))
                 .padding(12.dp)
         ) {
-            AuthField(R.drawable.ic_login_mail, tr("邮箱地址"), email, { email = it })
+            AuthField(R.drawable.ic_login_mail, tr("手机号"), email, { email = it }, number = true)
             Spacer(Modifier.height(10.dp))
             AuthField(R.drawable.ic_login_lock, tr("密码（至少 8 位，含字母和数字）"), pwd,
                 { pwd = it }, secret = true)
@@ -265,7 +265,7 @@ fun RegisterScreen(onBack: () -> Unit, onDone: () -> Unit) {
 
         Spacer(Modifier.height(20.dp))
         Text(
-            tr("已有账号？返回登录页用 QQ 扫码登录。"),
+            tr("已有账号？返回登录页登录。"),
             fontSize = 11.5.sp, color = tertiary, lineHeight = 17.sp
         )
     }

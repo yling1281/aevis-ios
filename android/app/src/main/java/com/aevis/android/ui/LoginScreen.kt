@@ -58,6 +58,8 @@ fun LoginScreen(onDone: () -> Unit) {
     val accent = V2.accent
 
     var mode by remember { mutableStateOf(LoginMode.Password) }
+    var phoneMode by remember { mutableStateOf(false) }
+    var showReset by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var pwd by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
@@ -142,7 +144,9 @@ fun LoginScreen(onDone: () -> Unit) {
                     when (mode) {
                         LoginMode.Code ->
                             if (codeSent) Api.loginWithCode(email.trim(), code) else Api.sendLoginCode(email.trim())
-                        LoginMode.Password -> Api.loginPassword(email.trim(), pwd)
+                        LoginMode.Password ->
+                            if (phoneMode) Api.loginPhone(email.trim(), pwd)
+                            else Api.loginPassword(email.trim(), pwd)
                     }
                 }.getOrElse { AuthResult(ok = false, msg = "网络异常，检查一下网络再试") }
             }
@@ -179,6 +183,10 @@ fun LoginScreen(onDone: () -> Unit) {
         HelpScreen(onBack = { showHelp = false })
         return
     }
+    if (showReset) {
+        ResetPasswordScreen(onBack = { showReset = false }, onDone = { showReset = false; onDone() })
+        return
+    }
     if (showRegister) {
         RegisterScreen(onBack = { showRegister = false }, onDone = onDone)
         return
@@ -208,43 +216,30 @@ fun LoginScreen(onDone: () -> Unit) {
         Text(tr("登录发现更多精彩"), fontSize = 25.sp, fontWeight = FontWeight.SemiBold, color = ink)
         Spacer(Modifier.height(8.dp))
         Text(
-            if (mode == LoginMode.Password) tr("输入邮箱和密码登录；没有账号可以注册。")
-            else tr("验证码会发送到你的邮箱；没有账号可以注册。"),
+            tr("输入手机号或邮箱 + 密码登录；没有账号可以注册。"),
             fontSize = 12.5.sp, color = secondary, lineHeight = 19.sp
         )
         Spacer(Modifier.height(26.dp))
 
-        // —— 输入区（邮箱 + 密码 / 验证码）——
-        when (mode) {
-            LoginMode.Password -> {
-                AuthField(R.drawable.ic_login_mail, tr("请输入邮箱"), email, { email = it })
-                Spacer(Modifier.height(14.dp))
-                AuthField(R.drawable.ic_login_lock, tr("密码"), pwd, { pwd = it }, secret = true, imeDone = true)
-            }
-            LoginMode.Code -> {
-                AuthField(R.drawable.ic_login_mail, tr("请输入邮箱"), email, { email = it })
-                if (codeSent) {
-                    Spacer(Modifier.height(14.dp))
-                    AuthField(R.drawable.ic_login_hash, tr("邮箱里那 6 位数字"), code, { code = it },
-                        number = true, imeDone = true)
-                }
-            }
-        }
+        // —— 输入区：手机号 / 邮箱 + 密码（2026-12-19：验证码不能登录）——
+        AuthField(R.drawable.ic_login_mail, if (phoneMode) tr("请输入手机号") else tr("请输入邮箱"), email, { email = it },
+            number = phoneMode)
+        Spacer(Modifier.height(14.dp))
+        AuthField(R.drawable.ic_login_lock, tr("密码"), pwd, { pwd = it }, secret = true, imeDone = true)
         Spacer(Modifier.height(14.dp))
 
-        // —— 切换行：密码/验证码 + 去注册 ——
+        // —— 切换行：手机号/邮箱 + 去注册 + 忘记密码 ——
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.tapable(enabled = !working) {
-                    mode = if (mode == LoginMode.Code) LoginMode.Password else LoginMode.Code
-                    codeSent = false
+                    phoneMode = !phoneMode
                     note = null
                 }, verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(painterResource(R.drawable.ic_login_swap), null, tint = accent,
                     modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (mode == LoginMode.Code) "密码登录" else "验证码登录",
+                Text(if (phoneMode) tr("用邮箱登录") else tr("用手机号登录"),
                     fontSize = 13.5.sp, color = accent)
             }
             Spacer(Modifier.width(16.dp))
@@ -254,6 +249,17 @@ fun LoginScreen(onDone: () -> Unit) {
                 modifier = Modifier.tapable(enabled = !working) {
                     note = null
                     showRegister = true
+                }
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Text(
+                tr("忘记密码？"),
+                fontSize = 13.sp, color = accent,
+                modifier = Modifier.tapable(enabled = !working) {
+                    note = null
+                    showReset = true
                 }
             )
         }

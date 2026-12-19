@@ -309,6 +309,39 @@ object Api {
         auth("/v1/auth/login/email",
              JSONObject().put("email", norm(email)).put("password", password), email)
 
+    /** 手机号 + 密码登录（2026-12-19）。 */
+    fun loginPhone(phone: String, password: String): AuthResult =
+        auth("/v1/auth/login/phone",
+             JSONObject().put("phone", phone.trim()).put("password", password), phone.trim())
+
+    /** 短信验证码：scene = register / reset / bind（验证码只能用于注册/找回/绑定，不能登录）。 */
+    fun sendSmsCode(phone: String, scene: String): AuthResult =
+        simple("/v1/auth/sms/send", JSONObject().put("phone", phone.trim()).put("scene", scene))
+
+    /** 手机号注册：手机号 + 密码 + 短信验证码。 */
+    fun registerPhone(phone: String, password: String, code: String, promoCode: String = ""): AuthResult {
+        val body = JSONObject().put("phone", phone.trim()).put("password", password).put("code", code.trim())
+        val promo = promoCode.trim()
+        if (promo.isNotEmpty()) body.put("promo_code", promo)
+        return auth("/v1/auth/register", body, phone.trim())
+    }
+
+    /** 手机号找回密码：手机号 + 短信验证码 + 新密码（成功直接签发 token）。 */
+    fun resetPasswordByPhone(phone: String, code: String, newPassword: String): AuthResult {
+        val (http, json) = post("/v1/auth/password/reset",
+            JSONObject().put("phone", phone.trim()).put("code", code.trim())
+                .put("new_password", newPassword), null)
+        if (http !in 200..299) return AuthResult(false, "网络异常（$http）", http)
+        val d = json.optJSONObject("data") ?: json
+        if (d.optBoolean("ok")) {
+            val tok = d.optString("token")
+            if (tok.isNotEmpty()) save(tok, d.optString("email"), d.optString("uid"))
+            return AuthResult(true)
+        }
+        return AuthResult(false,
+            d.optString("msg").ifEmpty { json.optString("msg").ifEmpty { "重置失败" } }, http)
+    }
+
     /**
      * QQ 登录（2026-11-16，97）：SDK 拿到的 `access_token` + `openid` 交给服务端校验。
      *
