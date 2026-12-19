@@ -1044,6 +1044,10 @@ fun Shell(onSignOut: () -> Unit) {
                                 // 「查看全部 N 个 →」跳到聊天 tab（首页自己切不了 tab）
                                 onOpenChatList = { if (chatTabIdx >= 0) tabLater(chatTabIdx) },
                                 chatTabOn = chatTabOn,
+                                onOpenSettings = {
+                                    val si = tabs.indexOfFirst { it.id == "settings" }
+                                    if (si >= 0) tabLater(si)
+                                },
                                 bottomInset = dockHeight
                             )
                             // 「去人设广场」必须跳 `plaza`（标题「人设广场」），
@@ -1908,12 +1912,30 @@ private fun RowDivider() {
  *
  * 「用量额度」这块是用户反复提的「积分也看不了」——现在把墨点数和能聊几次都摊开写。
  */
+/** 首页顶栏图标（2026-12-19 照壳忆伴 homeTopBar：40dp 触区 + 20dp 线稿图标）。 */
+@Composable
+private fun HomeTopIcon(@DrawableRes icon: Int, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).tapable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painterResource(icon), null,
+            tint = ink.copy(alpha = 0.68f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
 @Composable
 private fun HomeTab(
     onOpenPage: (String) -> Unit,
     onOpenChatList: () -> Unit,
     // 2026-11-25：chat 关时「好友」区块不渲染，避免 tab 下标错位
     chatTabOn: Boolean = true,
+    // 2026-12-19：顶栏「设置」图标切到设置 tab（mempan homeTopBar 右上的 homeSettingsButton）
+    onOpenSettings: () -> Unit = {},
     // BUG-B：Dock 的实际高度（由 Shell 用 onGloballyPositioned 量出来传进来，不写死）
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp
 ) {
@@ -1991,15 +2013,6 @@ private fun HomeTab(
         if (freshPersons != null) persons = freshPersons
     }
 
-    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-    val greet = when {
-        hour < 6 -> tr("夜深了")
-        hour < 11 -> tr("早上好")
-        hour < 14 -> tr("中午好")
-        hour < 18 -> tr("下午好")
-        else -> tr("晚上好")
-    }
-
     // 底部留出 Dock 实际高度 + 16dp：否则最后一行（好友名字）被悬浮 Dock 压住
     Column(
         Modifier.fillMaxSize()
@@ -2007,57 +2020,100 @@ private fun HomeTab(
             .padding(bottom = bottomInset + 28.dp)   // 180：16 → 28，最后一行与 Dock 至少留 20dp
     ) {
 
-        // ---------- 顶部问候 ----------
-        // 2026-11-29 对齐 iOS HomeView：首屏元素依次轻微上跳（stagger 0/1…）
-        EnterOnce("home-greeting", 0) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Avatar(me?.avatar.orEmpty(), me?.nickname ?: "我", 46.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    greet, fontSize = 11.5.sp,
-                    color = ink.copy(alpha = 0.42f)
-                )
-                Text(
-                    me?.nickname?.ifBlank { tr("我") } ?: tr("我"),
-                    fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1
-                )
-            }
-            Box(
-                Modifier.size(38.dp).clip(CircleShape)
-                    .background(ink.copy(alpha = 0.045f))
-                    .tapable { onOpenPage("inbox") },
-                contentAlignment = Alignment.Center
+        // ---------- 顶部浮层栏 homeTopBar（2026-12-19 照壳忆伴 §3.2：46dp 图标行） ----------
+        // 左：工具 / 站内信 / 外观；右：模型 / 设置（对应 mempan 的 docs/support/decor + announcement/settings）
+        EnterOnce("home-topbar", 0) {
+            Row(
+                Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(painterResource(R.drawable.ic_row_bell), null,
-                    tint = ink.copy(alpha = 0.62f), modifier = Modifier.size(18.dp))
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier.size(38.dp).clip(CircleShape)
-                    .background(ink.copy(alpha = 0.045f))
-                    .tapable { onOpenPage("models") },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(painterResource(R.drawable.ic_row_chart), null,
-                    tint = ink.copy(alpha = 0.62f), modifier = Modifier.size(18.dp))
-            }
-            // 2026-12-12：右上角「刷新」—— 手动重拉云端数据（不受 800ms 节流限制）。
-            // 只多一个按钮，不改原有布局结构。
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier.size(38.dp).clip(CircleShape)
-                    .background(ink.copy(alpha = 0.045f))
-                    .tapable { com.aevis.android.core.CloudSync.bump() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("↻", fontSize = 17.sp, color = ink.copy(alpha = 0.62f),
-                    fontWeight = FontWeight.Medium)
+                HomeTopIcon(R.drawable.ic_set_sliders) { onOpenPage("tools") }
+                HomeTopIcon(R.drawable.ic_row_bell) { onOpenPage("inbox") }
+                HomeTopIcon(R.drawable.ic_set_layers) { onOpenPage("settings") }
+                Spacer(Modifier.weight(1f))
+                // 保留原来的手动刷新（回忆伴的 topbar 没有，但用户之前加过，别丢）
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).tapable { com.aevis.android.core.CloudSync.bump() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("↻", fontSize = 17.sp, color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Medium)
+                }
+                HomeTopIcon(R.drawable.ic_row_chart) { onOpenPage("models") }
+                HomeTopIcon(R.drawable.ic_set_shield) { onOpenSettings() }
             }
         }
+
+        // ---------- 个人资料头（mempan homeProfileEntry：22sp 粗体名 + 会员徽章 + 天气行 + 编辑资料胶囊 + 54dp 头像在右） ----------
+        EnterOnce("home-profile", 0) {
+            val envLine = runCatching {
+                com.aevis.android.core.RealityEnv.envText()
+                    .substringBefore("。").removePrefix("当前环境：")
+            }.getOrDefault("").ifBlank { tr("在线") }
+            val memberLabel = me?.membership.orEmpty().let { v ->
+                val s = v.trim().lowercase()
+                if (s.isEmpty() || s == "free" || s == "none" || s == "basic" || s == "0") "" else tr("会员")
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            me?.nickname?.ifBlank { tr("我") } ?: tr("我"),
+                            fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (memberLabel.isNotBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            Row(
+                                Modifier.height(20.dp).clip(CircleShape)
+                                    .background(V2.accent.copy(alpha = 0.12f))
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(memberLabel, fontSize = 11.sp, color = V2.accentDeep)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        envLine, fontSize = 13.sp, color = ink.copy(alpha = 0.55f),
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.height(24.dp).clip(CircleShape).background(V2.searchSurface)
+                            .tapable { onOpenPage("account") }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(tr("编辑资料"), fontSize = 11.sp, color = ink.copy(alpha = 0.6f))
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Avatar(me?.avatar.orEmpty(), me?.nickname?.ifBlank { "我" } ?: "我", 54.dp)
+            }
+        }
+
+        // ---------- 搜索框（mempan homeSearchField：36dp 胶囊，点击进聊天列表搜索） ----------
+        EnterOnce("home-search", 0) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = V2.gutter)
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .height(36.dp).clip(CircleShape).background(V2.searchSurface)
+                    .tapable { onOpenChatList() }
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_search), null,
+                    tint = ink.copy(alpha = 0.45f), modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(tr("搜索聊天记录"), fontSize = 13.sp, color = ink.copy(alpha = 0.45f))
+            }
         }
 
         // ---------- 公告条（热配置 homeUi.notice / welcome，2026-12-12）----------
@@ -3645,9 +3701,9 @@ private fun MeTab(
             )
         }
 
-        // ---------- 组 2：配置 ----------
+        // ---------- 组 2：偏好设置（2026-12-19 照壳忆伴 settingsPage 三组：偏好设置 / 数据管理 / 软件设置） ----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("配置")
+        MeGroupLabel("偏好设置")
         MeCard {
             // 聊天配置：聊天模式/回复风格都在**角色设置**里，所以优先直接进角色设置；
             // 本地还没有任何角色时退到「聊天外观」页（那里也能调气泡/字号/背景）。
@@ -3656,10 +3712,6 @@ private fun MeTab(
                     com.aevis.android.core.PersonaLib.localList().firstOrNull()?.id
                 }.getOrNull()
                 onOpenPage(if (pid.isNullOrBlank()) "chatlook" else "roleset:$pid")
-            }
-            MeDivider()
-            MeRow(R.drawable.ic_set_layers, "存储配置", tr("云空间、清理云端备份")) {
-                onOpenPage("cloud")
             }
             MeDivider()
             MeRow(R.drawable.ic_set_sliders, "主题配置", tr("主题、背景、弹窗")) {
@@ -3680,10 +3732,6 @@ private fun MeTab(
             MeRow(R.drawable.ic_scan, "扫一扫", tr("扫电脑上的登录码，给网页授权")) {
                 scanLauncher.launch(Intent(ctx, CameraScanActivity::class.java))
             }
-            MeDivider()
-            MeRow(R.drawable.ic_permission, "权限", tr("通知、相机、麦克风、位置等")) {
-                onOpenPermission()
-            }
             // 2026-11-25：模型状态区按 flag 门禁
             if (Api.featureEnabled("modelStatus")) {
                 MeDivider()
@@ -3695,22 +3743,19 @@ private fun MeTab(
             MeRow(R.drawable.ic_diary, "日记", tr("它每天自己写的那一篇")) { onOpenDiary() }
         }
 
-        // ---------- 组 3：系统 ----------
+        // ---------- 组 3：数据管理（存储 / 权限控制 / 导入导出） ----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("系统")
+        MeGroupLabel("数据管理")
         MeCard {
-            MeRow(R.drawable.ic_set_monitor, "服务器", tr("线路延迟、模型成功率")) {
-                onOpenPage("serverstatus")
+            MeRow(R.drawable.ic_set_layers, "存储配置", tr("云空间、清理云端备份")) {
+                onOpenPage("cloud")
             }
             MeDivider()
-            MeRow(R.drawable.ic_info, "关于 Aevis", tr("版本与协议")) { onOpenAbout() }
-            MeDivider()
-            // 合规清单（2026-12-03 起在 App 内 WebView 渲染）
-            MeRow(R.drawable.ic_shield, "第三方 SDK 清单", tr("用了哪些 SDK、各自能关能开")) {
-                onOpenPage("legal:sdk")
+            MeRow(R.drawable.ic_permission, "权限控制", tr("通知、相机、麦克风、位置等")) {
+                onOpenPermission()
             }
             MeDivider()
-            // 聊天记录导出所有人都能用；导入**不限会员**（原来挂过会员标，现在放开了）。
+            // 聊天记录导出所有人都能用；导入**不限会员**。
             MeRow(R.drawable.ic_export, "导出聊天记录", tr("打包成 zip，图片也一起带走")) {
                 exportChats(mctx, scope)
             }
@@ -3718,7 +3763,6 @@ private fun MeTab(
             MeRow(R.drawable.ic_import, "导入聊天记录", tr("支持 zip（含图片）与旧版 JSON")) {
                 runCatching {
                     // 117：zip 优先；老用户手里的 .json 也还能选
-                    // 2026-12-11：三端统一包是 zip；某些 ROM 把 .zip 报成 octet-stream，一并放进来
                     importLauncher.launch(
                         arrayOf(
                             "application/zip", "application/json",
@@ -3730,6 +3774,22 @@ private fun MeTab(
             MeDivider()
             MeRow(R.drawable.ic_cloud_off, "清理云备份", tr("只删云端那份，这台设备上的记录不动")) {
                 clearCloud = true
+            }
+        }
+
+        // ---------- 组 4：软件设置 ----------
+        Spacer(Modifier.height(12.dp))
+        MeGroupLabel("软件设置")
+        MeCard {
+            MeRow(R.drawable.ic_set_monitor, "服务器", tr("线路延迟、模型成功率")) {
+                onOpenPage("serverstatus")
+            }
+            MeDivider()
+            MeRow(R.drawable.ic_info, "关于 Aevis", tr("版本与协议")) { onOpenAbout() }
+            MeDivider()
+            // 合规清单（2026-12-03 起在 App 内 WebView 渲染）
+            MeRow(R.drawable.ic_shield, "第三方 SDK 清单", tr("用了哪些 SDK、各自能关能开")) {
+                onOpenPage("legal:sdk")
             }
         }
 
