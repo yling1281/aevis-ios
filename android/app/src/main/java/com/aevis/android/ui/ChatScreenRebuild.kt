@@ -43,6 +43,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -233,6 +234,22 @@ fun ChatScreen(
         }
     }
     val th = bubbleTheme.bubble
+    // 2026-12-19：主题协议 image 段的 DIY 底图（URL → Bitmap），只有 image.enabled 才拉。
+    var bubbleBgBmp by remember(bubbleTheme) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(bubbleTheme) {
+        val img = bubbleTheme.bubble
+        bubbleBgBmp = if (img.imageEnabled && img.imageUrl.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val u = if (img.imageUrl.startsWith("http")) img.imageUrl
+                    else Api.baseUrl().trimEnd('/') + img.imageUrl
+                    java.net.URL(u).openStream().use {
+                        android.graphics.BitmapFactory.decodeStream(it)
+                    }
+                }.getOrNull()
+            }
+        } else null
+    }
     // 气泡排版（2026-12-12）：默认档 15sp 太挤 —— 拉到 15.5sp，行高固定 ×1.55（≈24sp），
     // 再给 0.2sp 字距。用户自己选过 13.5 / 17 两档的**保持原值**，只调默认档；
     // 行高一律按新系数（1.45 让中英混排贴在一起）。
@@ -756,8 +773,28 @@ fun ChatScreen(
                                 Box(
                                     Modifier.widthIn(max = maxBubble)
                                         .clip(shape)
-                                        .background(bubbleFill(mine))
-                                        .border(1.dp, bubbleBorder(mine), shape)
+                                        .then(
+                                            // 2026-12-19：默认档气泡改走共享协议的自绘（BubblePainter：
+                                            // 底色 / 玻璃高光 / 描边 / DIY 底图压暗），自定义色仍走老路径。
+                                            if (bubbleStyle == 0 && !bubbleIsCustom(mine)) {
+                                                Modifier.drawBehind {
+                                                    BubblePainter.draw(
+                                                        scope = this,
+                                                        size = androidx.compose.ui.geometry.Size(
+                                                            size.width.toFloat(), size.height.toFloat()
+                                                        ),
+                                                        theme = th,
+                                                        isMine = mine,
+                                                        density = this,
+                                                        base = bubbleBgBmp,
+                                                        tail = if (mine) BubblePainter.Tail.END
+                                                        else BubblePainter.Tail.START
+                                                    )
+                                                }
+                                            } else Modifier
+                                                .background(bubbleFill(mine))
+                                                .border(1.dp, bubbleBorder(mine), shape)
+                                        )
                                         .padding(horizontal = bubblePadH, vertical = bubblePadV)
                                 ) {
                                     if (m.img.isNotBlank()) {
