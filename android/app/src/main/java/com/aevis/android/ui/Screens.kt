@@ -18,6 +18,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -2125,7 +2126,7 @@ private fun HomeTab(
         // iOS 那边用户原话：「改成我们自己的，太模拟别人也不好」——
         // 猫头 / 黄色胶囊 / 52pt 大数字都撤掉：本周用量 + 详情 → 圆环 + 三行说明 + 4dp 细条 + 墨点行。
         EnterOnce("home-usage", 1) {
-        V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)) {
+        V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 4.dp).animateContentSize()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.clip(squircle(10.dp))

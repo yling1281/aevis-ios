@@ -411,6 +411,9 @@ fun ChatScreen(
     // 现在：stickBottom 只由 snapshotFlow 维护，**不作为 effect key**；滚动一律用
     // 瞬间 scrollToItem（无动画、无取消异常），彻底断开自激环。
     var stickBottom by remember(pid) { mutableStateOf(true) }
+    // 2026-12-19：首次进会话必定贴底 —— 首帧布局的 snapshotFlow 可能在滚动前先把
+    // stickBottom 置成 false（列表还没滚到底就报告「不在底」），于是打开停在中间。
+    var didInitialScroll by remember(pid) { mutableStateOf(false) }
     LaunchedEffect(listState) {
         snapshotFlow {
             val li = listState.layoutInfo
@@ -419,10 +422,10 @@ fun ChatScreen(
         }.collect { stickBottom = it }
     }
     LaunchedEffect(loaded, render.size, scrollTick) {
-        if (loaded && render.isNotEmpty() && stickBottom) {
+        if (loaded && render.isNotEmpty() && (stickBottom || !didInitialScroll)) {
             val extra = if (msgs.size > shown) 1 else 0
             val target = (render.size - 1 + extra).coerceAtLeast(0)
-            runCatching { listState.scrollToItem(target) }
+            runCatching { listState.scrollToItem(target) }.onSuccess { didInitialScroll = true }
         }
     }
 

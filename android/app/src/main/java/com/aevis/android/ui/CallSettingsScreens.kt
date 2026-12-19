@@ -678,8 +678,7 @@ private val AI_TOOLS = listOf(
     AIToolDef("remindersRead", "查询提醒", "读取系统提醒事项"),
     AIToolDef("remindersWrite", "创建提醒", "往提醒事项里加一条"),
     AIToolDef("logs", "日志 / 日记", "读写 App 内的日记与记录"),
-    AIToolDef("localNotify", "本地提醒", "让 AI 帮你设定时本地通知"),
-    AIToolDef("health", "健康摘要", "步数 / 心率 / 睡眠摘要喂给 AI")
+    AIToolDef("localNotify", "本地提醒", "让 AI 帮你设定时本地通知")
 )
 
 private const val AI_TOOL_PREFS = "aevis_ai_tools"
