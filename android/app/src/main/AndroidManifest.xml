@@ -58,6 +58,14 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     
+    <!-- 2026-12-19：Android 11+ 包可见性 —— QQ SDK 要查询 com.tencent.mobileqq 才能判断 SSO。
+         之前 SystemUtils: isQQInstalled false → SDK 只会弹「请下载最新版 QQ」。 -->
+    <queries>
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.tim" />
+        <package android:name="com.tencent.minihd.qq" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
