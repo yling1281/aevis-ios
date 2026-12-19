@@ -46,13 +46,13 @@ fun ProfileEditScreen(onBack: () -> Unit) {
     var working by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var noteBad by remember { mutableStateOf(false) }
+    val avatarPrefs = remember { ctx.getSharedPreferences("aevis_local_avatar", 0) }
 
     LaunchedEffect(Unit) {
         val m = withContext(Dispatchers.IO) { runCatching { Api.me() }.getOrNull() }
-        if (m != null) {
-            nick = m.nickname
-            avatar = m.avatar
-        }
+        if (m != null) nick = m.nickname
+        // 2026-12-19：头像只存本机（local://<name>），云端不存
+        avatar = avatarPrefs.getString("mine", "") ?: ""
         loaded = true
     }
 
@@ -61,8 +61,17 @@ fun ProfileEditScreen(onBack: () -> Unit) {
             scope.launch {
                 working = true
                 note = null
+                // 2026-12-19：头像不再上传云端 —— 复制到本机 files/personas/user-<ts>.jpg，记 local://
                 val path = withContext(Dispatchers.IO) {
-                    runCatching { Api.uploadImage(ctx, uri) }.getOrNull()
+                    runCatching {
+                        val name = "user-" + System.currentTimeMillis() + ".jpg"
+                        val dir = java.io.File(ctx.filesDir, "personas").apply { mkdirs() }
+                        val f = java.io.File(dir, name)
+                        ctx.contentResolver.openInputStream(uri)!!.use { inp ->
+                            java.io.FileOutputStream(f).use { out -> inp.copyTo(out) }
+                        }
+                        "local://" + name
+                    }.getOrNull()
                 }
                 working = false
                 if (path.isNullOrBlank()) {
@@ -70,6 +79,7 @@ fun ProfileEditScreen(onBack: () -> Unit) {
                     noteBad = true
                 } else {
                     avatar = path
+                    avatarPrefs.edit().putString("mine", path).apply()
                     note = "头像已选好，点下面的「保存」生效"
                     noteBad = false
                 }
@@ -84,7 +94,9 @@ fun ProfileEditScreen(onBack: () -> Unit) {
         working = true
         scope.launch {
             val r = withContext(Dispatchers.IO) {
-                runCatching { Api.saveProfile(nick.trim(), avatar) }
+                // 云端不存头像：local:// 只留本机，发给服务端的 avatar 置空（同 iOS）
+                val wireAvatar = if (avatar.startsWith("local://")) "" else avatar
+                runCatching { Api.saveProfile(nick.trim(), wireAvatar) }
                     .getOrElse { com.aevis.android.data.AuthResult(ok = false, msg = "网络异常，检查一下网络再试") }
             }
             working = false
