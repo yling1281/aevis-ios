@@ -2,6 +2,16 @@ package com.aevis.android.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +27,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
@@ -166,37 +179,54 @@ fun LoginScreen(onDone: () -> Unit) {
         }
     }
 
-    if (legal != null) {
-        val k = legal!!
-        LegalScreen(
-            key = k,
-            title = when (k) {
-                "privacy" -> tr("隐私政策")
-                "sdk" -> tr("第三方 SDK 清单")
-                else -> tr("用户协议")
-            },
-            onBack = { legal = null }
-        )
-        return
+    // 2026-12-19：登录 / 帮助 / 注册 / 找回密码 / 协议 之间用 模糊 + 弹跳 过渡，不再硬切
+    val page = when {
+        legal != null -> "legal"
+        showHelp -> "help"
+        showReset -> "reset"
+        showRegister -> "register"
+        else -> "login"
     }
-    if (showHelp) {
-        HelpScreen(
-            onBack = { showHelp = false },
-            onOpenRegister = { showHelp = false; showRegister = true },
-            onOpenReset = { showHelp = false; showReset = true }
-        )
-        return
-    }
-    if (showReset) {
-        ResetPasswordScreen(onBack = { showReset = false }, onDone = { showReset = false; onDone() })
-        return
-    }
-    if (showRegister) {
-        RegisterScreen(onBack = { showRegister = false }, onDone = onDone)
-        return
-    }
-
-    Column(
+    AnimatedContent(
+        targetState = page,
+        transitionSpec = {
+            (fadeIn(tween(240)) + scaleIn(
+                initialScale = 0.92f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = 380f)
+            )).togetherWith(
+                fadeOut(tween(150)) + scaleOut(targetScale = 1.04f, animationSpec = tween(160))
+            )
+        },
+        label = "authNav"
+    ) { target ->
+        when (target) {
+            "legal" -> AuthNavPage {
+                val k = legal ?: "terms"
+                LegalScreen(
+                    key = k,
+                    title = when (k) {
+                        "privacy" -> tr("隐私政策")
+                        "sdk" -> tr("第三方 SDK 清单")
+                        else -> tr("用户协议")
+                    },
+                    onBack = { legal = null }
+                )
+            }
+            "help" -> AuthNavPage {
+                HelpScreen(
+                    onBack = { showHelp = false },
+                    onOpenRegister = { showHelp = false; showRegister = true },
+                    onOpenReset = { showHelp = false; showReset = true }
+                )
+            }
+            "reset" -> AuthNavPage {
+                ResetPasswordScreen(onBack = { showReset = false }, onDone = { showReset = false; onDone() })
+            }
+            "register" -> AuthNavPage {
+                RegisterScreen(onBack = { showRegister = false }, onDone = onDone)
+            }
+            else -> AuthNavPage {
+                Column(
         Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
@@ -363,7 +393,41 @@ fun LoginScreen(onDone: () -> Unit) {
             tr("登录遇到问题？点右上角「帮助」看常见问题和客服联系方式。"),
             fontSize = 11.5.sp, color = tertiary, lineHeight = 17.sp
         )
+                }
+            }
+        }
     }
+}
+
+/**
+ * 每个二级页的入场：0.94 缩放 + 透明 + 10dp 模糊 → 弹簧（带轻微回弹）弹到原尺寸（2026-12-19）。
+ */
+@Composable
+private fun AuthNavPage(content: @Composable () -> Unit) {
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val scale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.94f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 420f),
+        label = "authNavScale"
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(200), label = "authNavAlpha"
+    )
+    val blur by animateDpAsState(
+        targetValue = if (entered) 0.dp else 10.dp,
+        animationSpec = tween(240), label = "authNavBlur"
+    )
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                this.alpha = alpha
+            }
+            .blur(blur, BlurredEdgeTreatment.Unbounded)
+    ) { content() }
 }
 
 /** 唯一强调色：深墨靛蓝（= iOS LK.accent）。 */
