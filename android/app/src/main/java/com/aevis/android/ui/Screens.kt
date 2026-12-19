@@ -1541,6 +1541,7 @@ private fun SubPageHost(
         // 2026-12-19：帮助二级页（App 内常见问题 / 客服 / 协议），不再跳浏览器 support.html
         route == "help" -> HelpScreen(onBack = back)
         route == "merge" -> MergeAccountScreen(onBack = back, onDone = { back() })
+        route == "profile" -> ProfileEditScreen(onBack = back)
         route == "minimax" -> MiniMaxVoiceScreen(onBack = back)
         route == "changes" -> ChangeLogScreen(onBack = back)
         // 2026-12-19：锁 APP（无障碍 + 悬浮接管窗）
@@ -3546,8 +3547,8 @@ private fun MeTab(
                 onOpenAccount()
             }
             MeDivider()
-            MeRow(R.drawable.ic_set_person, "个人资料", tr("头像、昵称、简介、会员")) {
-                onOpenAccount()
+            MeRow(R.drawable.ic_set_person, "个人资料", tr("头像、昵称")) {
+                onOpenPage("profile")
             }
             MeDivider()
             MeRow(R.drawable.ic_set_shield, "账号与安全", tr("登录方式、绑定与安全")) {

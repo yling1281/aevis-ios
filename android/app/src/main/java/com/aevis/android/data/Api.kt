@@ -766,6 +766,16 @@ object Api {
                       // 语音音色（2026-11-16）：后端给了就用它念，没给就退到 /v1/tts/voices 第一个
                       val voice: String = "")
 
+    /** 2026-12-19：改个人资料（只支持 nickname、avatar）—— POST /v1/me/profile。 */
+    fun saveProfile(nickname: String, avatar: String): AuthResult {
+        val (code, json) = post("/v1/me/profile",
+            JSONObject().put("nickname", nickname).put("avatar", avatar), token())
+        if (code !in 200..299) return AuthResult(false, json.optString("msg").ifEmpty { "网络异常（$code）" }, code)
+        val biz = json.optInt("code", 200)
+        if (biz != 200 && biz != 0) return AuthResult(false, json.optString("msg").ifEmpty { "保存失败" }, biz)
+        return AuthResult(true)
+    }
+
     fun me(): MeInfo? {
         val t = token() ?: return null
         val (code, json) = get("/v1/me", t)
