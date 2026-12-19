@@ -4196,6 +4196,29 @@ object Api {
                 if (snap.models.isNotEmpty()) serverModels = snap.models
                 if (snap.notice.isNotEmpty()) serverNotice = snap.notice
 
+                // 2026-12-19：违禁词云控（与 iOS 对齐）。服务端 /v1/app/config 下发
+                // censorEnabled + censorWords；本地存一份，发送前先查（服务端还会再拦）。
+                runCatching {
+                    val hasEnabled = data.has("censorEnabled") || data.has("censor_enabled")
+                    val enabled = if (data.has("censorEnabled"))
+                        data.optBoolean("censorEnabled", true)
+                    else data.optBoolean("censor_enabled", true)
+                    val arr = data.optJSONArray("censorWords")
+                    if (arr != null) {
+                        val words = ArrayList<String>()
+                        for (i in 0 until arr.length()) {
+                            val w = arr.optString(i).trim()
+                            if (w.isNotEmpty()) words.add(w)
+                        }
+                        prefs().edit()
+                            .putBoolean("censor_enabled", enabled)
+                            .putString("censor_words", words.joinToString("\n"))
+                            .apply()
+                    } else if (hasEnabled) {
+                        prefs().edit().putBoolean("censor_enabled", enabled).apply()
+                    }
+                }
+
                 // 落一份签名骨架（1 小时有效），断网时首页不空白
                 runCatching { com.aevis.android.core.Gate.persist(appCtx, snap) }
 
@@ -5146,6 +5169,22 @@ object Api {
         prefs().getString(com.aevis.android.core.AccountScope.pkey(appCtx, base), "").orEmpty()
 
     fun token(): String? = prefs().getString("token", null)
+
+    // ---------------- 2026-12-19：违禁词（云控词表） ----------------
+
+    /** 违禁词开关（云控 app_censor_enabled；没下发过默认开，与 iOS 一致）。 */
+    fun censorEnabled(): Boolean = runCatching {
+        prefs().getBoolean("censor_enabled", true)
+    }.getOrDefault(true)
+
+    /** 发消息前本地查词：命中返回命中的词，否则 null。英文不区分大小写。 */
+    fun censorHit(text: String): String? {
+        if (text.isBlank() || !censorEnabled()) return null
+        val raw = prefs().getString("censor_words", "") ?: ""
+        if (raw.isBlank()) return null
+        val low = text.lowercase()
+        return raw.split("\n").firstOrNull { it.isNotBlank() && low.contains(it.trim().lowercase()) }
+    }
     fun email(): String = prefs().getString("email", "") ?: ""
     fun uid(): String = prefs().getString("uid", "") ?: ""
     fun signedIn(): Boolean = !token().isNullOrEmpty()

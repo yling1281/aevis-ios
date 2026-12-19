@@ -431,6 +431,11 @@ fun ChatScreen(
     fun sendText(raw: String) {
         val text = raw.trim()
         if (text.isEmpty() || sending) return
+        // 2026-12-19：违禁词本地先查（云控词表；服务端还会再拦一次）。命中就留在输入框里不丢字。
+        Api.censorHit(text)?.let { hit ->
+            err = "消息包含违禁词「$hit」，发不出去。"
+            return
+        }
         input = ""
         err = ""
         focus.clearFocus()
