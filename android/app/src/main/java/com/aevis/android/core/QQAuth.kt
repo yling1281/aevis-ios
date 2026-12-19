@@ -43,7 +43,7 @@ object QQAuth {
         override fun onError(e: UiError?) {
             val cb = pending
             pending = null
-            cb?.invoke(Result(error = e?.errorMessage ?: "QQ 登录失败"))
+            cb?.invoke(Result(error = "QQ 登录失败（" + (e?.errorCode ?: -1) + "）：" + (e?.errorMessage ?: "未知错误")))
         }
 
         override fun onCancel() {
