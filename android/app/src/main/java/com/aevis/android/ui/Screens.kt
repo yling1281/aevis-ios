@@ -516,14 +516,16 @@ fun Shell(onSignOut: () -> Unit) {
     val shellCtx = LocalContext.current
     // 2026-12-19：底栏 Dock 参数走 iOS/Android 共用的 /v1/theme/bubble 的 dock 段
     // （圆角/高度/玻璃透明度/描边/选中缩放），默认与协议缺省值一致。
-    var dockTheme by remember { mutableStateOf(com.aevis.android.ui.bubble.BubbleThemeRepository.cached().dock) }
+    var shellTheme by remember { mutableStateOf(com.aevis.android.ui.bubble.BubbleThemeRepository.cached()) }
+    val dockTheme = shellTheme.dock
+    val shellTransition = shellTheme.transition
     LaunchedEffect(Unit) {
         val t = withContext(Dispatchers.IO) {
             runCatching {
                 com.aevis.android.ui.bubble.BubbleThemeRepository.loadBlocking(shellCtx, "")
             }.getOrElse { com.aevis.android.ui.bubble.BubbleThemeRepository.cached() }
         }
-        dockTheme = t.dock
+        shellTheme = t
     }
 
     /** 统一提示：恢复完只弹**一条** Toast（2026-11-16，121）。
@@ -1010,13 +1012,13 @@ fun Shell(onSignOut: () -> Unit) {
                             // 之前的 1/12 宽横移被否掉了。改成**零位移**的淡 + 微缩放，
                             // 真正的主体动作交给内容层的 `motionAppear`（糊 → 清）。
                             (
-                                fadeIn(tween(200, easing = Motion.easeOut)) +
+                                fadeIn(tween(shellTransition.fadeContent.durationMs.coerceIn(120, 400), easing = Motion.easeOut)) +
                                     scaleIn(
                                         initialScale = 0.985f,
                                         animationSpec = tween(220, easing = Motion.easeOut)
                                     )
                                 ).togetherWith(
-                                    fadeOut(tween(120)) +
+                                    fadeOut(tween((shellTransition.fadeContent.durationMs * 2 / 3).coerceIn(80, 300))) +
                                         scaleOut(
                                             targetScale = 0.995f,
                                             animationSpec = tween(120, easing = Motion.easeIn)
@@ -1031,7 +1033,8 @@ fun Shell(onSignOut: () -> Unit) {
                       Box(
                           Modifier.fillMaxSize().motionAppear(
                               fromBlur = 12.dp, fromScale = 0.99f,
-                              fromOffsetYDp = 0f, durationMillis = 220
+                              fromOffsetYDp = 0f,
+                              durationMillis = shellTransition.fadeContent.durationMs.coerceIn(120, 400)
                           )
                       ) {
                         PageBackdrop {
