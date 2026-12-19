@@ -125,8 +125,9 @@ object FontStore {
     /** 当前字体文件；没选/文件丢了返回目录下的占位 File（**可能不存在**）。*/
     fun currentFile(ctx: Context): File {
         val id = currentId(ctx)
-        if (id.isBlank()) return File(dir(ctx), "")
-        return fileFor(ctx, id) ?: File(dir(ctx), "")
+        // 占位文件必须**不存在**（不能是目录本身，否则调用方按 exists()/length() 判断会误中）
+        if (id.isBlank()) return File(dir(ctx), "no-font-selected")
+        return fileFor(ctx, id) ?: File(dir(ctx), "no-font-selected")
     }
 
     /** 无参版：老调用（DiaryScreen）还在用，内部走 `init` 记下的 Context。*/
@@ -202,7 +203,11 @@ object FontStore {
     /** 当前字体包成 Compose 的 FontFamily；同上，拿不到就 null。*/
     fun fontFamily(ctx: Context): FontFamily? {
         val f = currentFile(ctx)
-        if (!f.exists() || f.length() < 1024) return null
+        // 2026-12-19 修启动闪退：没选自定义字体时 `currentFile` 返回的是
+        // `files/fonts` **目录本身**，目录 length 往往 >1024 → 之前会把它当字体交给
+        // Compose，渲染第一帧就抛 "Could not load font"（12-14 的 234 版崩溃栈）。
+        // 必须确认是普通文件才解码。
+        if (!f.isFile || f.length() < 1024) return null
         return runCatching { FontFamily(Font(f)) }.getOrNull()
     }
 

@@ -48,6 +48,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
@@ -55,6 +56,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -62,10 +65,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.sp
 import com.aevis.android.BuildConfig
 import com.aevis.android.R
@@ -419,17 +424,13 @@ fun Shell(onSignOut: () -> Unit) {
     // 2026-11-15 用户：「发现页的话就没必要了」→ 去掉，只留三个
     // 2026-11-25：chat flag 关时隐藏「聊天」tab；主页 + 我永远在。
     val chatTabOn = Api.featureEnabled("chat")
-    // 2026-12-17 照壳（mempan `MainActivity` 5 tab）：主页 / 聊天 / 动态 / 音乐 / 设置。
-    // · 聊天、音乐受现有云端功能开关控制 —— 关掉就整格不出现，不留空白；
-    // · 动态：后端 `aevis_feature_def.py` 没有 moments 开关，属于本地功能，常驻；
-    // · 设置：原「我」tab，入口位置对齐 mempan 底栏最后一格。
-    val musicTabOn = Api.featureEnabled("music")
-    val tabs = remember(flagVer, chatTabOn, musicTabOn) {
+    // 2026-12-19 回 iOS 口径（MainTabView 3 tab）：主页 / 聊天(开关) / 设置。
+    // 动态、音乐不再占底栏 —— 从主页入口进（Android 的音乐/动态二级页仍保留）；
+    // 用户原话：「UI 不是照搬，根据我们的 iOS 进行删减或增加」。
+    val tabs = remember(flagVer, chatTabOn) {
         buildList {
             add(Tab("home", "主页"))
             if (chatTabOn) add(Tab("chat", "聊天"))
-            add(Tab("moments", "动态"))
-            if (musicTabOn) add(Tab("music", "音乐"))
             add(Tab("settings", "设置"))
         }
     }
@@ -446,6 +447,11 @@ fun Shell(onSignOut: () -> Unit) {
     // BUG-B：Dock 的**实测高度**（不写死 96dp）—— 首页内容要让它，不然名字被压住
     var dockHeight by remember { mutableStateOf(0.dp) }
     val dockDensity = androidx.compose.ui.platform.LocalDensity.current
+    // 2026-12-19：Dock 改玻璃材质 —— 取「背后那块已预模糊的背景」+ Dock 自己在窗口里的位置
+    var dockGlassPos by remember { mutableStateOf(Offset.Zero) }
+    val dockConf = LocalConfiguration.current
+    val dockScreenW = with(dockDensity) { dockConf.screenWidthDp.dp.toPx() }
+    val dockScreenH = with(dockDensity) { dockConf.screenHeightDp.dp.toPx() }
 
     // ---------- 更新检查（2026-11-16）----------
     // 之前打的是 `/v1/app/version`（服务端没这个路径，永远 404）→ **从来没弹过更新**。
@@ -875,12 +881,36 @@ fun Shell(onSignOut: () -> Unit) {
                             Modifier.fillMaxWidth()
                                 .height(dockTheme.heightDp.dp.coerceIn(56.dp, 80.dp))
                                 .clip(squircle(dockTheme.cornerDp.dp))
-                                // 2026-11-24「Dock 怪怪的」：非玻璃模式下也用语义磨砂底，
-                                // 跟弹窗/卡片一套质感，不再是突兀的一条实色胶囊。
-                                .background(
-                                    (dockSkin?.barFill ?: frostedSheetColor())
-                                        .copy(alpha = dockTheme.glassOpacity.coerceIn(0.5f, 1f))
-                                )
+                                // 2026-12-19：**玻璃材质** —— 跟 GlassSurface 同一套：
+                                // 背后那张预模糊背景按窗口坐标截一块贴上来，再盖一层半透明膜 + 描边。
+                                .onGloballyPositioned { dockGlassPos = it.positionInWindow() }
+                                .drawBehind {
+                                    val b = AppBackdropCache.blurred
+                                    if (b != null && dockScreenW > 0f && dockScreenH > 0f) {
+                                        val sx = b.width / dockScreenW
+                                        val sy = b.height / dockScreenH
+                                        drawImage(
+                                            image = b.asImageBitmap(),
+                                            srcOffset = IntOffset(
+                                                (dockGlassPos.x * sx).toInt().coerceAtLeast(0),
+                                                (dockGlassPos.y * sy).toInt().coerceAtLeast(0)
+                                            ),
+                                            srcSize = IntSize(
+                                                (size.width * sx).toInt().coerceAtLeast(1),
+                                                (size.height * sy).toInt().coerceAtLeast(1)
+                                            ),
+                                            dstOffset = IntOffset.Zero,
+                                            dstSize = IntSize(
+                                                size.width.toInt(), size.height.toInt()
+                                            )
+                                        )
+                                    }
+                                    // 玻璃膜：明色偏白（主题 glassOpacity 控制厚度）
+                                    drawRect(
+                                        (dockSkin?.barFill ?: Color.White)
+                                            .copy(alpha = dockTheme.glassOpacity.coerceIn(0.35f, 0.95f))
+                                    )
+                                }
                                 // 照壳：白底/磨砂 + 1dp 暖灰描边（#EEEBE4）
                                 .border(
                                     1.dp,
@@ -1959,6 +1989,8 @@ private fun HomeTab(
     var qqGroupAsk by remember { mutableStateOf(false) }
     // 主页公告（2026-12-12，热配置 `homeUi.notice` / `welcome`）：关掉只在**本次运行**生效
     var noticeClosed by remember { mutableStateOf(false) }
+    // 2026-12-19：用量卡折叠态（iOS HomeView 12-14 版：折叠只留标题 + 细条）
+    var usageExpanded by remember { mutableStateOf(true) }
     val qqScope = rememberCoroutineScope()
 
     // 2026-12-12（Phase 2）：回前台重拉云端数据的信号。**先读值再当 key**，
@@ -2023,99 +2055,62 @@ private fun HomeTab(
             .padding(bottom = bottomInset + 28.dp)   // 180：16 → 28，最后一行与 Dock 至少留 20dp
     ) {
 
-        // ---------- 顶部浮层栏 homeTopBar（2026-12-19 照壳忆伴 §3.2：46dp 图标行） ----------
-        // 左：工具 / 站内信 / 外观；右：模型 / 设置（对应 mempan 的 docs/support/decor + announcement/settings）
-        EnterOnce("home-topbar", 0) {
-            Row(
-                Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HomeTopIcon(R.drawable.ic_set_sliders) { onOpenPage("tools") }
-                HomeTopIcon(R.drawable.ic_row_bell) { onOpenPage("inbox") }
-                HomeTopIcon(R.drawable.ic_set_layers) { onOpenPage("settings") }
-                Spacer(Modifier.weight(1f))
-                // 保留原来的手动刷新（回忆伴的 topbar 没有，但用户之前加过，别丢）
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).tapable { com.aevis.android.core.CloudSync.bump() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("↻", fontSize = 17.sp, color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Medium)
-                }
-                HomeTopIcon(R.drawable.ic_row_chart) { onOpenPage("models") }
-                HomeTopIcon(R.drawable.ic_set_shield) { onOpenSettings() }
-            }
-        }
-
-        // ---------- 个人资料头（mempan homeProfileEntry：22sp 粗体名 + 会员徽章 + 天气行 + 编辑资料胶囊 + 54dp 头像在右） ----------
-        EnterOnce("home-profile", 0) {
-            val envLine = runCatching {
+        // ---------- 顶部问候（2026-12-19 回 iOS HomeView.greeting） ----------
+        // 头像在左（点开个人资料）、昵称 18sp 粗体 +「今天想聊点什么？」、
+        // 右侧天气胶囊 + 签到按钮（iOS 顶栏那颗日历勾）。mempan 的图标顶栏/资料头/搜索框全部撤掉。
+        EnterOnce("home-greeting", 0) {
+            val envChip = runCatching {
                 com.aevis.android.core.RealityEnv.envText()
                     .substringBefore("。").removePrefix("当前环境：")
-            }.getOrDefault("").ifBlank { tr("在线") }
-            val memberLabel = me?.membership.orEmpty().let { v ->
-                val s = v.trim().lowercase()
-                if (s.isEmpty() || s == "free" || s == "none" || s == "basic" || s == "0") "" else tr("会员")
-            }
+            }.getOrDefault("")
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            me?.nickname?.ifBlank { tr("我") } ?: tr("我"),
-                            fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (memberLabel.isNotBlank()) {
-                            Spacer(Modifier.width(8.dp))
-                            Row(
-                                Modifier.height(20.dp).clip(CircleShape)
-                                    .background(V2.accent.copy(alpha = 0.12f))
-                                    .padding(horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(memberLabel, fontSize = 11.sp, color = V2.accentDeep)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        envLine, fontSize = 13.sp, color = ink.copy(alpha = 0.55f),
-                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        Modifier.height(24.dp).clip(CircleShape).background(V2.searchSurface)
-                            .tapable { onOpenPage("account") }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(tr("编辑资料"), fontSize = 11.sp, color = ink.copy(alpha = 0.6f))
-                    }
+                Box(Modifier.clip(CircleShape).tapable { onOpenPage("account") }) {
+                    Avatar(me?.avatar.orEmpty(), me?.nickname?.ifBlank { "我" } ?: "我", 54.dp)
                 }
                 Spacer(Modifier.width(12.dp))
-                Avatar(me?.avatar.orEmpty(), me?.nickname?.ifBlank { "我" } ?: "我", 54.dp)
-            }
-        }
-
-        // ---------- 搜索框（mempan homeSearchField：36dp 胶囊，点击进聊天列表搜索） ----------
-        EnterOnce("home-search", 0) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = V2.gutter)
-                    .padding(top = 10.dp, bottom = 4.dp)
-                    .height(36.dp).clip(CircleShape).background(V2.searchSurface)
-                    .tapable { onOpenChatList() }
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_search), null,
-                    tint = ink.copy(alpha = 0.45f), modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(tr("搜索聊天记录"), fontSize = 13.sp, color = ink.copy(alpha = 0.45f))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        me?.nickname?.ifBlank { tr("我") } ?: tr("我"),
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        tr("今天想聊点什么？"), fontSize = 12.sp,
+                        color = ink.copy(alpha = 0.55f), maxLines = 1
+                    )
+                }
+                if (envChip.isNotBlank()) {
+                    Row(
+                        Modifier.height(28.dp).clip(CircleShape).background(V2.searchSurface)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            envChip, fontSize = 11.sp, color = ink.copy(alpha = 0.6f),
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 96.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+                if (Api.featureEnabled("growth")) {
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape)
+                            .background(V2.searchSurface)
+                            .tapable { onOpenPage("checkin") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_row_bell), null,
+                            tint = ink.copy(alpha = 0.62f),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -2158,179 +2153,167 @@ private fun HomeTab(
             }
         }
 
-        // ---------- 用量额度卡（2026-11-24 对标参考图重做）----------
-        // 大数字 = 剩余百分比；横条满时蓝色渐变、用掉部分变灰、猫头随剩余量滑动；
-        // 免费用量条数 + 重置时间单独一行；墨点是独立单位，拆开显示、不参与本周额度。
+        // ---------- 用量卡（2026-12-19 回 iOS 12-14 版设计语言）----------
+        // iOS 那边用户原话：「改成我们自己的，太模拟别人也不好」——
+        // 猫头 / 黄色胶囊 / 52pt 大数字都撤掉：本周用量 + 详情 → 圆环 + 三行说明 + 4dp 细条 + 墨点行。
         EnterOnce("home-usage", 1) {
         V2Card(Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)) {
-            // 标题行 + 两个入口胶囊
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // 2026-12-19 照壳忆伴 usageTitle：15sp 主文字（原来 13sp 次文字）
-                Text(tr("用量额度"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    color = ink)
-                Icon(
-                    painterResource(R.drawable.ic_chevron), null,
-                    tint = ink.copy(alpha = 0.35f), modifier = Modifier.size(14.dp)
-                )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.clip(squircle(10.dp))
+                        .tapable { usageExpanded = !usageExpanded }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        tr("本周用量"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        color = ink.copy(alpha = 0.55f), letterSpacing = 0.5.sp
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Icon(
+                        painterResource(R.drawable.ic_chevron), null,
+                        tint = ink.copy(alpha = 0.45f),
+                        modifier = Modifier.size(11.dp).rotate(if (usageExpanded) 180f else 0f)
+                    )
+                }
                 Spacer(Modifier.weight(1f))
-                // 2026-11-25：会员 / 商城入口按 flag 门禁（默认关）
-                if (Api.featureEnabled("member")) {
-                    // 用量提升：黄底猫头 —— 2026-12-04 改成跳**额度**分类（用户反对跳会员）
+                // 「详情」小胶囊：member+shop 才出现（iOS 同口径），点进额度分类
+                if (Api.featureEnabled("member") && Api.featureEnabled("shop")) {
                     Row(
-                        Modifier.clip(squircle(9.dp))
-                            .background(Color(0xFFFFD66B))
+                        Modifier.height(26.dp).clip(CircleShape)
+                            .background(V2.accent.copy(alpha = 0.10f))
                             .tapable { onOpenPage("mallquota") }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            painterResource(R.drawable.ic_cat_line), null,
-                            tint = Color(0xFF6B4E00), modifier = Modifier.size(15.dp)
+                        Text(
+                            tr("详情"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
+                            color = V2.accent
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text(tr("用量提升"), fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold, color = Color(0xFF4A3600))
+                        Spacer(Modifier.width(3.dp))
+                        Icon(
+                            painterResource(R.drawable.ic_chevron_right), null,
+                            tint = V2.accent, modifier = Modifier.size(10.dp)
+                        )
                     }
-                    Spacer(Modifier.width(6.dp))
                 }
-                if (Api.featureEnabled("shop")) {
-                    // 按次计费：黄底 + NEW 红标，跳商城「按次」tab
-                    Box(
-                        Modifier.clip(squircle(9.dp))
-                            .background(Color(0xFFFFD66B))
-                            .tapable { onOpenPage("mallcall") }
-                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(tr("按次计费"), fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold, color = Color(0xFF4A3600))
-                            Spacer(Modifier.width(4.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+
+            val q = quota
+            if (usageExpanded) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    // ② 96dp 圆环：剩余百分比在环心（真实来自 /v1/quota/state）
+                    Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                            val strokeW = 10.dp.toPx()
+                            val r = (size.minDimension - strokeW) / 2f
+                            drawCircle(
+                                color = Color(0xFFE6E6E8), radius = r,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(strokeW)
+                            )
+                            val sweep = (q?.leftPct ?: 0).coerceIn(0, 100)
+                            if (sweep > 0) {
+                                // 墨色角向渐变（accentDeep → accentLift），从 12 点顺时针画
+                                drawArc(
+                                    brush = androidx.compose.ui.graphics.Brush.sweepGradient(
+                                        listOf(V2.accentDeep, V2.accentLift, V2.accentDeep)
+                                    ),
+                                    startAngle = -90f,
+                                    sweepAngle = sweep / 100f * 360f,
+                                    useCenter = false,
+                                    topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                                    size = androidx.compose.ui.geometry.Size(
+                                        size.width - strokeW, size.height - strokeW
+                                    ),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                        width = strokeW,
+                                        cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                    )
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                "NEW", fontSize = 7.5.sp, fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.clip(squircle(4.dp))
-                                    .background(Color(0xFFE5484D))
-                                    .padding(horizontal = 3.dp, vertical = 1.dp)
+                                if (q != null) "${q.leftPct}%" else "—",
+                                fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = ink
+                            )
+                            Text(tr("剩余"), fontSize = 10.5.sp, color = ink.copy(alpha = 0.55f))
+                        }
+                    }
+                    Spacer(Modifier.width(18.dp))
+                    // 环右侧三行：已用 / 本周额度（token 当量）/ 重置时间
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (q != null) tr("已用 %d%%", q.percent) else tr("已用 —"),
+                            fontSize = 13.sp, color = ink.copy(alpha = 0.55f)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val leftTokens = q?.tokensLeft ?: 0
+                        Text(
+                            when {
+                                q == null -> tr("本周额度 —")
+                                leftTokens > 0 -> tr(
+                                    "本周额度剩 %d%% · 约 %d 万 token",
+                                    q.leftPct, leftTokens / 10000
+                                )
+                                else -> tr("本周额度剩 %d%%", q.leftPct)
+                            },
+                            fontSize = 13.sp, color = ink, lineHeight = 18.sp
+                        )
+                        val reset = q?.resetAt.orEmpty()
+                        if (reset.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                tr("%s 重置", reset), fontSize = 12.sp,
+                                color = ink.copy(alpha = 0.45f), maxLines = 1
                             )
                         }
                     }
                 }
+                Spacer(Modifier.height(12.dp))
             }
-            Spacer(Modifier.height(12.dp))
 
-            // 大数字：剩余百分比（真实来自 quota；取不到显示「—」）
-            val q = quota
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Text(
-                    if (q != null) "${q.leftPct}%" else "—",
-                    fontSize = 40.sp, fontWeight = FontWeight.Bold,
-                    color = ink, letterSpacing = (-2).sp
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    if (q != null) tr("已用 %d%%", q.percent) else tr("额度暂时取不到"),
-                    fontSize = 11.5.sp, color = ink.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(bottom = 7.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-
-            // 横条：满（剩余 100%）蓝色渐变满色；已用部分变灰；猫头末端随剩余量滑动
-            val leftFrac = if (q != null) (q.leftPct.coerceIn(0, 100)) / 100f else 1f
-            BoxWithConstraints(
-                Modifier.fillMaxWidth().height(12.dp)
-                    .clip(squircle(7.dp))
-                    .background(ink.copy(alpha = 0.10f))
+            // ③ 4dp 细条：同一组墨色线性渐变（不挂任何徽章）
+            val leftFrac = if (q != null) (q.leftPct.coerceIn(0, 100)) / 100f else 0f
+            Box(
+                Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
+                    .background(Color(0xFFE6E6E8))
             ) {
-                // 用掉的部分（右侧）灰色：整条是灰底，左侧覆盖蓝色渐变 = 剩余
-                Box(
-                    Modifier.fillMaxWidth(leftFrac).fillMaxHeight()
-                        .clip(squircle(7.dp))
-                        .background(
-                            androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                listOf(Color(0xFF6FA8E8), Color(0xFF9B8AF0))
+                if (leftFrac > 0f) {
+                    Box(
+                        Modifier.fillMaxWidth(leftFrac).fillMaxHeight().clip(CircleShape)
+                            .background(
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    listOf(V2.accentDeep, V2.accentLift)
+                                )
                             )
-                        )
-                )
-                // 猫头终点：随剩余量滑动
-                Icon(
-                    painterResource(R.drawable.ic_cat_line), null,
-                    tint = Color.White,
-                    modifier = Modifier
-                        .offset(x = with(LocalDensity.current) {
-                            (maxWidth * leftFrac).toPx().toDp() - 14.dp
-                        }.coerceAtLeast(0.dp))
-                        .size(14.dp)
-                        .align(Alignment.CenterStart)
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-
-            // 底部：左 = 本周额度剩余百分比 + token 当量，右 = 重置时间（取不到不显示）
-            // 2026-11-27 用户：「额度是百分比，按 token 来，和模型」——
-            // 百分比是进度真源，token 是当量参考；条数口径已废弃（随模型浮动太大）。
-            val leftTokens = q?.tokensLeft ?: 0
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    when {
-                        q == null -> tr("本周额度 —")
-                        leftTokens > 0 -> tr(
-                            "本周额度剩 %d%% · 约 %d 万 token",
-                            q.leftPct, leftTokens / 10000
-                        )
-                        else -> tr("本周额度剩 %d%%", q.leftPct)
-                    },
-                    fontSize = V2.tiny, color = ink.copy(alpha = 0.62f)
-                )
-                Spacer(Modifier.weight(1f))
-                val reset = q?.resetAt.orEmpty()
-                if (reset.isNotEmpty()) {
-                    Text(
-                        tr("%s 重置", reset),
-                        fontSize = V2.micro, color = ink.copy(alpha = 0.42f)
                     )
                 }
             }
 
-            // 墨点：独立单位，拆开显示，不参与本周额度计算
-            HorizontalDivider(
-                Modifier.padding(vertical = 10.dp),
-                thickness = 0.5.dp, color = ink.copy(alpha = 0.08f)
-            )
-            if (Api.featureEnabled("shop")) {
+            if (usageExpanded) {
+                HorizontalDivider(
+                    Modifier.padding(vertical = 10.dp),
+                    thickness = 0.5.dp, color = ink.copy(alpha = 0.08f)
+                )
+                // ④ 墨点行：独立单位，不参与本周额度；点进商城墨点分类
+                val balanceLine = if (points > 0)
+                    tr("%s 余额 %d", com.aevis.android.core.HotConfig.pointsName(), points)
+                else tr("%s 余额 —", com.aevis.android.core.HotConfig.pointsName())
                 Row(
                     Modifier.fillMaxWidth().tapable { onOpenPage("mallpt") },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 2026-12-12：货币名走热配置 `texts.pointsName`，后台改名这里跟着改
+                    InkDot(11.dp)
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        tr("%s 余额", com.aevis.android.core.HotConfig.pointsName()),
-                        fontSize = V2.tiny, color = ink.copy(alpha = 0.55f)
+                        if (points > 0 && q != null && q.estMessages > 0)
+                            balanceLine + tr(" · 约还能聊 %d 条（独立单位）", q.estMessages)
+                        else balanceLine,
+                        fontSize = 11.5.sp, color = ink.copy(alpha = 0.55f),
+                        maxLines = 1, modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.weight(1f))
-                    // 2026-12-11：「小鱼干」改「墨点」，数字旁边统一挂那颗小墨点
-                    InkDot(16.dp)
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        if (points >= 0) "$points" else "—",
-                        fontSize = V2.sub, fontWeight = FontWeight.SemiBold,
-                        color = pointAccentColor()
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    // 2026-12-19 照壳忆伴 usageRecharge：「去充值」软绿小按钮
-                    if (Api.featureEnabled("member")) {
-                        Box(
-                            Modifier.clip(CircleShape).background(V2.brandSoft)
-                                .tapable { onOpenPage("recharge") }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                tr("去充值"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                                color = V2.accentDeep
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                    }
                     Icon(
                         painterResource(R.drawable.ic_chevron_right), null,
                         tint = ink.copy(alpha = 0.3f), modifier = Modifier.size(14.dp)
@@ -2340,67 +2323,33 @@ private fun HomeTab(
         }
         }
 
-        Spacer(Modifier.height(16.dp))
-
-        // ---------- 服务 ----------
+        // ---------- 服务（2026-12-19 按 iOS HomeView serviceItems 的顺序与开关） ----------
+        // iOS 固定次序：商城 → 人设广场 → 表情包 → 导入 DeepSeek → 音乐 → 会员 → 群聊 → 工具 → 宣传活动 → 邀请
+        // Android 独有（iOS 没有对应页）：日记 / 模型 / 云空间 / 字体 / 更多，排在后面。
         EnterOnce("home-service", 2) {
         SectionTitle(tr("服务"))
         V2Card(Modifier.padding(horizontal = V2.gutter)) {
-            // 2026-12-11：先按功能开关过滤出可见项，再交给 HomeIconGrid 自动重排。
-            // 关闭任意项后剩余项自动前移补位、均分整行，不留空洞。
-            // 路由口径：`mall` = 商城、`plaza` = 广场、`cloud` = 云空间。
-            //
-            // 2026-12-12：**再叠一层后台热配置**（`hotcfg.homeUi.services`）。
-            // key 必须与后端一致；后端没配这一段时 [applyHomeUi] 原样返回默认，
-            // 所以「后台没动过」= 现在这排样子，一点不变。
             val serviceItems = mutableListOf<HomeServiceItem>()
-            if (Api.featureEnabled("shop"))
+            if (Api.featureEnabled("shop")) {
                 serviceItems.add(HomeServiceItem("shop", tr("商城"), R.drawable.ic_tab_contacts, dog = DogIcon.Shop) { onOpenPage("mall") })
-            // 2026-12-12：用户「头像框啥的你就先去掉，因为这个功能我们现在不上」——
-            // 首页「装扮」（`look` → chatlook）整块入口删除。气泡外观属于**聊天内**，
-            // 仍在「我 → 聊天配置」「设置 → 气泡与配色」里，不算个人资料装扮。
-            serviceItems.add(HomeServiceItem("diary", tr("日记"), R.drawable.ic_row_diary) { onOpenPage("diary") })
-            if (Api.featureEnabled("modelStatus"))
-                serviceItems.add(HomeServiceItem("models", tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
-            serviceItems.add(HomeServiceItem("cloud", tr("云空间"), R.drawable.ic_row_layers) { onOpenPage("cloud") })
-            // 2026-12-11：用户「在我们主页就是单独做一个工具，这个东西它是所有全局的」
-            serviceItems.add(HomeServiceItem("tools", tr("工具"), R.drawable.ic_set_sliders, dog = DogIcon.Tools) { onOpenPage("tools") })
-            // 「会员」跟「商城」进同一个页面（商城第一段就是会员）
-            if (Api.featureEnabled("member"))
-                serviceItems.add(HomeServiceItem("member", tr("会员"), R.drawable.ic_row_persona, dog = DogIcon.Member) { onOpenPage("mall") })
-            serviceItems.add(HomeServiceItem("font", tr("字体"), R.drawable.ic_row_emoji) { onOpenPage("font") })
-            // 2026-12-11 用户：「有些功能可以在主页那个服务那里去加，知道吗？」
-            // 四项都放在原有项**之后**，不打乱上面已经习惯了的位置；
-            // 每项各挂自己的开关，后台关掉就自动补位（HomeIconGrid 会重排）。
-            if (Api.featureEnabled("stickers"))
+            }
+            if (Api.featureEnabled("plaza") || Api.featureEnabled("stickers")) {
+                serviceItems.add(HomeServiceItem("plaza", tr("人设广场"), R.drawable.ic_tab_contacts, dog = DogIcon.Plaza) { onOpenPage("plaza") })
+            }
+            if (Api.featureEnabled("stickers")) {
                 serviceItems.add(HomeServiceItem("emojiPack", tr("表情包"), R.drawable.ic_row_emoji, dog = DogIcon.Emoji) { onOpenPage("emojipack") })
-            if (Api.featureEnabled("invite"))
-                serviceItems.add(HomeServiceItem("invite", tr("邀请好友"), R.drawable.ic_row_addfriend, dog = DogIcon.Invite) { onOpenPage("invite") })
-            if (Api.featureEnabled("growth"))
-                serviceItems.add(HomeServiceItem("promo", tr("宣传活动"), R.drawable.ic_row_bolt) { onOpenPage("promotion") })
-            if (Api.featureEnabled("chat"))
+            }
+            if (Api.featureEnabled("chat")) {
                 serviceItems.add(HomeServiceItem("deepseekImport", tr("导入 DeepSeek"), R.drawable.ic_import, dog = DogIcon.ImportDeepSeek) { onOpenPage("importdeepseek") })
-            // 「更多」是基础设置入口，保持可达（里面有线路状态）
-            serviceItems.add(HomeServiceItem("more", tr("更多"), R.drawable.ic_row_status) { onOpenPage("settingsmore") })
-            HomeIconGrid(applyHomeUi(serviceItems))
-        }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // ---------- 发现 ----------
-        SectionTitle(tr("发现"))
-        V2Card(Modifier.padding(horizontal = V2.gutter)) {
-            // 2026-12-11：同样按开关过滤后自动重排，关闭项不留空缺。
-            // 2026-12-12：跟「服务」一样叠一层 `homeUi.services`（`plaza` / `group` 就在后端默认表里）
-            val discoverItems = mutableListOf<HomeServiceItem>()
-            if (Api.featureEnabled("plaza"))
-                discoverItems.add(HomeServiceItem("plaza", tr("广场"), R.drawable.ic_tab_contacts, dog = DogIcon.Plaza) { onOpenPage("plaza") })
-            discoverItems.add(HomeServiceItem("moments", tr("朋友圈"), R.drawable.ic_tab_chat) { onOpenPage("moments") })
-            if (Api.featureEnabled("growth"))
-                discoverItems.add(HomeServiceItem("checkin", tr("签到"), R.drawable.ic_row_bell) { onOpenPage("checkin") })
-            // 群聊：2026-11-28 接上后台配置的官方群（群号 → mqqapi，链接 → 浏览器）
-            discoverItems.add(HomeServiceItem("group", tr("群聊"), R.drawable.ic_tab_chat) {
+            }
+            if (Api.featureEnabled("music")) {
+                serviceItems.add(HomeServiceItem("music", tr("音乐"), R.drawable.ic_row_music, dog = DogIcon.Music) { onOpenPage("music") })
+            }
+            if (Api.featureEnabled("member")) {
+                serviceItems.add(HomeServiceItem("member", tr("会员"), R.drawable.ic_row_persona, dog = DogIcon.Member) { onOpenPage("mall") })
+            }
+            // 群聊（iOS 口径：进官方 QQ 群；没配群号/链接才弹说明）
+            serviceItems.add(HomeServiceItem("qq", tr("群聊"), R.drawable.ic_tab_chat, dog = DogIcon.Qq) {
                 qqScope.launch {
                     val g = withContext(Dispatchers.IO) {
                         runCatching { Api.qqStatus()?.qqGroup }.getOrNull().orEmpty()
@@ -2417,7 +2366,6 @@ private fun HomeTab(
                         homeCtx.startActivity(Intent(Intent.ACTION_VIEW, uri))
                     }.isSuccess
                     if (!ok) {
-                        // 没装 QQ / 深链被拦：退化成浏览器打开
                         val web = if (g.startsWith("http")) g
                         else "https://qun.qq.com/m/qun/qunmanage/index.html?gc=" + g
                         runCatching { homeCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web))) }
@@ -2425,63 +2373,22 @@ private fun HomeTab(
                     }
                 }
             })
-            HomeIconGrid(applyHomeUi(discoverItems))
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // ---------- 好友（2026-11-16 改成一行一个）----------
-        // 用户：横排头像只看得见小字，认不出谁是谁 → 换成聊天列表那种行：
-        // 44dp 头像 + 名字（15sp Medium）+ chevron，行高 60dp，卡内 0.5dp 分割线。
-        // 最多 5 行，多的收成「查看全部 N 个 →」（跳到聊天 tab）。
-        if (chatTabOn && persons.isNotEmpty()) {
-            SectionTitle(tr("好友"))
-            V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
-                persons.take(5).forEachIndexed { i, p ->
-                    if (i > 0) Box(
-                        Modifier.fillMaxWidth().height(0.5.dp)
-                            .background(ink.copy(alpha = 0.07f))
-                    )
-                    Row(
-                        // 116：60dp 是"正常字号下的好看高度"，改成最小高度 + 上下留白，
-                        // 系统字号拉满时两行字才不会被裁掉。
-                        Modifier.fillMaxWidth().heightIn(min = 60.dp)
-                            .tapable { onOpenPage("chat:" + p.id) }
-                            .padding(horizontal = V2.gutter, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PersonaAvatar(p.id, p.avatar, p.name, 44.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            p.name, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                            maxLines = 1, modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            painterResource(R.drawable.ic_row_chevron), null,
-                            tint = ink.copy(alpha = 0.25f),
-                            modifier = Modifier.size(14.dp).rotate(180f)
-                        )
-                    }
-                }
-                if (persons.size > 5) {
-                    Box(
-                        Modifier.fillMaxWidth().height(0.5.dp)
-                            .background(ink.copy(alpha = 0.07f))
-                    )
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .tapable { onOpenChatList() }
-                            .padding(horizontal = V2.gutter, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            tr("查看全部 %d 个 →", persons.size),
-                            fontSize = V2.tiny, color = V2.accent,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
+            serviceItems.add(HomeServiceItem("tools", tr("工具"), R.drawable.ic_set_sliders, dog = DogIcon.Tools) { onOpenPage("tools") })
+            if (Api.featureEnabled("growth")) {
+                serviceItems.add(HomeServiceItem("promo", tr("宣传活动"), R.drawable.ic_row_bolt) { onOpenPage("promotion") })
             }
+            if (Api.featureEnabled("invite")) {
+                serviceItems.add(HomeServiceItem("invite", tr("邀请好友"), R.drawable.ic_row_addfriend, dog = DogIcon.Invite) { onOpenPage("invite") })
+            }
+            // —— Android 独有（iOS 无对应页，但功能仍要可达）——
+            serviceItems.add(HomeServiceItem("diary", tr("日记"), R.drawable.ic_row_diary) { onOpenPage("diary") })
+            if (Api.featureEnabled("modelStatus"))
+                serviceItems.add(HomeServiceItem("models", tr("模型"), R.drawable.ic_row_chart) { onOpenPage("models") })
+            serviceItems.add(HomeServiceItem("cloud", tr("云空间"), R.drawable.ic_row_layers) { onOpenPage("cloud") })
+            serviceItems.add(HomeServiceItem("font", tr("字体"), R.drawable.ic_row_emoji) { onOpenPage("font") })
+            serviceItems.add(HomeServiceItem("more", tr("更多"), R.drawable.ic_row_status) { onOpenPage("settingsmore") })
+            HomeIconGrid(applyHomeUi(serviceItems))
+        }
         }
 
         Spacer(Modifier.height(28.dp))
