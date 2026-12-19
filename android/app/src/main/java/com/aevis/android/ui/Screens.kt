@@ -1540,6 +1540,7 @@ private fun SubPageHost(
         )
         // 2026-12-19：帮助二级页（App 内常见问题 / 客服 / 协议），不再跳浏览器 support.html
         route == "help" -> HelpScreen(onBack = back)
+        route == "merge" -> MergeAccountScreen(onBack = back, onDone = { back() })
         route == "minimax" -> MiniMaxVoiceScreen(onBack = back)
         route == "changes" -> ChangeLogScreen(onBack = back)
         // 2026-12-19：锁 APP（无障碍 + 悬浮接管窗）
@@ -3645,6 +3646,10 @@ private fun MeTab(
             MeRow(R.drawable.ic_info, "记录", tr("更新记录")) { onOpenPage("changes") }
             MeDivider()
             // 2026-12-19：帮助二级页（常见问题 / 客服 / 协议），App 内自带，不再跳浏览器
+            MeRow(R.drawable.ic_set_person, "合并账号", tr("把当前 QQ 绑定并到老账号")) {
+                onOpenPage("merge")
+            }
+            MeDivider()
             MeRow(R.drawable.ic_info, "帮助与文档", tr("常见问题、客服联系方式")) {
                 onOpenPage("help")
             }

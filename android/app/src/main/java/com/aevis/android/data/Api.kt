@@ -342,6 +342,20 @@ object Api {
             d.optString("msg").ifEmpty { json.optString("msg").ifEmpty { "重置失败" } }, http)
     }
 
+    /** 2026-12-19：合并账号 —— 把当前账号的 QQ 绑定并到老账号（老账号的手机号/邮箱 + 密码）。 */
+    fun mergeAccount(identifier: String, password: String): AuthResult {
+        val (http, json) = post("/v1/auth/account/merge",
+            JSONObject().put("identifier", identifier.trim()).put("password", password), null)
+        if (http !in 200..299) return AuthResult(false, json.optString("msg").ifEmpty { "网络异常（$http）" }, http)
+        val d = json.optJSONObject("data") ?: json
+        val tok = d.optString("token").ifEmpty { json.optString("token") }
+        if (tok.isNotEmpty()) {
+            save(tok, d.optString("email"), d.optString("uid"))
+            return AuthResult(true)
+        }
+        return AuthResult(false, d.optString("msg").ifEmpty { json.optString("msg").ifEmpty { "合并失败" } }, http)
+    }
+
     /**
      * QQ 登录（2026-11-16，97）：SDK 拿到的 `access_token` + `openid` 交给服务端校验。
      *
