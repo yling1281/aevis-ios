@@ -514,6 +514,17 @@ fun Shell(onSignOut: () -> Unit) {
     var showRecoverSheet by remember { mutableStateOf(false) }
     val restoreScope = rememberCoroutineScope()
     val shellCtx = LocalContext.current
+    // 2026-12-19：底栏 Dock 参数走 iOS/Android 共用的 /v1/theme/bubble 的 dock 段
+    // （圆角/高度/玻璃透明度/描边/选中缩放），默认与协议缺省值一致。
+    var dockTheme by remember { mutableStateOf(com.aevis.android.ui.bubble.BubbleThemeRepository.cached().dock) }
+    LaunchedEffect(Unit) {
+        val t = withContext(Dispatchers.IO) {
+            runCatching {
+                com.aevis.android.ui.bubble.BubbleThemeRepository.loadBlocking(shellCtx, "")
+            }.getOrElse { com.aevis.android.ui.bubble.BubbleThemeRepository.cached() }
+        }
+        dockTheme = t.dock
+    }
 
     /** 统一提示：恢复完只弹**一条** Toast（2026-11-16，121）。
      *  1.1.120：人设不再云端恢复，这里只剩对话条数。*/
@@ -859,16 +870,25 @@ fun Shell(onSignOut: () -> Unit) {
                         // 不透明的话在照片上就是一个白膏药；玻璃时字/图标仍然有对比基底。
                         val dockSkin = appSkin()
                         BoxWithConstraints(
-                            Modifier.fillMaxWidth().height(66.dp)
-                                .clip(squircle(33.dp))
+                            Modifier.fillMaxWidth()
+                                .height(dockTheme.heightDp.dp.coerceIn(56.dp, 80.dp))
+                                .clip(squircle(dockTheme.cornerDp.dp))
                                 // 2026-11-24「Dock 怪怪的」：非玻璃模式下也用语义磨砂底，
                                 // 跟弹窗/卡片一套质感，不再是突兀的一条实色胶囊。
-                                .background(dockSkin?.barFill ?: frostedSheetColor())
+                                .background(
+                                    (dockSkin?.barFill ?: frostedSheetColor())
+                                        .copy(alpha = dockTheme.glassOpacity.coerceIn(0.5f, 1f))
+                                )
                                 // 照壳：白底/磨砂 + 1dp 暖灰描边（#EEEBE4）
                                 .border(
                                     1.dp,
-                                    dockSkin?.cardStroke ?: V2.cardStroke,
-                                    squircle(33.dp)
+                                    dockSkin?.cardStroke
+                                        ?: Color(
+                                            com.aevis.android.ui.bubble.BubblePainter.parseColor(
+                                                dockTheme.glassStrokeColor
+                                            )
+                                        ),
+                                    squircle(dockTheme.cornerDp.dp)
                                 )
                                 .padding(horizontal = 6.dp)
                         ) {
@@ -898,10 +918,10 @@ fun Shell(onSignOut: () -> Unit) {
                                     // 2026-11-24：选中放大收敛到 1.08、阻尼调高，
                                     // 不再一跳一跳地过冲（"怪怪的"主要就来自这里）
                                     val iconScale by androidx.compose.animation.core.animateFloatAsState(
-                                        targetValue = if (on) 1.08f else 1f,
+                                        targetValue = if (on) dockTheme.selectedScale.coerceIn(1f, 1.25f) else 1f,
                                         animationSpec = androidx.compose.animation.core.spring(
-                                            dampingRatio = 0.65f,
-                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                                            dampingRatio = dockTheme.selectedDamping.coerceIn(0.2f, 1f),
+                                            stiffness = dockTheme.selectedStiffness.coerceAtLeast(50f)
                                         ),
                                         label = "iconScale"
                                     )

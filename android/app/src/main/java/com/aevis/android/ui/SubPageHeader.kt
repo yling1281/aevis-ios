@@ -1,5 +1,7 @@
 package com.aevis.android.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,15 +53,33 @@ fun SubPageHeader(
         Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 返回区做 34dp：跟 `V2.iconBox` 同宽，跟标题的视觉基线最贴
+        // 2026-12-19：返回键改成共享主题协议里的 back 胶囊（高度/圆角/玻璃透明度/描边都跟协议）
+        val back = com.aevis.android.ui.bubble.BubbleThemeRepository.cached().back
+        val backShape = RoundedCornerShape(back.cornerDp.dp)
+        val dark = isDarkTheme()
         Box(
-            Modifier.size(34.dp).clip(CircleShape).tapable { onBack() },
+            Modifier
+                .height(back.heightDp.dp.coerceIn(30.dp, 48.dp))
+                .width((back.heightDp + 6f).dp.coerceIn(36.dp, 56.dp))
+                .clip(backShape)
+                .background(
+                    (if (dark) Color(0xFF232630) else Color.White)
+                        .copy(alpha = back.glassOpacity.coerceIn(0.4f, 1f))
+                )
+                .border(
+                    1.dp,
+                    Color(
+                        com.aevis.android.ui.bubble.BubblePainter.parseColor(back.glassStrokeColor)
+                    ),
+                    backShape
+                )
+                .tapable { onBack() },
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 painterResource(R.drawable.ic_row_chevron), null,
                 tint = ink.copy(alpha = 0.7f),
-                modifier = Modifier.size(18.dp).rotate(180f)
+                modifier = Modifier.size(back.iconSizeDp.dp.coerceIn(14.dp, 22.dp)).rotate(180f)
             )
         }
         Spacer(Modifier.width(6.dp))
