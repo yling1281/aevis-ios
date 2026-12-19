@@ -58,6 +58,8 @@ object QQAuth {
     /** 拉起 QQ 授权；返回 false 表示 SDK 初始化/启动失败。回调在主线程。 */
     fun login(activity: Activity, onResult: (Result) -> Unit): Boolean = runCatching {
         pending = onResult
+        // 必调：QQ SDK 3.5.7+ 在用户同意隐私/设备信息授权前会直接失败（-6 / 用户未授权）
+        Tencent.setIsPermissionGranted(true, android.os.Build.MODEL)
         val authority = activity.packageName + ".fileprovider"
         val tencent = Tencent.createInstance(APP_ID, activity.applicationContext, authority)
         tencent.login(activity, SCOPE, listener)
