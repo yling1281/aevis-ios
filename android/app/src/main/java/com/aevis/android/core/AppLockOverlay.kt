@@ -1,22 +1,32 @@
 package com.aevis.android.core
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.aevis.android.call.CallManager
+import java.io.File
+import java.net.URL
+import java.util.concurrent.Executors
 
 /**
- * 锁 App 的「接管」悬浮窗（2026-12-19）。
+ * 锁 App 的「接管」悬浮窗（2026-12-24 重做：纯色全屏 + AI 头像/名字/独立台词 + 回到桌面）。
  *
- * 打开被锁 App 时无障碍服务先 `performGlobalAction(HOME)` 退回桌面，再在这里弹一张卡：
- * 头像首字 + 「XX 接管了」+「敢背着🐶乱跑？老实待着等🐶过去收拾你。」+「回到桌面」。
- * 用 `TYPE_ACCESSIBILITY_OVERLAY`（无障碍服务自带能力，不需要额外的悬浮窗授权）。
+ * 用 TYPE_ACCESSIBILITY_OVERLAY（无障碍服务自带，不需要额外悬浮窗权限）。
+ * 文案：AI 每次现写（AevisAccessibilityService 里调 /v1/ai/chat 后 setMessage）。
  */
 object AppLockOverlay {
 
@@ -25,8 +35,9 @@ object AppLockOverlay {
 
     private var root: FrameLayout? = null
     private var wm: WindowManager? = null
-    private var serviceRef: AccessibilityService? = null
     private var msgView: TextView? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val pool = Executors.newSingleThreadExecutor()
 
     fun show(service: AccessibilityService, l: AppLock.Locked) {
         val now = System.currentTimeMillis()
@@ -36,59 +47,51 @@ object AppLockOverlay {
         val d = service.resources.displayMetrics.density
         val win = service.getSystemService(WindowManager::class.java) ?: return
 
+        val aiName = CallManager.personaName.ifBlank { "Aevis" }
+        val aiAvatar = CallManager.personaAvatar
+
+        // 纯色全屏背景（墨靛蓝），不再是白卡片
         val scrim = FrameLayout(service).apply {
-            setBackgroundColor(Color.parseColor("#CC0F1420"))
-            setOnClickListener { /* 不点空白关闭：必须点按钮回桌面 */ }
+            setBackgroundColor(Color.parseColor("#1C2231"))
+            setOnClickListener { /* 必须点按钮回桌面 */ }
         }
-        val card = LinearLayout(service).apply {
+        val col = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding((26 * d).toInt(), (26 * d).toInt(), (26 * d).toInt(), (20 * d).toInt())
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = 24 * d
-            }
+            setPadding((30 * d).toInt(), 0, (30 * d).toInt(), (40 * d).toInt())
         }
-        val avatar = TextView(service).apply {
-            text = (l.name.ifBlank { "A" }).take(1)
-            textSize = 22f
-            setTextColor(Color.parseColor("#2F3A56"))
-            gravity = Gravity.CENTER
+
+        // AI 头像：能加载（本地 local:// 或 http）就显示图片，否则显示首字
+        val avatarView = ImageView(service).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#EAEDF4"))
+                setColor(Color.parseColor("#2F3A56"))
             }
+            clipToOutline = true
         }
-        card.addView(avatar, LinearLayout.LayoutParams((64 * d).toInt(), (64 * d).toInt()))
+        val lpAvatar = LinearLayout.LayoutParams((96 * d).toInt(), (96 * d).toInt())
+        col.addView(avatarView, lpAvatar)
+        loadAvatar(service, avatarView, aiAvatar, aiName)
 
-        val name = TextView(service).apply {
-            text = l.name.ifBlank { "TA" }
-            textSize = 14f
-            setTextColor(Color.parseColor("#E8913F"))
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, (8 * d).toInt(), 0, 0)
-        }
-        card.addView(name)
-
-        val title = TextView(service).apply {
-            text = "${l.name.ifBlank { "TA" }} 接管了"
-            textSize = 18f
-            setTextColor(Color.parseColor("#1C2231"))
+        col.addView(TextView(service).apply {
+            text = aiName
+            textSize = 16f
+            setTextColor(Color.parseColor("#FFFFFF"))
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(0, (10 * d).toInt(), 0, 0)
-        }
-        card.addView(title)
+            setPadding(0, (14 * d).toInt(), 0, 0)
+        })
 
         val msg = TextView(service).apply {
-            // 默认占位；真实的「接管」台词由 AI 每次现写（见 AevisAccessibilityService）
             text = "先回去，我还没让你打开这个。"
-            textSize = 13f
-            setTextColor(Color.parseColor("#6B7183"))
+            textSize = 17f
+            setTextColor(Color.parseColor("#E6E9F2"))
             gravity = Gravity.CENTER
-            setPadding(0, (8 * d).toInt(), 0, (18 * d).toInt())
+            setLineSpacing(0f, 1.35f)
+            setPadding(0, (22 * d).toInt(), 0, (30 * d).toInt())
         }
-        card.addView(msg)
+        col.addView(msg)
         msgView = msg
 
         val back = TextView(service).apply {
@@ -98,27 +101,28 @@ object AppLockOverlay {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F5F6FA"))
-                cornerRadius = 12 * d
+                setColor(Color.parseColor("#F7F5F0"))
+                cornerRadius = 14 * d
             }
             setOnClickListener {
                 hide()
                 runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
             }
         }
-        card.addView(back, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (48 * d).toInt()))
+        col.addView(back, LinearLayout.LayoutParams((200 * d).toInt(), (48 * d).toInt()))
 
         scrim.addView(
-            card,
+            col,
             FrameLayout.LayoutParams(
-                (FrameLayout.LayoutParams.MATCH_PARENT),
+                FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
             ).apply { gravity = Gravity.CENTER }
         )
 
         val lp = WindowManager.LayoutParams().apply {
             type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-            flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
             format = PixelFormat.TRANSLUCENT
             gravity = Gravity.CENTER
             width = WindowManager.LayoutParams.MATCH_PARENT
@@ -128,7 +132,42 @@ object AppLockOverlay {
             win.addView(scrim, lp)
             root = scrim
             wm = win
-            serviceRef = service
+        }
+    }
+
+    private fun loadAvatar(service: AccessibilityService, iv: ImageView, avatar: String, name: String) {
+        val a = avatar.trim()
+        if (a.isEmpty()) {
+            iv.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#2F3A56"))
+            }
+            return
+        }
+        pool.execute {
+            val bmp: Bitmap? = runCatching {
+                when {
+                    a.startsWith("local://") -> {
+                        val f = File(service.filesDir, "personas/" + a.removePrefix("local://") + ".jpg")
+                        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                    }
+                    a.startsWith("http") -> {
+                        val bytes = URL(a).openStream().use { it.readBytes() }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    }
+                    a.startsWith("file://") -> BitmapFactory.decodeFile(Uri.parse(a).path)
+                    else -> {
+                        val f = File(a)
+                        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                    }
+                }
+            }.getOrNull()
+            if (bmp != null) {
+                main.post {
+                    iv.background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+                    iv.setImageBitmap(bmp)
+                }
+            }
         }
     }
 
@@ -136,7 +175,6 @@ object AppLockOverlay {
         runCatching { root?.let { wm?.removeView(it) } }
         root = null
         wm = null
-        serviceRef = null
         msgView = null
     }
 
