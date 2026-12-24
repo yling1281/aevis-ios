@@ -499,6 +499,9 @@ fun ChatScreen(
                 // RealityEnv 只读缓存，这一行不会发请求、不会拖慢发送。
                 val env = com.aevis.android.core.RealityEnv.envText()
                 if (env.isNotBlank()) appendLine(env)
+                if (com.aevis.android.core.PhoneTools.available()) {
+                    appendLine("【手机工具】你可以用工具操作手机：tap、swipe、back、home、recents、type、lock、lock_app、read_screen。用户让你把某个 App 锁了，就调用 lock_app（name=App 名或包名），不要只说已锁。")
+                }
                 if (isOs) {
                     appendLine("【内心 OS 模式】这一轮只写一段内心独白，200-600 字；可以用括号写动作神态；不分条、不加小标题。")
                 } else {
