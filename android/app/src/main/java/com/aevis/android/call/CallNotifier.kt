@@ -3,6 +3,8 @@ package com.aevis.android.call
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -73,15 +75,48 @@ object CallNotifier {
             ctx, 2002, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val n = NotificationCompat.Builder(ctx, CH)
-            .setSmallIcon(R.drawable.ic_call_phone)
-            .setContentTitle("正在通话 · " + name.ifBlank { "AI" })
-            .setContentText("点击回到通话")
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setContentIntent(pi)
-            .setOngoing(true)
-            .build()
+        val title = "正在通话 · " + name.ifBlank { "AI" }
+        val n = if (Build.VERSION.SDK_INT >= 36) {
+            // Android 16 Live Updates（类灵动岛胶囊）：ProgressStyle + 提升为 ongoing
+            runCatching {
+                val ps = Notification.ProgressStyle()
+                    .setProgressSegments(listOf(
+                        Notification.ProgressStyle.Segment(100)
+                    ))
+                    .setProgress(100)
+                    .setStyledByProgress(false)
+                    .setProgressTrackerIcon(Icon.createWithResource(ctx, R.drawable.ic_call_phone))
+                Notification.Builder(ctx, CH)
+                    .setSmallIcon(R.drawable.ic_call_phone)
+                    .setContentTitle(title)
+                    .setContentText("点击回到通话")
+                    .setStyle(ps)
+                    .setCategory(Notification.CATEGORY_CALL)
+                    .setContentIntent(pi)
+                    .setOngoing(true)
+                    .build()
+            }.getOrElse {
+                NotificationCompat.Builder(ctx, CH)
+                    .setSmallIcon(R.drawable.ic_call_phone)
+                    .setContentTitle(title)
+                    .setContentText("点击回到通话")
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setContentIntent(pi)
+                    .setOngoing(true)
+                    .build()
+            }
+        } else {
+            NotificationCompat.Builder(ctx, CH)
+                .setSmallIcon(R.drawable.ic_call_phone)
+                .setContentTitle(title)
+                .setContentText("点击回到通话")
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .build()
+        }
         runCatching {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIF_ONGOING, n)
