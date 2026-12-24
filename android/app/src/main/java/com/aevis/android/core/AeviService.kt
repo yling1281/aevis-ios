@@ -101,13 +101,28 @@ class AeviService : Service() {
             )
             val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 Notification.Builder(ctx, CH) else @Suppress("DEPRECATION") Notification.Builder(ctx)
-            return b.setContentTitle(title)
+            val nb = b.setContentTitle(title)
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setOngoing(true)          // 常驻，划不掉
                 .setOnlyAlertOnce(true)    // 更新时不响
                 .setContentIntent(pi)
-                .build()
+            // 2026-12-24: Android 16 Live Updates（灵动岛胶囊）—— 常驻通知也用 ProgressStyle
+            if (Build.VERSION.SDK_INT >= 36) {
+                runCatching {
+                    val ps = Notification.ProgressStyle()
+                        .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100)))
+                        .setProgress(100)
+                        .setStyledByProgress(false)
+                        .setProgressTrackerIcon(
+                            android.graphics.drawable.Icon.createWithResource(
+                                ctx, android.R.drawable.stat_notify_chat
+                            )
+                        )
+                    nb.setStyle(ps)
+                }
+            }
+            return nb.build()
         }
 
         /** 开/关（MainActivity 启动时调一次；设置里切换也调）。*/
