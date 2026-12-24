@@ -40,6 +40,7 @@ object PhoneTools {
         "recents" to "打开最近任务",
         "type" to "往当前输入框输入文字（会覆盖原有内容）",
         "lock" to "锁屏",
+        "lock_app" to "把指定的 App 加入锁定名单（之后打开它会被拦截、退回桌面）",
         "read_screen" to "读取当前屏幕上的文字，用来判断下一步"
     )
 
@@ -54,7 +55,8 @@ object PhoneTools {
             Triple("x2", "integer", true), Triple("y2", "integer", true),
             Triple("duration", "integer", false)
         ),
-        "type" to listOf(Triple("text", "string", true))
+        "type" to listOf(Triple("text", "string", true)),
+        "lock_app" to listOf(Triple("name", "string", true))
     )
 
     /** 现在能不能动手：开关开 + 无障碍连着。*/
@@ -140,6 +142,29 @@ object PhoneTools {
             }
 
             "lock" -> if (PhoneLocker.lockWithService(svc)) "已锁屏" else "失败：这个系统不支持锁屏"
+
+            "lock_app" -> {
+                val want = args.optString("name").trim()
+                if (want.isEmpty()) "失败：lock_app 需要 name（App 名称或包名）"
+                else {
+                    val ctx = svc.applicationContext
+                    val pm = ctx.packageManager
+                    val it = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                    val apps = runCatching { pm.queryIntentActivities(it, 0) }.getOrDefault(emptyList())
+                    val hit = apps.firstOrNull { ri ->
+                        val pkg = ri.activityInfo.packageName
+                        pkg.equals(want, true) || ri.loadLabel(pm).toString().contains(want, true)
+                    }
+                    if (hit == null) "失败：没找到叫「" + want + "」的 App"
+                    else {
+                        val pkg = hit.activityInfo.packageName
+                        val label = hit.loadLabel(pm).toString()
+                        AppLock.lock(ctx, AppLock.Locked(pkg = pkg, name = label))
+                        "已把「" + label + "」加入锁定名单（打开它会被接管）"
+                    }
+                }
+            }
 
             "read_screen" -> {
                 var text = ""

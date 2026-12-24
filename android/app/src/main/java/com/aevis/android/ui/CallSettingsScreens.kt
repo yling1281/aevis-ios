@@ -669,6 +669,7 @@ private data class AIToolDef(val key: String, val title: String, val detail: Str
 
 private val AI_TOOLS = listOf(
     AIToolDef("device", "设备信息", "型号、系统版本、电量（只读）"),
+    AIToolDef("lockApp", "锁 App", "让 AI 把指定的 App 锁上"),
     AIToolDef("clipboard", "剪贴板", "读取你复制的文字 / 写入剪贴板"),
     AIToolDef("calculator", "计算器", "让 AI 帮你算数"),
     AIToolDef("calendarRead", "查询日历", "读取你的日历事件"),
