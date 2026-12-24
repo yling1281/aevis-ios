@@ -128,7 +128,7 @@ struct MainTabView: View {
             .transition(AEMotion.pagePopTransition)
             .zIndex(1)
         }
-        if showMember {
+        if showMember && AevisHosts.featureEnabled("member") {
             MemberView(onClose: {
                 withAnimation(AEMotion.pageAnimation) { showMember = false }
             })

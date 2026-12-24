@@ -258,7 +258,7 @@ struct ShopView: View {
         // 注意：同层覆盖**不继承** present 出来的 environment，`session` 必须显式传。
         // 4 个 `.sheet` 与 `Color.clear` 等待弹窗**仍挂在上面的 VStack 链上**，没动挂载点
         // （同一个视图挂两个 sheet 会互相顶掉，别把它们搬到这里合并）。
-        if showMember {
+        if showMember && AevisHosts.featureEnabled("member") {
             MemberView(onClose: { withAnimation(AEMotion.pageAnimation) { showMember = false } })
                 .environmentObject(session)
                 .transition(AEMotion.pagePopTransition)
