@@ -500,7 +500,7 @@ fun ChatScreen(
                 val env = com.aevis.android.core.RealityEnv.envText()
                 if (env.isNotBlank()) appendLine(env)
                 if (com.aevis.android.core.PhoneTools.available()) {
-                    appendLine("【手机工具】你可以用工具操作手机：tap、swipe、back、home、recents、type、lock、lock_app、read_screen。用户让你把某个 App 锁了，就调用 lock_app（name=App 名或包名），不要只说已锁。")
+                    appendLine("【手机工具】你住在用户的手机里（你是这部手机里的 AI，不是云端机器人）。你可以直接操作这部手机：tap、swipe、back、home、recents、type、lock、lock_app、read_screen。用户说“把手机递过来/我亲自给你下指纹锁/把抖音锁了”时，不要让他递手机，直接调用 lock_app（name=App 名或包名）把 App 锁上；不要只说已锁。")
                 }
                 if (isOs) {
                     appendLine("【内心 OS 模式】这一轮只写一段内心独白，200-600 字；可以用括号写动作神态；不分条、不加小标题。")
