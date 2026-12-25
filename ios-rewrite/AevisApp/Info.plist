@@ -2,125 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleDevelopmentRegion</key>
-	<string>zh_CN</string>
-	<key>CFBundleDisplayName</key>
-	<string>Aevis</string>
-	<key>CFBundleExecutable</key>
-	<string>$(EXECUTABLE_NAME)</string>
-	<key>CFBundleIdentifier</key>
-	<string>com.aevis.ios</string>
-	<key>CFBundleInfoDictionaryVersion</key>
-	<string>6.0</string>
-	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>$(MARKETING_VERSION)</string>
-	<key>CFBundleVersion</key>
-	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>com.aevis.ios.login</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>aevis</string>
-			</array>
-		</dict>
-	</array>
-	<key>CFBundleIcons</key>
-	<dict>
-		<key>CFBundlePrimaryIcon</key>
-		<dict>
-			<key>CFBundleIconFiles</key>
-			<array>
-				<string>AppIcon60x60</string>
-			</array>
-			<key>CFBundleIconName</key>
-			<string>AppIcon</string>
-		</dict>
-	</dict>
-	<key>LSRequiresIPhoneOS</key>
-	<true/>
-	<key>UILaunchScreen</key>
-	<dict/>
-	<key>UISupportedInterfaceOrientations</key>
-	<array>
-		<string>UIInterfaceOrientationPortrait</string>
-	</array>
-	<!-- 2026-12-13 用户拍板：「我们这个不适配平板，只适配手机」。
-	     设备族已改成 1（只 iPhone），下面这两个键是二次保险：
-	     万一以后谁把 TARGETED_DEVICE_FAMILY 改回 1,2，iPad 上也不许横屏、不许分屏，
-	     只能整屏竖屏跑 —— 否则 iPad 上一分屏，窗口就成了宽扁形，整页被拉宽成「横屏感」。 -->
-	<key>UIRequiresFullScreen</key>
-	<true/>
-	<key>UISupportedInterfaceOrientations~ipad</key>
-	<array>
-		<string>UIInterfaceOrientationPortrait</string>
-	</array>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>用于显示你所在城市的天气</string>
-	<!-- 2026-11-25 补：主题页「选相册图片当背景」与账号中心「更换头像」都走系统相册选择器。
-	     PhotosPicker(photoLibrary: .shared()) 缺少本键时无法呈现，表现为「选了图但背景没变」。 -->
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>用于选择图片作为聊天背景或头像</string>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>用于保存你从相册选择的图片</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>用于发送语音消息</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>用于把你的语音转成文字</string>
-	<key>NSHealthShareUsageDescription</key>
-	<string>用于读取你的步数、心率、睡眠等健康数据来生成健康摘要</string>
-	<key>NSHealthUpdateUsageDescription</key>
-	<string>用于写入你的健康数据（如经期记录）</string>
-	<!-- 无声音频后台保活：侧载 unsigned IPA，不进 App Store；播的是全 0 PCM，听不到声音 -->
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>audio</string>
-		<string>voip</string>
-	</array>
-	<!-- 音乐灵动岛（Live Activity）：不开这个键 Activity.request 直接失败，退到桌面就没有卡片 -->
-	<key>NSSupportsLiveActivities</key>
-	<true/>
-	<!-- BGAppRefreshTask 兜底：音频被系统杀掉后仍能隔一段时间拉一次主动消息 -->
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>cn.lingyu.aevis.refresh</string>
 	</array>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<false/>
-		<key>NSExceptionDomains</key>
-		<dict>
-			<key>lingyan.cyou</key>
-			<dict>
-				<key>NSIncludesSubdomains</key>
-				<true/>
-				<key>NSExceptionRequiresForwardSecrecy</key>
-				<false/>
-			</dict>
-			<!-- 直连 103.236.72.107:54319 是自签证书，ATS 层先放行，
-			     TLS 信任再由 APIClient.PinDelegate 精确校验 host/port 后放行（双保险）。
-			     443 不通，只走 54319。 -->
-			<key>103.236.72.107</key>
-			<dict>
-				<key>NSIncludesSubdomains</key>
-				<false/>
-				<key>NSExceptionRequiresForwardSecrecy</key>
-				<false/>
-			</dict>
-		</dict>
-	</dict>
-	<!-- 2026-12-12 用户拍板：暗色模式整个掐掉，App 只跑浅色（系统层兜底，比只改 Swift 更彻底） -->
-	<!-- 2026-12-13：导入 ZIP / JSON（DeepSeek 导出包、聊天备份）。没有这几个键，
-	     微信 / QQ / 浏览器里「用其他应用打开」根本看不到 Aevis，
-	     「文件」App 里也没法把包直接拷进 App —— 用户只能绕一圈先存到「文件」。
-	     LSHandlerRank=Alternate：只做备选接收方，不抢别的 App 的默认关联。 -->
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>Aevis</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -137,17 +26,132 @@
 			</array>
 		</dict>
 	</array>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon60x60</string>
+			</array>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+		</dict>
+	</dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.aevis.ios</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.aevis.ios.login</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>aevis</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>QQSDK</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tencent1906403793</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>mqq</string>
+		<string>mqqopensdkapiV3</string>
+		<string>mqqapi</string>
+		<string>mqqopensdkapiV2</string>
+		<string>mqqwpa</string>
+		<string>wtloginmqq2</string>
+		<string>mqqOpensdkSSoLogin</string>
+		<string>qq</string>
+	</array>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
-	<key>UIFileSharingEnabled</key>
-	<true/>
-	<key>UIUserInterfaceStyle</key>
-	<string>Light</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<false/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>103.236.72.107</key>
+			<dict>
+				<key>NSExceptionRequiresForwardSecrecy</key>
+				<false/>
+				<key>NSIncludesSubdomains</key>
+				<false/>
+			</dict>
+			<key>lingyan.cyou</key>
+			<dict>
+				<key>NSExceptionRequiresForwardSecrecy</key>
+				<false/>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Aevis 需要访问 Apple Music，以便搜索和播放你订阅的音乐。</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Aevis 需要访问日历，以便让 AI 帮你查询或创建日程。</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>用于读取你的步数、心率、睡眠等健康数据来生成健康摘要</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>用于写入你的健康数据（如经期记录）</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用于显示你所在城市的天气</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于发送语音消息</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于保存你从相册选择的图片</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于选择图片作为聊天背景或头像</string>
 	<key>NSRemindersUsageDescription</key>
 	<string>Aevis 需要访问提醒事项，以便让 AI 帮你查询或创建提醒。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于把你的语音转成文字</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>voip</string>
+	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UIUserInterfaceStyle</key>
+	<string>Light</string>
 </dict>
 </plist>

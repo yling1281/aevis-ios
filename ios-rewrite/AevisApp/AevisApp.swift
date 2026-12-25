@@ -237,6 +237,7 @@ struct AevisApp: App {
             // 挂在最外层而不是商城页里 —— 用户可能已经关掉支付弹窗、甚至停在别的 tab，
             // 回跳后仍然要能弹成功动效，所以由根视图统一接。
             .onOpenURL { url in
+            _ = QQNativeLogin.shared.handle(url)
                 // 「用其他应用打开 / 拷贝到 Aevis」递进来的本地文件（2026-12-13）。
                 // 先落进 ImportInbox 排队，导入页自己被通知后来取（见 ImportDeepSeekView
                 // `consumeInboxIfAny`）。当时不在导入页也不丢：文件留在队列里，下次进来自动接上。

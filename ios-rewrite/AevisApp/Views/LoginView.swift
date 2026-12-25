@@ -72,6 +72,7 @@ struct LoginView: View {
     /// 切换服务器半屏 sheet
     @State private var showServers = false
     @State private var qqSheet = false
+    @State private var showPhoneLogin = false
     /// 双端配对码登录（App ↔ 小程序）。微信禁止小程序跳转外部 App，
     /// 所以「在小程序里点一下就登录」改成两端各出一个 6 位码互相核对，见 `PairLoginView`。
     @State private var showPair = false
@@ -186,6 +187,7 @@ struct LoginView: View {
         .navigationDestination(isPresented: $showForgot) { ForgotPasswordPage(email: email) }
         // 切换服务器（半屏 sheet，含拖拽条 + 重新测速）
         .sheet(isPresented: $showServers) { ServerSwitchSheet() }
+        .sheet(isPresented: $showPhoneLogin) { PhoneLoginView().environmentObject(session) }
         .sheet(isPresented: $qqSheet) {
             QQSheet(email: email) { token, boundEmail in
                 qqSheet = false
@@ -210,7 +212,6 @@ struct LoginView: View {
         }
         // 双端配对码登录（App ↔ 小程序）：和 QQ 一样用 sheet 半窗，
         // PairLoginView 内部自带返回栏，退出时 onDisappear 会停轮询并通知后端作废。
-        .sheet(isPresented: $showPair) { PairLoginView() }
         // need_email=1：push 完整二级页，绑定成功前 LoginReturnCenter 不会放行主界面。
         .navigationDestination(isPresented: Binding(
             get: { loginReturn.pendingEmailBind != nil },
@@ -533,12 +534,6 @@ struct LoginView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Text("·")
-            Button { showPair = true } label: {
-                Text("用小程序登录").contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("用小程序登录，两端各出一个配对码")
         }
         .font(.ae(size: 12.5))
         .foregroundStyle(AE.textSecondary)
@@ -556,10 +551,48 @@ struct LoginView: View {
 
     // MARK: - 第三方登录（只留 QQ；微信 / 抖音 / 微博 / 苹果入口已全部移除）
 
+    private func startQQ() {
+        QQNativeLogin.shared.start { r in
+            if let r {
+                Task {
+                    let ok = await session.applyLogin(token: r.token, email: "")
+                    if !ok { tip = "QQ 登录失败：账号无效或已失效" }
+                }
+                return
+            }
+            let err = QQNativeLogin.shared.error
+            if err.contains("未接入") || err.contains("未配置") {
+                qqSheet = true
+            } else if !err.isEmpty {
+                tip = err
+            }
+        }
+    }
+
     private var thirdPartyBlock: some View {
         VStack(spacing: 12) {
             sectionLabel("其他登录方式")
-            Button { qqSheet = true } label: {
+            Button { showPhoneLogin = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "phone")
+                        .font(.ae(size: 14))
+                    Text("手机号登录")
+                        .font(.ae(size: 14, weight: .medium))
+                }
+                .foregroundStyle(AE.brandInk)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .glassSurface(
+                    cornerRadius: 14,
+                    material: .ultraThinMaterial,
+                    fillOpacity: 0.12,
+                    strokeOpacity: 0.22
+                )
+            }
+            .buttonStyle(AevisPressStyle(scale: 0.98))
+            .accessibilityLabel("手机号登录")
+
+            Button { startQQ() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "bubble.left")
                         .font(.ae(size: 14))

@@ -2439,6 +2439,78 @@ struct APIClient {
 
     /// 注册。`promoCode` 选填：随注册请求一起提交（服务端字段 `promo_code`），
     /// 注册成功即绑定并发奖；非法/重复只回 `promoApplied=false` + `promoMessage`，绝不影响注册。
+    // MARK: - 手机号登录 / 注册（2026-12-25）
+    /// 仅支持中国大陆手机号（+86，11 位，1 开头）。
+    static func isMainlandPhone(_ phone: String) -> Bool {
+        let t = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.range(of: "^1[3-9]\\d{9}$", options: .regularExpression) != nil
+    }
+
+    static func requireMainlandPhone(_ phone: String) throws {
+        if !isMainlandPhone(phone) {
+            throw APIError.decode("目前仅支持中国大陆手机号（+86）")
+        }
+    }
+
+    static func sendPhoneCode(phone: String, scene: String = "register") async throws {
+        try requireMainlandPhone(phone)
+        _ = try await request(
+            "/v1/auth/sms/send", method: "POST",
+            body: ["phone": phone, "scene": scene, "device_id": deviceID]
+        )
+    }
+
+    static func loginByPhone(phone: String, password: String) async throws -> LoginResult {
+        try requireMainlandPhone(phone)
+        let json = try await request(
+            "/v1/auth/login/phone", method: "POST",
+            body: ["phone": phone, "password": password, "device_id": deviceID]
+        )
+        guard let token = json["token"] as? String, !token.isEmpty else {
+            throw APIError.decode((json["msg"] as? String) ?? "没有 token")
+        }
+        return LoginResult(token: token, uid: json["uid"] as? String ?? "")
+    }
+
+    /// QQ 原生 SDK 登录：access_token + openid → 服务端原生分支。
+    static func qqNativeExchange(accessToken: String, openId: String) async throws -> LoginResult {
+        let json = try await request(
+            "/v1/auth/qq/exchange", method: "POST",
+            body: ["access_token": accessToken, "openid": openId, "device_id": deviceID]
+        )
+        guard let token = json["token"] as? String, !token.isEmpty else {
+            throw APIError.decode((json["msg"] as? String) ?? "需要绑定账号")
+        }
+        return LoginResult(token: token, uid: json["uid"] as? String ?? "")
+    }
+
+    static func resetPasswordByPhone(phone: String, code: String, newPassword: String) async throws -> LoginResult {
+        try requireMainlandPhone(phone)
+        let json = try await request(
+            "/v1/auth/password/reset", method: "POST",
+            body: ["phone": phone, "code": code, "new_password": newPassword]
+        )
+        guard let token = json["token"] as? String, !token.isEmpty else {
+            throw APIError.decode((json["msg"] as? String) ?? "没有 token")
+        }
+        return LoginResult(token: token, uid: json["uid"] as? String ?? "")
+    }
+
+    static func registerByPhone(phone: String, password: String, code: String,
+                                promoCode: String = "") async throws -> LoginResult {
+        try requireMainlandPhone(phone)
+        var payload: [String: Any] = ["phone": phone, "password": password, "code": code]
+        let promo = promoCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !promo.isEmpty { payload["promo_code"] = promo }
+        let json = try await request(
+            "/v1/auth/register", method: "POST", body: payload
+        )
+        guard let token = json["token"] as? String, !token.isEmpty else {
+            throw APIError.decode((json["msg"] as? String) ?? "没有 token")
+        }
+        return LoginResult(token: token, uid: json["uid"] as? String ?? "")
+    }
+
     static func register(email: String, password: String, code: String,
                          promoCode: String = "") async throws -> LoginResult {
         var payload: [String: Any] = ["email": email, "password": password, "code": code]
