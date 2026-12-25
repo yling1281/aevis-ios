@@ -499,6 +499,7 @@ fun ChatScreen(
                 // RealityEnv 只读缓存，这一行不会发请求、不会拖慢发送。
                 val env = com.aevis.android.core.RealityEnv.envText()
                 if (env.isNotBlank()) appendLine(env)
+                com.aevis.android.core.MediaContext.promptLine()?.let { appendLine(it) }
                 if (com.aevis.android.core.PhoneTools.available()) {
                     appendLine("【手机工具】你住在用户的手机里（你是这部手机里的 AI，不是云端机器人）。你可以直接操作这部手机：tap、swipe、back、home、recents、type、lock、lock_app、read_screen。用户说“把手机递过来/我亲自给你下指纹锁/把抖音锁了”时，不要让他递手机，直接调用 lock_app（name=App 名或包名）把 App 锁上；不要只说已锁。")
                 }
