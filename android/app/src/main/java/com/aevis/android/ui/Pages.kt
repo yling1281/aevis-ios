@@ -2169,6 +2169,7 @@ fun MusicScreen(onBack: () -> Unit) {
             runCatching { if (player.isPlaying) player.stop() }
             runCatching { player.release() }
             LiveUpdate.stop(ctx)
+            com.aevis.android.core.MediaContext.clear()
         }
     }
 
@@ -2191,9 +2192,11 @@ fun MusicScreen(onBack: () -> Unit) {
                 if (player.isPlaying) {
                     player.pause(); playing = false
                     LiveUpdate.stop(ctx)
+                    com.aevis.android.core.MediaContext.update("listen", t.name, "已暂停")
                 } else {
                     player.start(); playing = true
                     pushLive(t)
+                    com.aevis.android.core.MediaContext.update("listen", t.name, "正在播放")
                 }
             }
             return
@@ -2217,6 +2220,7 @@ fun MusicScreen(onBack: () -> Unit) {
                     playing = true
                     current = t
                     pushLive(t)
+                    com.aevis.android.core.MediaContext.update("listen", t.name, "正在播放")
                 }
                 player.setOnCompletionListener { playing = false; LiveUpdate.stop(ctx) }
                 player.setOnErrorListener { _, _, _ ->
