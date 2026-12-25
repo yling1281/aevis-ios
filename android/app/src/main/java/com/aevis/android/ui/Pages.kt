@@ -2155,7 +2155,8 @@ fun MusicScreen(onBack: () -> Unit) {
     var current by remember { mutableStateOf<Api.Track?>(null) }
     var playing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var full by remember { mutableStateOf(false) }   // 全屏播放页
+    var full by remember { mutableStateOf(false) }
+    var source by remember { mutableStateOf("netease") }
 
     val scope = rememberCoroutineScope()
     val player = remember { android.media.MediaPlayer() }
@@ -2173,7 +2174,6 @@ fun MusicScreen(onBack: () -> Unit) {
         }
     }
 
-    /** 挂/更新状态栏那颗胶囊（Android 16 才有，低版本自动不发）。*/
     fun pushLive(t: Api.Track) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
@@ -2235,6 +2235,27 @@ fun MusicScreen(onBack: () -> Unit) {
         }
     }
 
+    fun doSearch() {
+        if (loading) return
+        val k = kw.trim()
+        if (k.isEmpty()) { note = "输入歌名或歌手再搜"; return }
+        if (source != "netease") {
+            note = "这个音源还没接入，先用网易云"
+            return
+        }
+        loading = true
+        note = ""
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { Api.searchMusic(k) }.getOrNull()
+            }
+            loading = false
+            if (r == null) { note = "搜索失败，检查一下网络"; return@launch }
+            list = r
+            if (r.isEmpty()) note = "没搜到，换个关键词试试"
+        }
+    }
+
     // ---------------- 全屏播放页 ----------------
     if (full) {
         val c = current
@@ -2247,271 +2268,181 @@ fun MusicScreen(onBack: () -> Unit) {
                     .background(MaterialTheme.colorScheme.background)
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 26.dp)
+                    .padding(horizontal = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.clip(CircleShape).tapable { full = false }.padding(8.dp)) {
+                        Text("‹", fontSize = 26.sp, color = ink)
+                    }
+                    Spacer(Modifier.width(2.dp))
+                    Text("正在播放", fontSize = 15.sp, color = ink.copy(alpha = 0.6f))
+                }
+                Spacer(Modifier.height(26.dp))
+                BigImage(c.cover, c.name, Modifier.size(230.dp).clip(CircleShape))
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    c.name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ink,
+                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    c.artist.ifBlank { c.album }, fontSize = 13.5.sp,
+                    color = ink.copy(alpha = 0.55f), textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("一起听 · 已同步给 AI", fontSize = 11.5.sp, color = V2.accent.copy(alpha = 0.75f))
+                Spacer(Modifier.height(30.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     Box(
-                        Modifier.size(34.dp).clip(CircleShape).tapable { full = false },
+                        Modifier.size(72.dp).clip(CircleShape).background(V2.accent)
+                            .tapable { play(c) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            painterResource(R.drawable.ic_row_chevron), null,
-                            tint = ink.copy(alpha = 0.7f),
-                            modifier = Modifier.size(18.dp).rotate(90f)
+                            painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                            contentDescription = if (playing) "暂停" else "播放",
+                            tint = Color.White, modifier = Modifier.size(26.dp)
                         )
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(c.album.ifEmpty { tr("正在播放") }, fontSize = V2.tiny,
-                        color = ink.copy(alpha = 0.45f), maxLines = 1)
                 }
-
-                Spacer(Modifier.weight(0.6f))
-                // 大封面
-                Box(
-                    Modifier.fillMaxWidth().aspectRatio(1f)
-                        .clip(squircle(24.dp))
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Avatar(c.cover, c.name, 200.dp)
-                }
-                Spacer(Modifier.height(28.dp))
-                Text(c.name, fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 2, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(6.dp))
-                Text(c.artist.ifEmpty { "—" }, fontSize = V2.sub,
-                    color = ink.copy(alpha = 0.45f), maxLines = 1,
-                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-
-                Spacer(Modifier.weight(0.5f))
-
-                // 进度
-                val pos = runCatching {
-                    if (player.isPlaying || playing) player.currentPosition else 0
-                }.getOrDefault(0)
-                val dur = runCatching { player.duration }.getOrDefault(0)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(fmtMs(pos), fontSize = V2.micro, color = ink.copy(alpha = 0.4f))
-                    Text(fmtMs(dur), fontSize = V2.micro, color = ink.copy(alpha = 0.4f))
-                }
-                Spacer(Modifier.height(6.dp))
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { if (dur > 0) pos.toFloat() / dur else 0f },
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
-                    color = V2.accent,
-                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "退出音乐页会清掉一起听上下文",
+                    fontSize = 11.5.sp, color = ink.copy(alpha = 0.45f), textAlign = TextAlign.Center
                 )
-
-                Spacer(Modifier.height(26.dp))
-                // 播放 / 暂停
-                Box(
-                    Modifier.align(Alignment.CenterHorizontally)
-                        .size(64.dp).clip(CircleShape)
-                        .background(V2.accent)
-                        .tapable { play(c) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painterResource(
-                            if (playing) R.drawable.ic_pause else R.drawable.ic_play
-                        ),
-                        contentDescription = if (playing) "暂停" else "播放",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(Modifier.height(40.dp))
+                Spacer(Modifier.height(18.dp))
             }
-            return
         }
-    }
-
-    PageScaffold("网易云音乐", onBack) {
-        Row(
-            Modifier.padding(horizontal = V2.gutter, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+    } else {
+        Column(
+            Modifier.fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            Box(
-                Modifier.weight(1f).clip(squircle(12.dp))
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            SubPageHeader(title = "音乐", onBack = onBack)
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
             ) {
-                BasicTextField(
-                    value = kw,
-                    onValueChange = { kw = it },
-                    singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = 14.5.sp, color = ink
-                    ),
-                    decorationBox = { inner ->
-                        if (kw.isEmpty()) {
-                            Text(tr("歌名、歌手、或者一句歌词"),
-                                fontSize = 14.5.sp, color = ink.copy(alpha = 0.35f))
-                        }
-                        inner()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (loading) tr("找…") else tr("搜"),
-                fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                color = V2.accent,
-                modifier = Modifier
-                    .clip(squircle(12.dp))
-                    .background(V2.accent.copy(alpha = 0.12f))
-                    .tapable {
-                        if (!loading && kw.isNotBlank()) {
-                            loading = true
-                            note = ""
-                            scope.launch {
-                                val r = withContext(Dispatchers.IO) { Api.searchMusic(kw) }
-                                list = r
-                                if (r.isEmpty()) note = "没搜到，换个词试试"
-                                loading = false
-                            }
+                Spacer(Modifier.height(8.dp))
+                // 音源切换
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        "netease" to "网易云", "qq" to "QQ音乐",
+                        "kugou" to "酷狗", "qishui" to "汽水"
+                    ).forEach { (k, label) ->
+                        val on = source == k
+                        Box(
+                            Modifier.weight(1f)
+                                .background(if (on) V2.accent else V2.accent.copy(alpha = 0.08f), CircleShape)
+                                .tapable { source = k }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label, fontSize = 12.5.sp,
+                                color = if (on) Color.White else V2.accent,
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal
+                            )
                         }
                     }
-                    .padding(horizontal = 15.dp, vertical = 10.dp)
-            )
-        }
-
-        // 登录态
-        var ncName by remember { mutableStateOf(NeteaseAuth.nickName(ctx)) }
-        var ncLogged by remember { mutableStateOf(NeteaseAuth.loggedIn(ctx)) }
-        var showNcLogin by remember { mutableStateOf(false) }
-
-        // 2026-12-13：账号一变，网易云登录态也得重读 —— 换账号后这里显示的是
-        // **新账号绑的网易云号**（没绑就是「未登录」），不会挂着上一个账号的昵称。
-        val ncScopeTick = com.aevis.android.core.AccountScope.epoch
-        LaunchedEffect(ncScopeTick) {
-            ncLogged = NeteaseAuth.loggedIn(ctx)
-            ncName = NeteaseAuth.nickName(ctx)
-        }
-
-        if (showNcLogin) {
-            NeteaseLoginDialog(
-                onClose = { showNcLogin = false },
-                onDone = {
-                    showNcLogin = false
-                    ncLogged = NeteaseAuth.loggedIn(ctx)
-                    ncName = NeteaseAuth.nickName(ctx)
                 }
-            )
-        }
-
-        Row(
-            Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)
-                .fillMaxWidth()
-                .clip(squircle(12.dp))
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f))
-                .tapable { if (!ncLogged) showNcLogin = true }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                if (ncLogged) {
-                    "已登录网易云" + (if (ncName.isNotEmpty()) "：$ncName" else "")
+                Spacer(Modifier.height(14.dp))
+                // 搜索
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.weight(1f).background(V2.accent.copy(alpha = 0.06f), CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                    ) {
+                        if (kw.isEmpty()) Text("搜歌名 / 歌手", fontSize = 13.5.sp, color = ink.copy(alpha = 0.35f))
+                        BasicTextField(
+                            kw, { kw = it },
+                            textStyle = TextStyle(fontSize = 13.5.sp, color = ink),
+                            singleLine = true, modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier.background(V2.accent, CircleShape).tapable { doSearch() }
+                            .padding(horizontal = 16.dp, vertical = 11.dp)
+                    ) {
+                        Text(
+                            if (loading) "搜索中…" else "搜索",
+                            fontSize = 13.5.sp, color = Color.White, fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (note.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(note, fontSize = 12.5.sp, color = V2.accent.copy(alpha = 0.75f))
+                }
+                Spacer(Modifier.height(10.dp))
+                val ls = list
+                if (ls == null) {
+                    Text("搜一首歌开始听，播放时会同步给 AI 一起听", fontSize = 12.5.sp, color = ink.copy(alpha = 0.45f))
+                } else if (ls.isEmpty()) {
+                    Text("没有结果", fontSize = 12.5.sp, color = ink.copy(alpha = 0.45f))
                 } else {
-                    "还没登录网易云 · 点这里登录（搜索和播放不需要登录）"
-                },
-                fontSize = V2.micro,
-                color = if (ncLogged) V2.accent else ink.copy(alpha = 0.45f),
-                modifier = Modifier.weight(1f)
-            )
-            if (!ncLogged) {
-                Text(tr("登录"), fontSize = V2.micro, color = V2.accent)
-            }
-        }
-
-        if (note.isNotEmpty()) {
-            Text(
-                note, fontSize = V2.tiny, color = V2.alert,
-                modifier = Modifier.padding(horizontal = V2.gutter, vertical = 4.dp)
-            )
-        }
-
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                val items = list
-                when {
-                    items == null -> Box(
-                        Modifier.fillMaxWidth().padding(vertical = 50.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(tr("搜一首歌开始听"), fontSize = V2.tiny,
-                            color = ink.copy(alpha = 0.4f))
-                    }
-
-                    items.isEmpty() -> Box(
-                        Modifier.fillMaxWidth().padding(vertical = 50.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(tr("没有结果"), fontSize = V2.tiny, color = ink.copy(alpha = 0.4f))
-                    }
-
-                    else -> V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
-                        items.forEachIndexed { i, t ->
-                            if (i > 0) RowDividerPublic()
-                            Row(
-                                Modifier.fillMaxWidth().tapable { play(t) }
-                                    .padding(horizontal = V2.gutter, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    ls.forEach { t ->
+                        val isCur = current?.id == t.id
+                        Row(
+                            Modifier.fillMaxWidth().tapable { play(t) }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier.size(42.dp).clip(CircleShape)
+                                    .background(V2.accent.copy(alpha = 0.1f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Avatar(t.cover, t.name, 42.dp)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        t.name, fontSize = V2.body, maxLines = 1,
-                                        fontWeight = if (current?.id == t.id)
-                                            FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (current?.id == t.id) V2.accent else ink
-                                    )
-                                    if (t.artist.isNotEmpty()) {
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(t.artist, fontSize = V2.tiny, maxLines = 1,
-                                            color = ink.copy(alpha = 0.45f))
-                                    }
-                                }
+                                Text(t.name.take(1), fontSize = 15.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
                             }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    t.name, fontSize = 14.5.sp,
+                                    color = if (isCur) V2.accent else ink,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                                Text(
+                                    t.artist.ifBlank { t.album }, fontSize = 12.sp,
+                                    color = ink.copy(alpha = 0.5f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(fmtMs(t.durationMs), fontSize = 11.5.sp, color = ink.copy(alpha = 0.4f))
                         }
+                        HorizontalDivider(color = V2.accent.copy(alpha = 0.06f))
                     }
                 }
-                Spacer(Modifier.height(if (current != null) 78.dp else 24.dp))
+                Spacer(Modifier.height(90.dp))
             }
-
-            // 迷你播放条 —— 点一下进全屏
+            // 迷你播放条
             val c = current
             if (c != null) {
                 Row(
-                    Modifier.align(Alignment.BottomCenter)
-                        .padding(horizontal = V2.gutter, vertical = 10.dp)
-                        .fillMaxWidth()
-                        .clip(squircle(18.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(
-                            0.5.dp,
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                            squircle(18.dp)
-                        )
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+                        .background(V2.accent.copy(alpha = 0.08f), CircleShape)
                         .tapable { full = true }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Avatar(c.cover, c.name, 34.dp)
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape)
+                            .background(V2.accent.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(c.name.take(1), fontSize = 13.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
+                    }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(c.name, fontSize = V2.sub, maxLines = 1,
-                            fontWeight = FontWeight.Medium)
+                        Text(c.name, fontSize = 13.5.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (busy) tr("正在取地址…") else if (playing) tr("正在播放")
-                            else tr("已暂停"),
-                            fontSize = V2.micro, color = ink.copy(alpha = 0.42f)
+                            c.artist.ifBlank { c.album }, fontSize = 11.5.sp,
+                            color = ink.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                     Box(
@@ -2521,19 +2452,17 @@ fun MusicScreen(onBack: () -> Unit) {
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                        painterResource(
-                            if (playing) R.drawable.ic_pause else R.drawable.ic_play
-                        ),
-                        contentDescription = if (playing) "暂停" else "播放",
-                        tint = V2.accent,
-                        modifier = Modifier.size(14.dp)
-                    )
+                            painterResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+                            contentDescription = if (playing) "暂停" else "播放",
+                            tint = V2.accent, modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
         }
     }
 }
+
 
 /** 大图（方形铺满 + 加密缓存），跟 `Avatar` 共用同一套缓存键。*/
 @Composable
