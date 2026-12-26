@@ -3172,6 +3172,8 @@ struct APIClient {
         info.platforms = rows.compactMap { row in
             let key = (row["key"] as? String) ?? ""
             guard !key.isEmpty else { return nil }   // 没有 key 的行点了也没用，直接丢
+            // 2026-12-26：第三方绑定只保留 QQ（微信绑定已取消）
+            if ["wechat", "wx"].contains(key.lowercased()) { return nil }
             let bound = (row["bound"] as? Bool) ?? false
             let rawName = (row["name"] as? String) ?? ""
             return IdentityPlatform(
