@@ -2694,7 +2694,14 @@ fun NeteaseLoginDialog(onClose: () -> Unit, onDone: () -> Unit) {
         Dialog(onDismissRequest = onClose) {
             Column(
                 Modifier.clip(squircle(24.dp))
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.94f),
+                                androidx.compose.ui.graphics.Color.White.copy(alpha = 0.78f)
+                            )
+                        )
+                    )
                     .padding(horizontal = V2.gutter, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

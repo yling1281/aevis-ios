@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -15,6 +16,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -318,12 +322,12 @@ fun MusicHome(onBack: () -> Unit) {
             LaunchedEffect(lineIdx) { runCatching { sc.animateScrollTo((lineIdx * lh).toInt()) } }
 
             Box(Modifier.fillMaxSize().background(bg)) {
-                // 模糊封面背景（流体感）
+                // 1. 全屏模糊封面 + 深色渐变遮罩（液态玻璃背景）
                 if (c.cover.isNotBlank()) {
-                    BigImage(coverOf(c.cover, 400), "", Modifier.fillMaxSize().blur(48.dp))
+                    BigImage(coverOf(c.cover, 500), "", Modifier.fillMaxSize().blur(60.dp))
                     Box(Modifier.fillMaxSize().background(
                         Brush.verticalGradient(listOf(
-                            bg.copy(alpha = 0.72f), bg.copy(alpha = 0.86f), bg
+                            bg.copy(alpha = 0.55f), bg.copy(alpha = 0.80f), bg.copy(alpha = 0.95f)
                         ))
                     ))
                 }
@@ -331,6 +335,7 @@ fun MusicHome(onBack: () -> Unit) {
                     Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    // 顶栏
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.clip(CircleShape).tapable { full = false }.padding(8.dp)) {
                             Text("⌄", fontSize = 24.sp, color = ink)
@@ -338,34 +343,43 @@ fun MusicHome(onBack: () -> Unit) {
                         Spacer(Modifier.weight(1f))
                         Text("正在播放", fontSize = 12.5.sp, color = ink.copy(alpha = 0.55f))
                         Spacer(Modifier.weight(1f))
-                        Box(Modifier.padding(8.dp)) { Text("", fontSize = 12.sp) }
+                        Box(Modifier.clip(CircleShape).tapable { next(1) }.padding(8.dp)) {
+                            Text("⏭", fontSize = 14.sp, color = ink.copy(alpha = 0.6f))
+                        }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    // 黑胶唱片
+                    Spacer(Modifier.height(4.dp))
+                    // 2. 大封面（圆角方形 + 玻璃描边），旋转在玻璃唱片框内
                     Box(
-                        Modifier.size(236.dp).clip(CircleShape)
-                            .background(Color(0xFF14161C)),
+                        Modifier.size(236.dp).clip(RoundedCornerShape(28.dp))
+                            .background(Color.White.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
-                            Modifier.size(206.dp).clip(CircleShape)
-                                .rotate(if (playing) spin.value else 0f),
+                            Modifier.size(214.dp).clip(CircleShape)
+                                .background(Color(0xFF15171E)),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (c.cover.isNotBlank()) {
-                                BigImage(coverOf(c.cover, 400), c.name, Modifier.size(150.dp).clip(CircleShape))
-                            } else {
-                                Box(Modifier.size(150.dp).clip(CircleShape).background(accent.copy(alpha = 0.15f)))
+                            Box(
+                                Modifier.size(186.dp).clip(CircleShape)
+                                    .rotate(if (playing) spin.value else 0f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (c.cover.isNotBlank()) {
+                                    BigImage(coverOf(c.cover, 400), c.name, Modifier.size(186.dp).clip(CircleShape))
+                                } else {
+                                    Box(Modifier.size(186.dp).clip(CircleShape).background(accent.copy(alpha = 0.15f)))
+                                }
                             }
+                            Box(Modifier.size(16.dp).clip(CircleShape).background(Color(0xFF2A2D36)))
                         }
-                        Box(Modifier.size(18.dp).clip(CircleShape).background(Color(0xFF2A2D36)))
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Text(c.name, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = ink,
+                    Spacer(Modifier.height(12.dp))
+                    Text(c.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = ink,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(2.dp))
                     Text(c.artist.ifBlank { c.album }, fontSize = 12.5.sp, color = ink.copy(alpha = 0.55f))
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
+                    // 3. 进度条（细）+ 时间
                     Slider(
                         value = frac,
                         onValueChange = { drag = it },
@@ -379,34 +393,52 @@ fun MusicHome(onBack: () -> Unit) {
                         Text(fmtTime((frac * dur).toInt()), fontSize = 11.sp, color = ink.copy(alpha = 0.5f))
                         Text(fmtTime(dur), fontSize = 11.sp, color = ink.copy(alpha = 0.5f))
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(26.dp)) {
-                        Box(Modifier.size(48.dp).clip(CircleShape).background(ink.copy(alpha = 0.06f)).tapable { next(-1) }, contentAlignment = Alignment.Center) {
-                            Text("⏮", fontSize = 18.sp, color = ink)
+                    // 4. 控制栏：随机 / 上一首 / 播放 / 下一首 / 循环
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        Box(Modifier.clip(CircleShape).tapable { }.padding(8.dp)) {
+                            Text("随机", fontSize = 11.sp, color = ink.copy(alpha = 0.45f))
+                        }
+                        Box(Modifier.size(46.dp).clip(CircleShape).background(ink.copy(alpha = 0.06f)).tapable { next(-1) }, contentAlignment = Alignment.Center) {
+                            Text("⏮", fontSize = 17.sp, color = ink)
                         }
                         Box(
-                            Modifier.size(64.dp).clip(CircleShape).background(accent).tapable { play(c, queue) },
+                            Modifier.size(66.dp).clip(CircleShape).background(accent).tapable { play(c, queue) },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(if (playing) "❚❚" else "▶", fontSize = 22.sp, color = Color.White)
                         }
-                        Box(Modifier.size(48.dp).clip(CircleShape).background(ink.copy(alpha = 0.06f)).tapable { next(1) }, contentAlignment = Alignment.Center) {
-                            Text("⏭", fontSize = 18.sp, color = ink)
+                        Box(Modifier.size(46.dp).clip(CircleShape).background(ink.copy(alpha = 0.06f)).tapable { next(1) }, contentAlignment = Alignment.Center) {
+                            Text("⏭", fontSize = 17.sp, color = ink)
+                        }
+                        Box(Modifier.clip(CircleShape).tapable { }.padding(8.dp)) {
+                            Text("循环", fontSize = 11.sp, color = ink.copy(alpha = 0.45f))
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sc)) {
-                        if (lines.isEmpty()) {
-                            Text("暂无歌词", fontSize = 14.sp, color = ink.copy(alpha = 0.55f),
-                                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                        } else {
-                            lines.forEachIndexed { i, l ->
-                                val on = i == lineIdx
-                                Text(l.second,
-                                    fontSize = if (on) 17.sp else 14.sp,
-                                    fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (on) accent else ink.copy(alpha = 0.7f),
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    Spacer(Modifier.height(8.dp))
+                    // 5. 歌词（玻璃卡片，逐句高亮）
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color.White.copy(alpha = 0.22f))
+                    ) {
+                        Column(Modifier.fillMaxSize().verticalScroll(sc).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            if (lines.isEmpty()) {
+                                Text("暂无歌词", fontSize = 14.sp, color = ink.copy(alpha = 0.55f),
+                                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                            } else {
+                                lines.forEachIndexed { i, l ->
+                                    val on = i == lineIdx
+                                    Text(l.second,
+                                        fontSize = if (on) 17.sp else 14.sp,
+                                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (on) accent else ink.copy(alpha = 0.72f),
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                                }
                             }
                         }
                     }
@@ -439,21 +471,30 @@ fun MusicHome(onBack: () -> Unit) {
             }
         }
 
-        // 分段 tab
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(50))
-                .background(ink.copy(alpha = 0.05f)).padding(3.dp)
-        ) {
-            listOf("推荐", "搜索", "我的").forEachIndexed { i, label ->
-                val on = tab == i
+        // 分段 tab（玻璃胶囊 + 滑动指示器，跟 Dock 一样滑过去）
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            val itemW = maxWidth / 3
+            val off by animateDpAsState(targetValue = itemW * tab, label = "tabOff")
+            Box(
+                Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(50))
+                    .background(ink.copy(alpha = 0.05f))
+            ) {
                 Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(50))
-                        .background(if (on) MaterialTheme.colorScheme.surface else Color.Transparent)
-                        .tapable { tab = i }.padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, fontSize = 13.sp, color = if (on) ink else ink.copy(alpha = 0.5f),
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                    Modifier.offset(x = off).width(itemW).fillMaxHeight().padding(3.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.92f))
+                )
+                Row(Modifier.fillMaxWidth().fillMaxHeight()) {
+                    listOf("推荐", "搜索", "我的").forEachIndexed { i, label ->
+                        val on = tab == i
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight().tapable { tab = i },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, fontSize = 13.sp, color = if (on) ink else ink.copy(alpha = 0.5f),
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
                 }
             }
         }

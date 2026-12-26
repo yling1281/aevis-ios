@@ -113,7 +113,13 @@ object NeteaseAuth {
 
     /** 带本机登录 cookie 直连调 weapi（客户端直连网易云）。 */
     fun weapiJson(ctx: android.content.Context, path: String, json: JSONObject): JSONObject? {
-        val r = post(path, json, cookie(ctx))
+        val ck = cookie(ctx)
+        // 有些 weapi 接口要 csrf_token 与 cookie 里的 __csrf 一致，否则拿不到数据
+        if (!json.has("csrf_token")) {
+            val m = Regex("__csrf=([^;]+)").find(ck)
+            if (m != null) json.put("csrf_token", m.groupValues[1])
+        }
+        val r = post(path, json, ck)
         if (r.code !in 200..299) return null
         return runCatching { JSONObject(r.text) }.getOrNull()
     }
