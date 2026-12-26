@@ -183,7 +183,7 @@ object NeteaseAuth {
         if (r.code !in 200..299) return null
         val key = runCatching { JSONObject(r.text).optString("unikey") }.getOrNull()
         if (key.isNullOrEmpty()) return null
-        return Qr(key, "https://music.163.com/scan_qrcode?codekey=" + key)
+        return Qr(key, "https://music.163.com/login?codekey=" + key)
     }
 
     /**
