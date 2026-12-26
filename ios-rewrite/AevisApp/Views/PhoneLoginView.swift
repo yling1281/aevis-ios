@@ -154,7 +154,7 @@ struct PhoneLoginView: View {
             sent = true
             until = Date().addingTimeInterval(60)
         } catch {
-            self.error = APIClient.userFacingMessage(code: 0, serverMessage: error.localizedDescription)
+            self.error = APIError.userFacingMessage(code: 0, serverMessage: error.localizedDescription)
         }
     }
 
@@ -177,7 +177,7 @@ struct PhoneLoginView: View {
             let ok = await session.applyLogin(token: r.token, email: "")
             if ok { dismiss() } else { error = "登录状态校验失败，请重试" }
         } catch {
-            self.error = APIClient.userFacingMessage(code: 0, serverMessage: error.localizedDescription)
+            self.error = APIError.userFacingMessage(code: 0, serverMessage: error.localizedDescription)
         }
     }
 }
