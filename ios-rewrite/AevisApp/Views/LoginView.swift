@@ -1076,7 +1076,7 @@ struct RegisterPage: View {
     /// 邮箱（含 @）或大陆手机号（+86）都可以注册
     private var accountIsEmail: Bool { accountText.contains("@") }
     private var accountIsPhone: Bool { APIClient.isMainlandPhone(accountText) }
-    private var accountValid: Bool { accountIsEmail || accountIsPhone }
+    private var accountValid: Bool { accountIsEmail }
 
     /// 表单成形 → 主按钮可点（未勾协议也能点，点了只提示去勾，不替用户同意）
     private var formReady: Bool {
@@ -1411,11 +1411,7 @@ struct RegisterPage: View {
         busy = true
         defer { busy = false }
         do {
-            if accountIsPhone {
-                try await APIClient.sendPhoneCode(phone: accountText, scene: "register")
-            } else {
-                try await APIClient.sendEmailCode(email: accountText, purpose: "register")
-            }
+            try await APIClient.sendEmailCode(email: accountText, purpose: "register")
             markCodeSent(until: Date().addingTimeInterval(60))
             showCodePage = true
         } catch {

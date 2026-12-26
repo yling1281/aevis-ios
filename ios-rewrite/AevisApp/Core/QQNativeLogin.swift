@@ -1,6 +1,6 @@
 import Foundation
-#if canImport(TencentOpenAPI)
-import TencentOpenAPI
+#if canImport(TencentOpenApi)
+import TencentOpenApi
 
 /// QQ 原生 SDK 登录（2026-12-26）。
 /// 流程：TencentOAuth(appId: 1906403793).authorize → QQ 回调 aevis 的 URL scheme
