@@ -85,6 +85,7 @@ fun MusicHome(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val player = remember { android.media.MediaPlayer() }
+    val backdrop = rememberBackdropSource()
 
     var tab by remember { mutableIntStateOf(0) }
     var kw by remember { mutableStateOf("") }
@@ -320,14 +321,16 @@ fun MusicHome(onBack: () -> Unit) {
             LaunchedEffect(lineIdx) { runCatching { sc.animateScrollTo((lineIdx * lh).toInt()) } }
 
             Box(Modifier.fillMaxSize().background(bg)) {
-                // 背景：全屏模糊封面 + 渐变遮罩
-                if (c.cover.isNotBlank()) {
-                    BigImage(coverOf(c.cover, 500), "", Modifier.fillMaxSize().blur(70.dp))
-                    Box(Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(listOf(
-                            bg.copy(alpha = 0.42f), bg.copy(alpha = 0.78f), bg.copy(alpha = 0.97f)
+                // 背景：全屏模糊封面 + 渐变遮罩（作为液态玻璃的 backdrop source）
+                Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+                    if (c.cover.isNotBlank()) {
+                        BigImage(coverOf(c.cover, 500), "", Modifier.fillMaxSize().blur(70.dp))
+                        Box(Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(listOf(
+                                bg.copy(alpha = 0.42f), bg.copy(alpha = 0.78f), bg.copy(alpha = 0.97f)
+                            ))
                         ))
-                    ))
+                    }
                 }
                 Column(
                     Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp)
@@ -347,8 +350,8 @@ fun MusicHome(onBack: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                     // 大方形封面（圆角 + 玻璃描边感）
                     Box(
-                        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(26.dp))
-                            .background(Color.White.copy(alpha = 0.12f)),
+                        Modifier.fillMaxWidth().aspectRatio(1f)
+                            .glass(backdrop, playerGlass(true, 26.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (c.cover.isNotBlank()) {
@@ -423,8 +426,7 @@ fun MusicHome(onBack: () -> Unit) {
                     // 歌词玻璃卡片（逐句高亮）
                     Box(
                         Modifier.weight(1f).fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Color.White.copy(alpha = 0.22f))
+                            .glass(backdrop, playerGlass(true, 22.dp))
                     ) {
                         Column(Modifier.fillMaxSize().verticalScroll(sc).padding(horizontal = 14.dp, vertical = 8.dp)) {
                             if (lines.isEmpty()) {
@@ -451,9 +453,11 @@ fun MusicHome(onBack: () -> Unit) {
     }
 
     // ---------- 主页面 ----------
-    Column(
-        Modifier.fillMaxSize().background(bg).statusBarsPadding().navigationBarsPadding()
-    ) {
+    Box(Modifier.fillMaxSize().background(bg)) {
+        Box(Modifier.fillMaxSize().backdropSource(backdrop))
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+        ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.clip(CircleShape).tapable { onBack() }.padding(8.dp)) {
                 Text("‹", fontSize = 26.sp, color = ink)
@@ -477,8 +481,8 @@ fun MusicHome(onBack: () -> Unit) {
             val itemW = maxWidth / 3
             val off by animateDpAsState(targetValue = itemW * tab, label = "tabOff")
             Box(
-                Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(50))
-                    .background(ink.copy(alpha = 0.05f))
+                Modifier.fillMaxWidth().height(42.dp)
+                    .glass(backdrop, playerGlass(true, 21.dp))
             ) {
                 Box(
                     Modifier.offset(x = off).width(itemW).fillMaxHeight().padding(3.dp)
@@ -555,7 +559,7 @@ fun MusicHome(onBack: () -> Unit) {
                     }
                     1 -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f).clip(RoundedCornerShape(50)).background(ink.copy(alpha = 0.05f)).padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            Box(Modifier.weight(1f).glass(backdrop, playerGlass(true, 22.dp)).padding(horizontal = 14.dp, vertical = 11.dp)) {
                                 if (kw.isEmpty()) Text("搜歌名 / 歌手", fontSize = 13.5.sp, color = ink.copy(alpha = 0.35f))
                                 BasicTextField(kw, { kw = it }, textStyle = TextStyle(fontSize = 13.5.sp, color = ink), singleLine = true, modifier = Modifier.fillMaxWidth())
                             }
@@ -650,8 +654,7 @@ fun MusicHome(onBack: () -> Unit) {
             val showBar by animateFloatAsState(if (c != null) 1f else 0f, label = "mini")
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(accent.copy(alpha = 0.1f)).tapable { full = true }
+                    .glass(backdrop, playerGlass(true, 26.dp)).tapable { full = true }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -672,6 +675,7 @@ fun MusicHome(onBack: () -> Unit) {
                     Text("⏭", fontSize = 12.sp, color = accent)
                 }
             }
+        }
         }
     }
 }
