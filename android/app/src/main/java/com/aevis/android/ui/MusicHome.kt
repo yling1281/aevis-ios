@@ -58,6 +58,9 @@ fun MusicHome(onBack: () -> Unit) {
     var current by remember { mutableStateOf<Api.Track?>(null) }
     var playing by remember { mutableStateOf(false) }
     var lyric by remember { mutableStateOf("") }
+    var lines by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
+    var lineIdx by remember { mutableStateOf(0) }
+    var posMs by remember { mutableStateOf(0) }
     var full by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
@@ -112,10 +115,10 @@ fun MusicHome(onBack: () -> Unit) {
             runCatching {
                 if (player.isPlaying) {
                     player.pause(); playing = false
-                    MediaContext.update("listen", t.name, "已暂停")
+                    MediaContext.update("listen", t.name, "已暂停（已播至 ${fmtTime(posMs)}）\n" + buildDetail(t, lines, lineIdx, posMs))
                 } else {
                     player.start(); playing = true
-                    MediaContext.update("listen", t.name, "正在播放")
+                    MediaContext.update("listen", t.name, buildDetail(t, lines, lineIdx, posMs))
                 }
             }
             return
@@ -126,11 +129,14 @@ fun MusicHome(onBack: () -> Unit) {
             if (url.isNullOrEmpty()) { note = "拿不到播放地址（可能没版权或要会员）"; busy = false; return@launch }
             val (lrc, _) = withContext(Dispatchers.IO) { runCatching { Api.musicLyric(t.id) }.getOrDefault("" to "") }
             lyric = lrc
+            lines = parseLrc(lrc)
+            lineIdx = 0
+            posMs = 0
             runCatching {
                 player.reset(); player.setDataSource(url)
                 player.setOnPreparedListener {
                     it.start(); playing = true; current = t
-                    MediaContext.update("listen", t.name, "正在播放\n" + lrc.take(1500))
+                    MediaContext.update("listen", t.name, buildDetail(t, lines, 0, 0))
                     runCatching { LiveUpdate.start(ctx, "正在播放", t.name, -1, android.R.drawable.ic_media_play) }
                 }
                 player.setOnCompletionListener { playing = false; LiveUpdate.stop(ctx) }
@@ -148,6 +154,23 @@ fun MusicHome(onBack: () -> Unit) {
             runCatching { player.release() }
             MediaContext.clear()
             LiveUpdate.stop(ctx)
+        }
+    }
+
+    LaunchedEffect(current?.id, playing) {
+        while (true) {
+            val c = current
+            if (c == null) break
+            if (playing) {
+                val pos = runCatching { player.currentPosition }.getOrDefault(0)
+                posMs = pos
+                val idx = lines.indexOfLast { it.first <= pos }.coerceAtLeast(0)
+                if (idx != lineIdx) {
+                    lineIdx = idx
+                    MediaContext.update("listen", c.name, buildDetail(c, lines, idx, pos))
+                }
+            }
+            kotlinx.coroutines.delay(500)
         }
     }
 
@@ -176,8 +199,22 @@ fun MusicHome(onBack: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text(c.artist, fontSize = 13.sp, color = ink.copy(alpha = 0.55f))
                 Spacer(Modifier.height(16.dp))
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    Text(lyric.ifBlank { "暂无歌词" }, fontSize = 14.sp, color = ink.copy(alpha = 0.8f), lineHeight = 24.sp)
+                val sc = rememberScrollState()
+                val lh = with(androidx.compose.ui.platform.LocalDensity.current) { 30.dp.toPx() }
+                LaunchedEffect(lineIdx) { runCatching { sc.animateScrollTo((lineIdx * lh).toInt()) } }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(sc)) {
+                    if (lines.isEmpty()) {
+                        Text(lyric.ifBlank { "暂无歌词" }, fontSize = 14.sp, color = ink.copy(alpha = 0.8f), lineHeight = 24.sp)
+                    } else {
+                        lines.forEachIndexed { i, l ->
+                            val on = i == lineIdx
+                            Text(l.second,
+                                fontSize = if (on) 17.sp else 14.sp,
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                                color = if (on) V2.accent else ink.copy(alpha = 0.55f),
+                                modifier = Modifier.padding(vertical = 6.dp))
+                        }
+                    }
                 }
                 Box(
                     Modifier.size(64.dp).clip(CircleShape).background(V2.accent).tapable { play(c) },
@@ -289,4 +326,39 @@ private fun TrackRow(t: Api.Track, current: Api.Track?, playing: Boolean, ink: C
             Text(t.artist.ifBlank { t.album }, fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+private fun parseLrc(lrc: String): List<Pair<Int, String>> {
+    val out = ArrayList<Pair<Int, String>>()
+    val re = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?\\](.*)")
+    for (raw in lrc.split('\n')) {
+        val m = re.find(raw.trim()) ?: continue
+        val mm = m.groupValues[1].toIntOrNull() ?: continue
+        val ss = m.groupValues[2].toIntOrNull() ?: continue
+        val t = m.groupValues[4].trim()
+        if (t.isNotEmpty()) out.add((mm * 60 + ss) * 1000 to t)
+    }
+    out.sortBy { it.first }
+    return out
+}
+
+private fun fmtTime(ms: Int): String =
+    String.format("%02d:%02d", ms / 60000, (ms / 1000) % 60)
+
+/** 一起听隐藏上下文：播放描述 + 整首带时间戳歌词 + 当前句（前后各一句）。 */
+private fun buildDetail(t: Api.Track, lines: List<Pair<Int, String>>, idx: Int, posMs: Int): String {
+    val sb = StringBuilder()
+    sb.append("歌名：${t.name} - ${t.artist}（${fmtTime(posMs)} / ${fmtTime(t.durationMs)}）\n")
+    if (lines.isEmpty()) {
+        sb.append("（暂无歌词）")
+        return sb.toString()
+    }
+    sb.append("整首歌（带时间戳）：\n")
+    lines.take(150).forEach { sb.append("[${fmtTime(it.first)}] ${it.second}\n") }
+    val i = idx.coerceIn(0, lines.size - 1)
+    val from = maxOf(0, i - 1)
+    val to = minOf(lines.size - 1, i + 1)
+    sb.append("【当前正在播放的歌词】\n")
+    for (j in from..to) sb.append((if (j == i) ">> " else "   ") + "[${fmtTime(lines[j].first)}] ${lines[j].second}\n")
+    return sb.toString().take(4000)
 }
