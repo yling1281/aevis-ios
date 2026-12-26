@@ -18,9 +18,11 @@
 		A1AC0000000000000000A001 /* AccountScope.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1AC0000000000000000A001 /* AccountScope.swift */; };
 		A10000000000000000000001 /* AevisApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* AevisApp.swift */; };
 		A10000000000000000000002 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* APIClient.swift */; };
+		A400000000000000000000F2 /* QQNativeLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F2 /* QQNativeLogin.swift */; };
 		A10000000000000000000003 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* Session.swift */; };
 		A10000000000000000000004 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* Models.swift */; };
 		A10000000000000000000005 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000005 /* LoginView.swift */; };
+		A400000000000000000000F1 /* PhoneLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F1 /* PhoneLoginView.swift */; };
 		A1000000000000000000004B /* PairLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000004B /* PairLoginView.swift */; };
 		A10000000000000000000006 /* ChatListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000006 /* ChatListView.swift */; };
 		A10000000000000000000007 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000007 /* ChatView.swift */; };
@@ -172,9 +174,11 @@
 		B1AC0000000000000000A001 /* AccountScope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountScope.swift; sourceTree = "<group>"; };
 		B10000000000000000000001 /* AevisApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AevisApp.swift; sourceTree = "<group>"; };
 		B10000000000000000000002 /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
+		B400000000000000000000F2 /* QQNativeLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QQNativeLogin.swift; sourceTree = "<group>"; };
 		B10000000000000000000003 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		B10000000000000000000004 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		B10000000000000000000005 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		B400000000000000000000F1 /* PhoneLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLoginView.swift; sourceTree = "<group>"; };
 		B1000000000000000000004B /* PairLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairLoginView.swift; sourceTree = "<group>"; };
 		B10000000000000000000006 /* ChatListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatListView.swift; sourceTree = "<group>"; };
 		B10000000000000000000007 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
@@ -368,6 +372,7 @@
 				B40000000000000000000002 /* VoIPCallCenter.swift */,
 				B1AC0000000000000000A001 /* AccountScope.swift */,
 				B10000000000000000000002 /* APIClient.swift */,
+				B400000000000000000000F2 /* QQNativeLogin.swift */,
 				B100000000000000000000F7 /* NeteaseAPI.swift */,
 				B100000000000000000000F9 /* PersonaCloudSync.swift */,
 				B100000000000000000000FC /* MusicStore.swift */,
@@ -424,6 +429,7 @@
 			children = (
 				B40000000000000000000005 /* CallView.swift */,
 				B10000000000000000000005 /* LoginView.swift */,
+				B400000000000000000000F1 /* PhoneLoginView.swift */,
 				B1000000000000000000004B /* PairLoginView.swift */,
 				B10000000000000000000006 /* ChatListView.swift */,
 				B10000000000000000000007 /* ChatView.swift */,
@@ -645,9 +651,11 @@
 				A1AC0000000000000000A001 /* AccountScope.swift in Sources */,
 				A10000000000000000000001 /* AevisApp.swift in Sources */,
 				A10000000000000000000002 /* APIClient.swift in Sources */,
+				A400000000000000000000F2 /* QQNativeLogin.swift in Sources */,
 				A10000000000000000000003 /* Session.swift in Sources */,
 				A10000000000000000000004 /* Models.swift in Sources */,
 				A10000000000000000000005 /* LoginView.swift in Sources */,
+				A400000000000000000000F1 /* PhoneLoginView.swift in Sources */,
 				A1000000000000000000004B /* PairLoginView.swift in Sources */,
 				A10000000000000000000006 /* ChatListView.swift in Sources */,
 				A10000000000000000000007 /* ChatView.swift in Sources */,
