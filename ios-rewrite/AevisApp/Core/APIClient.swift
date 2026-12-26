@@ -2472,6 +2472,14 @@ struct APIClient {
         return LoginResult(token: token, uid: json["uid"] as? String ?? "")
     }
 
+    /// 登录态绑定 / 更换手机号（验证码由服务端校验）。
+    static func bindPhone(phone: String, code: String, token: String) async throws {
+        _ = try await request(
+            "/v1/auth/phone/bind", method: "POST",
+            body: ["phone": phone, "code": code], token: token
+        )
+    }
+
     /// 已登录态绑定 QQ（原生 SDK）：access_token + openid + 当前会话 token。
     static func qqBindSession(accessToken: String, openId: String, token: String) async throws -> (nickname: String, avatar: String) {
         let json = try await request(

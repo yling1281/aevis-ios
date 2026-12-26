@@ -52,6 +52,7 @@
 		A1000000000000000000003C /* ProactiveCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003C /* ProactiveCenter.swift */; };
 		A1000000000000000000003D /* BackgroundKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000003D /* BackgroundKeepAlive.swift */; };
 		A1000000000000000000004A /* BindEmailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000004A /* BindEmailView.swift */; };
+		A400000000000000000000F3 /* BindPhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F3 /* BindPhoneView.swift */; };
 		A10000000000000000000021 /* ServerStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* ServerStatusView.swift */; };
 		A10000000000000000000022 /* ThemeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* ThemeSettingsView.swift */; };
 		A10000000000000000000023 /* CharacterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* CharacterSettingsView.swift */; };
@@ -199,6 +200,7 @@
 		B1000000000000000000003C /* ProactiveCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProactiveCenter.swift; sourceTree = "<group>"; };
 		B1000000000000000000003D /* BackgroundKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundKeepAlive.swift; sourceTree = "<group>"; };
 		B1000000000000000000004A /* BindEmailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BindEmailView.swift; sourceTree = "<group>"; };
+		B400000000000000000000F3 /* BindPhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BindPhoneView.swift; sourceTree = "<group>"; };
 		B10000000000000000000021 /* ServerStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerStatusView.swift; sourceTree = "<group>"; };
 		B10000000000000000000022 /* ThemeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeSettingsView.swift; sourceTree = "<group>"; };
 		B10000000000000000000023 /* CharacterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterSettingsView.swift; sourceTree = "<group>"; };
@@ -438,6 +440,7 @@
 				B10000000000000000000035 /* QQBindView.swift */,
 				B1000000000000000000003A /* QQAccountBindView.swift */,
 				B1000000000000000000004A /* BindEmailView.swift */,
+				B400000000000000000000F3 /* BindPhoneView.swift */,
 				B10000000000000000000021 /* ServerStatusView.swift */,
 				B10000000000000000000022 /* ThemeSettingsView.swift */,
 				B10000000000000000000023 /* CharacterSettingsView.swift */,
@@ -670,6 +673,7 @@
 				A10000000000000000000035 /* QQBindView.swift in Sources */,
 				A1000000000000000000003A /* QQAccountBindView.swift in Sources */,
 				A1000000000000000000004A /* BindEmailView.swift in Sources */,
+				A400000000000000000000F3 /* BindPhoneView.swift in Sources */,
 				A1D100000000000000000001 /* DeepLinkRouter.swift in Sources */,
 				A1000000000000000000003B /* PushCenter.swift in Sources */,
 				A1000000000000000000003C /* ProactiveCenter.swift in Sources */,
