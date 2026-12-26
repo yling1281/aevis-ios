@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		T30000000000000000000001 /* TencentOpenAPI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = T20000000000000000000001 /* TencentOpenAPI.framework */; };
-		T30000000000000000000002 /* TencentOpenAPI.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = T20000000000000000000001 /* TencentOpenAPI.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A40000000000000000000006 /* TestFlightUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000006 /* TestFlightUpdate.swift */; };
 		A40000000000000000000005 /* CallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000005 /* CallView.swift */; };
 		A40000000000000000000004 /* CallSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40000000000000000000004 /* CallSession.swift */; };
@@ -156,17 +155,6 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		C10000000000000000000004 /* Embed Frameworks */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 10;
-			files = (
-				T30000000000000000000002 /* TencentOpenAPI.framework in Embed Frameworks */,
-			);
-			name = "Embed Frameworks";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -563,7 +551,6 @@
 				C10000000000000000000003 /* Sources */,
 				C10000000000000000000001 /* Frameworks */,
 				C10000000000000000000002 /* Resources */,
-				C10000000000000000000004 /* Embed Frameworks */,
 			);
 			buildRules = (
 			);
