@@ -42,77 +42,78 @@ object V2 {
     // `DesignSystem/V2.swift` 并不存在）。逐条对齐这两处，别再写魔法数。
     // ─────────────────────────────────────────────────────────────────────
     // ─────────────────────────────────────────────────────────────────────
-    // 2026-12-19：主题色回自家 iOS 口径（用户：「主题色改一下」「不是照搬竞品」）——
-    // 深墨靛蓝主色 #2F3A56 / 高光 #4A5676 / 柔底 #EAEDF4，奶油底 #F7F5F0、纯白卡、
-    // 主文字 #1C2231、次文字 #6B7183，与 iOS `Models.swift AE.*` 一一对应。
+    // 2026-12-27：方案 A 换壳（忆伴壳拆解 docs/mempan_shell_SPEC.md §6.4）——
+    // 在自有 Compose 工程里换设计 token：暖米白底 #F7F6F3 + 纯白 1dp 描边卡 +
+    // 鼠尾草绿主色 #5E7E5E / 深绿 #3E7A48 / 软绿 #EAF0E4 + 深墨蓝文字 #1E2D45。
+    // 只换数值与皮，业务逻辑/接口/图标（DogIcons / AevisIcons 自绘）一律不动。
     // ─────────────────────────────────────────────────────────────────────
-    /** 底色 #F7F5F0（= iOS AE.bgLight，奶油底）。*/
-    val bgLight = Color(0xFFF7F5F0)
+    /** 底色 #F7F6F3（暖米白纸感底）。*/
+    val bgLight = Color(0xFFF7F6F3)
     val bgDark = Color(0xFF141A26)
     val cardLight = Color(0xFFFFFFFF)
     val cardDark = Color(0xFF1C2433)
-    val wellLight = Color(0xFFF2EEE6)    // 暖灰内凹底（输入格 / 胶囊）
+    val wellLight = Color(0xFFEAF0E4)    // 鼠尾草软绿内凹底（= mpBrandGreenSoft）
     val wellDark = Color(0xFF243329)
-    /** 纸面细分割线 #EAE5DB（暖灰 hairline）。*/
-    val lineLight = Color(0xFFEAE5DB)
+    /** 纸面细分割线 #EEECE6（= mpDividerSurface / mpLineSoft）。*/
+    val lineLight = Color(0xFFEEECE6)
     val lineDark = Color(0xFF283143)
     val alert = Color(0xFFE5484D)
 
-    /** 主强调色：深墨靛蓝 #2F3A56（= iOS AE.accent light）。*/
-    val accent = Color(0xFF2F3A56)
-    val accentDark = Color(0xFFA9B7D8)   // 暗色提亮
-    val accentLift = Color(0xFF4A5676)   // = iOS AE.accentLift 高光
-    /** 实底深墨靛蓝 #2F3A56（= iOS AE.accentDeep，白字按钮底 / 描边）。*/
-    val accentDeep = Color(0xFF2F3A56)
+    /** 主强调色：鼠尾草绿 #5E7E5E（= mpBrandGreen）。*/
+    val accent = Color(0xFF5E7E5E)
+    val accentDark = Color(0xFF6B8F6B)   // 暗色提亮绿（mpBrandGreen night）
+    val accentLift = Color(0xFF6E916E)   // 高光
+    /** 深绿 #3E7A48（= mpBrandGreenDeep，白字按钮底 / 描边 / 软绿上的字）。*/
+    val accentDeep = Color(0xFF3E7A48)
 
     /** 历史 token：iOS AE.brandPurple #9B8AF0，仅为兼容旧引用保留；登录页 2026-11-22 已「去柔紫」，改走 V2.accent，勿再用于登录页。*/
     val brandPurple = Color(0xFF9B8AF0)
 
     // ---------- mempan 壳补齐的语义 token（原 V2 没有的）----------
-    /** 卡片 1dp 描边 #EAE5DB（暖灰纸边）。*/
-    val cardStroke = Color(0xFFEAE5DB)
-    val brandSoft = Color(0xFFEAEDF4)          // = iOS AE.accentSoft（墨染软底）
-    val brandSoftPressed = Color(0xFFDDE2EE)
-    val brandPressed = Color(0xFF24304A)
-    val buttonPlain = Color(0xFFF2EEE6)        // 次级按钮底
-    val buttonPlainPressed = Color(0xFFE7E2D8)
-    val buttonDisabled = Color(0xFFEAE6DD)
-    val searchSurface = Color(0xFFF0EBE2)      // 搜索框底 / pill
-    val rowPressed = Color(0xFFF2EEE6)
-    val navPressed = Color(0xFFF2EEE6)
-    val hint = Color(0xFF8A8F9C)
-    val textPrimary = Color(0xFF1C2231)        // 主文字（= iOS AE.textPrimary）
-    val textSecondary = Color(0xFF6B7183)      // = iOS AE.textSecondary
-    val chevron = Color(0xFFC8C3B8)            // 行尾箭头
+    /** 卡片 1dp 描边 #EEEBE4（= mpCardStroke）。*/
+    val cardStroke = Color(0xFFEEEBE4)
+    val brandSoft = Color(0xFFEAF0E4)          // = mpBrandGreenSoft
+    val brandSoftPressed = Color(0xFFDCE6D4)   // = mpBrandGreenSoftPressed
+    val brandPressed = Color(0xFF547054)       // = mpBrandGreenPressed
+    val buttonPlain = Color(0xFFF2F0EB)        // 次级按钮底
+    val buttonPlainPressed = Color(0xFFE7E4DD)
+    val buttonDisabled = Color(0xFFE8E6E0)
+    val searchSurface = Color(0xFFEEECE6)      // 搜索框底 / pill（mpSearchSurface）
+    val rowPressed = Color(0xFFF3F1EB)
+    val navPressed = Color(0xFFF3F1EB)
+    val hint = Color(0xFF898F9B)
+    val textPrimary = Color(0xFF1E2D45)        // 主文字（= mpTextPrimary 深墨蓝）
+    val textSecondary = Color(0xFF656B77)      // = mpTextSecondary
+    val chevron = Color(0xFFC6CAD0)            // 行尾箭头（= mpChevron）
     val dangerSoft = Color(0xFFFDECEC)
     val dangerStroke = Color(0xFFF5B5B7)
     val warn = Color(0xFFA86500)
     // 聊天
-    val chatReceived = Color(0xFFF2EFE8)
-    val chatReceivedText = Color(0xFF1C2231)
-    val chatSent = Color(0xFF2F3A56)
+    val chatReceived = Color(0xFFF1F3F6)
+    val chatReceivedText = Color(0xFF1E2D45)
+    val chatSent = Color(0xFF1E2D45)
     val chatSentText = Color(0xFFFFFFFF)
     val chatInputBar = Color(0xFFFFFFFF)
-    val chatInputField = Color(0xFFF2EEE6)
-    val chatInputHint = Color(0xFF8A8F9C)
-    val chatTimePill = Color(0x941C2231)
-    val chatAsideText = Color(0xFF6B7183)
-    val chatAsideSentText = Color(0xFF2F3A56)
+    val chatInputField = Color(0xFFF1F2F5)
+    val chatInputHint = Color(0xFF878C95)
+    val chatTimePill = Color(0x951E2D45)
+    val chatAsideText = Color(0xFF71767A)
+    val chatAsideSentText = Color(0xFF456140)
     // 用量条三档
-    val usageTrack = Color(0xFFEBE7DE)
+    val usageTrack = Color(0xFFEDECE8)
     val usageFillLow = Color(0xFF9DC4F8)
     val usageFillMid = Color(0xFFF3C98B)
     val usageFillHigh = Color(0xFFF6B8B0)
     // 半窗 / 分段控件
-    val sheetGrip = Color(0xFFD6D2C8)
-    val segmentTrack = Color(0xFFEDE9E0)
+    val sheetGrip = Color(0xFFD6D9DE)
+    val segmentTrack = Color(0xFFEDEBE5)
     val segmentThumb = Color(0xFFFFFFFF)
-    // 登录页专属（= iOS LK / AE.brand*）
-    val authPage = Color(0xFFF7F5F0)
-    val authField = Color(0xFFF5F0E6)
-    val authFieldBorder = Color(0xFFE3DED4)
+    // 登录页专属（= mpAuth* / color/authPage）
+    val authPage = Color(0xFFF8F7F3)
+    val authField = Color(0xFFEFEFEA)
+    val authFieldBorder = Color(0xFFD8DADD)
     // 会员徽章
-    val badgeSurface = Color(0xFF2F3A56)
+    val badgeSurface = Color(0xFF1E2D45)
 
     /** 六支气泡预设色，顺序与 iOS 完全一致（气泡是可换色功能，保留）。*/
     val accentPalette = listOf(
@@ -133,7 +134,7 @@ object V2 {
     val buttonRadius = 16.dp     // = background_auth_primary_button
     val rowRadius = 16.dp        // = background_row_top/bottom
     /** 卡片 1dp 描边（mempan 是纸质描边卡，不是无描边阴影卡）。*/
-    val strokeLight = Color(0xFFEAE5DB)
+    val strokeLight = Color(0xFFEEEBE4)
     val strokeDark = Color(0xFF252E40)
     val gutter = 16.dp           // = mempan page_margin
     val cardPad = 18.dp

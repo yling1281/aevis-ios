@@ -79,7 +79,7 @@ import org.json.JSONObject
  * + 悬浮迷你播控 + 全屏播放页（模糊封面背景、黑胶唱片、可拖进度、逐句高亮歌词）
  */
 @Composable
-fun MusicHome(onBack: () -> Unit) {
+fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
     val ink = MaterialTheme.colorScheme.onSurface
     val bg = MaterialTheme.colorScheme.background
     val accent = V2.accent
@@ -392,8 +392,11 @@ fun MusicHome(onBack: () -> Unit) {
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
         ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.clip(CircleShape).tapable { onBack() }.padding(8.dp)) {
-                Text("‹", fontSize = 26.sp, color = ink)
+            // 2026-12-27 方案 A：音乐升为一级 tab 时不出返回键（对齐忆伴壳 page_music）
+            if (!asTab) {
+                Box(Modifier.clip(CircleShape).tapable { onBack() }.padding(8.dp)) {
+                    Text("‹", fontSize = 26.sp, color = ink)
+                }
             }
             Text(tr("音乐"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = ink)
             Spacer(Modifier.weight(1f))

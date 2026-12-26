@@ -278,7 +278,7 @@ fun ChatScreen(
     val typeStepMs = remember(uiVer) { ChatPrefs.typeSpeedMs().coerceAtLeast(1L) }
 
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val ink = if (dark) Color(0xFFF2F1EC) else Color(0xFF1C2231)
+    val ink = if (dark) Color(0xFFE8ECF4) else Color(0xFF1E2D45)
     val dimInk = ink.copy(alpha = 0.55f)
     val accent = if (dark) V2.accentDark else V2.accent
     val glassFill = if (dark) Color(0xFF232630).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.72f)
@@ -317,7 +317,7 @@ fun ChatScreen(
             val tc = BubblePainter.parseColor(if (mine) th.selfTextColor else th.textColor, 0)
             if (tc != 0) return Color(tc)
         }
-        return if (bubbleFill(mine).luminance() > 0.55f) Color(0xFF1C2231) else Color.White
+        return if (bubbleFill(mine).luminance() > 0.55f) Color(0xFF1E2D45) else Color.White
     }
 
     // ---------- 语音两步式（2026-12-04，照 iOS 交互）----------
@@ -1194,7 +1194,7 @@ private fun SheetAction(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun inkColor(): Color =
-    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFFF2F1EC) else Color(0xFF1C2231)
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFFE8ECF4) else Color(0xFF1E2D45)
 
 @Composable
 private fun dimColor(): Color = inkColor().copy(alpha = 0.4f)

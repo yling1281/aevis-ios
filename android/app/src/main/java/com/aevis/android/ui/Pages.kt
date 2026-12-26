@@ -2146,7 +2146,7 @@ private fun AboutRow(
  * 这些需要登录的页拿不到数据，界面上如实写清楚，不装作能用。
  */
 @Composable
-fun MusicScreen(onBack: () -> Unit) = MusicHome(onBack)
+fun MusicScreen(onBack: () -> Unit, asTab: Boolean = false) = MusicHome(onBack, asTab)
 
 /** 大图（方形铺满 + 加密缓存），跟 `Avatar` 共用同一套缓存键。*/
 @Composable

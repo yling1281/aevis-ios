@@ -425,13 +425,16 @@ fun Shell(onSignOut: () -> Unit) {
     // 2026-11-15 用户：「发现页的话就没必要了」→ 去掉，只留三个
     // 2026-11-25：chat flag 关时隐藏「聊天」tab；主页 + 我永远在。
     val chatTabOn = Api.featureEnabled("chat")
-    // 2026-12-19 回 iOS 口径（MainTabView 3 tab）：主页 / 聊天(开关) / 设置。
-    // 动态、音乐不再占底栏 —— 从主页入口进（Android 的音乐/动态二级页仍保留）；
-    // 用户原话：「UI 不是照搬，根据我们的 iOS 进行删减或增加」。
-    val tabs = remember(flagVer, chatTabOn) {
+    // 2026-12-27 方案 A 换壳（docs/mempan_shell_SPEC.md §6.2 P1）：底栏回到 5 页签
+    // 主页 / 聊天(开关) / 动态 / 音乐(开关) / 设置 —— 对齐忆伴壳的 GlassNavigationBar 信息架构。
+    // 动态、音乐从二级页升为一级 tab；二级页路由 `moments`/`music` 仍保留可直达。
+    val musicTabOn = Api.featureEnabled("music")
+    val tabs = remember(flagVer, chatTabOn, musicTabOn) {
         buildList {
             add(Tab("home", "主页"))
             if (chatTabOn) add(Tab("chat", "聊天"))
+            add(Tab("moments", "动态"))
+            if (musicTabOn) add(Tab("music", "音乐"))
             add(Tab("settings", "设置"))
         }
     }
@@ -931,13 +934,25 @@ fun Shell(onSignOut: () -> Unit) {
                                     .fillMaxHeight()
                                     .padding(horizontal = 4.dp, vertical = 6.dp)
                                     .clip(CircleShape)
-                                    .background(V2.accent.copy(alpha = 0.12f))
-                            )
+                                    .background(V2.brandSoft.copy(alpha = 0.92f))
+                            ) {
+                                // 2026-12-27 方案 A：选中指示——软绿胶囊 + 底部 1.5dp×18dp 圆头绿短线
+                                // （对齐忆伴壳 background_nav_indicator = mpBrandGreen，随胶囊一起滑）
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 4.dp)
+                                        .width(18.dp)
+                                        .height(2.dp)
+                                        .clip(CircleShape)
+                                        .background(V2.accent)
+                                )
+                            }
                             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                 tabs.forEachIndexed { i, t ->
                                     val on = tabIdx == i
-                                    val tint = if (on) V2.accent
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+                                    val tint = if (on) V2.accentDeep
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                                     // iOS DockBounce：点当前这项也要弹（0.84 → spring 回 1）
                                     val bounce = remember { androidx.compose.animation.core.Animatable(1f) }
                                     val bscope = rememberCoroutineScope()
@@ -1082,7 +1097,8 @@ fun Shell(onSignOut: () -> Unit) {
                             // 音乐：原二级页 `music` 升为一级 tab；顶栏返回回主页 tab，
                             // 二级页路由 `page="music"` 仍可直达（SubPageHost 未动）。
                             "music" -> MusicScreen(
-                                onBack = { tabLater(homeTabIdx) }
+                                onBack = { tabLater(homeTabIdx) },
+                                asTab = true
                             )
                             // 设置：原「我」tab 内容（账号 / 配置 / 系统 分组卡）直接复用
                             else -> MeTab(
