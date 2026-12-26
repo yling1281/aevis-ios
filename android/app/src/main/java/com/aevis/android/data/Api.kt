@@ -4215,6 +4215,13 @@ object Api {
             cover, o.optInt("duration", o.optInt("dt")))
     }
 
+    /** 喜欢 / 取消喜欢（客户端直连 weapi）。 */
+    fun neteaseLike(ctx: android.content.Context, id: String, like: Boolean): Boolean {
+        val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/song/like",
+            JSONObject().put("trackId", id).put("like", like)) ?: return false
+        return o.optInt("code", 0) == 200
+    }
+
     /** 推荐歌单（客户端直连 weapi）。 */
     fun neteaseRecommendPlaylists(ctx: android.content.Context): List<JSONObject> {
         val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/personalized/playlist",
