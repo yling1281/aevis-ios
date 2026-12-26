@@ -102,7 +102,7 @@ struct LoginView: View {
     private var accountHint: String? {
         let t = email.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty, !t.contains("@"), !APIClient.isMainlandPhone(t) else { return nil }
-        return "请输入邮箱或 11 位手机号（+86）"
+        return "请输入邮箱或中国大陆手机号"
     }
 
     /// 启动 60 秒重发冷却。保存绝对到期时刻，主线程 Task 每秒用它**重算**剩余秒数：
@@ -381,7 +381,7 @@ struct LoginView: View {
 
     private var accountField: some View {
         inputBar(symbol: "person") {
-            TextField("邮箱", text: $email)
+            TextField("请输入邮箱或中国大陆手机号", text: $email)
                 .font(.ae(size: 16))
                 .foregroundStyle(AE.brandInk)
                 .textInputAutocapitalization(.never)
@@ -656,7 +656,7 @@ struct LoginView: View {
         let isPhone = APIClient.isMainlandPhone(account)
         let isEmail = account.contains("@")
         guard isEmail || isPhone else {
-            tip = "请输入邮箱，或 11 位大陆手机号（+86）"
+            tip = "请输入邮箱或中国大陆手机号"
             focused = Field.account
             return
         }
