@@ -2472,6 +2472,16 @@ struct APIClient {
         return LoginResult(token: token, uid: json["uid"] as? String ?? "")
     }
 
+    /// 已登录态绑定 QQ（原生 SDK）：access_token + openid + 当前会话 token。
+    static func qqBindSession(accessToken: String, openId: String, token: String) async throws -> (nickname: String, avatar: String) {
+        let json = try await request(
+            "/v1/auth/qq/bind-session", method: "POST",
+            body: ["access_token": accessToken, "openid": openId], token: token
+        )
+        let qq = (json["qq"] as? [String: Any]) ?? [:]
+        return ((qq["nickname"] as? String) ?? "", (qq["avatar"] as? String) ?? "")
+    }
+
     /// QQ 原生 SDK 登录：access_token + openid → 服务端原生分支。
     static func qqNativeExchange(accessToken: String, openId: String) async throws -> LoginResult {
         let json = try await request(

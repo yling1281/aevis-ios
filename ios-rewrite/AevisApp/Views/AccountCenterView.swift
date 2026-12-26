@@ -576,8 +576,19 @@ struct AccountCenterView: View {
         // 已登录态加绑 QQ 要用 `/v1/auth/qq/bind-session`，而那条必须有一个 QQ 授权 code，
         // 目前只有「QQ 登录 → 发现没绑 → 绑定账号」这条链路能拿到（服务端 QQ 回调固定做登录）。
         // 所以这一行给明确指引，而不是发一个必然失败的请求。
-        guard p.key.lowercased() != "qq" else {
-            AppGate.shared.toast = "QQ 请在登录页用「QQ」入口完成绑定"
+        if p.key.lowercased() == "qq" {
+            workingKey = p.key
+            defer { workingKey = "" }
+            QQNativeLogin.shared.startBind(token: token) { ok, msg in
+                Task { @MainActor in
+                    if ok {
+                        AppGate.shared.toast = "QQ 已绑定"
+                        await loadIdentities()
+                    } else {
+                        AppGate.shared.toast = "QQ 绑定失败：\(msg)"
+                    }
+                }
+            }
             return
         }
         workingKey = p.key

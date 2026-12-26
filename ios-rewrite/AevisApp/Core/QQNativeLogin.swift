@@ -16,14 +16,32 @@ final class QQNativeLogin: NSObject, ObservableObject, TencentSessionDelegate {
 
     private var oauth: TencentOAuth?
     private var completion: ((APIClient.LoginResult?) -> Void)?
+    private var bindToken: String? = nil
+    private var bindDone: ((Bool, String) -> Void)? = nil
 
     func start(completion: @escaping (APIClient.LoginResult?) -> Void) {
         guard !busy else { return }
+        self.bindToken = nil
+        self.bindDone = nil
         self.completion = completion
         self.error = ""
         self.needBind = nil
         busy = true
         guard let appIdURL = URL(string: "tencent\(Self.appId)://") else { error = "QQ 未配置"; busy = false; completion(nil); return }
+        let o = TencentOAuth(appId: Self.appId, andRedirectURI: appIdURL, andDelegate: self)
+        oauth = o
+        o?.authorize()
+    }
+
+    /// 已登录态绑定 QQ：授权后调 /v1/auth/qq/bind-session。
+    func startBind(token: String, completion: @escaping (Bool, String) -> Void) {
+        guard !busy else { return }
+        self.bindToken = token
+        self.bindDone = completion
+        self.completion = nil
+        self.error = ""
+        busy = true
+        guard let appIdURL = URL(string: "tencent\(Self.appId)://") else { error = "QQ 未配置"; busy = false; completion(false, "QQ 未配置"); return }
         let o = TencentOAuth(appId: Self.appId, andRedirectURI: appIdURL, andDelegate: self)
         oauth = o
         o?.authorize()
@@ -39,6 +57,20 @@ final class QQNativeLogin: NSObject, ObservableObject, TencentSessionDelegate {
     func tencentDidLogin() {
         guard let o = oauth, let token = o.accessToken, let openId = o.openId, !token.isEmpty else {
             finish(nil, "QQ 授权失败")
+            return
+        }
+        if let bt = bindToken, let done = bindDone {
+            Task {
+                do {
+                    let r = try await APIClient.qqBindSession(accessToken: token, openId: openId, token: bt)
+                    busy = false; bindToken = nil; bindDone = nil
+                    done(true, r.nickname)
+                } catch {
+                    busy = false; bindToken = nil; bindDone = nil
+                    self.error = error.localizedDescription
+                    done(false, error.localizedDescription)
+                }
+            }
             return
         }
         Task {
@@ -73,6 +105,7 @@ final class QQNativeLogin: NSObject, ObservableObject {
     @Published var busy = false
     @Published var error = "QQ 原生 SDK 未接入"
     func start(completion: @escaping (APIClient.LoginResult?) -> Void) { completion(nil) }
+    func startBind(token: String, completion: @escaping (Bool, String) -> Void) { completion(false, "QQ 原生 SDK 未接入") }
     func handle(_ url: URL) -> Bool { false }
 }
 #endif
