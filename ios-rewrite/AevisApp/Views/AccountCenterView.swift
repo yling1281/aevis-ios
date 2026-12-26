@@ -59,6 +59,7 @@ struct AccountCenterView: View {
     /// 只有「选照片」「确认删除」这类小交互才保留系统弹层。
     @State private var showProfileEdit = false
     @State private var showBindEmail = false
+    @State private var showBindPhone = false
     @State private var showChangePassword = false
 
     private let dangerRed = Color.hex(0xE5484D)
@@ -84,6 +85,8 @@ struct AccountCenterView: View {
                     // 可点的账号设置：都是完整二级页（push），不再用半屏弹窗。
                     groupBlock("账号") {
                         profileRow
+                        rowDivider
+                        bindPhoneRow
                         rowDivider
                         bindEmailRow
                         rowDivider
@@ -178,6 +181,7 @@ struct AccountCenterView: View {
                     }
                 )
             }
+            .navigationDestination(isPresented: $showBindPhone) { BindPhoneView() }
             .navigationDestination(isPresented: $showChangePassword) {
                 ChangePasswordView()
             }
@@ -306,6 +310,34 @@ struct AccountCenterView: View {
     }
 
     /// 「绑定邮箱」入口：已绑过显示当前邮箱（脱敏），可进二级页换绑。
+    private var bindPhoneRow: some View {
+        Button { showBindPhone = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "phone.circle")
+                    .font(.ae(size: 16.5, weight: .medium))
+                    .foregroundStyle(AE.accent)
+                    .frame(width: 24, alignment: .center)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("绑定手机号")
+                        .font(.ae(size: 15.5))
+                        .foregroundStyle(AE.textPrimary)
+                    Text("手机号仅支持更换，不能解绑")
+                        .font(.ae(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.ae(size: 12, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary.opacity(0.45))
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 62)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("绑定手机号")
+    }
+
     private var bindEmailRow: some View {
         Button { showBindEmail = true } label: {
             HStack(spacing: 12) {
