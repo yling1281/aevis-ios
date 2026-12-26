@@ -2685,7 +2685,8 @@ BackHandler { onBack() }
  */
 @Composable
 fun NeteaseLoginDialog(onClose: () -> Unit, onDone: () -> Unit) {
-    var mode by remember { mutableIntStateOf(0) }
+    // 2026-12-26: 默认显示扫码（老版 type=1，网页登录 WebView 白屏先不默认）
+    var mode by remember { mutableIntStateOf(1) }
     if (mode == 0) {
         NeteaseWebLogin(onClose = onClose, onDone = onDone, onSwitchToQr = { mode = 1 })
     } else {

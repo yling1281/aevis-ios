@@ -237,7 +237,7 @@ fun MusicHome(onBack: () -> Unit) {
                 )
                 val coverMod = Modifier.size(210.dp).clip(CircleShape).rotate(if (playing) spin.value else 0f)
                 if (c.cover.isNotBlank()) {
-                    BigImage(c.cover, c.name, coverMod)
+                    BigImage(coverOf(c.cover, 400), c.name, coverMod)
                 } else {
                     Box(Modifier.size(210.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)))
                 }
@@ -427,7 +427,7 @@ fun MusicHome(onBack: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (c.cover.isNotBlank()) {
-                    BigImage(c.cover, c.name, Modifier.size(36.dp).clip(CircleShape))
+                    BigImage(coverOf(c.cover, 120), c.name, Modifier.size(36.dp).clip(CircleShape))
                 } else {
                     Box(Modifier.size(36.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
                         Text(c.name.take(1), fontSize = 13.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
@@ -451,7 +451,7 @@ private fun TrackRow(t: Api.Track, current: Api.Track?, playing: Boolean, ink: C
     val isCur = current?.id == t.id
     Row(Modifier.fillMaxWidth().tapable { onClick() }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (t.cover.isNotBlank()) {
-            BigImage(t.cover, t.name, Modifier.size(40.dp).clip(CircleShape))
+            BigImage(coverOf(t.cover, 80), t.name, Modifier.size(40.dp).clip(CircleShape))
         } else {
             Box(Modifier.size(40.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
                 Text(t.name.take(1), fontSize = 14.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
@@ -463,6 +463,12 @@ private fun TrackRow(t: Api.Track, current: Api.Track?, playing: Boolean, ink: C
             Text(t.artist.ifBlank { t.album }, fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+private fun coverOf(url: String, size: Int): String {
+    if (url.isBlank() || !url.startsWith("http")) return url
+    val sep = if (url.contains("?")) "&" else "?"
+    return url + sep + "param=${size}y${size}"
 }
 
 private fun parseLrc(lrc: String): List<Pair<Int, String>> {
