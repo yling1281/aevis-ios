@@ -114,6 +114,7 @@ fun MusicHome(onBack: () -> Unit) {
     var drag by remember { mutableStateOf<Float?>(null) }
     var liked by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
 
     fun parseSongs(obj: JSONObject?): List<Api.Track> {
         val arr = obj?.optJSONArray("tracks")
@@ -338,8 +339,31 @@ fun MusicHome(onBack: () -> Unit) {
                 onAnterior = { next(-1) },
                 onSiguiente = { next(1) },
                 onLetra = { showLyrics = !showLyrics },
-                onClose = { full = false; showLyrics = false },
+                onCola = { showQueue = !showQueue },
+                onClose = { full = false; showLyrics = false; showQueue = false },
                 showLyrics = showLyrics,
+                showQueue = showQueue,
+                queueContent = {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        Text("播放队列（${queue.size}）", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            color = Color.White, modifier = Modifier.padding(bottom = 8.dp))
+                        queue.forEachIndexed { i, t ->
+                            val on = i == queueIdx
+                            Row(Modifier.fillMaxWidth().tapable { play(t, queue); showQueue = false }
+                                .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text((i + 1).toString(), fontSize = 12.sp,
+                                    color = if (on) Color.White else Color.White.copy(alpha = 0.45f),
+                                    modifier = Modifier.width(26.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(t.name, fontSize = 14.sp, color = if (on) Color.White else Color.White.copy(alpha = 0.8f),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(t.artist, fontSize = 11.sp, color = Color.White.copy(alpha = 0.5f),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                },
                 lyricsContent = {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                         if (lines.isEmpty()) {

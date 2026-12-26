@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -75,6 +76,8 @@ fun AppleMusicPlayerScreen(
     onClose: () -> Unit = {},
     showLyrics: Boolean = false,
     lyricsContent: (@Composable () -> Unit)? = null,
+    showQueue: Boolean = false,
+    queueContent: (@Composable () -> Unit)? = null,
 ) {
     val (colorArriba, colorAbajo) = coloresDePortada(cover)
 
@@ -148,20 +151,6 @@ fun AppleMusicPlayerScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(
-                    onClick = onMore,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.15f))
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.baseline_more_horiz_24),
-                        contentDescription = "Más opciones",
-                        tint = ColorPrincipal,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -191,8 +180,35 @@ fun AppleMusicPlayerScreen(
                 Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.72f))
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                ev.changes.forEach { it.consume() }
+                                if (ev.type == androidx.compose.ui.input.pointer.PointerEventType.Release) onLetra()
+                            }
+                        }
+                    }
                     .padding(horizontal = 18.dp, vertical = 60.dp)
             ) { lyricsContent() }
+        }
+
+        if (showQueue && queueContent != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                ev.changes.forEach { it.consume() }
+                                if (ev.type == androidx.compose.ui.input.pointer.PointerEventType.Release) onCola()
+                            }
+                        }
+                    }
+                    .padding(horizontal = 18.dp, vertical = 60.dp)
+            ) { queueContent() }
         }
     }
 }
@@ -244,9 +260,8 @@ fun BotonesInferiores(onLetra: () -> Unit = {}, onCola: () -> Unit = {}) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        BotonControl(R.drawable.baseline_format_quote_24, "Letra", 24.dp, onLetra, ColorSecundario)
-        BotonControl(R.drawable.baseline_airplay_24, "AirPlay", 24.dp, {}, ColorSecundario)
-        BotonControl(R.drawable.baseline_format_list_bulleted_24, "A continuación", 24.dp, onCola, ColorSecundario)
+        BotonControl(R.drawable.baseline_format_quote_24, "歌词", 24.dp, onLetra, ColorSecundario)
+        BotonControl(R.drawable.baseline_format_list_bulleted_24, "播放队列", 24.dp, onCola, ColorSecundario)
     }
 }
 
