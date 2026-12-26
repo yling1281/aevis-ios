@@ -314,6 +314,34 @@ object Api {
         auth("/v1/auth/login/phone",
              JSONObject().put("phone", phone.trim()).put("password", password), phone.trim())
 
+    /** 登录态绑定/更换手机号。返回 (成功, 提示)。 */
+    fun bindPhone(phone: String, code: String): Pair<Boolean, String> {
+        val t = token() ?: return false to "还没登录"
+        val (http, json) = runCatching {
+            post("/v1/auth/phone/bind",
+                 JSONObject().put("phone", phone.trim()).put("code", code.trim()), t)
+        }.getOrElse { return false to "网络异常，检查一下网络再试" }
+        val d = json.optJSONObject("data") ?: json
+        val ok = d.optBoolean("ok", false) || (http in 200..299 && d.optInt("code", 0) == 200)
+        val msg = d.optString("msg").ifEmpty { json.optString("msg") }
+        if (ok) { runCatching { identitiesTick.intValue++ }; return true to "" }
+        return false to msg.ifEmpty { "绑定失败" }
+    }
+
+    /** 登录态绑定 QQ（原生 SDK：access_token + openid）。返回 (成功, 提示)。 */
+    fun qqBindSession(accessToken: String, openId: String): Pair<Boolean, String> {
+        val t = token() ?: return false to "还没登录"
+        val (http, json) = runCatching {
+            post("/v1/auth/qq/bind-session",
+                 JSONObject().put("access_token", accessToken).put("openid", openId), t)
+        }.getOrElse { return false to "网络异常，检查一下网络再试" }
+        val d = json.optJSONObject("data") ?: json
+        val ok = d.optBoolean("ok", false) || (http in 200..299 && d.optInt("code", 0) == 200)
+        val msg = d.optString("msg").ifEmpty { json.optString("msg") }
+        if (ok) { runCatching { identitiesTick.intValue++ }; return true to "" }
+        return false to msg.ifEmpty { "绑定失败" }
+    }
+
     /** 短信验证码：scene = register / reset / bind（验证码只能用于注册/找回/绑定，不能登录）。 */
     fun sendSmsCode(phone: String, scene: String): AuthResult =
         simple("/v1/auth/sms/send", JSONObject().put("phone", phone.trim()).put("scene", scene))

@@ -2820,7 +2820,12 @@ fun AccountScreen(onBack: () -> Unit, onSignOut: () -> Unit) {
     // 2026-12-12（Phase 2）：回前台重拉（原 key 是 Unit）
     val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
     LaunchedEffect(syncEpoch) { load() }
-    BackHandler { onBack() }
+        var bindPhoneOpen by remember { mutableStateOf(false) }
+BackHandler { onBack() }
+    if (bindPhoneOpen) {
+        BindPhoneScreen(onBack = { bindPhoneOpen = false; load() })
+        return
+    }
 
     Column(
         Modifier.fillMaxSize()
@@ -2858,6 +2863,18 @@ fun AccountScreen(onBack: () -> Unit, onSignOut: () -> Unit) {
                 AboutRow("UID", Api.uid().ifEmpty { "—" })
                 RowDividerPublic()
                 AboutRow("会员", membershipLabel(me?.membership))
+                        RowDividerPublic()
+                        Row(
+                            Modifier.fillMaxWidth().tapable { bindPhoneOpen = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("手机号", fontSize = V2.body, color = ink)
+                            Spacer(Modifier.weight(1f))
+                            Text("去绑定 / 更换", fontSize = V2.sub, color = ink.copy(alpha = 0.5f))
+                            Spacer(Modifier.width(6.dp))
+                            Text("›", fontSize = 18.sp, color = ink.copy(alpha = 0.35f))
+                        }
             }
 
             // 登录设备
