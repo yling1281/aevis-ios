@@ -65,6 +65,10 @@ fun MusicHome(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var showLogin by remember { mutableStateOf(false) }
+    var recent by remember { mutableStateOf<List<Api.Track>?>(null) }
+    var pls by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var mineSongs by remember { mutableStateOf<List<Api.Track>?>(null) }
+    var mineTitle by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val player = remember { android.media.MediaPlayer() }
@@ -147,7 +151,17 @@ fun MusicHome(onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(tab) { if (tab == 0) loadHot() }
+    LaunchedEffect(tab) {
+        if (tab == 0) loadHot()
+        if (tab == 2 && NeteaseAuth.loggedIn(ctx) && recent == null) {
+            val (r, p) = withContext(Dispatchers.IO) {
+                runCatching { Api.neteaseRecent(ctx) }.getOrDefault(emptyList()) to
+                    runCatching { Api.neteasePlaylists(ctx) }.getOrDefault(emptyList())
+            }
+            recent = r
+            pls = p
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             runCatching { if (player.isPlaying) player.stop() }
@@ -194,11 +208,17 @@ fun MusicHome(onBack: () -> Unit) {
                     }
                     Text("正在播放", fontSize = 14.sp, color = ink.copy(alpha = 0.6f))
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(10.dp))
+                if (c.cover.isNotBlank()) {
+                    BigImage(c.cover, c.name, Modifier.size(220.dp).clip(CircleShape))
+                } else {
+                    Box(Modifier.size(220.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)))
+                }
+                Spacer(Modifier.height(14.dp))
                 Text(c.name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 Text(c.artist, fontSize = 13.sp, color = ink.copy(alpha = 0.55f))
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
                 val sc = rememberScrollState()
                 val lh = with(androidx.compose.ui.platform.LocalDensity.current) { 30.dp.toPx() }
                 LaunchedEffect(lineIdx) { runCatching { sc.animateScrollTo((lineIdx * lh).toInt()) } }
@@ -211,7 +231,7 @@ fun MusicHome(onBack: () -> Unit) {
                             Text(l.second,
                                 fontSize = if (on) 17.sp else 14.sp,
                                 fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                                color = if (on) V2.accent else ink.copy(alpha = 0.55f),
+                                color = if (on) V2.accent else ink.copy(alpha = 0.75f),
                                 modifier = Modifier.padding(vertical = 6.dp))
                         }
                     }
@@ -276,9 +296,61 @@ fun MusicHome(onBack: () -> Unit) {
                 }
                 else -> {
                     if (NeteaseAuth.loggedIn(ctx)) {
-                        Text("已登录网易云：${NeteaseAuth.nickName(ctx)}", fontSize = 14.sp, color = ink)
-                        Spacer(Modifier.height(10.dp))
-                        Text("我喜欢的 / 歌单（待接入）", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                        // 个人资料
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(46.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                                Text(NeteaseAuth.nickName(ctx).take(1).ifEmpty { "?" }, fontSize = 18.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(NeteaseAuth.nickName(ctx).ifEmpty { "网易云用户" }, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                                Text("网易云 UID：${NeteaseAuth.uid(ctx).ifEmpty { "—" }}", fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f))
+                            }
+                            Box(Modifier.background(V2.accent.copy(alpha = 0.08f), CircleShape).tapable {
+                                NeteaseAuth.logout(ctx); recent = null; pls = null; mineSongs = null; tab = 0
+                            }.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                                Text("退出登录", fontSize = 12.sp, color = V2.accent)
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        // 歌单
+                        Text("我的歌单", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                        Spacer(Modifier.height(6.dp))
+                        val pl = pls
+                        if (pl == null) Text("加载中…", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                        else pl.forEach { o ->
+                            val pid = o.optString("id"); val pname = o.optString("name")
+                            val cnt = o.optInt("trackCount"); val cover = o.optString("coverImgUrl")
+                            Row(Modifier.fillMaxWidth().tapable {
+                                scope.launch {
+                                    mineTitle = pname
+                                    mineSongs = withContext(Dispatchers.IO) { runCatching { Api.neteasePlaylistTracks(ctx, pid) }.getOrDefault(emptyList()) }
+                                }
+                            }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (cover.isNotBlank()) BigImage(cover, pname, Modifier.size(40.dp).clip(CircleShape)) else Box(Modifier.size(40.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(pname, fontSize = 13.5.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("$cnt 首", fontSize = 11.sp, color = ink.copy(alpha = 0.5f))
+                                }
+                            }
+                        }
+                        val ms = mineSongs
+                        if (ms != null) {
+                            Spacer(Modifier.height(14.dp))
+                            Text(mineTitle.ifEmpty { "歌单" }, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                            Spacer(Modifier.height(6.dp))
+                            if (ms.isEmpty()) Text("这个歌单还没歌", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                            else ms.forEach { t -> TrackRow(t, current, playing, ink) { play(t) } }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        // 最近播放
+                        Text("最近播放", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                        Spacer(Modifier.height(6.dp))
+                        val rc = recent
+                        if (rc == null) Text("加载中…", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                        else if (rc.isEmpty()) Text("还没有播放记录", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                        else rc.forEach { t -> TrackRow(t, current, playing, ink) { play(t) } }
                     } else {
                         Text("还没登录网易云", fontSize = 14.sp, color = ink)
                         Spacer(Modifier.height(6.dp))
@@ -301,6 +373,14 @@ fun MusicHome(onBack: () -> Unit) {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (c.cover.isNotBlank()) {
+                    BigImage(c.cover, c.name, Modifier.size(36.dp).clip(CircleShape))
+                } else {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                        Text(c.name.take(1), fontSize = 13.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(c.name, fontSize = 13.5.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(c.artist, fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -317,8 +397,12 @@ fun MusicHome(onBack: () -> Unit) {
 private fun TrackRow(t: Api.Track, current: Api.Track?, playing: Boolean, ink: Color, onClick: () -> Unit) {
     val isCur = current?.id == t.id
     Row(Modifier.fillMaxWidth().tapable { onClick() }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
-            Text(t.name.take(1), fontSize = 14.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
+        if (t.cover.isNotBlank()) {
+            BigImage(t.cover, t.name, Modifier.size(40.dp).clip(CircleShape))
+        } else {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                Text(t.name.take(1), fontSize = 14.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
+            }
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

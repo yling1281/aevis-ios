@@ -111,6 +111,13 @@ object NeteaseAuth {
         }
     }
 
+    /** 带本机登录 cookie 直连调 weapi（客户端直连网易云）。 */
+    fun weapiJson(ctx: android.content.Context, path: String, json: JSONObject): JSONObject? {
+        val r = post(path, json, cookie(ctx))
+        if (r.code !in 200..299) return null
+        return runCatching { JSONObject(r.text) }.getOrNull()
+    }
+
     // ---------------- Cookie 存取 ----------------
 
     private const val PREF = "aevis_netease"

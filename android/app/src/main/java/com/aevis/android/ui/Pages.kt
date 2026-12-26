@@ -2150,7 +2150,7 @@ fun MusicScreen(onBack: () -> Unit) = MusicHome(onBack)
 
 /** 大图（方形铺满 + 加密缓存），跟 `Avatar` 共用同一套缓存键。*/
 @Composable
-private fun BigImage(url: String, name: String, modifier: Modifier) {
+fun BigImage(url: String, name: String, modifier: Modifier) {
     val appCtx = LocalContext.current.applicationContext
     var bmp by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(url) {

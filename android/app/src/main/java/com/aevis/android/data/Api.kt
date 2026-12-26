@@ -4202,6 +4202,54 @@ object Api {
         return lrc to tlyric
     }
 
+    private fun songFromJson(o: JSONObject?): Track? {
+        if (o == null) return null
+        val id = o.optString("id")
+        val name = o.optString("name")
+        if (id.isEmpty() || name.isEmpty()) return null
+        val album = o.optJSONObject("album") ?: o.optJSONObject("al")
+        val artist = (o.optJSONArray("artists")?.optJSONObject(0)
+            ?: o.optJSONArray("ar")?.optJSONObject(0))?.optString("name") ?: ""
+        return Track(id, name, artist, album?.optString("name") ?: "",
+            album?.optString("picUrl") ?: "", o.optInt("duration", o.optInt("dt")))
+    }
+
+    /** 最近播放（客户端直连网易云，带本机登录 cookie）。 */
+    fun neteaseRecent(ctx: android.content.Context, limit: Int = 30): List<Track> {
+        val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/v1/play/record?type=1",
+            JSONObject().put("limit", limit).put("offset", 0)) ?: return emptyList()
+        val arr = o.optJSONArray("allData") ?: return emptyList()
+        val out = ArrayList<Track>()
+        for (i in 0 until arr.length()) {
+            val it = arr.optJSONObject(i) ?: continue
+            songFromJson(it.optJSONObject("song"))?.let { out.add(it) }
+        }
+        return out
+    }
+
+    /** 我的歌单（返回 playlist 原始 JSON）。 */
+    fun neteasePlaylists(ctx: android.content.Context): List<JSONObject> {
+        val uid = com.aevis.android.core.NeteaseAuth.uid(ctx).ifEmpty { return emptyList() }
+        val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/user/playlist",
+            JSONObject().put("uid", uid).put("limit", 30).put("offset", 0)
+                .put("includeVideo", true)) ?: return emptyList()
+        val arr = o.optJSONArray("playlist") ?: return emptyList()
+        val out = ArrayList<JSONObject>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
+        return out
+    }
+
+    /** 歌单详情里的歌曲列表（客户端直连网易云）。 */
+    fun neteasePlaylistTracks(ctx: android.content.Context, pid: String): List<Track> {
+        val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/v6/playlist/detail",
+            JSONObject().put("id", pid).put("n", 1000).put("s", 8)) ?: return emptyList()
+        val pl = o.optJSONObject("playlist") ?: return emptyList()
+        val arr = pl.optJSONArray("tracks") ?: return emptyList()
+        val out = ArrayList<Track>()
+        for (i in 0 until arr.length()) songFromJson(arr.optJSONObject(i))?.let { out.add(it) }
+        return out
+    }
+
     fun musicUrl(id: String): String? {
         val (code, json) = get("/v1/music/url?id=" + URLEncoder.encode(id, "UTF-8"), token())
         if (code !in 200..299) return null
