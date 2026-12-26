@@ -4150,6 +4150,58 @@ object Api {
     }
 
     /** 播放地址。后端代取（带 `Cookie: os=ios`），拿不到就降 128k 再试一次。 */
+    /** 客户端直连网易云明文接口（不经我们服务器）；失败返回 null。 */
+    private fun neteaseGet(url: String): JSONObject? {
+        return try {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+                setRequestProperty("Referer", "https://music.163.com/")
+            }
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            JSONObject(text)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** 音乐代理：GET /v1/music/<path>?query → data 对象（推荐/歌单/歌词等）。 */
+    fun musicProxy(path: String, query: String = ""): JSONObject? {
+        val p = "/v1/music/" + path.trimStart('/') + if (query.isBlank()) "" else "?" + query
+        val (code, json) = runCatching { get(p, token()) }.getOrNull() ?: return null
+        if (code !in 200..299) return null
+        return json.optJSONObject("data") ?: json
+    }
+
+    /** 推荐歌单（personalized/playlist）。 */
+    fun musicRecommendPlaylists(limit: Int = 12): JSONObject? =
+        musicProxy("personalized/playlist", "limit=$limit")
+
+    /** 推荐新歌（personalized/newsong）。 */
+    fun musicNewSongs(limit: Int = 12): JSONObject? =
+        musicProxy("personalized/newsong", "limit=$limit")
+
+    /** 热歌榜（toplist，id=3778678）——客户端直连网易云。 */
+    fun musicHotList(): JSONObject? {
+        val d = neteaseGet("https://music.163.com/api/playlist/detail?id=3778678")
+        if (d != null) return d
+        return musicProxy("playlist/detail", "id=3778678")
+    }
+
+    /** 歌词：返回 (原文 LRC, 翻译 LRC)——客户端直连网易云，失败回落服务端代理。 */
+    fun musicLyric(id: String): Pair<String, String> {
+        val q = URLEncoder.encode(id, "UTF-8")
+        var d = neteaseGet("https://music.163.com/api/song/lyric?id=$q&lv=1&kv=1&tv=-1")
+        if (d == null) d = musicProxy("lyric", "id=$q")
+        if (d == null) return "" to ""
+        val lrc = d.optJSONObject("lrc")?.optString("lyric") ?: ""
+        val tlyric = d.optJSONObject("tlyric")?.optString("lyric") ?: ""
+        return lrc to tlyric
+    }
+
     fun musicUrl(id: String): String? {
         val (code, json) = get("/v1/music/url?id=" + URLEncoder.encode(id, "UTF-8"), token())
         if (code !in 200..299) return null

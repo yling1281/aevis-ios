@@ -1,0 +1,292 @@
+package com.aevis.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.aevis.android.core.I18n.tr
+import com.aevis.android.core.LiveUpdate
+import com.aevis.android.core.MediaContext
+import com.aevis.android.core.NeteaseAuth
+import com.aevis.android.data.Api
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/** 音乐专区（2026-12-26 重做）：推荐 / 搜索 / 我的 + 迷你播放条 + 全屏歌词页。 */
+@Composable
+fun MusicHome(onBack: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    var tab by remember { mutableStateOf(0) }            // 0 推荐 1 搜索 2 我的
+    var kw by remember { mutableStateOf("") }
+    var hot by remember { mutableStateOf<List<Api.Track>?>(null) }
+    var search by remember { mutableStateOf<List<Api.Track>?>(null) }
+    var current by remember { mutableStateOf<Api.Track?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var lyric by remember { mutableStateOf("") }
+    var full by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    var showLogin by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val player = remember { android.media.MediaPlayer() }
+
+    fun parseSongs(obj: JSONObject?): List<Api.Track> {
+        val arr = obj?.optJSONArray("tracks")
+            ?: obj?.optJSONObject("result")?.optJSONArray("tracks")
+            ?: obj?.optJSONArray("songs")
+            ?: obj?.optJSONObject("result")?.optJSONArray("songs")
+            ?: return emptyList()
+        val out = ArrayList<Api.Track>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            val name = o.optString("name")
+            if (name.isBlank()) continue
+            val artist = (o.optJSONArray("artists")?.optJSONObject(0)
+                ?: o.optJSONArray("ar")?.optJSONObject(0))?.optString("name") ?: ""
+            val album = (o.optJSONObject("album") ?: o.optJSONObject("al"))
+            out.add(Api.Track(id, name, artist, album?.optString("name") ?: "", album?.optString("picUrl") ?: "", o.optInt("duration", o.optInt("dt"))))
+        }
+        return out
+    }
+
+    fun loadHot() {
+        if (hot != null) return
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { parseSongs(Api.musicHotList()) }.getOrNull() }
+            hot = r ?: emptyList()
+        }
+    }
+
+    fun doSearch() {
+        val k = kw.trim()
+        if (k.isEmpty()) { note = "输入歌名或歌手"; return }
+        busy = true; note = ""
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Api.searchMusic(k) }.getOrNull() }
+            busy = false
+            if (r == null) { note = "搜索失败，检查一下网络"; return@launch }
+            search = r
+            if (r.isEmpty()) note = "没搜到"
+        }
+    }
+
+    fun play(t: Api.Track) {
+        if (current?.id == t.id) {
+            runCatching {
+                if (player.isPlaying) {
+                    player.pause(); playing = false
+                    MediaContext.update("listen", t.name, "已暂停")
+                } else {
+                    player.start(); playing = true
+                    MediaContext.update("listen", t.name, "正在播放")
+                }
+            }
+            return
+        }
+        busy = true; note = ""
+        scope.launch {
+            val url = withContext(Dispatchers.IO) { runCatching { Api.musicUrl(t.id) }.getOrNull() }
+            if (url.isNullOrEmpty()) { note = "拿不到播放地址（可能没版权或要会员）"; busy = false; return@launch }
+            val (lrc, _) = withContext(Dispatchers.IO) { runCatching { Api.musicLyric(t.id) }.getOrDefault("" to "") }
+            lyric = lrc
+            runCatching {
+                player.reset(); player.setDataSource(url)
+                player.setOnPreparedListener {
+                    it.start(); playing = true; current = t
+                    MediaContext.update("listen", t.name, "正在播放\n" + lrc.take(1500))
+                    runCatching { LiveUpdate.start(ctx, "正在播放", t.name, -1, android.R.drawable.ic_media_play) }
+                }
+                player.setOnCompletionListener { playing = false; LiveUpdate.stop(ctx) }
+                player.setOnErrorListener { _, _, _ -> note = "播放出错"; playing = false; true }
+                player.prepareAsync()
+            }.onFailure { note = "播放器打不开：" + (it.message ?: "") }
+            busy = false
+        }
+    }
+
+    LaunchedEffect(tab) { if (tab == 0) loadHot() }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { if (player.isPlaying) player.stop() }
+            runCatching { player.release() }
+            MediaContext.clear()
+            LiveUpdate.stop(ctx)
+        }
+    }
+
+    if (showLogin) {
+        NeteaseLoginDialog(onClose = { showLogin = false }, onDone = { showLogin = false })
+        return
+    }
+
+    if (full) {
+        val c = current
+        if (c == null) full = false else {
+            androidx.activity.compose.BackHandler { full = false }
+            Column(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                    .statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.clip(CircleShape).tapable { full = false }.padding(8.dp)) {
+                        Text("‹", fontSize = 26.sp, color = ink)
+                    }
+                    Text("正在播放", fontSize = 14.sp, color = ink.copy(alpha = 0.6f))
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(c.name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(c.artist, fontSize = 13.sp, color = ink.copy(alpha = 0.55f))
+                Spacer(Modifier.height(16.dp))
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    Text(lyric.ifBlank { "暂无歌词" }, fontSize = 14.sp, color = ink.copy(alpha = 0.8f), lineHeight = 24.sp)
+                }
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape).background(V2.accent).tapable { play(c) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(if (playing) "❚❚" else "▶", fontSize = 20.sp, color = Color.White)
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+        return
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding().navigationBarsPadding()
+    ) {
+        SubPageHeader(title = tr("音乐"), onBack = onBack)
+        // tabs
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("推荐", "搜索", "我的").forEachIndexed { i, label ->
+                val on = tab == i
+                Box(
+                    Modifier.weight(1f).background(if (on) V2.accent else V2.accent.copy(alpha = 0.08f), CircleShape)
+                        .tapable { tab = i }.padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, fontSize = 13.sp, color = if (on) Color.White else V2.accent, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(12.dp))
+            when (tab) {
+                0 -> {
+                    Text("热歌榜", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                    Spacer(Modifier.height(8.dp))
+                    val ls = hot
+                    if (ls == null) Text("加载中…", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                    else if (ls.isEmpty()) Text("没拿到榜单（可能网络问题）", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                    else ls.forEach { t -> TrackRow(t, current, playing, ink) { play(t) } }
+                }
+                1 -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f).background(V2.accent.copy(alpha = 0.06f), CircleShape).padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            if (kw.isEmpty()) Text("搜歌名 / 歌手", fontSize = 13.5.sp, color = ink.copy(alpha = 0.35f))
+                            BasicTextField(kw, { kw = it }, textStyle = TextStyle(fontSize = 13.5.sp, color = ink), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.background(V2.accent, CircleShape).tapable { doSearch() }.padding(horizontal = 16.dp, vertical = 11.dp)) {
+                            Text(if (busy) "搜索中…" else "搜索", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (note.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text(note, fontSize = 12.5.sp, color = V2.accent) }
+                    Spacer(Modifier.height(10.dp))
+                    val ls = search
+                    if (ls == null) Text("搜一首歌开始", fontSize = 12.5.sp, color = ink.copy(alpha = 0.45f))
+                    else ls.forEach { t -> TrackRow(t, current, playing, ink) { play(t) } }
+                }
+                else -> {
+                    if (NeteaseAuth.loggedIn(ctx)) {
+                        Text("已登录网易云：${NeteaseAuth.nickName(ctx)}", fontSize = 14.sp, color = ink)
+                        Spacer(Modifier.height(10.dp))
+                        Text("我喜欢的 / 歌单（待接入）", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                    } else {
+                        Text("还没登录网易云", fontSize = 14.sp, color = ink)
+                        Spacer(Modifier.height(6.dp))
+                        Text("登录后可看「我喜欢的」、歌单和最近播放", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(14.dp))
+                        Box(Modifier.background(V2.accent, CircleShape).tapable { showLogin = true }.padding(horizontal = 18.dp, vertical = 11.dp)) {
+                            Text("去登录网易云", fontSize = 13.5.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(90.dp))
+        }
+        // 迷你播放条
+        val c = current
+        if (c != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                    .background(V2.accent.copy(alpha = 0.08f), CircleShape).tapable { full = true }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(c.name, fontSize = 13.5.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(c.artist, fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Box(Modifier.size(34.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.14f)).tapable { play(c) }, contentAlignment = Alignment.Center) {
+                    Text(if (playing) "❚❚" else "▶", fontSize = 12.sp, color = V2.accent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackRow(t: Api.Track, current: Api.Track?, playing: Boolean, ink: Color, onClick: () -> Unit) {
+    val isCur = current?.id == t.id
+    Row(Modifier.fillMaxWidth().tapable { onClick() }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+            Text(t.name.take(1), fontSize = 14.sp, color = V2.accent, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.name, fontSize = 14.sp, color = if (isCur) V2.accent else ink, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal)
+            Text(t.artist.ifBlank { t.album }, fontSize = 11.5.sp, color = ink.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
