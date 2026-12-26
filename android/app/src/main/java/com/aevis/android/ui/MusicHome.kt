@@ -98,6 +98,10 @@ fun MusicHome(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var showLogin by remember { mutableStateOf(false) }
+    var avatar by remember { mutableStateOf("") }
+    var showProfile by remember { mutableStateOf(false) }
+    var recPls by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var newSongs by remember { mutableStateOf<List<Api.Track>?>(null) }
     var queue by remember { mutableStateOf<List<Api.Track>>(emptyList()) }
     var queueIdx by remember { mutableStateOf(-1) }
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -127,12 +131,23 @@ fun MusicHome(onBack: () -> Unit) {
     }
 
     fun loadHot() {
-        if (hot != null) return
-        scope.launch {
+        if (hot == null) scope.launch {
             val r = withContext(Dispatchers.IO) {
                 runCatching { parseSongs(Api.musicHotList()) }.getOrNull()
             }
             hot = r ?: emptyList()
+        }
+        if (recPls == null) scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { Api.neteaseRecommendPlaylists(ctx) }.getOrNull()
+            }
+            recPls = r ?: emptyList()
+        }
+        if (newSongs == null) scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { Api.neteaseNewSongs(ctx) }.getOrNull()
+            }
+            newSongs = r ?: emptyList()
         }
     }
 
@@ -145,6 +160,8 @@ fun MusicHome(onBack: () -> Unit) {
             }
             recent = r
             pls = p
+            val av = withContext(Dispatchers.IO) { runCatching { NeteaseAuth.fetchAvatar(ctx) }.getOrDefault("") }
+            if (av.isNotEmpty()) avatar = av
         }
     }
 
@@ -236,6 +253,48 @@ fun MusicHome(onBack: () -> Unit) {
             }
             kotlinx.coroutines.delay(500)
         }
+    }
+
+    if (showProfile) {
+        androidx.activity.compose.BackHandler { showProfile = false }
+        Column(
+            Modifier.fillMaxSize().background(bg).statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(CircleShape).tapable { showProfile = false }.padding(8.dp)) {
+                    Text("‹", fontSize = 26.sp, color = ink)
+                }
+                Text("个人资料", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = ink)
+            }
+            Spacer(Modifier.height(24.dp))
+            if (avatar.isNotBlank()) BigImage(coverOf(avatar, 300), "头像", Modifier.size(110.dp).clip(CircleShape))
+            else Box(Modifier.size(110.dp).clip(CircleShape).background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                Text(NeteaseAuth.nickName(ctx).take(1).ifEmpty { "?" }, fontSize = 40.sp, color = accent, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(NeteaseAuth.nickName(ctx).ifEmpty { "网易云用户" }, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = ink)
+            Spacer(Modifier.height(4.dp))
+            Text("网易云 UID：${NeteaseAuth.uid(ctx).ifEmpty { "—" }}", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
+            Spacer(Modifier.height(24.dp))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ink.copy(alpha = 0.04f))) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("歌单", fontSize = 14.sp, color = ink)
+                    Text("${pls?.size ?: 0} 个", fontSize = 14.sp, color = ink.copy(alpha = 0.5f))
+                }
+                Box(Modifier.fillMaxWidth().height(0.7.dp).background(ink.copy(alpha = 0.08f)))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("最近播放", fontSize = 14.sp, color = ink)
+                    Text("${recent?.size ?: 0} 首", fontSize = 14.sp, color = ink.copy(alpha = 0.5f))
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            Box(Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.1f)).tapable { showProfile = false; showLogin = true }
+                .padding(horizontal = 18.dp, vertical = 10.dp)) {
+                Text("切换 / 重新登录网易云", fontSize = 13.sp, color = accent)
+            }
+        }
+        return
     }
 
     if (showLogin) {
@@ -410,6 +469,39 @@ fun MusicHome(onBack: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 when (t) {
                     0 -> {
+                        // 推荐歌单（横向卡片）
+                        val rp = recPls
+                        if (rp != null && rp.isNotEmpty()) {
+                            Text("推荐歌单", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                rp.forEach { o ->
+                                    val pid = o.optString("id"); val pname = o.optString("name")
+                                    val cover = o.optString("picUrl").ifEmpty { o.optString("coverImgUrl") }
+                                    Column(Modifier.width(108.dp).tapable {
+                                        scope.launch {
+                                            mineTitle = pname
+                                            mineSongs = withContext(Dispatchers.IO) { runCatching { Api.neteasePlaylistTracks(ctx, pid) }.getOrDefault(emptyList()) }
+                                            tab = 2
+                                        }
+                                    }) {
+                                        if (cover.isNotBlank()) BigImage(coverOf(cover, 220), pname, Modifier.size(108.dp).clip(RoundedCornerShape(14.dp)))
+                                        else Box(Modifier.size(108.dp).clip(RoundedCornerShape(14.dp)).background(accent.copy(alpha = 0.1f)))
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(pname, fontSize = 11.5.sp, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                        }
+                        // 新歌
+                        val ns = newSongs
+                        if (ns != null && ns.isNotEmpty()) {
+                            Text("推荐新歌", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                            Spacer(Modifier.height(4.dp))
+                            ns.forEachIndexed { i, t2 -> TrackRow(i + 1, t2, current, accent, ink) { play(t2, ns) } }
+                            Spacer(Modifier.height(12.dp))
+                        }
                         Text("热歌榜", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ink)
                         Spacer(Modifier.height(4.dp))
                         val ls = hot
@@ -438,8 +530,9 @@ fun MusicHome(onBack: () -> Unit) {
                     }
                     else -> {
                         if (NeteaseAuth.loggedIn(ctx)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(46.dp).clip(CircleShape).background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                            Row(Modifier.fillMaxWidth().tapable { showProfile = true }, verticalAlignment = Alignment.CenterVertically) {
+                                if (avatar.isNotBlank()) BigImage(coverOf(avatar, 120), "头像", Modifier.size(46.dp).clip(CircleShape))
+                                else Box(Modifier.size(46.dp).clip(CircleShape).background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
                                     Text(NeteaseAuth.nickName(ctx).take(1).ifEmpty { "?" }, fontSize = 18.sp, color = accent, fontWeight = FontWeight.SemiBold)
                                 }
                                 Spacer(Modifier.width(12.dp))
@@ -567,8 +660,9 @@ private fun TrackRow(no: Int, t: Api.Track, current: Api.Track?, accent: Color, 
 
 private fun coverOf(url: String, size: Int): String {
     if (url.isBlank() || !url.startsWith("http")) return url
-    val sep = if (url.contains("?")) "&" else "?"
-    return url + sep + "param=${size}y${size}"
+    val https = if (url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
+    val sep = if (https.contains("?")) "&" else "?"
+    return https + sep + "param=${size}y${size}"
 }
 
 private fun parseLrc(lrc: String): List<Pair<Int, String>> {

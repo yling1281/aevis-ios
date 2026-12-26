@@ -4215,6 +4215,30 @@ object Api {
             cover, o.optInt("duration", o.optInt("dt")))
     }
 
+    /** 推荐歌单（客户端直连 weapi）。 */
+    fun neteaseRecommendPlaylists(ctx: android.content.Context): List<JSONObject> {
+        val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/personalized/playlist",
+            JSONObject().put("limit", 12).put("total", true).put("n", 1000)) ?: return emptyList()
+        val arr = o.optJSONArray("result") ?: return emptyList()
+        val out = ArrayList<JSONObject>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
+        return out
+    }
+
+    /** 推荐新歌（客户端直连 weapi）。 */
+    fun neteaseNewSongs(ctx: android.content.Context): List<Track> {
+        val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/personalized/newsong",
+            JSONObject().put("limit", 12).put("type", "recommend")) ?: return emptyList()
+        val arr = o.optJSONArray("result") ?: return emptyList()
+        val out = ArrayList<Track>()
+        for (i in 0 until arr.length()) {
+            val it = arr.optJSONObject(i) ?: continue
+            val s2 = it.optJSONObject("song") ?: it
+            songFromJson(s2)?.let { out.add(it) }
+        }
+        return out
+    }
+
     /** 最近播放（客户端直连网易云，带本机登录 cookie）。 */
     fun neteaseRecent(ctx: android.content.Context, limit: Int = 30): List<Track> {
         val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/v1/play/record?type=1",
