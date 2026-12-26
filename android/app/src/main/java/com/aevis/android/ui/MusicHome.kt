@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -112,6 +113,7 @@ fun MusicHome(onBack: () -> Unit) {
     var queueIdx by remember { mutableStateOf(-1) }
     var drag by remember { mutableStateOf<Float?>(null) }
     var liked by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
 
     fun parseSongs(obj: JSONObject?): List<Api.Track> {
         val arr = obj?.optJSONArray("tracks")
@@ -314,140 +316,47 @@ fun MusicHome(onBack: () -> Unit) {
         val c = current
         if (c == null) full = false else {
             androidx.activity.compose.BackHandler { full = false }
-            val dur = c.durationMs.coerceAtLeast(1)
-            val frac = drag ?: (posMs.toFloat() / dur).coerceIn(0f, 1f)
-            val sc = rememberScrollState()
-            val lh = with(androidx.compose.ui.platform.LocalDensity.current) { 30.dp.toPx() }
-            LaunchedEffect(lineIdx) { runCatching { sc.animateScrollTo((lineIdx * lh).toInt()) } }
-
-            Box(Modifier.fillMaxSize().background(bg)) {
-                // 背景：全屏模糊封面 + 渐变遮罩（作为液态玻璃的 backdrop source）
-                Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-                    if (c.cover.isNotBlank()) {
-                        BigImage(coverOf(c.cover, 500), "", Modifier.fillMaxSize().blur(70.dp))
-                        Box(Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(
-                                bg.copy(alpha = 0.42f), bg.copy(alpha = 0.78f), bg.copy(alpha = 0.97f)
-                            ))
-                        ))
-                    }
-                }
-                Column(
-                    Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp)
-                ) {
-                    // 顶栏
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.clip(CircleShape).tapable { full = false }.padding(8.dp)) {
-                            Text("⌄", fontSize = 24.sp, color = ink)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Text("正在播放", fontSize = 12.5.sp, color = ink.copy(alpha = 0.55f))
-                        Spacer(Modifier.weight(1f))
-                        Box(Modifier.clip(CircleShape).tapable { }.padding(8.dp)) {
-                            Text("···", fontSize = 16.sp, color = ink.copy(alpha = 0.5f))
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    // 大方形封面（圆角 + 玻璃描边感）
-                    Box(
-                        Modifier.fillMaxWidth().aspectRatio(1f)
-                            .glass(backdrop, playerGlass(true, 26.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (c.cover.isNotBlank()) {
-                            BigImage(coverOf(c.cover, 600), c.name, Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)))
-                        } else {
-                            Box(Modifier.fillMaxSize().background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                                Text(c.name.take(1), fontSize = 64.sp, color = accent, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    // 歌名 + 歌手 + 喜欢
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(c.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = ink,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(2.dp))
-                            Text(c.artist.ifBlank { c.album }, fontSize = 12.5.sp, color = ink.copy(alpha = 0.55f),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Box(Modifier.clip(CircleShape).tapable {
-                            val target = !liked
-                            liked = target
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) { runCatching { Api.neteaseLike(ctx, c.id, target) }.getOrDefault(false) }
-                                if (!ok) liked = !target
-                            }
-                        }.padding(8.dp)) {
-                            Text(if (liked) "♥" else "♡", fontSize = 22.sp,
-                                color = if (liked) accent else ink.copy(alpha = 0.5f))
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    // 进度条 + 时间
-                    Slider(
-                        value = frac,
-                        onValueChange = { drag = it },
-                        onValueChangeFinished = {
-                            drag?.let { f -> runCatching { player.seekTo((f * dur).toInt()); posMs = (f * dur).toInt() } }
-                            drag = null
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
-                    )
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(fmtTime((frac * dur).toInt()), fontSize = 11.sp, color = ink.copy(alpha = 0.5f))
-                        Text(fmtTime(dur), fontSize = 11.sp, color = ink.copy(alpha = 0.5f))
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    // 控制栏：上一首 / 大播放键 / 下一首
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Box(
-                            Modifier.size(60.dp).clip(CircleShape).background(ink.copy(alpha = 0.06f)).tapable { next(-1) },
-                            contentAlignment = Alignment.Center
-                        ) { Text("⏮", fontSize = 20.sp, color = ink) }
-                        Spacer(Modifier.width(14.dp))
-                        Box(
-                            Modifier.width(132.dp).height(62.dp).clip(RoundedCornerShape(22.dp)).background(accent)
-                                .tapable { play(c, queue) },
-                            contentAlignment = Alignment.Center
-                        ) { Text(if (playing) "❚❚" else "▶", fontSize = 24.sp, color = Color.White) }
-                        Spacer(Modifier.width(14.dp))
-                        Box(
-                            Modifier.size(60.dp).clip(CircleShape).background(ink.copy(alpha = 0.06f)).tapable { next(1) },
-                            contentAlignment = Alignment.Center
-                        ) { Text("⏭", fontSize = 20.sp, color = ink) }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    // 歌词玻璃卡片（逐句高亮）
-                    Box(
-                        Modifier.weight(1f).fillMaxWidth()
-                            .glass(backdrop, playerGlass(true, 22.dp))
-                    ) {
-                        Column(Modifier.fillMaxSize().verticalScroll(sc).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                            if (lines.isEmpty()) {
-                                Text("暂无歌词", fontSize = 14.sp, color = ink.copy(alpha = 0.55f),
-                                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                            } else {
-                                lines.forEachIndexed { i, l ->
-                                    val on = i == lineIdx
-                                    Text(l.second,
-                                        fontSize = if (on) 17.sp else 14.sp,
-                                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (on) accent else ink.copy(alpha = 0.72f),
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
+            var coverBmp by remember(c.id) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+            LaunchedEffect(c.cover) {
+                if (c.cover.isNotBlank()) {
+                    val b = withContext(Dispatchers.IO) { runCatching { Api.fetchImage(coverOf(c.cover, 600)) }.getOrNull() }
+                    if (b != null) coverBmp = b.asImageBitmap()
                 }
             }
+            val dur = c.durationMs.coerceAtLeast(1)
+            AppleMusicPlayerScreen(
+                title = c.name,
+                artist = c.artist.ifBlank { c.album },
+                cover = coverBmp,
+                reproduciendo = playing,
+                posicion = posMs / 1000f,
+                duracion = dur / 1000f,
+                onPlayPause = { play(c, queue) },
+                onPosicionCambia = { sec ->
+                    runCatching { player.seekTo((sec * 1000).toInt()); posMs = (sec * 1000).toInt() }
+                },
+                onAnterior = { next(-1) },
+                onSiguiente = { next(1) },
+                onLetra = { showLyrics = !showLyrics },
+                onClose = { full = false; showLyrics = false },
+                showLyrics = showLyrics,
+                lyricsContent = {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        if (lines.isEmpty()) {
+                            Text("暂无歌词", fontSize = 15.sp, color = Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                        } else lines.forEachIndexed { i, l ->
+                            val on = i == lineIdx
+                            Text(l.second,
+                                fontSize = if (on) 19.sp else 15.sp,
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                                color = if (on) Color.White else Color.White.copy(alpha = 0.55f),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp))
+                        }
+                    }
+                }
+            )
         }
         return
     }
