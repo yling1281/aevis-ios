@@ -72,7 +72,6 @@ struct LoginView: View {
     /// 切换服务器半屏 sheet
     @State private var showServers = false
     @State private var qqSheet = false
-    @State private var showPhoneLogin = false
     /// 双端配对码登录（App ↔ 小程序）。微信禁止小程序跳转外部 App，
     /// 所以「在小程序里点一下就登录」改成两端各出一个 6 位码互相核对，见 `PairLoginView`。
     @State private var showPair = false
@@ -102,8 +101,8 @@ struct LoginView: View {
     /// 行内提示：只认邮箱。没有 `@` 就不发请求，也不假装成功。
     private var accountHint: String? {
         let t = email.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty, !t.contains("@") else { return nil }
-        return "目前请用邮箱登录"
+        guard !t.isEmpty, !t.contains("@"), !APIClient.isMainlandPhone(t) else { return nil }
+        return "请输入邮箱或 11 位手机号（+86）"
     }
 
     /// 启动 60 秒重发冷却。保存绝对到期时刻，主线程 Task 每秒用它**重算**剩余秒数：
@@ -187,7 +186,6 @@ struct LoginView: View {
         .navigationDestination(isPresented: $showForgot) { ForgotPasswordPage(email: email) }
         // 切换服务器（半屏 sheet，含拖拽条 + 重新测速）
         .sheet(isPresented: $showServers) { ServerSwitchSheet() }
-        .sheet(isPresented: $showPhoneLogin) { PhoneLoginView().environmentObject(session) }
         .sheet(isPresented: $qqSheet) {
             QQSheet(email: email) { token, boundEmail in
                 qqSheet = false
@@ -572,26 +570,6 @@ struct LoginView: View {
     private var thirdPartyBlock: some View {
         VStack(spacing: 12) {
             sectionLabel("其他登录方式")
-            Button { showPhoneLogin = true } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "phone")
-                        .font(.ae(size: 14))
-                    Text("手机号登录")
-                        .font(.ae(size: 14, weight: .medium))
-                }
-                .foregroundStyle(AE.brandInk)
-                .frame(maxWidth: .infinity)
-                .frame(height: 46)
-                .glassSurface(
-                    cornerRadius: 14,
-                    material: .ultraThinMaterial,
-                    fillOpacity: 0.12,
-                    strokeOpacity: 0.22
-                )
-            }
-            .buttonStyle(AevisPressStyle(scale: 0.98))
-            .accessibilityLabel("手机号登录")
-
             Button { startQQ() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "bubble.left")
@@ -673,10 +651,17 @@ struct LoginView: View {
     }
 
     private func submit() async {
-        // 只认邮箱：账号里没有 `@` 就停在本页给行内提示，不发请求、不假装成功。
+        // 账号支持「邮箱」或「11 位大陆手机号（+86）」；登录只走密码（验证码仅用于注册/找回密码）
         let account = email.trimmingCharacters(in: .whitespaces)
-        guard account.contains("@") else {
-            tip = "目前请用邮箱登录"
+        let isPhone = APIClient.isMainlandPhone(account)
+        let isEmail = account.contains("@")
+        guard isEmail || isPhone else {
+            tip = "请输入邮箱，或 11 位大陆手机号（+86）"
+            focused = Field.account
+            return
+        }
+        if mode == .code && isPhone {
+            tip = "手机号请用密码登录；验证码只用于注册和找回密码"
             focused = Field.account
             return
         }
@@ -686,10 +671,12 @@ struct LoginView: View {
             let r: APIClient.LoginResult
             if mode == .code {
                 r = try await APIClient.loginByCode(email: account, code: code)
+            } else if isPhone {
+                r = try await APIClient.loginByPhone(phone: account, password: password)
             } else {
                 r = try await APIClient.login(email: account, password: password)
             }
-            let ok = await session.applyLogin(token: r.token, email: account)
+            let ok = await session.applyLogin(token: r.token, email: isPhone ? "" : account)
             if !ok { tip = "登录失败：账号无效或已失效，请重试" }
         } catch {
             tip = friendly(error)
@@ -1086,12 +1073,14 @@ struct RegisterPage: View {
     private var inviteText: String { invite.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var usernameOK: Bool { (2...32).contains(username.trimmingCharacters(in: .whitespaces).count) }
     private var passwordOK: Bool { password.count >= 8 }
-    /// 只认邮箱：有「@」才算填对（后端注册接口也只收 email）
+    /// 邮箱（含 @）或大陆手机号（+86）都可以注册
     private var accountIsEmail: Bool { accountText.contains("@") }
+    private var accountIsPhone: Bool { APIClient.isMainlandPhone(accountText) }
+    private var accountValid: Bool { accountIsEmail || accountIsPhone }
 
     /// 表单成形 → 主按钮可点（未勾协议也能点，点了只提示去勾，不替用户同意）
     private var formReady: Bool {
-        usernameOK && passwordOK && accountIsEmail && !busy
+        usernameOK && passwordOK && accountValid && !busy
     }
 
     /// 视觉上的「可提交」= 表单成形 **且** 已勾选协议
@@ -1126,7 +1115,7 @@ struct RegisterPage: View {
                         .font(.ae(size: 26, weight: .semibold))
                         .foregroundStyle(AE.brandInk)
                         .padding(.top, 2)
-                    Text("我们会向你的邮箱发送验证码")
+                    Text("我们会向你的邮箱或手机发送验证码")
                         .font(.ae(size: 13))
                         .foregroundStyle(AE.textSecondary)
                         .padding(.top, 8)
@@ -1165,7 +1154,8 @@ struct RegisterPage: View {
                 email: accountText,
                 password: password,
                 invite: inviteText,
-                cooldownUntil: codeSentUntil ?? Date().addingTimeInterval(60)
+                cooldownUntil: codeSentUntil ?? Date().addingTimeInterval(60),
+                isPhone: accountIsPhone
             )
         }
     }
@@ -1397,8 +1387,8 @@ struct RegisterPage: View {
             focused = .username
             return
         }
-        guard accountIsEmail else {
-            tip = accountText.isEmpty ? "请填写邮箱" : "邮箱格式不对（需要包含 @）"
+        guard accountValid else {
+            tip = accountText.isEmpty ? "请填写邮箱或 11 位手机号" : "请填写正确的邮箱或 11 位大陆手机号（+86）"
             focused = .account
             return
         }
@@ -1421,7 +1411,11 @@ struct RegisterPage: View {
         busy = true
         defer { busy = false }
         do {
-            try await APIClient.sendEmailCode(email: accountText, purpose: "register")
+            if accountIsPhone {
+                try await APIClient.sendPhoneCode(phone: accountText, scene: "register")
+            } else {
+                try await APIClient.sendEmailCode(email: accountText, purpose: "register")
+            }
             markCodeSent(until: Date().addingTimeInterval(60))
             showCodePage = true
         } catch {
@@ -1463,8 +1457,9 @@ struct RegisterCodePage: View {
     @EnvironmentObject private var session: Session
     @Environment(\.dismiss) private var dismiss
 
-    /// 收件邮箱（第 1 步填的，验证码就发到这儿；原样完整显示，不打码）
+    /// 收件邮箱或手机号（第 1 步填的，验证码就发到这儿；原样完整显示，不打码）
     private let email: String
+    private let isPhone: Bool
     /// 第 1 步填的密码 / 邀请码（推广码）：验证码通过后连同 `code` 一起提交给注册接口
     private let password: String
     private let invite: String
@@ -1480,8 +1475,9 @@ struct RegisterCodePage: View {
     @State private var tip = ""
     @FocusState private var codeFocused: Bool
 
-    init(email: String, password: String, invite: String, cooldownUntil: Date) {
+    init(email: String, password: String, invite: String, cooldownUntil: Date, isPhone: Bool = false) {
         self.email = email
+        self.isPhone = isPhone
         self.password = password
         self.invite = invite
         self.cooldownUntil = cooldownUntil
@@ -1756,7 +1752,11 @@ struct RegisterCodePage: View {
         sending = true
         defer { sending = false }
         do {
-            try await APIClient.sendEmailCode(email: email, purpose: "register")
+            if isPhone {
+                try await APIClient.sendPhoneCode(phone: email, scene: "register")
+            } else {
+                try await APIClient.sendEmailCode(email: email, purpose: "register")
+            }
             tip = "验证码已重新发送到 \(email)"
             startCountdown(until: Date().addingTimeInterval(60))
         } catch {
@@ -1779,9 +1779,13 @@ struct RegisterCodePage: View {
         }
         busy = true
         do {
-            let r = try await APIClient.register(
-                email: email, password: password, code: pin, promoCode: invite)
-            let ok = await session.applyLogin(token: r.token, email: email)
+            let r: APIClient.LoginResult
+            if isPhone {
+                r = try await APIClient.registerByPhone(phone: email, password: password, code: pin, promoCode: invite)
+            } else {
+                r = try await APIClient.register(email: email, password: password, code: pin, promoCode: invite)
+            }
+            let ok = await session.applyLogin(token: r.token, email: isPhone ? "" : email)
             guard ok else {
                 tip = "注册成功，但自动登录校验失败，请返回用邮箱和密码登录"
                 busy = false
