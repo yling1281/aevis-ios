@@ -18,6 +18,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,6 +77,9 @@ fun MusicHome(onBack: () -> Unit) {
     var pls by remember { mutableStateOf<List<JSONObject>?>(null) }
     var mineSongs by remember { mutableStateOf<List<Api.Track>?>(null) }
     var mineTitle by remember { mutableStateOf("") }
+    var queue by remember { mutableStateOf<List<Api.Track>>(emptyList()) }
+    var queueIdx by remember { mutableStateOf(-1) }
+    var drag by remember { mutableStateOf<Float?>(null) }
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val player = remember { android.media.MediaPlayer() }
@@ -88,7 +99,8 @@ fun MusicHome(onBack: () -> Unit) {
             val artist = (o.optJSONArray("artists")?.optJSONObject(0)
                 ?: o.optJSONArray("ar")?.optJSONObject(0))?.optString("name") ?: ""
             val album = (o.optJSONObject("album") ?: o.optJSONObject("al"))
-            out.add(Api.Track(id, name, artist, album?.optString("name") ?: "", album?.optString("picUrl") ?: "", o.optInt("duration", o.optInt("dt"))))
+            val cover = (album?.optString("picUrl") ?: "").let { if (it.startsWith("http://")) "https://" + it.removePrefix("http://") else it }
+            out.add(Api.Track(id, name, artist, album?.optString("name") ?: "", cover, o.optInt("duration", o.optInt("dt"))))
         }
         return out
     }
@@ -114,7 +126,11 @@ fun MusicHome(onBack: () -> Unit) {
         }
     }
 
-    fun play(t: Api.Track) {
+    fun play(t: Api.Track, list: List<Api.Track>? = null) {
+        if (list != null) {
+            queue = list
+            queueIdx = list.indexOfFirst { it.id == t.id }
+        }
         if (current?.id == t.id) {
             runCatching {
                 if (player.isPlaying) {
@@ -149,6 +165,12 @@ fun MusicHome(onBack: () -> Unit) {
             }.onFailure { note = "播放器打不开：" + (it.message ?: "") }
             busy = false
         }
+    }
+
+    fun next(step: Int) {
+        if (queue.isEmpty()) return
+        val i = (queueIdx + step + queue.size) % queue.size
+        play(queue[i], queue)
     }
 
     LaunchedEffect(tab) {
@@ -208,17 +230,38 @@ fun MusicHome(onBack: () -> Unit) {
                     }
                     Text("正在播放", fontSize = 14.sp, color = ink.copy(alpha = 0.6f))
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
+                val spin = rememberInfiniteTransition(label = "spin").animateFloat(
+                    initialValue = 0f, targetValue = 360f, label = "spin",
+                    animationSpec = infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Restart)
+                )
+                val coverMod = Modifier.size(210.dp).clip(CircleShape).rotate(if (playing) spin.value else 0f)
                 if (c.cover.isNotBlank()) {
-                    BigImage(c.cover, c.name, Modifier.size(220.dp).clip(CircleShape))
+                    BigImage(c.cover, c.name, coverMod)
                 } else {
-                    Box(Modifier.size(220.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)))
+                    Box(Modifier.size(210.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)))
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(c.name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                Text(c.artist, fontSize = 13.sp, color = ink.copy(alpha = 0.55f))
                 Spacer(Modifier.height(12.dp))
+                Text(c.name, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                Text(c.artist, fontSize = 12.5.sp, color = ink.copy(alpha = 0.55f))
+                // 进度条 + 时间
+                val dur = c.durationMs.coerceAtLeast(1)
+                val frac = drag ?: (posMs.toFloat() / dur).coerceIn(0f, 1f)
+                Slider(
+                    value = frac,
+                    onValueChange = { drag = it },
+                    onValueChangeFinished = {
+                        drag?.let { f -> runCatching { player.seekTo((f * dur).toInt()); posMs = (f * dur).toInt() } }
+                        drag = null
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+                )
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(fmtTime((frac * dur).toInt()), fontSize = 11.sp, color = ink.copy(alpha = 0.5f))
+                    Text(fmtTime(dur), fontSize = 11.sp, color = ink.copy(alpha = 0.5f))
+                }
+                Spacer(Modifier.height(6.dp))
                 val sc = rememberScrollState()
                 val lh = with(androidx.compose.ui.platform.LocalDensity.current) { 30.dp.toPx() }
                 LaunchedEffect(lineIdx) { runCatching { sc.animateScrollTo((lineIdx * lh).toInt()) } }
@@ -236,13 +279,23 @@ fun MusicHome(onBack: () -> Unit) {
                         }
                     }
                 }
-                Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(V2.accent).tapable { play(c) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(if (playing) "❚❚" else "▶", fontSize = 20.sp, color = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                    Box(Modifier.size(50.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)).tapable { next(-1) }, contentAlignment = Alignment.Center) {
+                        Text("⏮", fontSize = 18.sp, color = V2.accent)
+                    }
+                    Box(
+                        Modifier.size(66.dp).clip(CircleShape).background(V2.accent).tapable { play(c, queue) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (playing) "❚❚" else "▶", fontSize = 22.sp, color = Color.White)
+                    }
+                    Box(Modifier.size(50.dp).clip(CircleShape).background(V2.accent.copy(alpha = 0.1f)).tapable { next(1) }, contentAlignment = Alignment.Center) {
+                        Text("⏭", fontSize = 18.sp, color = V2.accent)
+                    }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
+                Text("点 ⌘ 迷你播放条可收起/展开", fontSize = 10.5.sp, color = ink.copy(alpha = 0.35f))
+                Spacer(Modifier.height(8.dp))
             }
         }
         return
@@ -275,7 +328,7 @@ fun MusicHome(onBack: () -> Unit) {
                     val ls = hot
                     if (ls == null) Text("加载中…", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
                     else if (ls.isEmpty()) Text("没拿到榜单（可能网络问题）", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
-                    else ls.forEach { t -> TrackRow(t, current, playing, ink) { play(t) } }
+                    else ls.forEach { t -> TrackRow(t, current, playing, ink) { play(t, ls) } }
                 }
                 1 -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -292,7 +345,7 @@ fun MusicHome(onBack: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     val ls = search
                     if (ls == null) Text("搜一首歌开始", fontSize = 12.5.sp, color = ink.copy(alpha = 0.45f))
-                    else ls.forEach { t -> TrackRow(t, current, playing, ink) { play(t) } }
+                    else ls.forEach { t -> TrackRow(t, current, playing, ink) { play(t, ls) } }
                 }
                 else -> {
                     if (NeteaseAuth.loggedIn(ctx)) {
@@ -341,7 +394,7 @@ fun MusicHome(onBack: () -> Unit) {
                             Text(mineTitle.ifEmpty { "歌单" }, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = ink)
                             Spacer(Modifier.height(6.dp))
                             if (ms.isEmpty()) Text("这个歌单还没歌", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
-                            else ms.forEach { t -> TrackRow(t, current, playing, ink) { play(t) } }
+                            else ms.forEach { t -> TrackRow(t, current, playing, ink) { play(t, ms) } }
                         }
                         Spacer(Modifier.height(16.dp))
                         // 最近播放
@@ -350,7 +403,7 @@ fun MusicHome(onBack: () -> Unit) {
                         val rc = recent
                         if (rc == null) Text("加载中…", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
                         else if (rc.isEmpty()) Text("还没有播放记录", fontSize = 12.5.sp, color = ink.copy(alpha = 0.5f))
-                        else rc.forEach { t -> TrackRow(t, current, playing, ink) { play(t) } }
+                        else rc.forEach { t -> TrackRow(t, current, playing, ink) { play(t, rc) } }
                     } else {
                         Text("还没登录网易云", fontSize = 14.sp, color = ink)
                         Spacer(Modifier.height(6.dp))

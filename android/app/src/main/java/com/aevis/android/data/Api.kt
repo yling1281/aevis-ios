@@ -4210,8 +4210,9 @@ object Api {
         val album = o.optJSONObject("album") ?: o.optJSONObject("al")
         val artist = (o.optJSONArray("artists")?.optJSONObject(0)
             ?: o.optJSONArray("ar")?.optJSONObject(0))?.optString("name") ?: ""
+        val cover = (album?.optString("picUrl") ?: "").let { if (it.startsWith("http://")) "https://" + it.removePrefix("http://") else it }
         return Track(id, name, artist, album?.optString("name") ?: "",
-            album?.optString("picUrl") ?: "", o.optInt("duration", o.optInt("dt")))
+            cover, o.optInt("duration", o.optInt("dt")))
     }
 
     /** 最近播放（客户端直连网易云，带本机登录 cookie）。 */
