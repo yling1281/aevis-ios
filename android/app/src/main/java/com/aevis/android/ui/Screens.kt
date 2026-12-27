@@ -3572,9 +3572,9 @@ private fun MeTab(
             }
         }
 
-        // ---------- 组 2：配置（2026-12-19 照 iOS 设置页：账号 / 配置 / 系统） ----------
+        // ---------- 组 2：偏好设置（2026-12-27 方案 A：对齐忆伴壳三组 偏好设置 / 数据管理 / 软件设置） ----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("配置")
+        MeGroupLabel("偏好设置")
         MeCard {
             // 聊天配置：聊天模式/回复风格都在**角色设置**里，所以优先直接进角色设置；
             // 本地还没有任何角色时退到「聊天外观」页（那里也能调气泡/字号/背景）。
@@ -3650,7 +3650,7 @@ private fun MeTab(
 
         // ---------- 组 4：软件设置 ----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("系统")
+        MeGroupLabel("软件设置")
         MeCard {
             MeRow(R.drawable.ic_set_monitor, "服务器", tr("线路延迟、模型成功率")) {
                 onOpenPage("serverstatus")
