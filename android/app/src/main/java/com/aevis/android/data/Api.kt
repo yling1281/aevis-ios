@@ -4691,6 +4691,9 @@ object Api {
     fun fetchGate(): ServerRaw {
         val path = "/v1/app/gate?platform=android&version=" +
             com.aevis.android.BuildConfig.VERSION_NAME +
+            // 2026-12-27：服务端门禁/更新判定读的是 `build`（`_build_of(args["build"])`），
+            // 以前这里只传 `vc`，服务端忽略 → build 门禁一直没生效。两个都带上（老兼容）。
+            "&build=" + com.aevis.android.BuildConfig.VERSION_CODE +
             "&vc=" + com.aevis.android.BuildConfig.VERSION_CODE +
             "&device=" + runCatching {
                 URLEncoder.encode(android.os.Build.MODEL.orEmpty(), "UTF-8")
@@ -5481,8 +5484,13 @@ object Api {
     )
 
     fun checkUpdate(): UpdateInfo? {
+        // 2026-12-27 修「点击检查更新永远说已是最新版本」：
+        // 服务端 `_update_flags` 优先级是「release 配了 latest_build 且客户端带了 build → 按整数 build 比」，
+        // 以前只传 version（对外版本名固定 2.0），2.0 对 2.0 永远相等 → update=false。
+        // 必须把 versionCode 作为 `build` 带上，否则永远检测不到新包。
         val (code, json) = getWith(
-            "/v1/app/update?platform=android&version=" + com.aevis.android.BuildConfig.VERSION_NAME,
+            "/v1/app/update?platform=android&version=" + com.aevis.android.BuildConfig.VERSION_NAME +
+                "&build=" + com.aevis.android.BuildConfig.VERSION_CODE,
             emptyMap(), token()
         )
         if (code !in 200..299) return null
