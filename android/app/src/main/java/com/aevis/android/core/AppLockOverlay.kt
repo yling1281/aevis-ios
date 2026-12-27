@@ -52,7 +52,7 @@ object AppLockOverlay {
 
         // 纯色全屏背景（墨靛蓝），不再是白卡片
         val scrim = FrameLayout(service).apply {
-            setBackgroundColor(Color.parseColor("#1E2D45"))
+            setBackgroundColor(Color.parseColor("#1C2231"))
             setOnClickListener { /* 必须点按钮回桌面 */ }
         }
         val col = LinearLayout(service).apply {
@@ -66,7 +66,7 @@ object AppLockOverlay {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#5E7E5E"))
+                setColor(Color.parseColor("#2F3A56"))
             }
             clipToOutline = true
         }
@@ -97,11 +97,11 @@ object AppLockOverlay {
         val back = TextView(service).apply {
             text = "回到桌面"
             textSize = 15f
-            setTextColor(Color.parseColor("#1E2D45"))
+            setTextColor(Color.parseColor("#1C2231"))
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F7F6F3"))
+                setColor(Color.parseColor("#F7F5F0"))
                 cornerRadius = 14 * d
             }
             setOnClickListener {
@@ -140,7 +140,7 @@ object AppLockOverlay {
         if (a.isEmpty()) {
             iv.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#5E7E5E"))
+                setColor(Color.parseColor("#2F3A56"))
             }
             return
         }

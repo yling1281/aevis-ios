@@ -231,28 +231,20 @@ fun MallScreen(
     // 已下载的表情包（本地集合，跨进程记）
     var downloadedPacks by remember { mutableStateOf(plazaDownloadedPacks(ctx)) }
 
-    // 商城下单（会员 / 额度共用）：走 /v1/shop/order，下单后**直接外跳付款页** + 轮询查单。
-    // 2026-12-10：客户端不再画二维码（用户口径：所有支付都跳浏览器/微信/支付宝）。
-    // 2026-11-27 之前会员走 /v1/pay/session（只给收银台跳转，没聚合码也轮询不到到账），
-    // 现在与 iOS 同源。
+    // 商城下单（会员 / 额度 / 按次共用）：走 /v1/shop/order，下单后抬起全屏原生收银台
+    // [PayCashier]（PayDialog 已委托它）：页面里再选微信（App 内出码）/ 支付宝（唤起 App）。
+    // 2026-12-27（对齐 iOS）：不再「先弹小窗选支付方式再下单」，直接按 pay_type=wxpay 下单，
+    // 与 iOS `ShopView.startPay(.wxpay)` 同口径；旧的自动外跳 + 小弹层已删。
     var shopPay by remember { mutableStateOf<PayInfo?>(null) }
     var shopPaying by remember { mutableStateOf(false) }
-    /// 2026-12-09 支付分链：点商品先选支付方式（微信聚合码 / 支付宝官方 H5 外跳）。
-    var askChannel by remember { mutableStateOf<((String) -> Unit)?>(null) }
-    askChannel?.let { pick ->
-        PayChannelPicker(
-            onDismiss = { askChannel = null },
-            onPick = { ch -> askChannel = null; pick(ch) }
-        )
-    }
 
-    fun buyShopProduct(p: Api.ShopProduct, ch: String = PAY_CH_WX) {
+    fun buyShopProduct(p: Api.ShopProduct) {
         if (shopPaying) return
         shopPaying = true
         scope.launch(Dispatchers.IO) {
             val o = runCatching {
-                // 2026-12-09：`ch` 由用户选（微信 wxpay 出码 / 支付宝 alipay 外跳）
-                Api.shopOrder(p.id, ch)
+                // 2026-12-27：固定按 wxpay 下单；微信 / 支付宝在收银台里再选
+                Api.shopOrder(p.id, PAY_CH_WX)
             }.getOrNull()
             withContext(Dispatchers.Main) {
                 shopPaying = false
@@ -671,10 +663,8 @@ fun MallScreen(
                                 "¥%.1f".format(java.util.Locale.US, it.priceCents / 100.0)
                             } ?: "",
                             onCta = {
-                                // 2026-12-09：先选支付方式（支付宝不再扫码）
-                                memberProducts.firstOrNull()?.let { p ->
-                                    askChannel = { ch -> buyShopProduct(p, ch) }
-                                }
+                                // 2026-12-27：直接下单 → 全屏收银台（微信 / 支付宝在里面选）
+                                memberProducts.firstOrNull()?.let { p -> buyShopProduct(p) }
                             }
                         )
                         // ② 档位网格
@@ -701,7 +691,7 @@ fun MallScreen(
                                     .padding(horizontal = V2.gutter)
                                     .clip(squircle(14.dp))
                                     .background(V2.accent)
-                                    .tapable { askChannel = { ch -> buyShopProduct(sel, ch) } }
+                                    .tapable { buyShopProduct(sel) }
                                     .padding(vertical = 13.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -717,19 +707,19 @@ fun MallScreen(
                     // ---------- 商城 · 额度（2026-11-27 新增，聊天额度包）----------
                     1 -> QuotaSection(
                         serverProducts = products.filter { it.kind == "quota" },
-                        // 2026-12-09：额度包同样先选支付方式
-                        onBuy = { p -> askChannel = { ch -> buyShopProduct(p, ch) } }
+                        // 2026-12-27：下单 → 全屏收银台（微信 / 支付宝在里面选）
+                        onBuy = { p -> buyShopProduct(p) }
                     )
 
                     // ---------- 商城 · 墨点（真能买）----------
                     2 -> PointPacks()
 
                     // ---------- 商城 · 按次（2026-11-24，对标 iOS ShopView）----------
-                    // 2026-12-11：跟 iOS ShopView 的 usesTab 对齐 —— 点卡片先选支付方式，
-                    // 再走 POST /v1/shop/order（与会员/额度同一条链路）。
+                    // 2026-12-27：跟 iOS ShopView 对齐 —— 点卡片直接下单（pay_type=wxpay），
+                    // 进全屏收银台再选微信（出码）/ 支付宝（唤起）
                     3 -> PerCallSection(
                         serverProducts = products.filter { it.kind == "uses" },
-                        onBuy = { p -> askChannel = { ch -> buyShopProduct(p, ch) } }
+                        onBuy = { p -> buyShopProduct(p) }
                     )
 
                     // ---------- 商城 · 音色包（还没接，禁用）----------
@@ -842,7 +832,7 @@ fun MallScreen(
         }
     }
 
-    // 商城下单弹层（会员 / 额度共用，和充值页同一个 PayDialog）
+    // 商城下单弹层（会员 / 额度 / 按次共用）：PayDialog 已委托全屏原生收银台 PayCashier
     val sp = shopPay
     if (sp != null) {
         PayDialog(
@@ -1473,9 +1463,9 @@ private fun QuotaCard(p: Api.ShopProduct, bestValue: Boolean, onBuy: () -> Unit)
  * 商品键（后端 `MEMBER_PLANS`），按次商品 `ds_use_100` 不在里面 —— 收银台报不出价，
  * 且只给一个 `https://aevis.cn/pay/?t=…` 收银台地址、**没有码也没有 pay_link**，
  * 点下去等于扔进一个死页面。现在与会员 / 额度完全同一条链路：
- * 点卡片 → 选支付方式 → `Api.shopOrder(p.id, ch)`（`POST /v1/shop/order`）→
- * `channel == "alipay"` 外跳支付宝 H5、`wxpay` 打开聚合短链 → `shopOrderStatus` 轮询到账。
- * 这跟 iOS `ShopView.startPay`（kind == .uses → `memberOrder`）是同一个口径。
+ * 点卡片 → `Api.shopOrder(p.id, "wxpay")`（`POST /v1/shop/order`）→ 全屏原生收银台
+ * [PayCashier]（微信 App 内出码 / 支付宝唤起 App，`/v1/shop/paylink/<oid>/state` 轮询到账）。
+ * 这跟 iOS `ShopView.startPay`（kind == .uses → `memberOrder` → `PayCashierView`）是同一个口径。
  *
  * 商品 id 一律用服务端 `/v1/shop/products` 下发的 `kind == "uses"` 项，
  * 不再拿硬编码 sku 兜底下单（拉不到就明确写「暂不可用」，不假装能买）。
@@ -1515,7 +1505,7 @@ internal fun PerCallSection(
                                 else p.title
                     Row(
                         Modifier.fillMaxWidth()
-                            // 2026-12-11：点整行 = 下单（先选支付方式），跟会员卡一致
+                            // 2026-12-27：点整行 = 直接下单 → 全屏收银台，跟会员卡一致
                             .tapable { onBuy(p) }
                             .padding(horizontal = V2.gutter, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically

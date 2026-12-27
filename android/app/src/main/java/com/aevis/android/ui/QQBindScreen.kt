@@ -548,7 +548,7 @@ fun QQBindScreen(onBack: () -> Unit, onOpenTools: () -> Unit = {}) {
                                             Text(
                                                 tr("二维码过期"), fontSize = 13.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = Color(0xFF1E2D45)
+                                                color = Color(0xFF1C2231)
                                             )
                                             Spacer(Modifier.height(10.dp))
                                             Box(

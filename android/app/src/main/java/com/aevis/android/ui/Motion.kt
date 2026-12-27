@@ -5,20 +5,36 @@ import android.graphics.Shader
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * 统一「模糊渐清」动效层（2026-12-12）。
@@ -166,4 +182,132 @@ fun Modifier.motionFadeOut(durationMillis: Int = Motion.FAST): Modifier {
         if (enabled) p.animateTo(0f, tween(durationMillis = durationMillis, easing = Motion.easeIn))
     }
     return this.graphicsLayer { alpha = p.value }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// iOS 弹簧 / 按压反馈（2026-12-27，聊天页动效对齐苹果 ChatView.swift）
+//
+// iOS 写的是 `.spring(response: d, dampingFraction: ζ)`，Compose 写的是
+// `spring(dampingRatio: ζ, stiffness: k)`。两者是同一个二阶系统：
+//   ω = 2π / response，k = ω²，dampingRatio = dampingFraction
+// 所以 `iosSpring(0.72f, 0.42f)` 就是 iOS `.spring(response: 0.42, dampingFraction: 0.72)`。
+//
+// 聊天页用到的 iOS 原值（全部出自 ios-rewrite/AevisApp/Views/ChatView.swift）：
+//   · 气泡入场 BubblePopIn.popAnimation       .spring(response: 0.42, dampingFraction: 0.72)
+//   · 气泡按压 BubblePressFeedback            scale 0.97 + .spring(response: 0.2,  dampingFraction: 0.8)
+//   · 发送/麦克风/加号 PressScaleButtonStyle   scale 0.92 + .spring(response: 0.22, dampingFraction: 0.7)
+//   · 顶栏圆钮 AEPressScaleStyle              scale 0.96 + easeOut 0.12（这里用短弹簧近似）
+//   · 按住说话 voiceHolding                   scale 0.98 + .spring(response: 0.25, dampingFraction: 0.72)
+//   · 输入栏回弹 inputBounce                  scale 0.98 → 1 + .spring(response: 0.18, dampingFraction: 0.75)
+//
+// 和 `tapable`（Screens.kt，全 App 通用，按下 0.94 + 低阻尼果冻）刻意分开：
+// 聊天页要的是 iOS 那种「缩一点点、马上稳住」的手感，不是果冻弹跳。
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** iOS `.spring(response:dampingFraction:)` → Compose `spring`（质量归一）。*/
+fun <T> iosSpring(damping: Float, response: Float): SpringSpec<T> {
+    val w = (2f * Math.PI.toFloat()) / response.coerceAtLeast(0.05f)
+    return spring(dampingRatio = damping.coerceIn(0.05f, 1f), stiffness = w * w)
+}
+
+/**
+ * 按压值 → 缩放动画。`press` 不在组合期读，走 `snapshotFlow` + `Animatable`，
+ * 所以按下去的那一下**不触发重组**；缩放值只在 `graphicsLayer` 的绘制阶段读。
+ * `motionEnabled()` 关掉时直接钉在 1f（无障碍 / 关闭动画）。
+ */
+@Composable
+private fun rememberPressAnim(
+    press: State<Boolean>,
+    scale: Float,
+    response: Float,
+    damping: Float
+): Animatable<Float, AnimationVector1D> {
+    val on = motionEnabled()
+    val anim = remember { Animatable(1f) }
+    LaunchedEffect(on, scale, response, damping) {
+        if (!on) {
+            anim.snapTo(1f)
+            return@LaunchedEffect
+        }
+        snapshotFlow { press.value }.collectLatest { down ->
+            anim.animateTo(if (down) scale else 1f, iosSpring(damping = damping, response = response))
+        }
+    }
+    return anim
+}
+
+/**
+ * iOS 按压反馈 + 无水波纹点击（聊天页专用版 `tapable`）。
+ *
+ * 按下缩到 [scale]（默认 0.97），松手按 [damping]/[response] 的弹簧回 1；
+ * `motionEnabled()` 关闭时不做缩放。**放在 `clip/background` 之前**，整块（底 + 图标）一起缩。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.pressScale(
+    enabled: Boolean = true,
+    scale: Float = 0.97f,
+    response: Float = 0.2f,
+    damping: Float = 0.8f,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit
+): Modifier {
+    val src = remember { MutableInteractionSource() }
+    val press = remember { mutableStateOf(false) }
+    LaunchedEffect(src) {
+        src.interactions.collect { i ->
+            when (i) {
+                is PressInteraction.Press -> press.value = true
+                is PressInteraction.Release -> press.value = false
+                is PressInteraction.Cancel -> press.value = false
+            }
+        }
+    }
+    val anim = rememberPressAnim(press, scale, response, damping)
+    val tail = if (onLongClick == null) {
+        Modifier.clickable(
+            interactionSource = src, indication = null, enabled = enabled, onClick = onClick
+        )
+    } else {
+        Modifier.combinedClickable(
+            interactionSource = src, indication = null, enabled = enabled,
+            onClick = onClick, onLongClick = onLongClick
+        )
+    }
+    return this.graphicsLayer { scaleX = anim.value; scaleY = anim.value }.then(tail)
+}
+
+/**
+ * 只「旁听」按压、不消费事件的缩放反馈 —— 对齐 iOS `BubblePressFeedback`
+ *（`simultaneousGesture(LongPressGesture)`：滚动列表照样能起手，气泡不会抢手势）。
+ *
+ * 走 Initial pass 只看不吞；手指一滑超过 touchSlop 立刻松回去，滚列表时不会一直缩着。
+ * 给「自己已经有手势/点击」的容器用（气泡 → 外层 `pressScale` 不在时）。
+ */
+@Composable
+fun Modifier.pressFeedback(
+    scale: Float = 0.97f,
+    response: Float = 0.2f,
+    damping: Float = 0.8f
+): Modifier {
+    val on = motionEnabled()
+    val press = remember { mutableStateOf(false) }
+    val anim = rememberPressAnim(press, scale, response, damping)
+    val observe = if (!on) this else this.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            press.value = true
+            try {
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) break
+                    if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+                }
+            } finally {
+                press.value = false
+            }
+        }
+    }
+    return observe.graphicsLayer { scaleX = anim.value; scaleY = anim.value }
 }

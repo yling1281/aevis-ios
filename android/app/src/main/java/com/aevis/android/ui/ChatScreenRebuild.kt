@@ -14,16 +14,17 @@ import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,8 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -195,6 +198,8 @@ fun ChatScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    // 系统关掉动画（开发者选项 / 省电 / 无障碍）时，聊天页自己驱动的弹簧一律不播。
+    val motionOn = motionEnabled()
 
     // 1.1.120：人设改完（改名 / 换头像 / 改正文）要**立刻**反映到聊天页标题和头像 ——
     // LocalPersonaStore 是 SharedPreferences，不订阅 version 就一直是进来那一刻的旧值。
@@ -278,7 +283,7 @@ fun ChatScreen(
     val typeStepMs = remember(uiVer) { ChatPrefs.typeSpeedMs().coerceAtLeast(1L) }
 
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val ink = if (dark) Color(0xFFE8ECF4) else Color(0xFF1E2D45)
+    val ink = if (dark) Color(0xFFF2F1EC) else Color(0xFF1C2231)
     val dimInk = ink.copy(alpha = 0.55f)
     val accent = if (dark) V2.accentDark else V2.accent
     val glassFill = if (dark) Color(0xFF232630).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.72f)
@@ -317,7 +322,7 @@ fun ChatScreen(
             val tc = BubblePainter.parseColor(if (mine) th.selfTextColor else th.textColor, 0)
             if (tc != 0) return Color(tc)
         }
-        return if (bubbleFill(mine).luminance() > 0.55f) Color(0xFF1E2D45) else Color.White
+        return if (bubbleFill(mine).luminance() > 0.55f) Color(0xFF1C2231) else Color.White
     }
 
     // ---------- 语音两步式（2026-12-04，照 iOS 交互）----------
@@ -327,6 +332,21 @@ fun ChatScreen(
     var holding by remember { mutableStateOf(false) }
     var cancelZone by remember { mutableStateOf(false) }
     var holdAt by remember { mutableStateOf(0L) }
+
+    // ── 输入栏回弹（2026-12-27，对齐 iOS ChatView）──────────────────────────
+    // iOS：`inputBounce = true → false`，`.scaleEffect(inputBounce ? 0.98 : 1)`，
+    // 回弹弹簧 `.spring(response: 0.18, dampingFraction: 0.75)`（ChatView.swift:3408-3412）。
+    // 发送 / 切语音 / 聚焦输入框都走这一口径：先压到 0.98 再弹簧回 1，只让 `graphicsLayer` 读值，
+    // 不动布局、不重组整页。`motionOn` 关掉时直接不播。
+    val inputBarScale = remember { Animatable(1f) }
+    val inputFocusWas = remember { booleanArrayOf(false) }
+    fun kickInputBar(from: Float = 0.98f) {
+        if (!motionOn) return
+        scope.launch {
+            inputBarScale.snapTo(from)
+            inputBarScale.animateTo(1f, iosSpring(damping = 0.75f, response = 0.18f))
+        }
+    }
 
     // 语音输入（Android 侧对标 iOS SpeechInput：结果写进输入框，不自动发送）。
     val speech = remember {
@@ -463,6 +483,7 @@ fun ChatScreen(
         input = ""
         err = ""
         focus.clearFocus()
+        kickInputBar()          // 发送瞬间输入条 0.98 → 1 回弹（iOS inputBounce）
         stickBottom = true
         val withUser = msgs + Api.Msg("user", text)
         msgs = withUser
@@ -612,7 +633,11 @@ fun ChatScreen(
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
             // ── 顶部栏（2026-11-29：三点 + 日记一并挪到右上角） ─────────────
             // 左边只留返回；标题居中；日记 + 三点并排在右，跟 iOS 右上角口径一致。
-            Box(Modifier.fillMaxWidth().height(56.dp)) {
+            // 2026-12-27 进场：淡入 + 6dp 自上方落定（接 Motion 的 easeOut 口径，见 topBarAppear）。
+            // 进度只在 graphicsLayer 里读，整段动画零重组；motionEnabled() 关闭时直接到位。
+            Box(
+                Modifier.fillMaxWidth().height(56.dp).topBarAppear()
+            ) {
                 Box(Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
                     CircleIcon(R.drawable.ic_chevron, accent, rotate = 180f, onClick = onBack)
                 }
@@ -646,8 +671,8 @@ fun ChatScreen(
 
             AnimatedVisibility(
                 visible = err.isNotBlank(),
-                enter = fadeIn(tween(180)) + expandVertically(),
-                exit = fadeOut(tween(140)) + shrinkVertically()
+                enter = toastEnter,
+                exit = toastExit
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
@@ -656,7 +681,7 @@ fun ChatScreen(
                     Text(err, fontSize = V2.tiny, color = V2.alert, modifier = Modifier.weight(1f))
                     Text(
                         "重发", fontSize = V2.tiny, color = accent,
-                        modifier = Modifier.tapable { resend() }
+                        modifier = Modifier.pressScale(scale = 0.94f) { resend() }
                     )
                 }
             }
@@ -678,9 +703,9 @@ fun ChatScreen(
                 if (msgs.size > shown) {
                     item(key = "loadMore") {
                         Row(
-                            Modifier.fillMaxWidth().clip(squircle(14.dp))
-                                .background(glassFill)
-                                .tapable {
+                            Modifier.fillMaxWidth()
+                                // 整块（玻璃底 + 文字）一起缩：pressScale 必须排在 clip/background 之前
+                                .pressScale(scale = 0.985f, response = 0.2f, damping = 0.85f) {
                                     val added = minOf(200, msgs.size - shown)
                                     val keepIdx = listState.firstVisibleItemIndex
                                     val keepOff = listState.firstVisibleItemScrollOffset
@@ -690,6 +715,8 @@ fun ChatScreen(
                                         runCatching { listState.scrollToItem(keepIdx + added + 1, keepOff) }
                                     }
                                 }
+                                .clip(squircle(14.dp))
+                                .background(glassFill)
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -749,19 +776,22 @@ fun ChatScreen(
                             Spacer(Modifier.width(bubbleGap))
                         }
                         if (mine) Spacer(Modifier.weight(1f, fill = false).widthIn(min = 24.dp))
-                        // 气泡进场（2026-12-12）：淡入 + 上移 8dp，180ms。**去掉了缩放** ——
-                        // scaleIn 在长列表里会抖；同一方连发也不动（见 prevSameSide）。
-                        BubblePopIn(animate = isNew && !prevSameSide) {
+                        // 气泡进场（2026-12-27 对齐 iOS ChatView.BubblePopIn）：
+                        // opacity 0→1 + scale 0.86→1（锚点贴朝头像的内侧下角）+ 12dp 位移（我方右下来、
+                        // 对方左下来），弹簧 `.spring(response: 0.42, dampingFraction: 0.72)`；按下再缩 0.97。
+                        // 同一方连发不播（见 prevSameSide），历史消息 / 滚动复用不播。
+                        BubblePopIn(animate = isNew && !prevSameSide, mine = mine) {
                             val shape = bubbleShape(mine)
                             if (m.call.isNotEmpty()) {
                                 // 2026-12-19：通话记录气泡（对齐 iOS CallRecordBubble）——点一下重拨
+                                // 按压缩放由外层 BubblePopIn 统一做，这里 scale = 1f 不叠两层。
                                 val status = runCatching {
                                     org.json.JSONObject(m.call).optString("status")
                                 }.getOrNull()?.takeIf { it.isNotBlank() } ?: m.content
                                 Row(
                                     Modifier.clip(shape)
                                         .background(bubbleFill(mine))
-                                        .tapable { outgoingCall() }
+                                        .pressScale(scale = 1f) { outgoingCall() }
                                         .padding(horizontal = bubblePadH, vertical = bubblePadV - 1.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -847,10 +877,11 @@ fun ChatScreen(
             }
 
             // ── 底部悬浮输入栏 ────────────────────────────────────────────
+            // 语音提示条：淡入 + 从下方上移（对齐 iOS `.transition(.move(edge: .bottom).combined(with: .opacity))`）
             AnimatedVisibility(
                 visible = speechHint.isNotBlank(),
-                enter = fadeIn(tween(180)) + expandVertically(),
-                exit = fadeOut(tween(140)) + shrinkVertically()
+                enter = toastEnter,
+                exit = toastExit
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp)
@@ -873,6 +904,12 @@ fun ChatScreen(
             ) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        // 输入条回弹：只在绘制阶段读 `inputBarScale`，不触发重组；
+                        // 排在 clip/background 之前，整条胶囊（底 + 内容）一起缩。
+                        .graphicsLayer {
+                            val s = inputBarScale.value
+                            scaleX = s; scaleY = s
+                        }
                         .clip(squircle(22.dp)).background(glassFill)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -902,7 +939,11 @@ fun ChatScreen(
                             keyboardOptions = KeyboardOptions(
                                 imeAction = if (enterSend) ImeAction.Done else ImeAction.Default
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            // 点输入框（首次聚焦）给输入条一个 0.98 → 1 的轻弹；用数组记状态，不触发重组。
+                            modifier = Modifier.fillMaxWidth().onFocusChanged { fs ->
+                                if (fs.isFocused && !inputFocusWas[0]) kickInputBar(0.98f)
+                                inputFocusWas[0] = fs.isFocused
+                            }
                         )
                     }
                     Spacer(Modifier.width(6.dp))
@@ -917,6 +958,7 @@ fun ChatScreen(
                             if (voiceMode && listening) speech.cancelListening()
                             voiceMode = !voiceMode
                             cancelZone = false
+                            kickInputBar(0.98f)      // 切文字 / 切语音：输入条 0.98 → 1 轻弹
                         }
                         Spacer(Modifier.width(4.dp))
                         PlusKey(accent) { stickerOpen = true }
@@ -927,7 +969,7 @@ fun ChatScreen(
                             modifier = Modifier.weight(1f),
                             holding = holding,
                             cancelZone = cancelZone,
-                            onClickKeyboard = { voiceMode = false; cancelZone = false },
+                            onClickKeyboard = { voiceMode = false; cancelZone = false; kickInputBar(0.98f) },
                             onStart = {
                                 if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
                                     != PackageManager.PERMISSION_GRANTED
@@ -1005,7 +1047,7 @@ fun ChatScreen(
                 Row(Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 8.dp)) {
                     Text("表情包", fontSize = V2.title, fontWeight = FontWeight.SemiBold, color = ink)
                     Spacer(Modifier.weight(1f))
-                    Text("完成", fontSize = V2.body, color = accent, modifier = Modifier.tapable { stickerOpen = false })
+                    Text("完成", fontSize = V2.body, color = accent, modifier = Modifier.pressScale(scale = 0.94f) { stickerOpen = false })
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = V2.gutter, vertical = 4.dp),
@@ -1132,10 +1174,13 @@ private fun CircleIcon(
     rotate: Float = 0f,
     onClick: () -> Unit
 ) {
+    // 顶栏圆钮：iOS `ChatTopCircleButton` 走 AEPressScaleStyle（按下 0.96，短促回弹，不果冻）。
+    // `pressScale` 排在 clip/background 之前，整颗圆（底 + 图标）一起缩。
     Box(
-        Modifier.size(36.dp).clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.62f))
-            .tapable(onClick = onClick),
+        Modifier.size(36.dp)
+            .pressScale(scale = 0.96f, response = 0.2f, damping = 0.85f, onClick = onClick)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.62f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -1147,17 +1192,29 @@ private fun CircleIcon(
 
 @Composable
 private fun InputIcon(@androidx.annotation.DrawableRes icon: Int, tint: Color, onClick: () -> Unit) {
-    Box(Modifier.size(34.dp).tapable(onClick = onClick), contentAlignment = Alignment.Center) {
+    // 输入栏圆钮（麦克风 / 键盘 / 笑脸）：iOS `roundBarButton` 走 PressScaleButtonStyle（0.92 + spring 0.22/0.7）
+    Box(
+        Modifier.size(34.dp).pressScale(scale = 0.92f, response = 0.22f, damping = 0.7f, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
         Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 
 @Composable
 private fun InputCircle(tint: Color, onClick: () -> Unit) {
-    val scale by animateFloatAsState(targetValue = 1f, animationSpec = spring(), label = "sendScale")
+    // 发送键「有字才出现」（iOS ChatView.swift:482）：入场给一个 0.7 → 1 的短弹簧，克制不夸张；
+    // 按下走 PressScaleButtonStyle 的 0.92。
+    val on = motionEnabled()
+    val pop = remember { Animatable(if (on) 0.7f else 1f) }
+    LaunchedEffect(on) {
+        if (on) pop.animateTo(1f, iosSpring(damping = 0.72f, response = 0.28f)) else pop.snapTo(1f)
+    }
     Box(
-        Modifier.size(30.dp).graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape).background(tint).tapable(onClick = onClick),
+        Modifier.size(30.dp)
+            .graphicsLayer { val s = pop.value; scaleX = s; scaleY = s }
+            .pressScale(scale = 0.92f, response = 0.22f, damping = 0.7f, onClick = onClick)
+            .clip(CircleShape).background(tint),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -1169,23 +1226,23 @@ private fun InputCircle(tint: Color, onClick: () -> Unit) {
 
 @Composable
 private fun PlusKey(tint: Color, onClick: () -> Unit) {
-    val rot by animateFloatAsState(targetValue = 0f, animationSpec = spring(), label = "plus")
+    // 加号：同上 PressScaleButtonStyle（0.92 + spring 0.22/0.7）
     Box(
-        Modifier.size(30.dp).clip(CircleShape).background(tint).tapable(onClick = onClick),
+        Modifier.size(30.dp)
+            .pressScale(scale = 0.92f, response = 0.22f, damping = 0.7f, onClick = onClick)
+            .clip(CircleShape).background(tint),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            "＋", fontSize = 18.sp, color = Color.White,
-            modifier = Modifier.graphicsLayer { rotationZ = rot }
-        )
+        Text("＋", fontSize = 18.sp, color = Color.White)
     }
 }
 
 @Composable
 private fun SheetAction(label: String, onClick: () -> Unit) {
     Column(
-        Modifier.clip(squircle(14.dp)).background(Color.White.copy(alpha = 0.65f))
-            .tapable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.pressScale(scale = 0.95f, response = 0.22f, damping = 0.75f, onClick = onClick)
+            .clip(squircle(14.dp)).background(Color.White.copy(alpha = 0.65f))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(label, fontSize = V2.tiny, color = V2.accent)
@@ -1194,7 +1251,7 @@ private fun SheetAction(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun inkColor(): Color =
-    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFFE8ECF4) else Color(0xFF1E2D45)
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFFF2F1EC) else Color(0xFF1C2231)
 
 @Composable
 private fun dimColor(): Color = inkColor().copy(alpha = 0.4f)
@@ -1266,36 +1323,87 @@ private class AndroidSpeech(
     }
 }
 /**
- * 气泡进场（2026-12-12 改安静版）。
+ * 聊天页顶栏进场（2026-12-27）：淡入 + 6dp 自上方落定，`Motion.easeOut` / 300ms。
  *
- * 旧版是「弹跳」：`scaleIn(0.86 → 1, spring(0.68, StiffnessMediumLow))`。
- * 用户觉得吵 —— 机器人在微信模式下一条回复会拆成 3–8 条消息，等于连着弹好几次，
- * 长列表里缩放还会抖。现在只做 **透明度 0→1 + 上移 8dp→0，180ms，FastOutSlowIn**：
- * 有「新消息出现」的感觉，但不抢注意力。
- *
- * `animate = false`（历史消息 / 滚动复用 / 同一方连发）时初始就 `visible = true`，
- * 一帧都不播 —— 往上翻历史不会整屏重演。
+ * 没有直接挂 `Modifier.motionAppear`：一是聊天页顶栏不是自绘玻璃（只是 56dp 的返回 / 标题 / 三个圆钮），
+ * 二是 motionAppear 每帧在组合期读进度（模糊半径要重建 Modifier）会带着整列内容一起重组；
+ * 这里只在 `graphicsLayer` 绘制阶段读进度，零重组。`motionEnabled()` 关闭时直接到位。
  */
 @Composable
-private fun BubblePopIn(animate: Boolean, content: @Composable () -> Unit) {
-    var visible by remember { mutableStateOf(!animate) }
-    // `initialOffsetY` 是普通 (Int) -> Int lambda，**没有 Density 接收者**，
-    // 所以在里面写 `8.dp.roundToPx()` 编译不过（Unresolved reference: roundToPx）。
-    // 密度这里取一次，lambda 里直接用 px —— 不能写成 `8.dp.value.toInt()`，
-    // 那是把 dp 当 px 用，高密度屏上位移几乎为零。
-    val risePx = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
-    LaunchedEffect(animate) {
-        if (animate) visible = true
+private fun Modifier.topBarAppear(durationMillis: Int = Motion.PAGE, riseDp: Float = 6f): Modifier {
+    val on = motionEnabled()
+    val p = remember { Animatable(if (on) 0f else 1f) }
+    LaunchedEffect(on) {
+        if (on && p.value < 1f) {
+            p.animateTo(1f, tween(durationMillis, easing = Motion.easeOut))
+        } else if (!on) {
+            p.snapTo(1f)
+        }
     }
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
-            slideInVertically(
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                initialOffsetY = { risePx }
-            ),
-        exit = fadeOut(tween(120))
-    ) { content() }
+    return this.graphicsLayer {
+        val v = p.value
+        alpha = v.coerceIn(0f, 1f)
+        translationY = -(1f - v) * riseDp * density
+    }
+}
+
+/**
+ * 聊天页提示条（错误条 / 语音提示）进出场（2026-12-27）：
+ * 淡入 + 从下方上移，对齐 iOS `.transition(.move(edge: .bottom).combined(with: .opacity))`；
+ * 高度同时展开 / 收起，列表不会「跳」一下。进场用 iOS 短弹簧，退场用 tween 干脆收掉。
+ */
+private val toastEnter: EnterTransition =
+    fadeIn(tween(180, easing = Motion.easeOut)) +
+        slideInVertically(iosSpring(damping = 0.82f, response = 0.3f)) { it / 2 } +
+        expandVertically(tween(220, easing = Motion.easeOut))
+
+private val toastExit: ExitTransition =
+    fadeOut(tween(140, easing = Motion.easeIn)) +
+        slideOutVertically(tween(140, easing = Motion.easeIn)) { it / 4 } +
+        shrinkVertically(tween(160, easing = Motion.easeIn))
+
+/**
+ * 气泡进场 + 按压反馈（2026-12-27 对齐 iOS `ChatView.BubblePopIn` / `BubblePressFeedback`）。
+ *
+ * iOS 原版（ChatView.swift:3863-3908 / :3914-3926）：
+ *  · 进场：opacity 0→1、scale 0.86→1（锚点贴朝头像的内侧下角：我方 bottomTrailing，对方 bottomLeading）、
+ *    12pt 位移（我方从右下、对方从左下抬上来），弹簧 `.spring(response: 0.42, dampingFraction: 0.72)`；
+ *  · 按压：`.scaleEffect(pressed ? 0.97 : 1)` + `.spring(response: 0.2, dampingFraction: 0.8)`，
+ *    用 `simultaneousGesture` 旁听，不抢列表滚动 —— Android 这边用 [pressFeedback]（Initial pass 只看不吞）。
+ *
+ * `animate = false`（历史消息 / 滚动复用 / 同一方连发）时直接是终态，一帧都不播；
+ * `motionEnabled()` 关闭时同样直接到位。缩放 / 位移 / 透明度都只在 `graphicsLayer` 绘制阶段读，
+ * 弹簧跑起来不触发重组。
+ */
+@Composable
+private fun BubblePopIn(animate: Boolean, mine: Boolean, content: @Composable () -> Unit) {
+    val on = motionEnabled()
+    // 0 = 刚出现，1 = 落定；damping 0.72 会有一点点过冲（约 3.8%），alpha 夹到 [0,1]。
+    val p = remember { Animatable(if (animate && on) 0f else 1f) }
+    LaunchedEffect(animate, on) {
+        if (animate && on && p.value < 1f) {
+            p.animateTo(1f, iosSpring(damping = 0.72f, response = 0.42f))
+        } else if (!animate || !on) {
+            p.snapTo(1f)
+        }
+    }
+    Box(Modifier.pressFeedback(scale = 0.97f, response = 0.2f, damping = 0.8f)) {
+        Box(
+            Modifier.graphicsLayer {
+                val v = p.value
+                alpha = v.coerceIn(0f, 1f)
+                val s = 0.86f + 0.14f * v
+                scaleX = s
+                scaleY = s
+                // 锚点：贴头像那一侧的下角（我方右下 / 对方左下），像从对话那一侧「蹦」出来
+                transformOrigin = TransformOrigin(if (mine) 1f else 0f, 1f)
+                // iOS：我方 offset(+12, +12)、对方 offset(-12, +12)；落定后归零
+                val d = 1f - v
+                translationX = d * (if (mine) 12f else -12f) * density
+                translationY = d * 12f * density
+            }
+        ) { content() }
+    }
 }
 
 /**
@@ -1321,10 +1429,19 @@ private fun HoldToTalkBar(
     onZone: (Boolean) -> Unit
 ) {
     var startAt by remember { mutableStateOf(0L) }
+    // 按住说话：iOS `voiceHolding` → `.scaleEffect(0.98)` + `.animation(.spring(response: 0.25, dampingFraction: 0.72))`
+    // （ChatView.swift:2968-2970）。缩放值只在 graphicsLayer 读，不触发重组。
+    val motionOn = motionEnabled()
+    val holdScale by animateFloatAsState(
+        targetValue = if (holding && motionOn) 0.98f else 1f,
+        animationSpec = iosSpring(damping = 0.72f, response = 0.25f),
+        label = "voiceHold"
+    )
 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.weight(1f).height(36.dp)
+                .graphicsLayer { scaleX = holdScale; scaleY = holdScale }
                 .clip(squircle(10.dp))
                 .background(
                     if (cancelZone) V2.alert.copy(alpha = 0.18f)

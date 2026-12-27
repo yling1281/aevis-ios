@@ -934,20 +934,10 @@ fun Shell(onSignOut: () -> Unit) {
                                     .fillMaxHeight()
                                     .padding(horizontal = 4.dp, vertical = 6.dp)
                                     .clip(CircleShape)
+                                    // 2026-12-27 晚：回 iOS 口径 —— 选中只留一块随胶囊滑动的淡靛蓝胶囊
+                                    // （= AE.accentSoft #EAEDF4），去掉忆伴壳的底部绿短线。
                                     .background(V2.brandSoft.copy(alpha = 0.92f))
-                            ) {
-                                // 2026-12-27 方案 A：选中指示——软绿胶囊 + 底部 1.5dp×18dp 圆头绿短线
-                                // （对齐忆伴壳 background_nav_indicator = mpBrandGreen，随胶囊一起滑）
-                                Box(
-                                    Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(bottom = 4.dp)
-                                        .width(18.dp)
-                                        .height(2.dp)
-                                        .clip(CircleShape)
-                                        .background(V2.accent)
-                                )
-                            }
+                            )
                             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                                 tabs.forEachIndexed { i, t ->
                                     val on = tabIdx == i
@@ -3526,116 +3516,82 @@ private fun MeTab(
             }
         })
 
-        // ---------- 组 1：账号 ----------
+        // ---------- 账号组（2026-12-27 晚：按 iOS `SettingsView.swift` 整页重做）----------
+        // 用户：「1. 设置页你没有重做。…你要对齐一下苹果。」
+        // 版式照 iOS：顶部用户卡（头像 52 / 昵称 17 圆体 / 账号行 11.5）+ 白玻璃卡
+        // 圆角 16 / 阴影 7% / 行高 52 / 发丝线从标题起 36dp / 右值 13sp 灰 + 淡灰箭头。
+        // 分组照 iOS：账号 / 配置 / 系统；安卓独有的入口收进「更多」，功能一个没删。
         MeGroupLabel("账号")
+        MeUserCard(
+            avatar = me?.avatar.orEmpty(),
+            name = displayName,
+            accountLine = accountSummary,
+            onAvatar = { onOpenPage("profile") },
+            onTap = { onOpenAccount() }
+        )
         MeCard {
-            Row(
-                Modifier.fillMaxWidth()
-                    .tapable { onOpenAccount() }
-                    .padding(horizontal = V2.gutter, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Avatar(me?.avatar.orEmpty(), displayName, 56.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        displayName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        accountSummary,
-                        fontSize = 11.5.sp, maxLines = 1,
-                        color = ink.copy(alpha = 0.55f),
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Icon(
-                    painterResource(R.drawable.ic_chevron), null,
-                    tint = ink.copy(alpha = 0.22f),
-                    modifier = Modifier.size(15.dp)
-                )
+            MeRow(R.drawable.ic_set_person, "个人信息") { onOpenAccount() }
+            MeDivider()
+            MeRow(R.drawable.ic_set_person, "个人资料") { onOpenPage("profile") }
+            if (Api.featureEnabled("shop")) {
+                MeDivider()
+                MeRow(
+                    R.drawable.ic_inkdot, "我的$pointsName",
+                    value = balance?.let { java.lang.String.format(java.util.Locale.US, "%,d", it) } ?: "—"
+                ) { onOpenRecharge() }
             }
             MeDivider()
-            MeRow(R.drawable.ic_set_person, "个人信息", tr("昵称、头像、账号")) {
-                onOpenAccount()
-            }
-            MeDivider()
-            MeRow(R.drawable.ic_set_person, "个人资料", tr("头像、昵称")) {
-                onOpenPage("profile")
-            }
-            MeDivider()
-            MeRow(R.drawable.ic_set_shield, "账号与安全", tr("登录方式、绑定与安全")) {
-                onOpenPage("wxbind")
-            }
+            MeRow(R.drawable.ic_set_shield, "账号与安全") { onOpenPage("wxbind") }
         }
 
-        // ---------- 组 2：偏好设置（2026-12-27 方案 A：对齐忆伴壳三组 偏好设置 / 数据管理 / 软件设置） ----------
+        // ---------- 配置组：聊天 / 语音 / 主题 / 通知 / 外观（对齐 iOS SettingsView.configCard）----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("偏好设置")
+        MeGroupLabel("配置")
         MeCard {
             // 聊天配置：聊天模式/回复风格都在**角色设置**里，所以优先直接进角色设置；
             // 本地还没有任何角色时退到「聊天外观」页（那里也能调气泡/字号/背景）。
-            MeRow(R.drawable.ic_chat_mode, "聊天配置", tr("聊天模式、回复风格、外观")) {
+            MeRow(R.drawable.ic_chat_mode, "聊天配置") {
                 val pid = runCatching {
                     com.aevis.android.core.PersonaLib.localList().firstOrNull()?.id
                 }.getOrNull()
                 onOpenPage(if (pid.isNullOrBlank()) "chatlook" else "roleset:$pid")
             }
             MeDivider()
-            MeRow(R.drawable.ic_set_sliders, "语音通话 · Minimax", tr("通话音色、音色克隆")) {
-                onOpenPage("minimax")
-            }
+            MeRow(R.drawable.ic_set_sliders, "语音通话 · Minimax") { onOpenPage("minimax") }
             MeDivider()
-            MeRow(R.drawable.ic_set_sliders, "主题与背景", tr("主题、背景、弹窗")) {
-                onOpenPage("chatbg")
-            }
-            MeDivider()
-            MeRow(R.drawable.ic_set_sliders, "外观与显示", tr("动效、显示")) {
-                onOpenPage("settings")
-            }
-            MeDivider()
-            MeRow(R.drawable.ic_set_sliders, "工具", tr("所有角色 + QQ 回复统一生效")) {
-                onOpenPage("tools")
-            }
+            MeRow(R.drawable.ic_set_sliders, "主题与背景") { onOpenPage("chatbg") }
             MeDivider()
             MeRow(
                 R.drawable.ic_bell, "通知与推送",
-                // 未读条数写在副标题里就够，右侧只留 chevron（不然数字会重复两遍）
-                if (unread > 0) tr("%d 条未读", unread) else tr("没有新消息"),
-                onClick = { onOpenInbox() }
-            )
+                value = if (unread > 0) tr("%d 条未读", unread) else null
+            ) { onOpenInbox() }
             MeDivider()
-            MeRow(R.drawable.ic_scan, "扫一扫", tr("扫电脑上的登录码，给网页授权")) {
-                scanLauncher.launch(Intent(ctx, CameraScanActivity::class.java))
-            }
-            // 2026-11-25：模型状态区按 flag 门禁
-            if (Api.featureEnabled("modelStatus")) {
-                MeDivider()
-                MeRow(R.drawable.ic_cpu, "模型", tr("用哪个模型聊天，看在线状态")) { onOpenModels() }
-            }
+            MeRow(R.drawable.ic_set_sliders, "外观与显示") { onOpenPage("settings") }
             MeDivider()
-            MeRow(R.drawable.ic_font, "字体", tr("日记用哪个字体，可导入")) { onOpenFont() }
-            MeDivider()
-            MeRow(R.drawable.ic_diary, "日记", tr("它每天自己写的那一篇")) { onOpenDiary() }
+            MeRow(R.drawable.ic_font, "字体") { onOpenFont() }
         }
 
-        // ---------- 组 3：数据管理（存储 / 权限控制 / 导入导出） ----------
+        // ---------- 系统组：服务器 / 关于 / 更新 / 记录 + 数据（对齐 iOS systemCard）----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("数据管理")
+        MeGroupLabel("系统")
         MeCard {
-            MeRow(R.drawable.ic_permission, "权限控制", tr("通知、相机、麦克风、位置等")) {
-                onOpenPermission()
-            }
+            MeRow(R.drawable.ic_set_monitor, "服务器", value = "主服务器") { onOpenPage("serverstatus") }
+            MeDivider()
+            MeRow(
+                R.drawable.ic_info, "关于",
+                value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+            ) { onOpenAbout() }
+            MeDivider()
+            MeRow(R.drawable.ic_info, "下载最新安装包", value = "APK") { onOpenAbout() }
+            MeDivider()
+            MeRow(R.drawable.ic_info, "记录") { onOpenPage("changes") }
+            MeDivider()
+            MeRow(R.drawable.ic_permission, "权限控制") { onOpenPermission() }
             MeDivider()
             // 聊天记录导出所有人都能用；导入**不限会员**。
-            MeRow(R.drawable.ic_export, "导出聊天记录", tr("打包成 zip，图片也一起带走")) {
-                exportChats(mctx, scope)
-            }
+            MeRow(R.drawable.ic_export, "导出聊天记录") { exportChats(mctx, scope) }
             MeDivider()
-            MeRow(R.drawable.ic_import, "导入聊天记录", tr("支持 zip（含图片）与旧版 JSON")) {
+            MeRow(R.drawable.ic_import, "导入聊天记录") {
                 runCatching {
                     // 117：zip 优先；老用户手里的 .json 也还能选
                     importLauncher.launch(
@@ -3648,64 +3604,45 @@ private fun MeTab(
             }
         }
 
-        // ---------- 组 4：软件设置 ----------
+        // ---------- 更多：安卓侧独有入口（工具 / 扫一扫 / 模型 / 日记 / 合并 / 帮助 / 锁 / SDK）----------
         Spacer(Modifier.height(12.dp))
-        MeGroupLabel("软件设置")
+        MeGroupLabel("更多")
         MeCard {
-            MeRow(R.drawable.ic_set_monitor, "服务器", tr("线路延迟、模型成功率")) {
-                onOpenPage("serverstatus")
+            MeRow(R.drawable.ic_set_sliders, "工具") { onOpenPage("tools") }
+            MeDivider()
+            MeRow(R.drawable.ic_scan, "扫一扫") {
+                scanLauncher.launch(Intent(ctx, CameraScanActivity::class.java))
+            }
+            // 2026-11-25：模型状态区按 flag 门禁
+            if (Api.featureEnabled("modelStatus")) {
+                MeDivider()
+                MeRow(R.drawable.ic_cpu, "模型") { onOpenModels() }
             }
             MeDivider()
-            MeRow(R.drawable.ic_info, "关于", tr("版本与协议")) { onOpenAbout() }
+            MeRow(R.drawable.ic_diary, "日记") { onOpenDiary() }
             MeDivider()
-            MeRow(R.drawable.ic_info, "下载最新安装包", tr("检查更新")) { onOpenAbout() }
+            MeRow(R.drawable.ic_set_person, "合并账号") { onOpenPage("merge") }
             MeDivider()
-            MeRow(R.drawable.ic_info, "记录", tr("更新记录")) { onOpenPage("changes") }
+            MeRow(R.drawable.ic_info, "帮助与文档") { onOpenPage("help") }
             MeDivider()
-            // 2026-12-19：帮助二级页（常见问题 / 客服 / 协议），App 内自带，不再跳浏览器
-            MeRow(R.drawable.ic_set_person, "合并账号", tr("把当前 QQ 绑定并到老账号")) {
-                onOpenPage("merge")
-            }
-            MeDivider()
-            MeRow(R.drawable.ic_info, "帮助与文档", tr("常见问题、客服联系方式")) {
-                onOpenPage("help")
-            }
-            MeDivider()
-            // 2026-12-19：锁 APP（无障碍监听前台包名 → 退回桌面 + 接管悬浮窗）
-            MeRow(R.drawable.ic_set_shield, "锁 APP", tr("被锁应用打开就退出并提示")) {
-                onOpenPage("applock")
-            }
+            MeRow(R.drawable.ic_set_shield, "锁 APP") { onOpenPage("applock") }
             MeDivider()
             // 合规清单（2026-12-03 起在 App 内 WebView 渲染）
-            MeRow(R.drawable.ic_shield, "第三方 SDK 清单", tr("用了哪些 SDK、各自能关能开")) {
-                onOpenPage("legal:sdk")
-            }
+            MeRow(R.drawable.ic_shield, "第三方 SDK 清单") { onOpenPage("legal:sdk") }
         }
 
-        // ---------- 退出登录（保持最下、红字）----------
-        // 退出登录原来是卡片里的一行红字，被底部 Dock 压住了 —— 现在放进列表内容里，
-        // 并在整页末尾补 96dp 内边距，任何机型都不会再被 Dock 盖住。
-        Spacer(Modifier.height(12.dp))
-        MeCard {
-            Row(
-                Modifier.fillMaxWidth()
-                    .tapable { Api.signOut(); onSignOut() }
-                    .padding(horizontal = V2.gutter, vertical = 16.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    painterResource(R.drawable.ic_logout), null,
-                    tint = V2.alert, modifier = Modifier.size(19.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(tr("退出登录"), fontSize = 15.sp, color = V2.alert)
-            }
+        // ---------- 退出登录：iOS `logoutPlain` —— 纯红字居中，没有卡片底 ----------
+        Spacer(Modifier.height(6.dp))
+        Box(
+            Modifier.fillMaxWidth().height(48.dp)
+                .tapable { Api.signOut(); onSignOut() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(tr("退出登录"), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFFE5484D))
         }
 
         // 版本号常驻在底部 —— 用户 2026-11-13：「APK 的版本呢？」
-        // 2026-11-16（112）：只显示 `1.1.02` 这种版本名，**不再拼 build 号**。
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             "Aevis Android ${BuildConfig.VERSION_NAME}" +
                 " · core ${runCatching { NativeCore.version() }.getOrElse { "—" }}",
@@ -3714,106 +3651,166 @@ private fun MeTab(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
-        // 底部悬浮 Dock 的保险垫 —— 比 Dock 实际高度（66 + 上下 10 + 系统栏）再宽一点
+        // 底部悬浮 Dock 的保险垫
         Spacer(Modifier.height(96.dp))
     }
 }
 
-/** 「我」页的分组标题：11sp、onSurface 45%、字距 .04em（跟聊天设置半窗一套）。*/
+/** 设置页分组标题（iOS `SettingsView.groupTitle`）：11.5sp Medium、次文字 75%、左缩进 4。*/
 @Composable
 private fun MeGroupLabel(text: String) {
+    val sec = MaterialTheme.colorScheme.onSurfaceVariant
     Text(
-        tr(text), fontSize = 11.sp, fontWeight = FontWeight.Medium,
-        letterSpacing = 0.44.sp,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-        modifier = Modifier.padding(
-            start = V2.gutter, end = V2.gutter, top = 4.dp, bottom = 7.dp
+        tr(text), fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
+        color = sec.copy(alpha = 0.75f),
+        modifier = Modifier.fillMaxWidth().padding(
+            start = V2.gutter + 4.dp, end = V2.gutter, top = 4.dp, bottom = 2.dp
         )
     )
 }
 
-/** 分组卡片：跟 `V2Card` 同材质，只有圆角按「我」页的规格收到 18dp。*/
+/**
+ * 设置页卡片（iOS `SettingsView.listCard`）：白玻璃卡、圆角 16、阴影黑 7% y3 r8、
+ * 卡片内容左右 14dp；行间发丝线由调用方插 `MeDivider()`。
+ */
 @Composable
 private fun MeCard(content: @Composable ColumnScope.() -> Unit) {
-    // 照壳：圆角 16 + 1dp 暖灰描边（#EEEBE4），与 V2Card 同一套纸质卡材质
-    val shape = squircle(V2.cardRadius)
+    val shape = squircle(16.dp)
     val skin = appSkin()
     Column(
         Modifier.fillMaxWidth()
             .padding(horizontal = V2.gutter)
+            .shadow(
+                3.dp, shape,
+                ambientColor = Color.Black.copy(alpha = 0.07f),
+                spotColor = Color.Black.copy(alpha = 0.07f)
+            )
             .clip(shape)
             .background(skin?.cardFill ?: MaterialTheme.colorScheme.surface)
-            .border(
-                1.dp,
-                skin?.cardStroke ?: V2.cardStroke,
-                shape
-            ),
+            .border(1.dp, skin?.cardStroke ?: V2.cardStroke.copy(alpha = 0.9f), shape)
+            .padding(horizontal = 14.dp),
         content = content
     )
 }
 
-/** 卡片内的分割线：从文字左边起（24 图标 + 14 间距 + 18 gutter）。*/
+/** 行间发丝线（iOS `hairline`）：0.7dp、次文字 14%、从标题位置（图标 24 + 间距 12 = 36）起画。*/
 @Composable
 private fun MeDivider() {
-    HorizontalDivider(
-        Modifier.padding(start = 56.dp),
-        thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    Box(
+        Modifier.fillMaxWidth().padding(start = 36.dp).height(0.7.dp)
+            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f))
     )
 }
 
 /**
- * 「我」页的一行：24dp 线条图标 + 标题/副标题 + 右值 + chevron，行高 56dp。
- *
- * 跟老的 `RowItem` 不是一回事：那个左侧是彩色圆形图标底（`IconBox`），
- * 是「一眼安卓」的观感；这一版图标没有底色，靠线条本身表达。
+ * 设置页一行（iOS `SettingsView.rowLabel`）：图标 24 框（17pt accent 色）+ 标题 15sp +
+ * 右值 13sp 次文字 + 淡灰箭头（12pt semibold 42%），行高 52。
  */
 @Composable
 private fun MeRow(
     @DrawableRes icon: Int,
     title: String,
-    sub: String? = null,
     value: String? = null,
     onClick: (() -> Unit)? = null
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
+    val sec = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .tapable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(horizontal = V2.gutter),
+        Modifier.fillMaxWidth().height(52.dp)
+            .tapable(enabled = onClick != null) { onClick?.invoke() },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            painterResource(icon), null,
-            tint = ink.copy(alpha = 0.72f),
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(tr(title), fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            if (sub != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    sub, fontSize = 11.5.sp, maxLines = 1,
-                    color = ink.copy(alpha = 0.55f),
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-            }
+        Box(Modifier.width(24.dp), contentAlignment = Alignment.CenterStart) {
+            Icon(
+                painterResource(icon), null,
+                // 墨点小标识自带颜色（ic_inkdot），别 tint 把它涂掉
+                tint = if (icon == R.drawable.ic_inkdot) Color.Unspecified else V2.accent,
+                modifier = Modifier.size(if (icon == R.drawable.ic_inkdot) 18.dp else 17.dp)
+            )
         }
-        if (value != null) {
-            Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(
+            tr(title), fontSize = 15.sp, color = ink, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (!value.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
             Text(
-                value, fontSize = 13.sp,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                color = ink.copy(alpha = 0.7f), maxLines = 1
+                value, fontSize = 13.sp, color = sec, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
         if (onClick != null) {
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             Icon(
                 painterResource(R.drawable.ic_chevron), null,
-                tint = ink.copy(alpha = 0.22f),
-                modifier = Modifier.size(15.dp)
+                tint = sec.copy(alpha = 0.42f),
+                modifier = Modifier.size(13.dp)
+            )
+        }
+    }
+}
+
+/**
+ * 设置页顶部用户卡（iOS `SettingsView.userCard`）：头像 52 圆形（白 85% 圈 + 阴影）→ 个人资料，
+ * 昵称 17 圆体 + 账号行 11.5 → 账号中心，右侧淡灰箭头。
+ */
+@Composable
+private fun MeUserCard(
+    avatar: String,
+    name: String,
+    accountLine: String,
+    onAvatar: () -> Unit,
+    onTap: () -> Unit
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val sec = MaterialTheme.colorScheme.onSurfaceVariant
+    val shape = squircle(16.dp)
+    val skin = appSkin()
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = V2.gutter)
+            .shadow(
+                3.dp, shape,
+                ambientColor = Color.Black.copy(alpha = 0.07f),
+                spotColor = Color.Black.copy(alpha = 0.07f)
+            )
+            .clip(shape)
+            .background(skin?.cardFill ?: MaterialTheme.colorScheme.surface)
+            .border(1.dp, skin?.cardStroke ?: V2.cardStroke.copy(alpha = 0.9f), shape)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(52.dp).clip(CircleShape)
+                .border(1.2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                .tapable { onAvatar() }
+        ) {
+            Avatar(avatar, name, 52.dp)
+        }
+        Spacer(Modifier.width(14.dp))
+        Row(
+            Modifier.weight(1f).tapable { onTap() },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    color = ink, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    accountLine, fontSize = 11.5.sp, color = sec, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                painterResource(R.drawable.ic_chevron), null,
+                tint = sec.copy(alpha = 0.42f),
+                modifier = Modifier.size(14.dp)
             )
         }
     }

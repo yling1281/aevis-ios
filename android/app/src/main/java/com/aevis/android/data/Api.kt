@@ -3727,6 +3727,124 @@ object Api {
         return st to amount
     }
 
+    // ---------------- 全屏收银台（2026-12-27，对齐 iOS `PayCashierView`）----------------
+    //
+    // 数据仍是同一套接口（订单号即凭证，免登录）—— 与 iOS `APIClient.*` 逐字段同口径：
+    //   · 出码：GET  /v1/shop/paylink/<oid>/pay?type=wxpay|alipay   → 裸 JSON `{ok, qrcode, scheme, msg}`
+    //   · 查单：GET  /v1/shop/paylink/<oid>/state                   → ok() 包装 `data.{state,kind,amount,uses,days,points}`
+    //   · 支付宝下单：POST /v1/shop/alipay/create {order_id, pc:false} → 裸 JSON `{ok, pay_url, fallback, order_str, mobile_url, msg}`
+
+    /**
+     * 业务成功判定：兼容 `ok()` 包装的 `code==200/0` 和裸 JSON 的 `ok:true` 两种写法。
+     * 两者都没有时（已经剥过 data 的内层对象）按成功算。
+     */
+    private fun okOf(d: JSONObject): Boolean {
+        if (d.has("ok")) return d.optBoolean("ok", false)
+        val code = d.optInt("code", 200)
+        return code == 200 || code == 0
+    }
+
+    /** 收银台出码结果（`/v1/shop/paylink/<oid>/pay`）。*/
+    data class PaylinkCode(
+        val ok: Boolean,
+        val qrcode: String,
+        val scheme: String,
+        val msg: String
+    )
+
+    /**
+     * `GET /v1/shop/paylink/<oid>/pay?type=wxpay|alipay`（免鉴权，订单号即凭证）。
+     *
+     * 返回是**裸 JSON**（`_issue_code` 直接 jsonify，没有 code/data 包装）：
+     *   `{ok:true, qrcode, scheme, amount, channel, via, order_no}` / `{ok:false, msg}`
+     * `qrcode` 是可直接画成二维码的内容（sjt 是 liteapp 短链 / epay 是网关码或 payurl /
+     * 少数通道给 `weixin://…`）；`scheme` 只在没 qrcode 时兜底。
+     */
+    fun paylinkPay(orderId: String, type: String): PaylinkCode? {
+        val enc = URLEncoder.encode(orderId, "UTF-8")
+        val t = if (type.trim().equals("alipay", ignoreCase = true)) "alipay" else "wxpay"
+        val (c, j) = get("/v1/shop/paylink/$enc/pay?type=$t", null)
+        if (c !in 200..299) return null
+        val d = j.optJSONObject("data") ?: j
+        return PaylinkCode(
+            ok = okOf(d),
+            qrcode = d.optString("qrcode"),
+            scheme = d.optString("scheme"),
+            msg = d.optString("msg")
+        )
+    }
+
+    /** 收银台免鉴权查单结果（`/v1/shop/paylink/<oid>/state`）。*/
+    data class PaylinkState(
+        val state: String,
+        val kind: String,
+        val amount: String,
+        val uses: Int,
+        val days: Int,
+        val points: Int
+    ) {
+        val paid: Boolean get() = state.equals("paid", ignoreCase = true)
+    }
+
+    /**
+     * `GET /v1/shop/paylink/<oid>/state`（免鉴权，和网页「回到商家」结果页同一个接口）。
+     * 后端是 `ok({...})` 包装 → `{code:200, data:{order_no,state,kind,amount,uses,days,points,…}}`；
+     * `state`：pending / paid / closed / none（none = 订单不存在或跨节点还没同步到）。
+     */
+    fun paylinkState(orderId: String): PaylinkState? {
+        val enc = URLEncoder.encode(orderId, "UTF-8")
+        val (c, j) = get("/v1/shop/paylink/$enc/state", null)
+        if (c !in 200..299) return null
+        val outerOk = okOf(j)
+        if (!outerOk) return null
+        val d = j.optJSONObject("data") ?: j
+        return PaylinkState(
+            state = d.optString("state"),
+            kind = d.optString("kind", "member"),
+            amount = d.optString("amount"),
+            uses = d.optInt("uses"),
+            days = d.optInt("days"),
+            points = d.optInt("points")
+        )
+    }
+
+    /** 支付宝下单结果（`/v1/shop/alipay/create`）。*/
+    data class AlipayCreate(
+        val ok: Boolean,
+        val payUrl: String,
+        val fallback: String,
+        val msg: String,
+        val orderStr: String,
+        /** `fallback == "copy_to_mobile"` 时给手机站链接（要复制给用户）。*/
+        val mobileUrl: String = ""
+    )
+
+    /**
+     * `POST /v1/shop/alipay/create {order_id, pc:false}`（带登录态）。
+     *
+     * 返回是**裸 JSON**（`jsonify(resp)` 没有 code/data 包装）：
+     *   `{ok:true, pay_url, order_str?, fallback, mobile_url?, msg?}` / `{ok:false, code, msg}`。
+     * `fallback`：`alipay_qr` = 手机端额度用完 → 用 `pay_url` 在 App 内画码；
+     * `copy_to_mobile` = 电脑端额度用完 → 复制 `mobile_url`。
+     */
+    fun alipayCreate(orderId: String): AlipayCreate? {
+        val (c, j) = post(
+            "/v1/shop/alipay/create",
+            JSONObject().put("order_id", orderId).put("pc", false),
+            token()
+        )
+        if (c !in 200..299) return null
+        val d = j.optJSONObject("data") ?: j
+        return AlipayCreate(
+            ok = okOf(d),
+            payUrl = d.optString("pay_url"),
+            fallback = d.optString("fallback"),
+            msg = d.optString("msg"),
+            orderStr = d.optString("order_str"),
+            mobileUrl = d.optString("mobile_url")
+        )
+    }
+
     // ---------------- 模型状态（2026-11-24，对标官网 / iOS /v1/models/status）----------------
     //
     // 用户：「模型状态你不应该都是能看到历史的一个记录吗？你现在只有一个小圆点」。
