@@ -290,7 +290,6 @@
 		B100000000000000000000E9 /* AdminWebPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminWebPage.swift; sourceTree = "<group>"; };
 		B10000000000000000000101 /* MusicActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicActivityAttributes.swift; sourceTree = "<group>"; };
 		B10000000000000000000102 /* MusicLiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLiveActivityController.swift; sourceTree = "<group>"; };
-		B10000000000000000000104 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000000000000000000D01 /* PluginModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginModels.swift; sourceTree = "<group>"; };
 		B10000000000000000000D02 /* PluginStoreAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginStoreAPI.swift; sourceTree = "<group>"; };
 		B10000000000000000000D03 /* PluginRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginRegistry.swift; sourceTree = "<group>"; };
