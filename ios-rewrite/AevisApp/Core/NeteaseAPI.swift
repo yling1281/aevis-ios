@@ -141,6 +141,14 @@ struct NeteaseSong: Identifiable, Equatable {
     /// 直连音源取播放地址 / 歌词都用它；网易云 / 本地音频留空 → 用 `id`（Int64）。
     var sourceID: String = ""
 
+    /// 可分享 / 可播放的唯一判据（2026-12-29）：网易云看正数 `id`；QQ / 酷狗 / 汽水看源内 `sourceID`。
+    /// 旧代码多处写 `id > 0`，而这三家的 `id` 是 `MusicDirectParse.stableID` 的**稳定负摘要** →
+    /// 「酷狗分享不了」「非网易云卡片点开播不了」。统一走这里，别再散落判断。
+    var sourceIDOrID: String {
+        if source == .netease { return id > 0 ? String(id) : "" }
+        return sourceID.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var isPaid: Bool { fee == 1 || fee == 4 }
 
     /// `03:47`
@@ -3227,7 +3235,14 @@ enum MusicRouteStore {
         lock.lock(); defer { lock.unlock() }
         reloadHotIfNeeded()
         let key = gatewayKey(source)
-        if let hot = hotSources[key]?[capability.rawValue], !hot.isEmpty { return hot }
+        if var hot = hotSources[key]?[capability.rawValue], !hot.isEmpty {
+            // 2026-12-29：线上热更把汽水搜索指到 /luna/pc/search/track（LunaPC UA），实测 HTTP 200 但 body 为空
+            // （该接口是 App 协议、要签名，web 侧用不了）。命中这条就剔掉、回落本地默认的 /luna/pc/search/all。
+            if source == .soda && capability == .search {
+                hot = hot.filter { !$0.path.contains("/luna/pc/search/track") }
+            }
+            if !hot.isEmpty { return hot }
+        }
         return defaults[source]?[capability] ?? []
     }
 
@@ -3942,22 +3957,31 @@ struct QishuiMusicProvider: MusicSourceProvider {
         guard !token.isEmpty else {
             throw MusicDirectError.business("汽水二维码返回异常（没有 token）")
         }
-        // 2026-12-17 从汽水 PC 客户端（LunaPC 登录页 bundle）抓到真实扫码链路：
-        //   客户端根本不展示上游 qrcode / qrcode_index_url（后者的 sdk-next 路径打开是 404）。
-        //   它用 get_qrcode 下发的 token 自己拼出扫码落地页再本地画码：
-        //     https://bff-pc.qishui.com/light/invoke/scan_login?token=<token>&os=Windows&computer_name=<名>
-        //   实测该地址 HTTP 200（4069B 确认页），而 sdk-next 是 404；check_qrconnect 轮询不变。
-        let indexURL = MusicDirectParse.string(payload["qrcode_index_url"])
-        let qrToken: String = {
-            if let items = URLComponents(string: indexURL)?.queryItems,
-               let v = items.first(where: { $0.name == "token" })?.value, !v.isEmpty { return v }
-            return token
+        // 2026-12-29 修复：上游 get_qrcode 返回的 data.qrcode 就是抖音/汽水登录 SDK 要扫的二维码
+        // （data:image/png;base64,...，服务端生成、和 token 一一对应）。之前客户端把它丢掉，
+        // 用 token 自己拼 scan_login 再本地画码 —— 实测 scan_login 只是一张「登录汽水音乐」静态
+        // 落地页（4069B 图片页、无任何登录逻辑），扫了不会确认，登录自然一直停在「等待扫码」；
+        // 官方 qrcode_index_url（sdk-next）打开是 404。所以直接展示上游 qrcode。
+        // 另外上游文案写明必须用「已登录账号的抖音 APP」扫码验证（copywriting），汽水 App 扫码可能不确认。
+        let upstreamQR = MusicDirectParse.string(payload["qrcode"])
+        let dataURL: String = {
+            if upstreamQR.hasPrefix("data:image/") { return upstreamQR }
+            if upstreamQR.count > 100, let decoded = Data(base64Encoded: upstreamQR) {
+                return "data:image/png;base64," + decoded.base64EncodedString()
+            }
+            // 兜底（上游某天不再给 qrcode 字段时）：保留旧本地画码，至少还能出图
+            let indexURL = MusicDirectParse.string(payload["qrcode_index_url"])
+            let qrToken: String = {
+                if let items = URLComponents(string: indexURL)?.queryItems,
+                   let v = items.first(where: { $0.name == "token" })?.value, !v.isEmpty { return v }
+                return token
+            }()
+            let qrContent = "https://bff-pc.qishui.com/light/invoke/scan_login"
+                + "?token=\(MusicDirectParse.queryEncode(qrToken))"
+                + "&os=\(MusicDirectParse.queryEncode("Windows"))"
+                + "&computer_name=\(MusicDirectParse.queryEncode("Aevis"))"
+            return MusicDirectParse.qrDataURL(from: qrContent) ?? ""
         }()
-        let qrContent = "https://bff-pc.qishui.com/light/invoke/scan_login"
-            + "?token=\(MusicDirectParse.queryEncode(qrToken))"
-            + "&os=\(MusicDirectParse.queryEncode("Windows"))"
-            + "&computer_name=\(MusicDirectParse.queryEncode("Aevis"))"
-        let dataURL = MusicDirectParse.qrDataURL(from: qrContent) ?? ""
         // 实测 expire_time 是**绝对 unix 秒**（now+300），转成剩余秒数
         let expireAt = MusicDirectParse.int(payload["expire_time"])
         let ttl = expireAt > 0 ? max(0, expireAt - Int(Date().timeIntervalSince1970)) : 300
@@ -5103,7 +5127,18 @@ struct QQMusicProvider: MusicSourceProvider {
 
     private func authFields() -> [String: String] {
         guard let stored = MusicCredentialStore.currentCredential(for: .qq), !stored.isEmpty else { return [:] }
-        return MusicDirectParse.parseCookie(stored)
+        var f = MusicDirectParse.parseCookie(stored)
+        // 2026-12-29：兼容旧版/网页登录只给了 qm_keyst 的 Cookie（参考仓库 getMusicPlay 的 authst 就是 qm_keyst），
+        // 也把 p_uin（o0123…）归一成纯数字 uin。以前只认 qqmusic_key → 这类 Cookie 搜到歌也永远拿不到播放地址。
+        if (f["qqmusic_key"] ?? "").isEmpty, let legacy = f["qm_keyst"], !legacy.isEmpty { f["qqmusic_key"] = legacy }
+        if let rawUin = f["uin"], !rawUin.isEmpty {
+            let digits = String(rawUin.filter { $0.isNumber })
+            if !digits.isEmpty { f["uin"] = digits }
+        } else if let rawUin = f["p_uin"], !rawUin.isEmpty {
+            let digits = String(rawUin.filter { $0.isNumber })
+            if !digits.isEmpty { f["uin"] = digits }
+        }
+        return f
     }
 
     private func cookieHeader() -> String {
@@ -5111,9 +5146,6 @@ struct QQMusicProvider: MusicSourceProvider {
         var parts: [String] = []
         for key in ["uin", "qqmusic_key", "p_skey", "skey"] {
             if let v = f[key], !v.isEmpty { parts.append("\(key)=\(v)") }
-        }
-        if let uin = f["uin"], !uin.isEmpty, f["qqmusic_key"] != nil {
-            parts.append("qqmusic_key=\(f["qqmusic_key"] ?? "")")
         }
         return parts.joined(separator: "; ")
     }
@@ -5646,11 +5678,28 @@ struct QQMusicProvider: MusicSourceProvider {
 
     // MARK: 播放地址（musicu vkey.GetVkeyServer / CgiGetVkey）
 
+    /// 取播放地址时用的完整 Cookie：原始保存串 + 规范化的 qqmusic_key（旧 Cookie 只有 qm_keyst 时补全）
+    private func authCookieForPlayback() -> String {
+        let raw = MusicCredentialStore.currentCredential(for: .qq)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !raw.isEmpty else { return cookieHeader() }
+        // 以原始 Cookie 为底（保留 qm_keyst / psrf_* 等上游 vkey 也要的字段），再用规范化后的
+        // uin / qqmusic_key / p_skey / skey 覆盖同名项，避免同一个键出现两次。
+        var merged = MusicDirectParse.parseCookie(raw)
+        let fields = authFields()
+        for key in ["uin", "qqmusic_key", "p_skey", "skey"] {
+            if let v = fields[key], !v.isEmpty { merged[key] = v }
+        }
+        merged["qqmusic_key"] = fields["qqmusic_key"] ?? ""
+        if merged["qqmusic_key"]?.isEmpty != false { merged.removeValue(forKey: "qqmusic_key") }
+        if merged.isEmpty { return cookieHeader() }
+        return merged.keys.sorted().map { "\($0)=\(merged[$0] ?? "")" }.joined(separator: "; ")
+    }
+
     func songURL(id: String, quality: String?) async throws -> URL {
         let fields = authFields()
         let uinValue = uin()
         let key = authst()
-        if fields["qqmusic_key"] == nil || fields["qqmusic_key"]?.isEmpty == true {
+        if key.isEmpty {
             throw MusicDirectError.business("QQ音乐播放需要登录 Cookie（uin / qqmusic_key / p_skey），请在账号页粘贴 Cookie 后重试")
         }
         let qualityKey = quality ?? "128"
@@ -5680,7 +5729,10 @@ struct QQMusicProvider: MusicSourceProvider {
             "loginUin": uinValue,
             "comm": ["uin": uinValue, "format": "json", "ct": 24, "cv": 0]
         ]
-        let cookie = cookieHeader()
+        // 2026-12-29：vkey 请求必须带完整登录 Cookie（之前这里只带 uin/qqmusic_key/p_skey/skey，
+        // 漏了 qm_keyst / psrf_qq… 等实测上游也会校验的字段；参考仓库是整串转发）。原样把用户保存的 cookie 带上，
+        // 同时保留规范化后的 qqmusic_key（旧版 Cookie 只有 qm_keyst 时补上）。
+        let cookie = authCookieForPlayback()
         let client = MusicDirectClient(source: .qq, capability: .url)
         return try await client.run(build: { route in
             guard let data = try? JSONSerialization.data(withJSONObject: payload),
@@ -5701,14 +5753,35 @@ struct QQMusicProvider: MusicSourceProvider {
                 throw MusicDirectError.business(msg.isEmpty ? "QQ音乐播放地址获取失败，Cookie 可能已失效" : msg)
             }
             let sips = payload["sip"] as? [String] ?? []
-            var domain = sips.first { !$0.hasPrefix("http://ws") && !$0.isEmpty } ?? sips.first ?? ""
+            // 2026-12-29 修复「QQ 音乐获取不到音频」：上游 sip 实测返回的是
+            // http://aqqmusic.tc.qq.com/ 这类明文本域名，而 App 的 ATS 只放行了少数例外域
+            // （NSAllowsArbitraryLoads=false）→ AVPlayer 直接拒播，界面就像「拿不到音频」。
+            // 优先挑 https 的 sip；只有 http 时把 *.qq.com 升级成 https（qq 的音频 CDN 同样监听 443），
+            // 拼出来的 purl / vkey 地址也统一走 https。
+            func secureSip(_ raw: String) -> String {
+                var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !s.isEmpty else { return "" }
+                if s.hasPrefix("http://") {
+                    let host = String(s.dropFirst("http://".count)).split(separator: "/").first.map(String.init) ?? ""
+                    if host.lowercased().hasSuffix(".qq.com") || host.lowercased() == "qq.com" {
+                        s = "https://" + s.dropFirst("http://".count)
+                    }
+                } else if !s.hasPrefix("https://") {
+                    s = "https://" + s
+                }
+                return s
+            }
+            var domain = sips.first { secureSip($0).hasPrefix("https://") && !$0.contains("ws.stream") } ?? ""
+            if domain.isEmpty { domain = sips.first { secureSip($0).hasPrefix("https://") } ?? "" }
+            if domain.isEmpty { domain = sips.first ?? "" }
+            domain = secureSip(domain)
             if domain.isEmpty { domain = "https://ws.stream.qqmusic.qq.com/" }
-            if !domain.hasPrefix("http://") && !domain.hasPrefix("https://") { domain = "https://" + domain }
             let infos = payload["midurlinfo"] as? [[String: Any]] ?? []
             let info = infos.first ?? [:]
             let purl = MusicDirectParse.string(info["purl"])
             if !purl.isEmpty {
-                let full = purl.hasPrefix("http") ? purl : domain.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + purl
+                var full = purl.hasPrefix("http") ? purl : domain.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + purl
+                if full.hasPrefix("http://") { full = "https://" + full.dropFirst("http://".count) }
                 guard let url = URL(string: full) else { throw MusicDirectError.business("QQ音乐返回的播放地址无效") }
                 return url
             }
@@ -5728,8 +5801,10 @@ struct QQMusicProvider: MusicSourceProvider {
     func loginState() async throws -> MusicLoginState {
         guard let stored = MusicCredentialStore.currentCredential(for: .qq), !stored.isEmpty else { return .loggedOut }
         let f = MusicDirectParse.parseCookie(stored)
-        let uid = (f["uin"] ?? "").filter { $0.isNumber }
-        return MusicLoginState(loggedIn: !uid.isEmpty && !(f["qqmusic_key"] ?? "").isEmpty,
+        let rawUin = f["uin"] ?? f["p_uin"] ?? ""
+        let uid = String(rawUin.filter { $0.isNumber })
+        let hasKey = !((f["qqmusic_key"] ?? f["qm_keyst"] ?? "").isEmpty)
+        return MusicLoginState(loggedIn: !uid.isEmpty && hasKey,
                                nickname: "", avatar: "", uid: uid, vip: nil)
     }
 
@@ -5940,7 +6015,7 @@ struct QQMusicProvider: MusicSourceProvider {
         let trimmed = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MusicDirectError.business("Cookie 不能为空") }
         let f = MusicDirectParse.parseCookie(trimmed)
-        let uid = (f["uin"] ?? "").filter { $0.isNumber }
+        let uid = String((f["uin"] ?? f["p_uin"] ?? "").filter { $0.isNumber })
         let key = f["qqmusic_key"] ?? f["qm_keyst"] ?? ""
         guard !uid.isEmpty, !key.isEmpty else {
             throw MusicDirectError.business("QQ音乐 Cookie 需要包含 uin 和 qqmusic_key，请从登录后的请求里完整复制")

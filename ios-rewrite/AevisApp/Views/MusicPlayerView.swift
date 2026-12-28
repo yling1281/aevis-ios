@@ -191,7 +191,9 @@ struct MusicPlayerView: View {
                             lyric: lines.map(\.text).joined(separator: "\n"),
                             personas: personas,
                             // 2026-12-16 多音源：分享卡片显示歌曲来源音源名 + 对应主题色
-                            source: player.song?.source ?? .netease)
+                            source: player.song?.source ?? .netease,
+                            // 2026-12-29：非网易云（酷狗/QQ/汽水）必须带上源内 id，否则卡片没法路由/播放
+                            sourceID: player.song?.sourceID ?? "")
         }
         .sheet(isPresented: $showSubtitle) { MusicSubtitleSheet() }
         .sheet(isPresented: $showLyricBind) { MusicLyricBindSheet(song: player.song) }

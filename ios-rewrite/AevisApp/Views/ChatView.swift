@@ -2653,7 +2653,8 @@ struct ChatView: View {
         // 2026-12-16 多音源：带上卡片的来源音源（老卡片 source == nil → 网易云）
         guard let song = makeSong(id: info.id, name: info.name,
                                   artist: info.artist, cover: info.cover,
-                                  source: info.sourceOrNetease) else {
+                                  source: info.sourceOrNetease,
+                                  sourceID: info.sourceOrNetease == .netease ? "" : info.resolvedSourceID) else {
             chatToast = "这首歌没有可播放的地址"
             return
         }
@@ -2661,14 +2662,20 @@ struct ChatView: View {
     }
 
     /// 卡片 / 邀请卡 → `NeteaseSong`（两处共用，别再各写一遍 cover 清洗）。
+    /// 2026-12-29：非网易云的卡片 id 是负数摘要，可播放判据改成「网易云看 id>0；其它看源内 sourceID」。
     private func makeSong(id: Int64, name: String, artist: String, cover raw: String,
-                          source: MusicSource = .netease) -> NeteaseSong? {
-        guard id > 0 else { return nil }
+                          source: MusicSource = .netease, sourceID: String = "") -> NeteaseSong? {
+        let sid = sourceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if source == .netease {
+            guard id > 0 else { return nil }
+        } else {
+            guard !sid.isEmpty else { return nil }
+        }
         var cover = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if cover.hasPrefix("http://") {
             cover = "https://" + cover.dropFirst("http://".count)
         }
-        return NeteaseSong(id: id,
+        var song = NeteaseSong(id: id,
                            name: name.isEmpty ? "这首歌" : name,
                            artist: artist,
                            album: "",
@@ -2676,6 +2683,8 @@ struct ChatView: View {
                            cover: URL(string: cover),
                            fee: 0,
                            source: source)
+        song.sourceID = sid
+        return song
     }
 
     // MARK: - AI「想和你一起听」（2026-12-14，零服务层）
@@ -2705,7 +2714,8 @@ struct ChatView: View {
         UserDefaults.standard.set(true, forKey: "aevisMusicTogether")
         UserDefaults.standard.set(persona.id, forKey: "aevisMusicPersonaID")
         if let song = makeSong(id: info.songId, name: info.songName,
-                               artist: info.artist, cover: info.coverUrl) {
+                               artist: info.artist, cover: info.coverUrl,
+                               source: info.source, sourceID: info.sourceID) {
             Task { await MusicPlayer.shared.playInQueue([song], startAt: 0) }
         } else {
             chatToast = "这首歌没有可播放的地址"
@@ -2721,7 +2731,7 @@ struct ChatView: View {
     /// 这个入口仍然保留 —— 用户主动索要邀请本来就该有。
     @MainActor
     private func askListenInvite(_ info: MusicCardInfo) {
-        guard info.id > 0 else {
+        guard info.hasPlayableTarget else {
             chatToast = "这首歌没有可播放的地址"
             return
         }
@@ -2729,7 +2739,9 @@ struct ChatView: View {
                                       songName: info.name,
                                       artist: info.artist,
                                       coverUrl: info.cover,
-                                      reason: "")
+                                      reason: "",
+                                      source: info.sourceOrNetease,
+                                      sourceID: info.sourceOrNetease == .netease ? "" : info.resolvedSourceID)
         var card = Msg(role: "assistant", content: "（把另一只耳机递过来）这首，一起听吧。")
         card.invite = invite.encoded()
         msgs.append(Self.stamped(card))
@@ -2819,19 +2831,23 @@ struct ChatView: View {
     /// 卡片接进当前会话后立刻走一轮 `performSend` 让 TA 回一条（和音乐页分享完全一致）。
     @MainActor
     private func shareSongToChat(_ song: NeteaseSong, note: String) {
-        guard song.id > 0 else {
+        // 2026-12-29：酷狗 / QQ / 汽水 的 id 是稳定负摘要，旧判断 `song.id > 0` 把这三家全拒了
+        // （用户：「酷狗也分享不了」）。改判源内字符串 id；卡片带上 sourceID，点开/播放按 source 路由。
+        guard song.sourceIDOrID.isEmpty == false else {
             chatToast = "这首歌没有可分享的歌曲 id"
             return
         }
         // 显式标类型：三目里出现 nil 时要有上下文类型才推得动（同 MusicShareSheet.send）
         let snapDuration: Double? = song.durationMs > 0 ? Double(song.durationMs) / 1000 : nil
+        let sid = song.sourceIDOrID
         let info = MusicCardInfo(id: song.id,
                                  name: song.name.isEmpty ? "这首歌" : song.name,
                                  artist: song.artist,
                                  cover: song.cover?.absoluteString ?? "",
                                  duration: snapDuration,
                                  lyric: nil,
-                                 source: song.source)
+                                 source: song.source,
+                                 sourceID: song.source == .netease ? nil : sid)
         var list = LocalStore.load(pid: persona.id)
         var card = Msg(role: "user", content: "[分享了歌曲] \(info.caption)")
         card.music = info.encoded()
@@ -2853,7 +2869,7 @@ struct ChatView: View {
     /// 二级菜单「试听一下」：直接把这首塞进播放器队列开始放（不落消息、不打扰 TA）。
     @MainActor
     private func previewSongInChat(_ song: NeteaseSong) {
-        guard song.id > 0 else { return }
+        guard !song.sourceIDOrID.isEmpty else { return }
         musicPick = nil
         musicPickNote = ""
         chatToast = "正在试听《\(song.name)》"

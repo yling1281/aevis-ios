@@ -35,14 +35,20 @@ struct ListenInviteInfo: Equatable {
     var coverUrl: String
     /// TA 递卡片时说的那句理由（可空）。界面上最多两行，模型不参与渲染。
     var reason: String
+    /// 2026-12-29：多音源邀请卡。老数据没有这两项 → 解码默认网易云 / 空 sourceID。
+    var source: MusicSource = .netease
+    var sourceID: String = ""
 
     init(songId: Int64, songName: String, artist: String = "",
-         coverUrl: String = "", reason: String = "") {
+         coverUrl: String = "", reason: String = "",
+         source: MusicSource = .netease, sourceID: String = "") {
         self.songId = songId
         self.songName = songName
         self.artist = artist
         self.coverUrl = coverUrl
         self.reason = reason
+        self.source = source
+        self.sourceID = sourceID
     }
 
     /// 宽松解析：`song_id` / `id` 都认；数字、字符串数字都认；缺文本字段给空串。
@@ -72,6 +78,9 @@ struct ListenInviteInfo: Equatable {
         artist = text("artist", "artists")
         coverUrl = text("cover", "cover_url", "coverUrl", "pic")
         reason = text("reason", "message", "note")
+        let srcRaw = text("source")
+        source = MusicSource(rawValue: srcRaw) ?? .netease
+        sourceID = text("sourceID", "source_id")
     }
 
     /// 卡片副标题：「歌名 - 歌手」（会话列表预览也复用它）。
@@ -82,13 +91,17 @@ struct ListenInviteInfo: Equatable {
 
     /// 落盘 / 传参用：字段顺序固定（`sortedKeys`），同一条消息反复编码结果稳定。
     func encoded() -> String {
-        let dict: [String: Any] = [
+        var dict: [String: Any] = [
             "song_id": songId,
             "name": songName,
             "artist": artist,
             "cover": coverUrl,
             "reason": reason,
         ]
+        if source != .netease {
+            dict["source"] = source.rawValue
+            dict["sourceID"] = sourceID
+        }
         guard JSONSerialization.isValidJSONObject(dict),
               let data = try? JSONSerialization.data(withJSONObject: dict,
                                                      options: [.sortedKeys]) else { return "" }

@@ -768,6 +768,9 @@ struct MusicShareSheet: View {
     let personas: [Persona]
     /// 这首歌的来源音源（2026-12-16 多音源）：分享卡片上显示 `♪ <音源名> · 分享` + 对应主题色播放键
     var source: MusicSource = .netease
+    /// 源内字符串 id（QQ songmid / 酷狗 FileHash / 汽水 track_id）。2026-12-29：以前分享面板只有
+    /// 数字 `songID`（非网易云的稳定负摘要），`send()` 又要求 `id > 0` → 酷狗/QQ/汽水根本发不出卡片。
+    var sourceID: String = ""
 
     @Environment(\.dismiss) private var dismiss
     @State private var note = ""
@@ -878,8 +881,12 @@ struct MusicShareSheet: View {
     }
 
     private func send(to persona: Persona) {
-        guard let id = songID, id > 0 else {
-            show("这首歌拿不到网易云 id，先换成网易云的歌再分享")
+        // 2026-12-29：非网易云（酷狗 / QQ / 汽水）的 id 是负数摘要，不能再用 id > 0 拦；
+        // 真正可分享的判据是「源内字符串 id 非空」，卡片里存 sourceID，点开/长按按 source 路由。
+        let sid = sourceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id = songID, (source == .netease ? id > 0 : !sid.isEmpty) else {
+            show(source == .netease ? "这首歌拿不到网易云 id，先换成网易云的歌再分享"
+                                    : "这首歌缺少源内 id，重新从\(source.title)里点一首再分享")
             return
         }
         // 显式标类型：三目里出现 `nil` 时，有上下文类型才推得动（避免 'nil' 与 'Double' 不匹配）
@@ -892,7 +899,8 @@ struct MusicShareSheet: View {
                                  cover: cover,
                                  duration: snapDuration,
                                  lyric: snapLyric,
-                                 source: source)
+                                 source: source,
+                                 sourceID: (sid.isEmpty ? nil : sid))
         let tail = note.trimmingCharacters(in: .whitespacesAndNewlines)
         var list = LocalStore.load(pid: persona.id)
         // 卡片：content 是给模型看的说明（落进上下文），music 是给界面渲染的载荷
@@ -2112,7 +2120,7 @@ struct MusicSourceLoginSheet: View {
                     qrNote = image == nil
                         ? "二维码解码失败，点「刷新二维码」重试"
                         : (source == .soda
-                           ? "请用汽水音乐 App 扫码确认；扫不了就用上面的官方网页登录"
+                           ? "请用已登录的抖音 App 扫码验证（汽水音乐 App 可能无法确认）；扫不了就用上面的官方网页登录"
                            : "请用\(source.loginTitle) App 扫码；扫不了就用上面的官方网页登录")
                 }
                 guard image != nil else { return }
@@ -2453,9 +2461,12 @@ extension MusicOfficialWebConfig {
                     let uin = String(rawUin.filter { $0.isNumber })
                     let key = pairs["qqmusic_key"] ?? pairs["qm_keyst"] ?? ""
                     guard !uin.isEmpty, !key.isEmpty else { return nil }
+                    // 2026-12-29：只挑 4 个字段会丢掉上游 vkey 也要的 qm_keyst / psrf_qq… 等字段。
+                    // 把该域下拿到的登录相关 cookie 尽量整包交给 submitCookie（只限白名单字段，排除隐私/统计类）。
+                    let keep: Set<String> = ["uin", "p_uin", "qqmusic_key", "qm_keyst", "p_skey", "skey", "psrf_musickey_createtime", "psrf_qqunionid", "psrf_qqopenid", "psrf_qqaccess_token", "psrf_qqrefresh_token", "psrf_qqnickname", "psrf_qqvipopenid", "psrf_qqvipunionid", "psrf_qqvipflag", "psrf_access_token", "wxopenid", "wxunionid", "wxuin", "wxskey", "openid", "unionid", "qm_keyst", "euin", "encryptUin", "encrypt_uin"]
                     var parts = ["uin=\(uin)", "qqmusic_key=\(key)"]
-                    for name in ["p_skey", "skey"] where !(pairs[name] ?? "").isEmpty {
-                        parts.append("\(name)=\(pairs[name] ?? "")")
+                    for name in keep.subtracting(["uin", "qqmusic_key"]).sorted() {
+                        if let v = pairs[name], !v.isEmpty { parts.append("\(name)=\(v)") }
                     }
                     return parts.joined(separator: "; ")
                 })
