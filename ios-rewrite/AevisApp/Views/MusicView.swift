@@ -1620,8 +1620,7 @@ struct MusicCloudBrowser: View {
                 LazyHStack(spacing: 12) {
                     ForEach(mine) { list in
                         Button {
-                            opened = list
-                            Task { await loadTracks(list) }
+                            openPlaylist(list)
                         } label: {
                             playlistCard(list, heart: Self.isLikedList(list))
                         }
@@ -1778,8 +1777,7 @@ struct MusicCloudBrowser: View {
                     LazyHStack(spacing: 12) {
                         ForEach(playlists) { list in
                             Button {
-                                opened = list
-                                Task { await loadTracks(list) }
+                                openPlaylist(list)
                             } label: {
                                 playlistCard(list)
                             }

@@ -706,7 +706,8 @@ struct HongguoDetailView: View {
             HStack(spacing: 10) {
                 Button {
                     if !profile.loggedIn { showNeedLogin = true; return }
-                    reserved = HongguoLocalStore.toggleReserve(drama.id)
+                    HongguoLocalStore.toggleReserve(drama.id)
+                    reserved = HongguoLocalStore.isReserved(drama.id)
                 } label: {
                     HStack(spacing: 5) { Image(systemName: reserved ? "calendar.badge.checkmark" : "calendar.badge.plus"); Text(reserved ? "已预约上线提醒" : "预约上线提醒").font(.ae(size: 12.5, weight: .semibold)) }
                         .foregroundStyle(reserved ? Color.white : Color.hex(0xE5484D)).frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(reserved ? Color.hex(0xE5484D) : Color.hex(0xE5484D).opacity(0.10)))
