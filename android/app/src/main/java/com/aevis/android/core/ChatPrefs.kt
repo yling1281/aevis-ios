@@ -197,9 +197,15 @@ object ChatPrefs {
         get() = prefs().getBoolean("overlayLock", false)
         set(v) = prefs().edit().putBoolean("overlayLock", v).apply()
 
-    /** AI 操控手机（2026-12-05）：默认关。开了才把 tools 放进聊天请求。*/
+    /**
+     * AI 操控手机（2026-12-05；build289 默认改开）。
+     *
+     * 默认 **开**：AI 默认就知道自己住在手机里、能直接锁 APP / 锁手机，而不是让用户把手机递过来。
+     * 真正下发 tools 还要过 [PhoneTools.available]（无障碍或设备管理员任一授权），
+     * 且每个动作都有可见 Toast + 用户手动授权，默认开不会静默动手。
+     */
     var aiControl: Boolean
-        get() = prefs().getBoolean("aiControl", false)
+        get() = prefs().getBoolean("aiControl", true)
         set(v) = prefs().edit().putBoolean("aiControl", v).apply()
 
     /**

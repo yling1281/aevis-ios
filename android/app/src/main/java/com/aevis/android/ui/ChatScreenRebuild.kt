@@ -284,6 +284,8 @@ fun ChatScreen(
     var packs by remember(pid) { mutableStateOf<List<Api.EmojiPack>>(emptyList()) }
     var speechHint by remember(pid) { mutableStateOf("") }
     var listening by remember(pid) { mutableStateOf(false) }
+    // build289：锁手机/锁 APP 权限未开时，聊天区给一条可点的一键授权入口
+    var lockPermHint by remember(pid) { mutableStateOf(false) }
 
     // ── 气泡长按菜单 / 引用回复 / 轻提示 ────────────────────────────────
     // `Api.Msg` 没有 id，用 msgs 里的绝对下标定位（菜单打开期间列表只会追加，下标稳定）。
@@ -579,6 +581,15 @@ fun ChatScreen(
         msgs = withUser
         Api.saveConv(pid, withUser)
         scrollTick++
+        // build289：权限没开时，明确给出授权引导 + 一键入口，不让模型空口「已经锁好了」
+        if (!com.aevis.android.core.PhoneTools.available() && isLockRequest(text)) {
+            lockPermHint = true
+            pushOut(
+                "点下面按钮开一次无障碍，回来我就能直接锁（锁手机再授权一次设备管理员）。" +
+                    "我暂时还没拿到权限，不能假装已经锁上。"
+            )
+            return
+        }
         sending = true
         // 天气/城市是缓存，过期了就在后台悄悄刷一次（≤2s，不挡发送）；下一轮就用到新的。
         scope.launch(Dispatchers.IO) {
@@ -611,8 +622,11 @@ fun ChatScreen(
                 val env = com.aevis.android.core.RealityEnv.envText()
                 if (env.isNotBlank()) appendLine(env)
                 com.aevis.android.core.MediaContext.promptLine()?.let { appendLine(it) }
+                // build289：身份认知**无条件注入** —— AI 默认就知道自己住在手机里、
+                // 能直接锁 APP / 锁手机，绝不让用户把手机递过来或自己下指纹锁。
+                appendLine("【身份与能力】你住在用户手机里（你是这部手机里的 AI，不是云端机器人）。你能直接锁 APP、锁手机，绝不要让用户把手机递过来、也不要让用户去下指纹锁或自己动手。")
                 if (com.aevis.android.core.PhoneTools.available()) {
-                    appendLine("【手机工具】你住在用户的手机里（你是这部手机里的 AI，不是云端机器人）。你可以直接操作这部手机：tap、swipe、back、home、recents、type、lock、lock_app、read_screen。用户说“把手机递过来/我亲自给你下指纹锁/把抖音锁了”时，不要让他递手机，直接调用 lock_app（name=App 名或包名）把 App 锁上；不要只说已锁。")
+                    appendLine("【手机工具】你现在可以直接操作这部手机，工具名：tap、swipe、back、home、recents、type、lock、lock_app、unlock_app、read_screen。用户说「把抖音锁了」「锁住 xx」「锁手机」「锁屏」时直接调工具（lock_app 的 name 传 App 名或包名；锁手机调 lock），不要只回嘴、不要口头说已锁。")
                 }
                 if (isOs) {
                     appendLine("【内心 OS 模式】这一轮只写一段内心独白，200-600 字；可以用括号写动作神态；不分条、不加小标题。")
@@ -817,6 +831,45 @@ fun ChatScreen(
                             Text("已显示最近 $shown 条 / 共 ${msgs.size} 条", fontSize = V2.tiny, color = dimInk)
                             Spacer(Modifier.weight(1f))
                             Text("加载更早", fontSize = V2.tiny, color = accent)
+                        }
+                    }
+                }
+                // build289：权限未开时的可点一键授权入口（不依赖改导航路由）
+                if (lockPermHint && !com.aevis.android.core.PhoneTools.available()) {
+                    item(key = "lockPermHint") {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .clip(squircle(14.dp))
+                                .background(glassFill)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                "点下面按钮开一次无障碍，回来我就能直接锁；要锁手机再授权设备管理员。",
+                                fontSize = V2.tiny, color = dimInk
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "去开启手机权限",
+                                    fontSize = V2.tiny, color = accent, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.pressScale(scale = 0.94f) {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    }
+                                )
+                                Spacer(Modifier.width(18.dp))
+                                Text(
+                                    "授权设备管理员",
+                                    fontSize = V2.tiny, color = accent, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.pressScale(scale = 0.94f) {
+                                        com.aevis.android.core.PhoneLocker.requestAdmin(ctx)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1738,4 +1791,15 @@ private fun HoldToTalkBar(
             onClickKeyboard()
         }
     }
+}
+
+/** 明显的「锁手机 / 锁屏 / 锁住 xx / 把 xx 锁了 / 把手机递过来 / 我给你下指纹锁」意图（用于权限未开时的引导）。*/
+private fun isLockRequest(text: String): Boolean {
+    val t = text.replace(Regex("\\s+"), "")
+    if (t.contains("解锁")) return false
+    return t.contains("锁手机") || t.contains("锁屏") || t.contains("锁住") ||
+        t.contains("锁上") || Regex(".{1,16}锁了").containsMatchIn(t) ||
+        t.contains("锁app", ignoreCase = true) ||
+        t.contains("把手机递过来") || t.contains("手机递给我") || t.contains("手机给我") ||
+        t.contains("下指纹锁") || t.contains("指纹锁")
 }

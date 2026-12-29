@@ -1,29 +1,32 @@
 package com.aevis.android.core
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import com.aevis.android.data.Api
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * 聊天 → 手机动作的桥（2026-12-05，1.1.118）。
+ * 聊天 → 手机动作的桥（2026-12-05，1.1.118；build289 补齐锁手机 / 锁 APP）。
  *
  * ## 数据流
  * ```text
- * 用户「帮我把刚才那条消息发出去」
- *   → Api.chat() 带上 tools（仅当 ChatPrefs.aiControl && 无障碍已连接）
+ * 用户「把抖音锁了 / 锁手机」
+ *   → Api.chat() 带上 tools（仅当 ChatPrefs.aiControl &&（无障碍已连接 或 设备管理员已授权））
  *   → 模型回 choices[0].message.tool_calls
  *   → PhoneTools.exec(name, args)   ← 本文件
  *   → 结果作为 role:"tool" 消息回传，再请求下一轮（最多 5 轮）
  * ```
  *
- * ## 为什么要有「仅当…才带 tools」
- * 不带 tools 时模型不会想着动手；带了它就会频繁尝试。所以只有
- * **用户开了「AI 操控手机」且无障碍服务真的连着** 时才把工具表塞进请求体 ——
- * 否则模型会以为能操作却一直失败，白花墨点。
+ * ## 权限链（全部由用户在「设置 → 锁 APP / 设置」手动授权一次）
+ * - 锁 APP：AI 操控开关 + 无障碍服务（拦截打开、退回桌面、弹接管窗）；
+ *   锁定后立刻为该 App 单独生成一句台词落盘，接管窗显示该 App 自己的图标和名字。
+ * - 锁手机：优先设备管理员 `PhoneLocker.lock(ctx)`（lockNow），无障碍 `GLOBAL_ACTION_LOCK_SCREEN` 兜底。
  *
  * ## 线程
  * `dispatchGesture` 必须在主线程调，而 `Api.chat()` 跑在 IO 线程，
@@ -39,8 +42,9 @@ object PhoneTools {
         "home" to "回到桌面",
         "recents" to "打开最近任务",
         "type" to "往当前输入框输入文字（会覆盖原有内容）",
-        "lock" to "锁屏",
-        "lock_app" to "把指定的 App 加入锁定名单（之后打开它会被拦截、退回桌面）",
+        "lock" to "锁手机屏幕：立刻把手机锁上（优先设备管理员，其次无障碍）。用户说「锁手机/锁屏/把手机锁了」时必须调用这个工具",
+        "lock_app" to "按名称或包名锁住某个 App：加入锁定名单并为它单独写一句接管台词，之后打开该 App 会被拦回桌面并显示它自己的图标、名称和那句台词。用户说「锁住 xx / 把 xx 锁了 / 不许再打开 xx」时必须调用，不要只口头回复",
+        "unlock_app" to "按名称或包名解除某个 App 的锁定，让它恢复可以正常打开",
         "read_screen" to "读取当前屏幕上的文字，用来判断下一步"
     )
 
@@ -56,12 +60,22 @@ object PhoneTools {
             Triple("duration", "integer", false)
         ),
         "type" to listOf(Triple("text", "string", true)),
-        "lock_app" to listOf(Triple("name", "string", true))
+        "lock_app" to listOf(Triple("name", "string", true)),
+        "unlock_app" to listOf(Triple("name", "string", true))
     )
 
-    /** 现在能不能动手：开关开 + 无障碍连着。*/
+    /**
+     * 现在能不能动手：开关开 +（无障碍已连接 **或** 设备管理员已授权）。
+     *
+     * build289：锁屏走设备管理员 `PhoneLocker.lock`（不需要无障碍），
+     * 锁 APP / 解锁 APP 只是写 `AppLock` 锁定名单（也不需要无障碍），
+     * 所以只要其中任一授权到位，就把工具表下发给模型。
+     */
     fun available(): Boolean =
-        ChatPrefs.aiControl && AevisAccessibilityService.isConnected()
+        ChatPrefs.aiControl && (
+            AevisAccessibilityService.isConnected() ||
+                runCatching { PhoneLocker.canLock(ChatPrefs.appCtx) }.getOrDefault(false)
+            )
 
     /** 拼 OpenAI 兼容的 `tools` 数组。*/
     fun spec(): JSONArray {
@@ -91,13 +105,69 @@ object PhoneTools {
      */
     fun exec(name: String, args: JSONObject): String {
         val svc = AevisAccessibilityService.instance
-            ?: return "失败：无障碍服务没连上（用户没授权或已被系统回收）"
+        val ctx: Context? = runCatching { ChatPrefs.appCtx }.getOrNull()
+            ?: svc?.applicationContext
+            ?: runCatching { Api.appCtx }.getOrNull()
+
+        // ── 这三类不需要无障碍服务实例 ──────────────────────────────────
+        // lock：设备管理员 PhoneLocker.lock(ctx)（lockNow），无障碍只做兜底；
+        // lock_app / unlock_app：只读写 AppLock 锁定名单，随后由 AppLockOverlay 接管。
+        when (name) {
+            "lock" -> {
+                val c = ctx ?: return "失败：拿不到应用上下文，无法锁屏"
+                val admin = PhoneLocker.adminActive(c)
+                val ok = PhoneLocker.lock(c) || (svc != null && PhoneLocker.lockWithService(svc))
+                return when {
+                    ok && admin -> "已锁屏（设备管理员）"
+                    ok -> "已锁屏（无障碍）；若没生效，去 设置 → 锁 APP 授权设备管理员"
+                    else -> "失败：需要授权设备管理员或无障碍才能锁手机。去 设置 → 锁 APP 开一次"
+                }
+            }
+
+            "lock_app" -> {
+                val want = args.optString("name").trim()
+                if (want.isEmpty()) return "失败：lock_app 需要 name（App 名称或包名）"
+                val c = ctx ?: return "失败：拿不到应用上下文，无法锁 APP"
+                val hit = findLauncherApp(c, want)
+                    ?: return "失败：没找到叫「$want」的 App"
+                val (pkg, label) = hit
+                // name 存被锁 App 自己的名字（不是角色名）；图标由 Overlay 实时从 PackageManager 取
+                val locked = AppLock.Locked(pkg = pkg, name = label)
+                AppLock.lock(c, locked)
+                // 立刻后台为这个 App 单独写一句接管台词并落盘
+                Thread {
+                    runCatching { AppLock.ensureLine(c, locked, force = true) }
+                }.apply { isDaemon = true }.start()
+                return "已把「$label」加入锁定名单，打开时会被接管；" +
+                    if (svc == null) "若还没开无障碍授权，去 设置 → 锁 APP 开一次，才能真正拦住打开。"
+                    else "正在为它单独写接管台词。"
+            }
+
+            "unlock_app" -> {
+                val want = args.optString("name").trim()
+                if (want.isEmpty()) return "失败：unlock_app 需要 name（App 名称或包名）"
+                val c = ctx ?: return "失败：拿不到应用上下文，无法解锁 APP"
+                val pkg = findLauncherApp(c, want)?.first
+                    ?: AppLock.all(c).firstOrNull {
+                        it.pkg.equals(want, true) || it.name.contains(want, true)
+                    }?.pkg
+                val existing = pkg?.let { AppLock.isLocked(c, it) }
+                return if (existing == null) "「$want」本来就没在锁定名单里"
+                else {
+                    AppLock.unlock(c, existing.pkg)
+                    "已解除「${existing.name.ifBlank { existing.pkg }}」的锁定，现在可以正常打开了"
+                }
+            }
+        }
+
+        // ── 以下屏幕触控类工具才要求无障碍服务连着 ───────────────────────
+        val service = svc ?: return "失败：无障碍服务没连上（用户没授权或已被系统回收）"
         return when (name) {
             "tap" -> {
                 val x = args.optDouble("x", Double.NaN)
                 val y = args.optDouble("y", Double.NaN)
                 if (x.isNaN() || y.isNaN()) "失败：tap 需要 x / y"
-                else if (onMain { cb -> svc.tap(x.toFloat(), y.toFloat()) { cb(it) } })
+                else if (onMain { cb -> service.tap(x.toFloat(), y.toFloat()) { cb(it) } })
                     "已点击 (${x.toInt()}, ${y.toInt()})"
                 else "失败：点击没被系统接受"
             }
@@ -110,7 +180,7 @@ object PhoneTools {
                 if (x1.isNaN() || y1.isNaN() || x2.isNaN() || y2.isNaN())
                     "失败：swipe 需要 x1 / y1 / x2 / y2"
                 else if (onMain { cb ->
-                        svc.swipe(
+                        service.swipe(
                             x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(),
                             args.optLong("duration", 300L)
                         ) { cb(it) }
@@ -120,15 +190,15 @@ object PhoneTools {
             }
 
             "back" -> if (onMainSync {
-                svc.global(AccessibilityService.GLOBAL_ACTION_BACK)
+                service.global(AccessibilityService.GLOBAL_ACTION_BACK)
             }) "已返回" else "失败：返回键没生效"
 
             "home" -> if (onMainSync {
-                svc.global(AccessibilityService.GLOBAL_ACTION_HOME)
+                service.global(AccessibilityService.GLOBAL_ACTION_HOME)
             }) "已回到桌面" else "失败：回桌面没生效"
 
             "recents" -> if (onMainSync {
-                svc.global(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                service.global(AccessibilityService.GLOBAL_ACTION_RECENTS)
             }) "已打开最近任务" else "失败：最近任务没生效"
 
             "type" -> {
@@ -136,43 +206,31 @@ object PhoneTools {
                 if (text.isEmpty()) "失败：type 需要 text"
                 else {
                     var res: Pair<Boolean, String> = false to "超时"
-                    onMainSync { res = svc.type(text); true }
+                    onMainSync { res = service.type(text); true }
                     res.second
-                }
-            }
-
-            "lock" -> if (PhoneLocker.lockWithService(svc)) "已锁屏" else "失败：这个系统不支持锁屏"
-
-            "lock_app" -> {
-                val want = args.optString("name").trim()
-                if (want.isEmpty()) "失败：lock_app 需要 name（App 名称或包名）"
-                else {
-                    val ctx = svc.applicationContext
-                    val pm = ctx.packageManager
-                    val it = android.content.Intent(android.content.Intent.ACTION_MAIN)
-                        .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-                    val apps = runCatching { pm.queryIntentActivities(it, 0) }.getOrDefault(emptyList())
-                    val hit = apps.firstOrNull { ri ->
-                        val pkg = ri.activityInfo.packageName
-                        pkg.equals(want, true) || ri.loadLabel(pm).toString().contains(want, true)
-                    }
-                    if (hit == null) "失败：没找到叫「" + want + "」的 App"
-                    else {
-                        val pkg = hit.activityInfo.packageName
-                        val label = hit.loadLabel(pm).toString()
-                        AppLock.lock(ctx, AppLock.Locked(pkg = pkg, name = label))
-                        "已把「" + label + "」加入锁定名单（打开它会被接管）"
-                    }
                 }
             }
 
             "read_screen" -> {
                 var text = ""
-                onMainSync { text = svc.readScreen(); true }
+                onMainSync { text = service.readScreen(); true }
                 if (text.isBlank()) "（当前屏幕没有可读文字）" else text
             }
 
             else -> "失败：没有这个工具（$name）"
+        }
+    }
+
+    /** 按包名精确匹配或按名称模糊匹配已安装的桌面 App，返回 (pkg, label)。*/
+    private fun findLauncherApp(ctx: Context, want: String): Pair<String, String>? {
+        val pm = ctx.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = runCatching { pm.queryIntentActivities(intent, 0) }.getOrDefault(emptyList())
+        return apps.firstOrNull { ri ->
+            val pkg = ri.activityInfo.packageName
+            pkg.equals(want, true) || ri.loadLabel(pm).toString().contains(want, true)
+        }?.let { ri ->
+            ri.activityInfo.packageName to ri.loadLabel(pm).toString()
         }
     }
 

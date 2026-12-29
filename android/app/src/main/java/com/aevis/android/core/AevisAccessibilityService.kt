@@ -49,21 +49,18 @@ class AevisAccessibilityService : AccessibilityService() {
         // 先把被锁 App 退回桌面，再弹「接管」悬浮窗（同一时间只弹一次）
         if (System.currentTimeMillis() - AppLockOverlay.lastShownAt < 900L) return
         runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+        // 直接显示该 App 自己已缓存的图标 / 名称 / AI 台词，不每次现编
         AppLockOverlay.show(this, locked)
-        // 2026-12-19：接管台词每次让 AI 现写（用户：「那些都是每次让 AI 写好了的」）
-        val who = locked.name.ifBlank { "TA" }
-        Thread {
-            runCatching {
-                val sys = "你是$who，刚刚「接管」了被锁的应用。用户想打开一个被你锁住的 App。" +
-                    "用一句带点小得意、半开玩笑的中文让他回去，不超过 30 字，不要解释、不要 markdown。"
-                val line = com.aevis.android.data.Api.chat(
-                    com.aevis.android.core.ModelPrefs.current(),
-                    listOf(com.aevis.android.data.Api.Msg("user", "我又想打开那个被锁的 App 了。")), sys,
-                    allowTools = false, ctxLimit = 12
-                )
-                if (!line.isNullOrBlank()) AppLockOverlay.setMessage(line.trim())
-            }
-        }.start()
+        // 旧数据或尚未生成台词时，后台补写一句并落盘，再更新接管窗
+        if (locked.line.isBlank()) {
+            val ctx = applicationContext
+            Thread {
+                runCatching {
+                    val line = AppLock.ensureLine(ctx, locked)
+                    AppLockOverlay.setMessage(ctx, locked.pkg, line)
+                }
+            }.start()
+        }
     }
 
     override fun onInterrupt() {}

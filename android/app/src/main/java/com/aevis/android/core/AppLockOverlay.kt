@@ -1,12 +1,14 @@
 package com.aevis.android.core
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
@@ -17,16 +19,16 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.aevis.android.call.CallManager
 import java.io.File
 import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * 锁 App 的「接管」悬浮窗（2026-12-24 重做：纯色全屏 + AI 头像/名字/独立台词 + 回到桌面）。
+ * 锁 App 的「接管」悬浮窗（2026-12-30 build289 重做：显示**被锁 App 自己**的图标、名称与 AI 专属台词）。
  *
  * 用 TYPE_ACCESSIBILITY_OVERLAY（无障碍服务自带，不需要额外悬浮窗权限）。
- * 文案：AI 每次现写（AevisAccessibilityService 里调 /v1/ai/chat 后 setMessage）。
+ * 墨靛蓝纯色全屏背景 + 「回到桌面」按钮 + 900ms 防抖；台词来自 `AppLock.Locked.line`
+ * （每个 App 单独生成、单独落盘，为空时显示占位并等 `setMessage` 更新）。
  */
 object AppLockOverlay {
 
@@ -47,8 +49,8 @@ object AppLockOverlay {
         val d = service.resources.displayMetrics.density
         val win = service.getSystemService(WindowManager::class.java) ?: return
 
-        val aiName = CallManager.personaName.ifBlank { "Aevis" }
-        val aiAvatar = CallManager.personaAvatar
+        val appName = l.name.ifBlank { l.pkg }
+        val line = l.line.ifBlank { "先回去，我还没让你打开$appName。" }
 
         // 纯色全屏背景（墨靛蓝），不再是白卡片
         val scrim = FrameLayout(service).apply {
@@ -61,21 +63,22 @@ object AppLockOverlay {
             setPadding((30 * d).toInt(), 0, (30 * d).toInt(), (40 * d).toInt())
         }
 
-        // AI 头像：能加载（本地 local:// 或 http）就显示图片，否则显示首字
-        val avatarView = ImageView(service).apply {
+        // 被锁 App 自己的图标：优先系统已安装的 App 图标，失败再试本地头像路径 / 首字占位
+        val iconView = ImageView(service).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 22 * d
                 setColor(Color.parseColor("#2F3A56"))
             }
             clipToOutline = true
         }
-        val lpAvatar = LinearLayout.LayoutParams((96 * d).toInt(), (96 * d).toInt())
-        col.addView(avatarView, lpAvatar)
-        loadAvatar(service, avatarView, aiAvatar, aiName)
+        val lpIcon = LinearLayout.LayoutParams((96 * d).toInt(), (96 * d).toInt())
+        col.addView(iconView, lpIcon)
+        loadIcon(service, iconView, l, appName)
 
         col.addView(TextView(service).apply {
-            text = aiName
+            text = appName
             textSize = 16f
             setTextColor(Color.parseColor("#FFFFFF"))
             typeface = Typeface.DEFAULT_BOLD
@@ -84,7 +87,7 @@ object AppLockOverlay {
         })
 
         val msg = TextView(service).apply {
-            text = "先回去，我还没让你打开这个。"
+            text = line
             textSize = 17f
             setTextColor(Color.parseColor("#E6E9F2"))
             gravity = Gravity.CENTER
@@ -135,13 +138,19 @@ object AppLockOverlay {
         }
     }
 
-    private fun loadAvatar(service: AccessibilityService, iv: ImageView, avatar: String, name: String) {
-        val a = avatar.trim()
+    private fun loadIcon(service: AccessibilityService, iv: ImageView, l: AppLock.Locked, name: String) {
+        // ① 被锁 App 自己的启动图标（实时从 PackageManager 取，不依赖角色头像）
+        val appIcon = runCatching {
+            if (l.pkg.isNotBlank()) service.packageManager.getApplicationIcon(l.pkg) else null
+        }.getOrNull()
+        if (appIcon != null) {
+            iv.setImageDrawable(appIcon)
+            return
+        }
+        // ② 兜底路径（旧数据可能存过图标文件）
+        val a = l.avatar.trim()
         if (a.isEmpty()) {
-            iv.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#2F3A56"))
-            }
+            showInitial(iv, name)
             return
         }
         pool.execute {
@@ -162,13 +171,34 @@ object AppLockOverlay {
                     }
                 }
             }.getOrNull()
-            if (bmp != null) {
-                main.post {
-                    iv.background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
-                    iv.setImageBitmap(bmp)
-                }
+            main.post {
+                if (bmp != null) iv.setImageBitmap(bmp) else showInitial(iv, name)
             }
         }
+    }
+
+    /** 连系统图标都取不到时，用被锁 App 名称首字画一个圆角占位。*/
+    private fun showInitial(iv: ImageView, name: String) {
+        val size = 192
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 44f
+            setColor(Color.parseColor("#2F3A56"))
+        }.apply { setBounds(0, 0, size, size) }
+        bg.draw(c)
+        val ch = name.trim().take(1).ifBlank { "?" }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 84f
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+        val fm = paint.fontMetrics
+        val y = size / 2f - (fm.ascent + fm.descent) / 2f
+        c.drawText(ch, size / 2f, y, paint)
+        iv.setImageBitmap(bmp)
     }
 
     fun hide() {
@@ -178,9 +208,14 @@ object AppLockOverlay {
         msgView = null
     }
 
-    /** AI 现写好的台词回来之后替换占位文案（主线程更新）。*/
-    fun setMessage(text: String) {
+    /**
+     * 台词回来之后替换占位文案（主线程更新），并顺便写回该 App 的落盘台词。
+     */
+    fun setMessage(ctx: Context, pkg: String, text: String) {
+        val clean = text.trim().replace(Regex("\\s+"), " ")
+        if (clean.isBlank() || pkg.isBlank()) return
+        runCatching { AppLock.setLine(ctx, pkg, clean) }
         val v = msgView ?: return
-        runCatching { v.post { v.text = text } }
+        runCatching { v.post { v.text = clean } }
     }
 }
