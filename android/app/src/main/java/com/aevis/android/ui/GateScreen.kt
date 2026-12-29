@@ -26,14 +26,14 @@ import com.aevis.android.core.Gate
 import com.aevis.android.core.I18n.tr
 
 /**
- * 启动门禁占位页（2026-11-29，空壳 App 第一屏）。
+ * 门禁 / 维护拦截页（2026-11-29 建，2026-12-30 调整用途）。
  *
- * 只要 [Gate.check] 没给出 `ALLOW`，用户就停在这里 —— **进不去任何业务页**：
- * 没有缓存直进、没有离线兜底、没有 deep link 旁路。
+ * 冷启动首屏最多停 2.5 秒就自动放行，正常有本地签名缓存时根本不会显示这一页；
+ * 它现在主要负责「服务端明确维护 / 封禁」时的整页拦截，以及首次安装极短的等待态。
  *
  * 四种态：
- * - [Gate.State.CHECKING]：转圈（冷启动那 0.2–2 秒）
- * - [Gate.State.NEED_NETWORK]：断网 / 超时 / 签名不过 → 「需要联网」+ 重试
+ * - [Gate.State.CHECKING]：转圈（首屏 ≤2.5 秒）
+ * - [Gate.State.NEED_NETWORK]：断网 / 超时 → 重试（已进门时不会弹）
  * - [Gate.State.BLOCKED]：服务端明确 `allow=false`（封禁）→ 显示服务端原话
  * - [Gate.State.MAINTENANCE]：服务端 `maintenance=true` → **整页维修拦截**（2026-12-05）
  *
@@ -135,7 +135,7 @@ fun GateScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    tr("启动需要联网校验，断网时无法进入"),
+                    tr("正在后台同步云端配置，断网时先使用本地缓存"),
                     fontSize = 11.sp,
                     color = ink.copy(alpha = 0.32f)
                 )

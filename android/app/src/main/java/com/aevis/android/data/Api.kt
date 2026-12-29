@@ -4715,25 +4715,26 @@ object Api {
     /** 一次「拿服务端配置」的原始结果。`code <= 0` = 网络层失败。*/
     data class ServerRaw(val code: Int, val data: JSONObject?, val msg: String = "")
 
+    private fun gatePath(): String = "/v1/app/gate?platform=android&version=" +
+        com.aevis.android.BuildConfig.VERSION_NAME +
+        // 2026-12-27：服务端门禁/更新判定读的是 `build`（`_build_of(args["build"])`），
+        // 以前这里只传 `vc`，服务端忽略 → build 门禁一直没生效。两个都带上（老兼容）。
+        "&build=" + com.aevis.android.BuildConfig.VERSION_CODE +
+        "&vc=" + com.aevis.android.BuildConfig.VERSION_CODE +
+        "&device=" + runCatching {
+            URLEncoder.encode(android.os.Build.MODEL.orEmpty(), "UTF-8")
+        }.getOrDefault("")
+
     /**
-     * `GET /v1/app/gate`：进门唯一依据。
+     * `GET /v1/app/gate`：服务端门禁快照。
      *
      * 带 `platform` / `version` / `device`，服务端据此决定 allow / 强更 / 灰名单。
      * 不需要 token（登录前也要能过门禁）。多条线路依次试，第一条通的就用。
      */
     fun fetchGate(): ServerRaw {
-        val path = "/v1/app/gate?platform=android&version=" +
-            com.aevis.android.BuildConfig.VERSION_NAME +
-            // 2026-12-27：服务端门禁/更新判定读的是 `build`（`_build_of(args["build"])`），
-            // 以前这里只传 `vc`，服务端忽略 → build 门禁一直没生效。两个都带上（老兼容）。
-            "&build=" + com.aevis.android.BuildConfig.VERSION_CODE +
-            "&vc=" + com.aevis.android.BuildConfig.VERSION_CODE +
-            "&device=" + runCatching {
-                URLEncoder.encode(android.os.Build.MODEL.orEmpty(), "UTF-8")
-            }.getOrDefault("")
         var last = ServerRaw(-1, null, "网络异常")
         for (host in bootstrapOrder()) {
-            val r = callOnce(host, "GET", path, null, null)
+            val r = callOnce(host, "GET", gatePath(), null, null)
             if (r.first > 0) {
                 val data = r.second.optJSONObject("data") ?: r.second
                 return ServerRaw(r.first, data, r.second.optString("msg"))
@@ -4741,6 +4742,20 @@ object Api {
             last = ServerRaw(r.first, null, r.second.optString("msg").ifBlank { "连不上服务器" })
         }
         return last
+    }
+
+    /**
+     * 启动异步校验专用（2026-12-30）：只打一条引导线、硬超时 3 秒。
+     *
+     * 真客户端不该把首屏锁死在公网响应上 —— 冷启动先拿本地签名缓存进主界面，
+     * 这一趟在后台慢慢校验即可；拿不到就静默沿用缓存，绝不阻塞、绝不踢人。
+     */
+    fun fetchGateFast(): ServerRaw {
+        val host = bootstrapOrder().firstOrNull() ?: return ServerRaw(-1, null, "网络异常")
+        val r = callOnce(host, "GET", gatePath(), null, null, poll = true)
+        if (r.first <= 0) return ServerRaw(-1, null, r.second.optString("msg").ifBlank { "连不上服务器" })
+        val data = r.second.optJSONObject("data") ?: r.second
+        return ServerRaw(r.first, data, r.second.optString("msg"))
     }
 
     /** `GET /v1/app/config`：功能开关 / 线路 / 模型（老后端也在用它）。*/

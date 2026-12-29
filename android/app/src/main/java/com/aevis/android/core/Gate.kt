@@ -6,39 +6,38 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 启动门禁 + 服务端配置快照（2026-11-29，与 iOS `AppGate` 同口径）。
+ * 启动门禁 + 服务端配置快照（2026-11-29 建，2026-12-30 改为真客户端冷启动）。
  *
  * ## 一句话
- * 这个 App 现在是**空壳**：能不能进、有哪些功能、走哪条线路、有哪些模型，
- * 全看服务端。进门前必须过 [check]：
+ * 功能开关 / 线路 / 模型仍由服务端下发，但**首屏不再锁死在公网请求上**：
+ * 本地签名缓存先渲染进主界面，`/v1/app/gate` 在后台短超时异步校验；
+ * 真有维护 / 封禁再弹拦截，弱网 / 超时 / 断网一律静默沿用缓存。
  *
  * ```text
- *         ┌──────────────┐   断网 / 超时 / 签名不过
- * 启动 ──▶ │  GET /v1/app/gate │ ─────────────────▶ 「需要联网」占位页（可重试）
- *         └──────────────┘
- *                │ allow == true
- *                ▼
- *            主界面（业务页 / 深链）
+ * 启动 ──▶ [cachedAllow] 签名缓存 ──有──▶ 主界面（同时后台异步 checkFast）
+ *              │ 无                         │
+ *              ▼                            ├─ ALLOW      → 更新快照
+ *         极短等待（≤2.5s）                   ├─ MAINTENANCE/BLOCKED → 弹拦截
+ *              │                            └─ NEED_NETWORK → 静默忽略
+ *              └──▶ 放行（fail-open），后台继续校验
  * ```
  *
  * ## 硬规矩
- * 1. `allow != true` **绝不**进主界面 —— 不看本地缓存、不看 token、不看「上次进过」。
- *    缓存只放行「进门之后画骨架」，不放行「进门」本身。
- * 2. 签名不过 = 当没联上：停在占位页让用户重试，绝不拿一份可能被改过的配置去开门。
- * 3. 老服务端还没有 `/v1/app/gate`（404）时降级走 `/v1/app/config`，标记 `legacy`，
- *    否则后端没发版的那几天整个 App 会打不开。**这只是过渡，后端一上线自动走严格门禁。**
+ * 1. 落盘缓存必须过 [CacheSig] HMAC 校验，篡改 / 损坏一律当没有。
+ * 2. 服务端明确 `maintenance=true` 或 `allow=false` 时仍然拦得住（后置弹层）。
+ * 3. 老服务端还没有 `/v1/app/gate`（404）时降级走 `/v1/app/config`，标记 `legacy`。
  *
  * ## 快照
  * [Snapshot] 是「服务端说了算」的全部内容，进门后由 `Api.applySnapshot()` 灌进运行时，
- * 同时用 [CacheSig] 签名落盘当**只读骨架**（`ttl` 到点自动作废）。
+ * 同时用 [CacheSig] 签名落盘当**离线骨架**（7 天有效，超时作废）。
  */
 object Gate {
 
     /** 缓存槽名。签名不过 / 过期 → 读出来就是 null。*/
     private const val K_SNAPSHOT = "gate_snapshot_v1"
 
-    /** 骨架有效期：1 小时。过了就只剩「需要联网」，不拿隔夜配置充数。*/
-    private const val SNAPSHOT_TTL = 3600L
+    /** 离线骨架有效期：7 天。用于冷启动秒进，后台异步校验会不断刷新它。*/
+    private const val SNAPSHOT_TTL = 7 * 24 * 3600L
 
     /**
      * 门禁状态。`ALLOW` 是唯一能进主界面的状态。
@@ -134,17 +133,19 @@ object Gate {
      * 过一次门禁。**必须在 IO 线程调**（会阻塞网络）。
      *
      * @param ctx 用于读写签名骨架缓存
+     * @param fast 启动异步校验用：只打一条线、硬超时 3 秒，失败静默
      */
-    fun check(ctx: Context): Result {
-        val raw = Api.fetchGate()
+    fun check(ctx: Context, fast: Boolean = false): Result {
+        val raw = if (fast) Api.fetchGateFast() else Api.fetchGate()
 
         // ---- 网络层失败：断网 / 超时 / DNS ----
         if (raw.code <= 0) {
             return Result(State.NEED_NETWORK, raw.msg.ifBlank { "连不上服务器" })
         }
         // ---- 端点还没上线（后端未部署门禁接口）：降级 /v1/app/config ----
+        // fast 模式下不二次打网络：首屏已放行，AppBootstrap 2 秒轮询会兜住配置。
         if (raw.code == 404 || raw.code == 501) {
-            return legacyCheck(ctx)
+            return if (fast) Result(State.NEED_NETWORK, raw.msg) else legacyCheck(ctx)
         }
         if (raw.code !in 200..299) {
             // 5xx 也算「暂时进不去」，让用户重试，不要放行
@@ -178,7 +179,7 @@ object Gate {
 
         // 端点存在但**还没实现 allow 字段**（灰度上线中间态）→ 按「未部署」走降级，
         // 不然半个接口会把所有用户挡在门外。
-        if (!data.has("allow")) return legacyCheck(ctx)
+        if (!data.has("allow")) return if (fast) Result(State.NEED_NETWORK, "") else legacyCheck(ctx)
 
         // ---- allow ----
         if (!data.optBoolean("allow", false)) {
@@ -296,12 +297,21 @@ object Gate {
 
     /**
      * 冷启动**网络之前**先把上次的骨架读出来（签名验过才用）。
-     * 目的只是让首页/设置页在请求回来的那 200ms 里不空白、不闪，
-     * **不放行任何写操作，也不放行进门**（进门只看 [check]）。
+     *
+     * 2026-12-30 起这份缓存同时承担「离线放行」：只有服务端 `allow=true`
+     * 时才会写它，所以读得到就说明上次被服务端允许过，可以直接渲染主界面，
+     * 云端校验放到后台跑。篡改 / 过期 / 损坏由 [CacheSig.get] 一律挡掉。
      */
     fun loadSkeleton(ctx: Context): Snapshot? {
         val payload = CacheSig.get(ctx, K_SNAPSHOT) ?: return null
         return runCatching { snapshotFromJson(JSONObject(payload)) }.getOrNull()
+    }
+
+    /** 离线放行入口：[loadSkeleton] 有可信缓存就把快照灌进运行时并返回它。*/
+    fun cachedAllow(ctx: Context): Snapshot? {
+        val snap = runCatching { loadSkeleton(ctx) }.getOrNull() ?: return null
+        runCatching { Api.applySnapshot(snap) }
+        return snap
     }
 
     /** 落一份签名骨架（供 [loadSkeleton] 冷启动用，也给 `Api.refreshConfig` 复用）。*/

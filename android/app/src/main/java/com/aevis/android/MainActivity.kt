@@ -3,6 +3,8 @@ package com.aevis.android
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,24 +61,32 @@ class MainActivity : ComponentActivity() {
         else -> src
     }
 
-    // ---------------- 启动门禁（2026-11-29，空壳 App）----------------
+    // ---------------- 启动门禁（2026-11-29 建，2026-12-30 改为真客户端冷启动）----------------
     //
-    // 用户拍板：「把安卓也改成空壳 + 服务器最大权限」。所以启动顺序变成：
-    //   崩溃上报 → 签名自检 → **Gate.check()（联网 + 签名校验）** → 才画主界面。
-    // `ALLOW` 之外**一律不进门**：没有缓存直进、没有离线兜底、没有深链旁路。
+    // 不再把首屏锁死在公网响应上：
+    //   崩溃上报 → 签名自检 → 本地签名缓存（有就秒进）→ 后台短超时异步校验。
+    // 云端明确维护 / 封禁时用整页覆盖层拦住；断网 / 超时一律静默沿用缓存。
     private val gateState = mutableStateOf(com.aevis.android.core.Gate.State.CHECKING)
     private val gateMsg = mutableStateOf("")
     /** 维护页的标题 / 预计恢复时间（2026-12-05，`maintenance` 是对象时才有）。*/
     private val gateTitle = mutableStateOf("")
     private val gateEndsAt = mutableStateOf("")
+    /** 进门之后云端又下发了维护 / 封禁 → 整页覆盖层（与 AppBootstrap 维护遮罩互不打架）。*/
+    private val gateBlock = mutableStateOf<com.aevis.android.core.Gate.Result?>(null)
 
-    /** 门禁是否已放行。深链（`aevis://`）也要看它 —— 没过门禁的跳转一律丢掉。*/
+    /** 是否已放行（本地缓存 / 兜底 / 云端任一即可）。深链也要看它。*/
     @Volatile
     private var gatePassed = false
+    /** 冷启动那条深链只消费一次（缓存放行 + 云端 ALLOW 会各回来一次）。*/
+    private var deepLinkConsumed = false
 
     /** 防止「重试」连点起一堆线程。*/
     @Volatile
     private var gateBusy = false
+
+    /** 首次安装无缓存时的最长首屏等待（2.5 秒后 fail-open，后台继续校验）。*/
+    private val startHandler = Handler(Looper.getMainLooper())
+    private var startFallback: Runnable? = null
 
     // ---------------- 维护遮罩（2026-12-04）----------------
     /** null = 没拉到 / 没开维护。*/
@@ -100,27 +110,28 @@ class MainActivity : ComponentActivity() {
         // finish()。只在 release 走校验（原逻辑完全不变）；debug 构建整段跳过。
         if (!com.aevis.android.BuildConfig.DEBUG && !verifySignature()) return
         // 多语言：读 assets 里的共用词表，跟随系统语言
-        I18n.init(this)
+        runCatching { I18n.init(this) }
         enableEdgeToEdge()
-        Api.init(this)
+        runCatching { Api.init(this) }
+        // 下面这些本地 Store 一律单独兜底：某个文件损坏 / 权限异常不该把整个 App 带崩。
         // 2026-12-13：本机数据按账号隔离。**必须在任何读盘之前**跑：
         // 记下「升级前是哪个账号」，并把老的无后缀数据复制进它的账号目录 / 键。
         // 未登录时什么都不做（见 AccountScope.migrateIfNeeded 的三条保险）。
         runCatching { com.aevis.android.core.AccountScope.onAppStart(this) }
         // 1.1.107：聊天页「我方」气泡头像走 AvatarStore。之前漏了 init，导致
         // ctxRef 为 null，渲染每条我方消息时 AvatarStore.file("me") 直接空指针闪退。
-        com.aevis.android.core.AvatarStore.init(this)
+        runCatching { com.aevis.android.core.AvatarStore.init(this) }
         // 1.1.120：聊天 system 要注入「城市 / 天气 / 时间」，这里给它 Context 拿定位。
-        com.aevis.android.core.RealityEnv.init(this)
-        com.aevis.android.core.ChatPrefs.init(this)
-        com.aevis.android.core.DiaryStore.init(this)
-        com.aevis.android.core.FontStore.init(this)
+        runCatching { com.aevis.android.core.RealityEnv.init(this) }
+        runCatching { com.aevis.android.core.ChatPrefs.init(this) }
+        runCatching { com.aevis.android.core.DiaryStore.init(this) }
+        runCatching { com.aevis.android.core.FontStore.init(this) }
         // 常驻通知（2026-11-16）：默认开；关掉就不起前台服务
         runCatching { com.aevis.android.core.AeviService.apply(this) }
         // 悬浮锁屏（2026-12-05）：开关开着但服务没跑（重启/被系统回收）就拉起来；
         // 开关关着却在跑（老包残留）就停掉。**没有悬浮窗权限时这里什么都不会做**。
         runCatching { com.aevis.android.core.OverlayLockService.sync(this) }
-        com.aevis.android.core.ModelPrefs.init(this)
+        runCatching { com.aevis.android.core.ModelPrefs.init(this) }
         // 把上次崩的栈 / QQ 登录步骤发出去（后台线程，别卡启动）
         runCatching {
             Thread { runCatching { com.aevis.android.core.CrashReporter.flush(this) } }.start()
@@ -132,16 +143,34 @@ class MainActivity : ComponentActivity() {
                 runCatching { com.aevis.android.core.OrphanConvs.adopt() }
             }.start()
         }
-        com.aevis.android.core.BackgroundStore.init(this)
+        runCatching { com.aevis.android.core.BackgroundStore.init(this) }
         // 主背景图（2026-11-16，112）：跟聊天背景分开存（files/bg/app.jpg）
         runCatching { com.aevis.android.ui.AppBgStore.init(this) }
-        com.aevis.android.core.AnimPrefs.init(this)
-        com.aevis.android.core.ThemePrefs.init(this)
-        com.aevis.android.core.LocalPersonaStore.init(this)
-        com.aevis.android.core.GroupStore.init(this)
-        signedInState.value = Api.signedIn()
-        // 2026-11-29：**先过门禁**。这里不再 `handleIntent(intent)` ——
-        // 深链要等 allow==true 之后才处理（否则 `aevis://login?token=…` 能绕过门禁）。
+        runCatching { com.aevis.android.core.AnimPrefs.init(this) }
+        runCatching { com.aevis.android.core.ThemePrefs.init(this) }
+        runCatching { com.aevis.android.core.LocalPersonaStore.init(this) }
+        runCatching { com.aevis.android.core.GroupStore.init(this) }
+        signedInState.value = runCatching { Api.signedIn() }.getOrDefault(false)
+
+        // 2026-12-30：真客户端冷启动 —— 本地签名缓存先放行进门，不等公网。
+        val cached = runCatching { com.aevis.android.core.Gate.cachedAllow(this) }.getOrNull()
+        if (cached != null) {
+            gatePassed = true
+            gateState.value = com.aevis.android.core.Gate.State.ALLOW
+            consumeIntent(intent)
+        } else {
+            // 首次安装 / 缓存过期：最多等 2.5 秒，超时也放行，后台继续校验。
+            val fb = Runnable {
+                if (!gatePassed) {
+                    gatePassed = true
+                    gateState.value = com.aevis.android.core.Gate.State.ALLOW
+                    consumeIntent(intent)
+                }
+            }
+            startFallback = fb
+            startHandler.postDelayed(fb, 2500L)
+        }
+        // 云端门禁异步校验（3 秒硬超时，绝不阻塞首屏）
         runGate()
 
         // 2026-12-11：云端引导快照（前台每 2 秒一次）—— 功能开关 / 维护 / 更新**全部跟它走**。
@@ -274,9 +303,26 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     }
+
+                    // 云端异步校验返回维护 / 封禁 → 整页覆盖拦住（只在服务端明确说了才弹）
+                    val gb = gateBlock.value
+                    if (gb != null) {
+                        com.aevis.android.ui.GateScreen(
+                            state = gb.state,
+                            message = gb.message,
+                            title = gb.title,
+                            endsAt = gb.endsAt,
+                            onRetry = { gateBlock.value = null; runGate() }
+                        )
+                    }
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        cancelFallback()
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -291,21 +337,32 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    private fun cancelFallback() {
+        startFallback?.let { startHandler.removeCallbacks(it) }
+        startFallback = null
+    }
+
+    /** 冷启动那条深链只消费一次（缓存放行 + 云端 ALLOW 两次回调都要调它）。*/
+    private fun consumeIntent(i: Intent?) {
+        if (deepLinkConsumed) return
+        deepLinkConsumed = true
+        handleIntent(i)
+    }
+
     /**
-     * 过一次启动门禁（2026-11-29）。
+     * 云端门禁**异步**校验（2026-12-30）。
      *
-     * 后台线程跑（要联网 + HMAC 校验），结果回主线程改状态：
-     * - `ALLOW` → 画主界面，并把**等着的深链**补上
-     * - 其它 → 停在占位页，用户点「重试」再走一遍
-     *
-     * 注意：**不看本地缓存决定放不放行**。缓存只能让进门之后的骨架先出现。
+     * 后台线程跑（3 秒硬超时 + HMAC 校验），结果回主线程：
+     * - `ALLOW` → 更新快照、取消兜底、保证已进门，补上冷启动深链
+     * - `MAINTENANCE` / `BLOCKED` → 已进门则弹整页覆盖层；未进门则停占位页
+     * - `NEED_NETWORK` → 已进门就静默沿用缓存；未进门由 2.5 秒兜底自动放行
      */
     private fun runGate() {
         if (gateBusy) return
         gateBusy = true
-        gateState.value = com.aevis.android.core.Gate.State.CHECKING
+        if (!gatePassed) gateState.value = com.aevis.android.core.Gate.State.CHECKING
         Thread {
-            val r = runCatching { com.aevis.android.core.Gate.check(this) }
+            val r = runCatching { com.aevis.android.core.Gate.check(this, fast = true) }
                 .getOrElse {
                     com.aevis.android.core.Gate.Result(
                         com.aevis.android.core.Gate.State.NEED_NETWORK,
@@ -317,16 +374,28 @@ class MainActivity : ComponentActivity() {
                 gateMsg.value = r.message
                 gateTitle.value = r.title
                 gateEndsAt.value = r.endsAt
-                gateState.value = r.state
-                if (r.state == com.aevis.android.core.Gate.State.ALLOW) {
-                    gatePassed = true
-                    // 门禁过了才认深链 —— 之前挂起的 intent 在这里消费
-                    handleIntent(intent)
+                when (r.state) {
+                    com.aevis.android.core.Gate.State.ALLOW -> {
+                        cancelFallback()
+                        gateBlock.value = null
+                        gatePassed = true
+                        gateState.value = com.aevis.android.core.Gate.State.ALLOW
+                        consumeIntent(intent)
+                    }
+                    com.aevis.android.core.Gate.State.MAINTENANCE,
+                    com.aevis.android.core.Gate.State.BLOCKED -> {
+                        cancelFallback()
+                        if (gatePassed) {
+                            gateBlock.value = r
+                        } else {
+                            gateState.value = r.state
+                        }
+                    }
+                    else -> {
+                        // NEED_NETWORK / CHECKING：断网、超时、签名不过都不踢人、不弹窗
+                    }
                 }
             }
-            // 维护公告：门禁放行后才有意义（维护时后端通常仍 allow，用它来挡界面）
-            // 2026-12-11：这一段删了 —— 维护状态现在**只有一份来源**（AppBootstrap 快照，
-            // 每 1~2 秒刷新），见 [applyBootstrap]。两套来源会互相打架（一个说恢复了一个还在弹）。
         }.start()
     }
 
