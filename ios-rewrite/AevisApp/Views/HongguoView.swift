@@ -51,6 +51,8 @@ struct HongguoDramaDetail {
     var rating: String
     var hotText: String
     var rankLabel: String
+    var likeCount: Int = 0
+    var favoriteCount: Int = 0
 }
 
 // MARK: - 错误
@@ -234,7 +236,9 @@ enum HongguoAPI {
                                         episodes: [],
                                         rating: str(social["rating"]),
                                         hotText: str(hot["text"]),
-                                        rankLabel: str(social["rank_label"]))
+                                        rankLabel: str(social["rank_label"]),
+                                        likeCount: Int(str(social["series_like_count"])) ?? 0,
+                                        favoriteCount: Int(str(social["series_favorite_count"])) ?? 0)
         // 官网详情页已给出可试看集的 vid_list（顺序即集数顺序）；逐集拼官网公开 mp4 地址。
         let vids = (sd["vid_list"] as? [String] ?? []).filter { !$0.isEmpty }
         for (i, vid) in vids.enumerated() {
@@ -256,6 +260,15 @@ struct HongguoHomeView: View {
     @State private var category = "all"
     @State private var opened: HongguoDrama?
     @State private var loadToken = 0
+    // 模拟客户端状态
+    @State private var profile = HongguoLocalStore.profile()
+    @State private var showLogin = false
+    @State private var query = ""
+    @State private var hotPool: [HongguoDrama] = []
+    @State private var showReservations = false
+    @State private var showFavorites = false
+    @State private var tab: HomeTab = .recommend
+    private enum HomeTab: String { case recommend = "推荐", search = "搜索", mine = "我的" }
 
     private static let categoryOrder: [(String, String)] = [
         ("all", "热播短剧"), ("human", "真人剧"), ("comic", "漫剧"), ("ai", "AI剧")
@@ -266,56 +279,250 @@ struct HongguoHomeView: View {
         return dramas.filter { $0.categoryKey == category }
     }
 
+    private var searchResults: [HongguoDrama] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        var pool = dramas + hotPool
+        // 补充已加载过的推荐 + 热榜；按标题/标签包含匹配
+        var seen = Set<String>()
+        pool = pool.filter { seen.insert($0.id).inserted }
+        return pool.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.tags.contains(where: { $0.localizedCaseInsensitiveContains(q) }) || $0.intro.localizedCaseInsensitiveContains(q) }
+    }
+
     var body: some View {
         NavigationStack {
-            ZStack {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+            VStack(spacing: 0) {
+                topBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
-                        header
-                        categoryBar
-                        if loading && dramas.isEmpty {
-                            loadingBlock
-                        } else if !errorText.isEmpty && dramas.isEmpty {
-                            errorBlock
+                        if tab == .search {
+                            searchBlock
+                        } else if tab == .mine {
+                            mineBlock
                         } else {
-                            grid
-                            footerNote
+                            header
+                            if profile.loggedIn { reservationStrip }
+                            categoryBar
+                            if loading && dramas.isEmpty {
+                                loadingBlock
+                            } else if !errorText.isEmpty && dramas.isEmpty {
+                                errorBlock
+                            } else {
+                                grid
+                                footerNote
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
+                    .padding(.top, 6)
                     .padding(.bottom, 28)
                 }
                 .refreshable { await load(force: true) }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background { AppBackground().ignoresSafeArea() }
             .toolbar(.hidden, for: .navigationBar)
             .fullScreenCover(item: $opened) { drama in
                 HongguoDetailView(drama: drama)
             }
-            .task { await load(force: false) }
+            .sheet(isPresented: $showLogin) {
+                HongguoLoginSheet { p in profile = p; if p.loggedIn { tab = .recommend } }
+            }
+            .task {
+                await load(force: false)
+                if hotPool.isEmpty { hotPool = await HongguoAPI.fetchHotRankTitles() }
+            }
+        }
+    }
+
+    /// 固定顶栏：左上角返回键始终在最上层（滚动不离开屏幕）
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            AEBackPill(title: "返回", action: { dismiss() })
+            Spacer(minLength: 0)
+            // 三个页签：推荐 / 搜索 / 我的
+            HStack(spacing: 4) {
+                ForEach([HomeTab.recommend, .search, .mine], id: \.rawValue) { t in
+                    Button {
+                        if t != .recommend && !profile.loggedIn { showLogin = true; return }
+                        withAnimation(.easeInOut(duration: 0.15)) { tab = t }
+                        profile = HongguoLocalStore.profile()
+                    } label: {
+                        Text(t.rawValue).font(.ae(size: 12.5, weight: tab == t ? .semibold : .regular))
+                            .foregroundStyle(tab == t ? Color.white : AE.textPrimary)
+                            .opacity(t != .recommend && !profile.loggedIn ? 0.55 : 1)
+                            .padding(.horizontal, 11).frame(height: 30)
+                            .background(Capsule().fill(tab == t ? Color.hex(0xE5484D) : AE.textPrimary.opacity(0.06)))
+                    }.buttonStyle(.plain)
+                }
+            }
+            if profile.loggedIn {
+                Button { showLogin = true } label: {
+                    Image(systemName: "person.crop.circle.fill").font(.system(size: 24)).foregroundStyle(Color.hex(0xE5484D))
+                }.buttonStyle(.plain).accessibilityLabel("账号")
+            } else {
+                Button { showLogin = true } label: {
+                    Text("登录").font(.ae(size: 12.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 30).background(Capsule().fill(AE.accentDeep))
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 6)
+        .zIndex(10)
+    }
+
+    // MARK: - 搜索
+    private var searchBlock: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !profile.loggedIn {
+                VStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 34)).foregroundStyle(AE.textSecondary)
+                    Text("登录后使用搜索").font(.ae(size: 14, weight: .semibold)).foregroundStyle(AE.textPrimary)
+                    Text("搜索在本机已加载的官网片库（推荐 + 热播榜）里按剧名 / 标签查找。登录为本地模拟账号，不需要真实红果账号。").font(.ae(size: 12)).foregroundStyle(AE.textSecondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    Button("登录（模拟客户端）") { showLogin = true }.font(.ae(size: 13.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 18).frame(height: 38).background(Capsule().fill(AE.accentDeep)).buttonStyle(.plain)
+                }.frame(maxWidth: .infinity).padding(.top, 26).padding(.horizontal, 16)
+            } else {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(AE.textSecondary)
+                TextField("搜剧名 / 题材 / 标签（在已加载的官网片库中查）", text: $query)
+                    .font(.ae(size: 13.5)).autocorrectionDisabled()
+                if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(AE.textSecondary) }.buttonStyle(.plain) }
+            }
+            .padding(.horizontal, 12).frame(height: 42)
+            .background(RoundedRectangle(cornerRadius: 13).fill(AE.textPrimary.opacity(0.06)))
+            if trimmedQuery.isEmpty {
+                Text("输入关键词搜索。片库来自官网推荐 + 热播榜已公开的剧目（官网搜索接口有签名风控，无法直接调）。").font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary).fixedSize(horizontal: false, vertical: true)
+            } else if searchResults.isEmpty {
+                Text("没搜到「\(trimmedQuery)」相关的剧。可以换个关键词，或去推荐里看看热播。").font(.ae(size: 12.5)).foregroundStyle(AE.textSecondary).padding(.top, 20)
+            } else {
+                Text("共 \(searchResults.count) 部").font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
+                let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+                LazyVGrid(columns: cols, spacing: 14) {
+                    ForEach(searchResults) { d in
+                        Button { opened = d } label: { coverCard(d) }.buttonStyle(.plain)
+                    }
+                }
+            }
+            }
+        }
+    }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    // MARK: - 我的（预约 / 收藏）
+    private var mineBlock: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !profile.loggedIn {
+                VStack(spacing: 10) {
+                    Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 38)).foregroundStyle(AE.textSecondary)
+                    Text("登录后可查看你的预约与收藏（本机模拟客户端）").font(.ae(size: 12.5)).foregroundStyle(AE.textSecondary).multilineTextAlignment(.center)
+                    Button("登录红果短剧（模拟）") { showLogin = true }.font(.ae(size: 13.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 18).frame(height: 38).background(Capsule().fill(AE.accentDeep)).buttonStyle(.plain)
+                }.frame(maxWidth: .infinity).padding(.top, 30)
+            } else {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle.fill").font(.system(size: 40)).foregroundStyle(Color.hex(0xE5484D))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(profile.nickname).font(.ae(size: 16, weight: .bold)).foregroundStyle(AE.textPrimary)
+                        Text("手机号 \(profile.phone.prefix(3))****\(profile.phone.suffix(4)) · 本机模拟账号").font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
+                    }
+                    Spacer()
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading).glassCard(cornerRadius: 14)
+                HStack(spacing: 10) {
+                    Button { showReservations = true } label: {
+                        VStack(spacing: 4) { Image(systemName: "calendar.badge.clock").font(.system(size: 18)); Text("我的预约 \(HongguoLocalStore.reservations().count)").font(.ae(size: 12, weight: .semibold)) }.foregroundStyle(AE.textPrimary).frame(maxWidth: .infinity).frame(height: 62).glassCard(cornerRadius: 14)
+                    }.buttonStyle(.plain)
+                    Button { showFavorites = true } label: {
+                        VStack(spacing: 4) { Image(systemName: "star.fill").font(.system(size: 17)); Text("我的收藏 \(UserDefaults.standard.stringArray(forKey: "aevisHongguoFavorites")?.count ?? 0)").font(.ae(size: 12, weight: .semibold)) }.foregroundStyle(AE.textPrimary).frame(maxWidth: .infinity).frame(height: 62).glassCard(cornerRadius: 14)
+                    }.buttonStyle(.plain)
+                }
+                Button("退出登录") { HongguoLocalStore.logout(); profile = HongguoLocalStore.profile() }.font(.ae(size: 12.5)).foregroundStyle(AE.textSecondary).buttonStyle(.plain).padding(.top, 6)
+            }
+        }
+        .sheet(isPresented: $showReservations) { reservationList }
+        .sheet(isPresented: $showFavorites) { favoriteList }
+    }
+
+    private var reservationStrip: some View {
+        let res = HongguoLocalStore.reservations()
+        return Group {
+            if !res.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack { Text("已预约 \(res.count) 部").font(.ae(size: 12.5, weight: .semibold)).foregroundStyle(AE.textPrimary); Spacer() }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(res.keys).sorted(), id: \.self) { k in
+                                let v = res[k] ?? [:]
+                                Text(v["title"] ?? k).font(.ae(size: 11.5)).foregroundStyle(AE.textPrimary).padding(.horizontal, 10).frame(height: 28).background(Capsule().fill(Color.hex(0xE5484D).opacity(0.12)))
+                            }
+                        }
+                    }
+                }.padding(.vertical, 2)
+            }
+        }
+    }
+
+    private var reservationList: some View {
+        let res = HongguoLocalStore.reservations()
+        return ZStack {
+            AppBackground().ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack { Text("我的预约").font(.ae(size: 17, weight: .bold)).foregroundStyle(AE.textPrimary); Spacer() }
+                if res.isEmpty { Text("还没有预约任何剧。在剧集详情页点「预约上线提醒」即可。").font(.ae(size: 12.5)).foregroundStyle(AE.textSecondary).padding(.top, 20) }
+                else {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(Array(res.keys).sorted(), id: \.self) { k in
+                                let v = res[k] ?? [:]
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) { Text(v["title"] ?? k).font(.ae(size: 13.5, weight: .semibold)).foregroundStyle(AE.textPrimary); if let e = v["episodes"], !e.isEmpty { Text(e).font(.ae(size: 11)).foregroundStyle(AE.textSecondary) } }
+                                    Spacer()
+                                    Button("取消预约") { if let d = dramas.first(where: { $0.id == k }) { HongguoLocalStore.toggleReserve(d) } else { var m = HongguoLocalStore.reservations(); m.removeValue(forKey: k); UserDefaults.standard.set(m, forKey: "aevisHongguoReservations") } }.font(.ae(size: 11.5)).foregroundStyle(Color.hex(0xE5484D)).buttonStyle(.plain)
+                                }.padding(11).frame(maxWidth: .infinity, alignment: .leading).glassCard(cornerRadius: 13)
+                            }
+                        }
+                    }
+                }
+                Spacer()
+            }.padding(16).padding(.top, 10)
+        }
+    }
+
+    private var favoriteList: some View {
+        let favs = UserDefaults.standard.stringArray(forKey: "aevisHongguoFavorites") ?? []
+        let all = (dramas + hotPool).reduce(into: [String: HongguoDrama]()) { if $0[$1.id] == nil { $0[$1.id] = $1 } }
+        return ZStack {
+            AppBackground().ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack { Text("我的收藏").font(.ae(size: 17, weight: .bold)).foregroundStyle(AE.textPrimary); Spacer() }
+                if favs.isEmpty { Text("还没有收藏。在播放页点「收藏」就会出现在这里。").font(.ae(size: 12.5)).foregroundStyle(AE.textSecondary).padding(.top, 20) }
+                else {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(favs, id: \.self) { id in
+                                HStack {
+                                    Text(all[id]?.title ?? "已收藏剧目 \(id.suffix(6))").font(.ae(size: 13.5, weight: .semibold)).foregroundStyle(AE.textPrimary)
+                                    Spacer()
+                                    Button("取消收藏") { _ = HongguoLocalStore.toggleFavorite(id) }.font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary).buttonStyle(.plain)
+                                }.padding(11).frame(maxWidth: .infinity, alignment: .leading).glassCard(cornerRadius: 13)
+                            }
+                        }
+                    }
+                }
+                Spacer()
+            }.padding(16).padding(.top, 10)
         }
     }
 
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
-            Button { dismiss() } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "chevron.down").font(.ae(size: 12, weight: .bold))
-                    Text("返回").font(.ae(size: 13.5, weight: .semibold))
-                }
-                .foregroundStyle(AE.textPrimary)
-                .padding(.horizontal, 12).frame(height: 34)
-                .background(Capsule().fill(AE.textPrimary.opacity(0.07)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("红果短剧").font(.ae(size: 20, weight: .bold)).foregroundStyle(AE.textPrimary)
+                Text("数据来自红果短剧官网 · 免费试看").font(.ae(size: 10.5)).foregroundStyle(AE.textSecondary)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回")
             Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 1) {
-                Text("红果短剧").font(.ae(size: 18, weight: .bold)).foregroundStyle(AE.textPrimary)
-                Text("数据来自红果短剧官网 · 免费试看").font(.ae(size: 10)).foregroundStyle(AE.textSecondary)
-            }
         }
-        .padding(.top, 10)
     }
 
     private var categoryBar: some View {
@@ -408,7 +615,7 @@ struct HongguoHomeView: View {
     private var footerNote: some View {
         VStack(alignment: .leading, spacing: 6) {
             Divider().opacity(0.25)
-            Text("红果短剧官网目前只公开试看前几集，点开剧目可选集播放；想看完整剧集请到官方 App。搜索暂未接入（官网搜索有签名风控），先在推荐里找剧。")
+            Text("红果短剧官网目前只公开试看前几集，点开剧目可看简介/评论/剧评并选集播放；想看完整剧集请到官方 App。搜索在「搜索」页（片库来自官网推荐+热榜）；登录后可预约/收藏/追剧。")
                 .font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -441,28 +648,23 @@ struct HongguoDetailView: View {
     @State private var loading = true
     @State private var errorText = ""
     @State private var playing: HongguoEpisode?
+    @State private var reserved = false
+    @State private var showComments = false
+    @State private var showAI = false
+    @State private var showLogin = false
+    @State private var showNeedLogin = false
+    @State private var profile = HongguoLocalStore.profile()
 
     var body: some View {
-        ZStack {
-            Color(.systemGroupedBackground).ignoresSafeArea()
+        VStack(spacing: 0) {
+            HStack { AEBackPill(title: "返回", action: { dismiss() }); Spacer() }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Button { dismiss() } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "chevron.left").font(.ae(size: 12, weight: .bold))
-                                Text("返回").font(.ae(size: 13.5, weight: .semibold))
-                            }
-                            .foregroundStyle(AE.textPrimary)
-                            .padding(.horizontal, 12).frame(height: 34)
-                            .background(Capsule().fill(AE.textPrimary.opacity(0.07)))
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                    }
-                    .padding(.top, 10)
-
                     topCard
+                    actionRow
                     if loading {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 30)
                     } else if !errorText.isEmpty {
@@ -474,15 +676,54 @@ struct HongguoDetailView: View {
                     } else if let d = detail {
                         if !d.intro.isEmpty { introBlock(d.intro) }
                         episodeBlock(d)
+                        if !d.intro.isEmpty {
+                            Button { showAI = true } label: {
+                                HStack(spacing: 6) { Image(systemName: "sparkles"); Text("让 AI 分析剧情 · 用我的人设聊这段剧").font(.ae(size: 13.5, weight: .semibold)) }.foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 44).background(RoundedRectangle(cornerRadius: 13).fill(AE.accentDeep))
+                            }.buttonStyle(.plain)
+                            .padding(.top, 2)
+                        }
                     }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 28)
             }
         }
-        .task { await load() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background { AppBackground().ignoresSafeArea() }
+        .task { reserved = HongguoLocalStore.isReserved(drama.id); await load() }
+        .onAppear { profile = HongguoLocalStore.profile() }
         .fullScreenCover(item: $playing) { ep in
-            HongguoPlayerView(episode: ep, title: drama.title, all: detail?.episodes ?? [ep]) { playing = nil }
+            HongguoPlayerScreen(episode: ep, title: drama.title, seriesID: drama.id, all: detail?.episodes ?? [ep], intro: detail?.intro ?? drama.intro) { playing = nil }
         }
+        .sheet(isPresented: $showComments) { HongguoCommentsSheet(seriesID: drama.id, episode: 1, title: drama.title) }
+        .sheet(isPresented: $showAI) { HongguoAISheet(title: drama.title, intro: detail?.intro ?? drama.intro, episode: 1, tags: detail?.tags ?? drama.tags, episodeCount: detail?.episodeCount ?? drama.episodeCount) }
+    }
+
+    /// 预约上线提醒 / 评论 / AI 分析 按钮行
+    private var actionRow: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                Button {
+                    if !profile.loggedIn { showNeedLogin = true; return }
+                    reserved = HongguoLocalStore.toggleReserve(drama.id)
+                } label: {
+                    HStack(spacing: 5) { Image(systemName: reserved ? "calendar.badge.checkmark" : "calendar.badge.plus"); Text(reserved ? "已预约上线提醒" : "预约上线提醒").font(.ae(size: 12.5, weight: .semibold)) }
+                        .foregroundStyle(reserved ? Color.white : Color.hex(0xE5484D)).frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(reserved ? Color.hex(0xE5484D) : Color.hex(0xE5484D).opacity(0.10)))
+                }.buttonStyle(.plain)
+                Button { showComments = true } label: {
+                    HStack(spacing: 5) { Image(systemName: "text.bubble"); Text("评论/剧评").font(.ae(size: 12.5, weight: .semibold)) }.foregroundStyle(AE.textPrimary).frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(AE.textPrimary.opacity(0.06)))
+                }.buttonStyle(.plain)
+            }
+            if showNeedLogin {
+                HStack(spacing: 8) {
+                    Text("预约需要先用本机模拟账号登录").font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
+                    Button("去登录") { showLogin = true }.font(.ae(size: 11.5, weight: .semibold)).foregroundStyle(Color.hex(0xE5484D)).buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+        }
+        .sheet(isPresented: $showLogin) { HongguoLoginSheet { p in profile = p } }
     }
 
     private var topCard: some View {

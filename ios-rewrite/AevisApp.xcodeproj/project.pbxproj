@@ -54,6 +54,7 @@
 		A1000000000000000000004A /* BindEmailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000004A /* BindEmailView.swift */; };
 		A400000000000000000000F3 /* BindPhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F3 /* BindPhoneView.swift */; };
 		A400000000000000000000F4 /* HongguoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F4 /* HongguoView.swift */; };
+		A400000000000000000000F5 /* HongguoClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F5 /* HongguoClient.swift */; };
 		A10000000000000000000021 /* ServerStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* ServerStatusView.swift */; };
 		A10000000000000000000022 /* ThemeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* ThemeSettingsView.swift */; };
 		A10000000000000000000023 /* CharacterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* CharacterSettingsView.swift */; };
@@ -203,6 +204,7 @@
 		B1000000000000000000004A /* BindEmailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BindEmailView.swift; sourceTree = "<group>"; };
 		B400000000000000000000F3 /* BindPhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BindPhoneView.swift; sourceTree = "<group>"; };
 		B400000000000000000000F4 /* HongguoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HongguoView.swift; sourceTree = "<group>"; };
+		B400000000000000000000F5 /* HongguoClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HongguoClient.swift; sourceTree = "<group>"; };
 		B10000000000000000000021 /* ServerStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerStatusView.swift; sourceTree = "<group>"; };
 		B10000000000000000000022 /* ThemeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeSettingsView.swift; sourceTree = "<group>"; };
 		B10000000000000000000023 /* CharacterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterSettingsView.swift; sourceTree = "<group>"; };
@@ -443,6 +445,7 @@
 				B1000000000000000000004A /* BindEmailView.swift */,
 				B400000000000000000000F3 /* BindPhoneView.swift */,
 				B400000000000000000000F4 /* HongguoView.swift */,
+				B400000000000000000000F5 /* HongguoClient.swift */,
 				B10000000000000000000021 /* ServerStatusView.swift */,
 				B10000000000000000000022 /* ThemeSettingsView.swift */,
 				B10000000000000000000023 /* CharacterSettingsView.swift */,
@@ -677,6 +680,7 @@
 				A1000000000000000000004A /* BindEmailView.swift in Sources */,
 				A400000000000000000000F3 /* BindPhoneView.swift in Sources */,
 				A400000000000000000000F4 /* HongguoView.swift in Sources */,
+				A400000000000000000000F5 /* HongguoClient.swift in Sources */,
 				A1D100000000000000000001 /* DeepLinkRouter.swift in Sources */,
 				A1000000000000000000003B /* PushCenter.swift in Sources */,
 				A1000000000000000000003C /* ProactiveCenter.swift in Sources */,
@@ -833,7 +837,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 170;
+				CURRENT_PROJECT_VERSION = 171;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -863,7 +867,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 170;
+				CURRENT_PROJECT_VERSION = 171;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;

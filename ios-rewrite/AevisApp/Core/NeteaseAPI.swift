@@ -4878,6 +4878,15 @@ struct KugouMusicProvider: MusicSourceProvider {
         let device = Self.device()
         let client = MusicDirectClient(source: .kugou, capability: .url)
         let hash = id.lowercased()
+        // 2026-12-29：gateway.kugou.com/v5/url 的签名被上游判 20006 err signature（实测，v5 需要 App 侧加密签名，
+        // 我们目前的 MD5 signature 过不了）→ 歌单/榜单里点开就报「酷狗播放地址获取失败」。改用酷狗公开的
+        // trackercdn /i/v2（key = md5(hash + "kgcloudv2")）拿真实可播 URL（实测 status=1 返回 url[]，匿名可用）。
+        do {
+            let url = try await kugouTrackerURL(hash: hash, quality: quality)
+            if !url.absoluteString.isEmpty { return url }
+        } catch {
+            // 回落原 v5 路线（万一 tracker 限流而 v5 在登录态可用）
+        }
         return try await client.run(build: { route in
             var params = self.commonParams(userid: auth.userid, token: auth.token)
             params["hash"] = hash
@@ -4926,6 +4935,39 @@ struct KugouMusicProvider: MusicSourceProvider {
             }
             return url
         })
+    }
+
+    /// 酷狗公开 tracker 接口取播放地址（2026-12-29 实测可用）：返回 mp3 直链（多 CDN 备份）。
+    private func kugouTrackerURL(hash: String, quality: String?) async throws -> URL {
+        let h = hash.lowercased()
+        let key = MusicDirectCrypto.md5(h + "kgcloudv2")
+        let q = (quality == "flac" || quality == "320") ? (quality == "flac" ? "flac" : "320") : "128"
+        var comps = URLComponents(string: "https://trackercdn.kugou.com/i/v2/")!
+        comps.queryItems = [
+            URLQueryItem(name: "cmd", value: "25"),
+            URLQueryItem(name: "hash", value: h),
+            URLQueryItem(name: "key", value: key),
+            URLQueryItem(name: "pid", value: "1"),
+            URLQueryItem(name: "behavior", value: "play"),
+            URLQueryItem(name: "quality", value: q)
+        ]
+        guard let url = comps.url else { throw MusicDirectError.business("酷狗播放地址拼接失败") }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("https://m.kugou.com/", forHTTPHeaderField: "Referer")
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let status = MusicDirectParse.int(json["status"])
+        if status != 1 {
+            let msg = MusicDirectParse.string(json["errmsg"]).isEmpty ? MusicDirectParse.string(json["error"]) : MusicDirectParse.string(json["errmsg"])
+            throw MusicDirectError.business(msg.isEmpty ? "酷狗没有返回可用的播放地址" : msg)
+        }
+        var raw = ""
+        if let arr = json["url"] as? [String] { for u in arr { let v = MusicDirectParse.https(u); if !v.isEmpty { raw = v; break } } }
+        if raw.isEmpty { raw = MusicDirectParse.https(MusicDirectParse.string(json["url"])) }
+        guard !raw.isEmpty, let out = URL(string: raw) else { throw MusicDirectError.business("酷狗没有返回可用的播放地址") }
+        return out
     }
 
     // MARK: 登录态 / 扫码 / Cookie
