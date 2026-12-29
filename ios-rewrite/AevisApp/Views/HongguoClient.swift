@@ -579,7 +579,7 @@ struct HongguoPlayerScreen: View {
                         }
                         // 发弹幕（本机）
                         HStack(spacing: 8) {
-                            TextField("", text: $danmakuText, prompt: Text("发一条弹幕（本机）").foregroundStyle(.white.opacity(0.55))).font(.ae(size: 12.5)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 34).background(Capsule().fill(Color.white.opacity(0.14)))
+                            TextField("", text: $danmakuText, prompt: Text("发一条弹幕（本机）").foregroundColor(.white.opacity(0.55))).font(.ae(size: 12.5)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 34).background(Capsule().fill(Color.white.opacity(0.14)))
                             Button("发送") { sendDanmaku() }.font(.ae(size: 12.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 34).background(Capsule().fill(AE.accentDeep)).buttonStyle(.plain).disabled(danmakuText.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }.padding(.horizontal, 14).padding(.bottom, 18).padding(.top, 24)
