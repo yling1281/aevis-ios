@@ -26,7 +26,13 @@ struct HongguoOfficialSession: Codable, Equatable {
     var nickname: String = ""
     var avatar: String = ""
     var userId: String = ""
-    var loggedIn: Bool { cookies["sessionid"] != nil && !(cookies["sessionid"] ?? "").isEmpty }
+    /// 官方登录态：sessionid（或同源别名 sessionid_ss）
+    var sessionID: String {
+        let a = cookies["sessionid"] ?? ""
+        if !a.isEmpty { return a }
+        return cookies["sessionid_ss"] ?? ""
+    }
+    var loggedIn: Bool { !sessionID.isEmpty }
     var cookieHeader: String { cookies.keys.sorted().map { "\($0)=\(cookies[$0] ?? "")" }.joined(separator: "; ") }
 }
 
@@ -37,10 +43,18 @@ enum HongguoSessionStore {
               let s = try? JSONDecoder().decode(HongguoOfficialSession.self, from: raw) else { return HongguoOfficialSession() }
         return s
     }
-    static func save(_ s: HongguoOfficialSession) {
-        if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: key) }
+    @discardableResult
+    static func save(_ s: HongguoOfficialSession) -> Bool {
+        guard let d = try? JSONEncoder().encode(s) else { return false }
+        UserDefaults.standard.set(d, forKey: key)
+        UserDefaults.standard.synchronize()
+        // 回读校验：写进去以后能原样读出来才算保存成功
+        guard let raw2 = UserDefaults.standard.data(forKey: key),
+              let back = try? JSONDecoder().decode(HongguoOfficialSession.self, from: raw2),
+              back.sessionID == s.sessionID, !s.sessionID.isEmpty else { return false }
+        return true
     }
-    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key); UserDefaults.standard.synchronize() }
 }
 
 // 本机交互状态（网页版没有公开写接口的部分，只存在本机；不代表官方账号数据）
@@ -115,6 +129,98 @@ struct HongguoDanmakuItem: Identifiable, Hashable {
     let text: String
 }
 
+/// 专用 URLSession：`httpShouldSetCookies = false` 自己管 Cookie；代理里拦下 302 并记录 302 响应的 Set-Cookie
+/// （URLSession.shared 自动跟随后 `allHeaderFields` 是最终响应的，官方确认后的 sessionid 就在 302 的 Set-Cookie 里，之前因此丢登录态）。
+final class HongguoCookieTransport: NSObject, URLSessionTaskDelegate {
+    static let shared = HongguoCookieTransport()
+    private var jar: [String: String] = [:]
+    private let lock = NSLock()
+    private var session: URLSession!
+
+    override init() {
+        super.init()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieStorage = nil
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 25
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.httpMaximumConnectionsPerHost = 2
+        session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+    }
+
+    func reset() { lock.lock(); jar = [:]; lock.unlock() }
+    func cookies() -> [String: String] { lock.lock(); defer { lock.unlock() }; return jar }
+    func merge(_ extra: [String: String]) { lock.lock(); for (k, v) in extra where !v.isEmpty { jar[k] = v }; lock.unlock() }
+    func header() -> String {
+        lock.lock(); defer { lock.unlock() }
+        return jar.keys.sorted().filter { !(jar[$0] ?? "").isEmpty }.map { "\($0)=\(jar[$0] ?? "")" }.joined(separator: "; ")
+    }
+
+    /// 解析 Set-Cookie（可能是多行拼接）；用系统 HTTPCookie 解析，能正确处理 Expires 里的逗号
+    static func absorbCookies(from http: URLResponse?, url: URL?) -> [String: String] {
+        guard let h = http as? HTTPURLResponse else { return [:] }
+        let target = url ?? h.url ?? URL(string: "https://hongguoduanju.com/")!
+        var out: [String: String] = [:]
+        var rawValues: [String] = []
+        for (k, v) in h.allHeaderFields {
+            guard let name = k as? String, name.lowercased() == "set-cookie" else { continue }
+            if let arr = v as? [String] { rawValues.append(contentsOf: arr) } else { rawValues.append("\(v)") }
+        }
+        for raw in rawValues {
+            let lines = raw.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            // 先尝试整块给系统解析（多行 Set-Cookie 拼在一起时系统能拆多条）
+            let parsed = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": lines.joined(separator: ", ")], for: target)
+            if !parsed.isEmpty {
+                for c in parsed where !c.value.isEmpty { out[c.name] = c.value }
+                continue
+            }
+            for line in lines {
+                let first = line.components(separatedBy: ";").first ?? line
+                let kv = first.components(separatedBy: "=")
+                guard kv.count >= 2 else { continue }
+                let name = kv[0].trimmingCharacters(in: .whitespaces)
+                let value = kv.dropFirst().joined(separator: "=").trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty, !value.isEmpty { out[name] = value }
+            }
+        }
+        return out
+    }
+
+    func absorb(_ http: URLResponse?, url: URL? = nil) {
+        let got = Self.absorbCookies(from: http, url: url)
+        if !got.isEmpty { merge(got) }
+    }
+
+    /// 不自动跟随 302：先把 302 的 Set-Cookie 吃掉，再把请求交还调用方决定下一跳
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        absorb(response, url: response.url)
+        completionHandler(nil)
+    }
+
+    func send(urlString: String, method: String = "GET", cookie: String? = nil, body: String? = nil, timeout: TimeInterval = 15) async throws -> (Data, HTTPURLResponse?) {
+        guard let u = URL(string: urlString) else { throw HongguoError.badURL }
+        var req = URLRequest(url: u)
+        req.httpMethod = method
+        req.timeoutInterval = timeout
+        req.setValue(HongguoOfficial.ua, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        req.setValue("https://hongguoduanju.com/", forHTTPHeaderField: "Referer")
+        req.setValue("https://hongguoduanju.com", forHTTPHeaderField: "Origin")
+        let cookieValue = cookie ?? header()
+        if !cookieValue.isEmpty { req.setValue(cookieValue, forHTTPHeaderField: "Cookie") }
+        if let body {
+            req.httpBody = body.data(using: .utf8)
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, resp) = try await session.data(for: req)
+        let http = resp as? HTTPURLResponse
+        absorb(http, url: u)
+        return (data, http)
+    }
+}
+
 struct HongguoOfficial {
     static let base = "https://hongguoduanju.com"
     static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -184,7 +290,8 @@ struct HongguoOfficial {
 
     // ---- 1) 官方扫码：取二维码 ----
     static func qrStart() async throws -> HongguoOfficialQR {
-        let (data, http) = try await request(base + "/passport/web/get_qrcode/" + passportQuery())
+        HongguoCookieTransport.shared.reset()
+        let (data, http) = try await HongguoCookieTransport.shared.send(urlString: base + "/passport/web/get_qrcode/" + passportQuery(), cookie: "")
         let root = json(data)
         let payload = root["data"] as? [String: Any] ?? [:]
         let token = str(payload["token"])
@@ -192,43 +299,78 @@ struct HongguoOfficial {
         guard !token.isEmpty, qr.hasPrefix("data:image/") else { throw HongguoError.parse("官方扫码接口没返回二维码") }
         let expireAt = Int(str(payload["expire_time"])) ?? 0
         let ttl = expireAt > 0 ? max(0, expireAt - Int(Date().timeIntervalSince1970)) : 300
-        // 保留 get_qrcode 的 Set-Cookie（passport_csrf_token 等），轮询必须带上（实测）
-        let setC = parseSetCookies(http)
-        let cookie = setC.keys.sorted().filter { !(setC[$0] ?? "").isEmpty }.map { "\($0)=\(setC[$0] ?? "")" }.joined(separator: "; ")
+        // 保留 get_qrcode 的 Set-Cookie（passport_csrf_token 等），轮询必须带上
+        if let h = http { HongguoCookieTransport.shared.absorb(h, url: URL(string: base + "/passport/web/get_qrcode/")) }
+        let cookie = HongguoCookieTransport.shared.header()
         return HongguoOfficialQR(qrDataURL: qr, token: token, cookie: cookie, expiresIn: ttl)
     }
 
     // ---- 2) 轮询扫码状态 ----
-    /// 返回 (status, 新 cookie 字典)；status: new / scanned / confirmed / expired / error
-    static func qrPoll(_ qr: HongguoOfficialQR) async throws -> (status: String, cookies: [String: String]) {
+    /// 返回 (status, 新 cookie 字典)；status: new / scanned / confirmed / expired / refused / mfa / error
+    /// 官方确认后先返回 redirect_url，**必须再 GET 这一跳**才会在 302 的 Set-Cookie 里下发 sessionid（同 SodaServer）。
+    static func qrPoll(_ qr: HongguoOfficialQR, cookieOverride: String? = nil) async throws -> (status: String, cookies: [String: String]) {
+        let transport = HongguoCookieTransport.shared
+        let baseCookie = cookieOverride ?? qr.cookie
+        if !baseCookie.isEmpty { transport.merge(parseCookies(baseCookie)) }
         let url = base + "/passport/web/check_qrconnect/" + passportQuery()
         let body = "need_logo=false&need_short_url=false&is_frontier=true&token=\(qr.token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? qr.token)&is_new_login=1&next=https://hongguoduanju.com"
-        let (data, http) = try await request(url, method: "POST", cookie: qr.cookie, body: body)
+        let (data, http) = try await transport.send(urlString: url, method: "POST", cookie: baseCookie, body: body)
         let payload = json(data)["data"] as? [String: Any] ?? [:]
         var status = str(payload["status"]).lowercased()
-        let code = str(payload["status_code"]).lowercased()
-        let newCookies = parseSetCookies(http)
-        if newCookies["sessionid"] != nil { status = "confirmed" }
+        let code = str(payload["error_code"]).isEmpty ? str(payload["status_code"]).lowercased() : str(payload["error_code"]).lowercased()
+        let desc = str(payload["description"])
+        if code == "2046" || str(payload["account_flow"]).lowercased() == "verify" { return ("mfa", transport.cookies()) }
         if status.isEmpty { status = code }
-        if status == "3" { status = "expired" }
-        if status == "2" { status = "scanned" }
-        if status == "1" { status = "confirmed" }
-        return (status, newCookies)
+        if ["3", "confirmed"].contains(status) { status = "confirmed" }
+        else if ["2", "scanned"].contains(status) { status = "scanned" }
+        else if ["4", "5", "refused", "expired"].contains(status) || code == "4" || desc.contains("过期") || desc.contains("失效") { status = "refused" }
+        else if status == "1" { status = "new" }
+
+        // 确认后：响应头 Location 或 body.redirect_url 指向下一跳，跟过去收 sessionid
+        var location = http?.value(forHTTPHeaderField: "Location") ?? ""
+        if !location.isEmpty, location.hasPrefix("/") { location = base + location }
+        func looksLikeConfirmed() -> Bool { status == "confirmed" || (!location.isEmpty && status.isEmpty) }
+        if looksLikeConfirmed(), transport.cookies()["sessionid"]?.isEmpty != false, transport.cookies()["sessionid_ss"]?.isEmpty != false {
+            var redirect = location
+            if redirect.isEmpty {
+                redirect = str(payload["redirect_url"])
+                if redirect.isEmpty { redirect = str(payload["redirect_uri"]) }
+                if redirect.isEmpty { redirect = str(payload["redirectUrl"]) }
+                if redirect.isEmpty, let extra = payload["extra"] as? String, let d = extra.data(using: .utf8), let ej = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+                    redirect = str(ej["redirect_url"]); if redirect.isEmpty { redirect = str(ej["redirect_uri"]) }
+                }
+            }
+            if !redirect.isEmpty, redirect.hasPrefix("http") {
+                // 手动跟最多 5 跳（每次只吸收 Set-Cookie，不自动跟）
+                var hopURL = redirect
+                for _ in 0..<5 {
+                    let (_, hopHTTP) = try await transport.send(urlString: hopURL, method: "GET", cookie: transport.header())
+                    if transport.cookies()["sessionid"]?.isEmpty == false || transport.cookies()["sessionid_ss"]?.isEmpty == false { break }
+                    var next = hopHTTP?.value(forHTTPHeaderField: "Location") ?? ""
+                    if next.hasPrefix("/") { next = base + next }
+                    if next.isEmpty || !next.hasPrefix("http") { break }
+                    hopURL = next
+                }
+            }
+            if transport.cookies()["sessionid"]?.isEmpty == false || transport.cookies()["sessionid_ss"]?.isEmpty == false { status = "confirmed" }
+        }
+        // 哪怕 status 还是 confirmed 但这次没拿到 sessionid，也返回 confirmed，让外层下一轮继续轮询（官方可能下一轮才下发）
+        return (status, transport.cookies())
     }
 
     // ---- 3) 账号信息校验（登录态）----
     static func accountInfo(cookie: String) async throws -> HongguoAccountProfile? {
-        let (data, _) = try await request(base + "/passport/account/info/v2/?aid=\(aid)", cookie: cookie)
+        let (data, _) = try await HongguoOfficial.request(base + "/passport/account/info/v2/?aid=\(aid)", cookie: cookie)
         let root = json(data)
         let d = root["data"] as? [String: Any] ?? [:]
         let err = Int(str(d["error_code"])) ?? 0
-        let uid = str(d["user_id"])
+        var uid = str(d["user_id"]).isEmpty ? str(d["user_id_str"]) : str(d["user_id"])
+        if uid.isEmpty || uid == "0" { uid = str(d["uid"]) }
         if err != 0 || uid.isEmpty || uid == "0" { return nil }
         var out = HongguoAccountProfile()
         out.userId = uid
-        out.nickname = str(root["name"]).isEmpty ? str(d["name"]) : str(root["name"])
-        out.avatar = str(d["avatar_url"])
-        if out.avatar.isEmpty { out.avatar = str(d["avatar_uri"]) }
+        out.nickname = str(d["screen_name"]); if out.nickname.isEmpty { out.nickname = str(d["name"]) }; if out.nickname.isEmpty { out.nickname = str(root["name"]) }
+        out.avatar = str(d["avatar_url"]); if out.avatar.isEmpty { out.avatar = str(d["avatar_uri"]) }
         return out
     }
 
@@ -306,7 +448,7 @@ struct HongguoLoginSheet: View {
     @State private var statusText = "正在获取官方登录二维码…"
     @State private var errorText = ""
     @State private var phase: Phase = .waiting
-    @State private var pollTimer: Timer?
+    @State private var flowGeneration = 0
     @State private var showCookie = false
     @State private var cookieText = ""
     @State private var busy = false
@@ -323,7 +465,7 @@ struct HongguoLoginSheet: View {
                         Text("红果短剧官方网页版 · 抖音扫码").font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
                     }
                     Spacer()
-                    Button { stop(); dismiss() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(AE.textSecondary).frame(width: 32, height: 32).background(Circle().fill(AE.textSecondary.opacity(0.12))) }.buttonStyle(.plain)
+                    Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(AE.textSecondary).frame(width: 32, height: 32).background(Circle().fill(AE.textSecondary.opacity(0.12))) }.buttonStyle(.plain)
                 }
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -340,7 +482,7 @@ struct HongguoLoginSheet: View {
                             Text(statusText).font(.ae(size: 12.5, weight: .medium)).foregroundStyle(phase == .expired || phase == .failed ? Color.hex(0xE5484D) : AE.textSecondary).multilineTextAlignment(.center)
                             if !errorText.isEmpty { Text(errorText).font(.ae(size: 11.5)).foregroundStyle(Color.hex(0xE5484D)).multilineTextAlignment(.center) }
                             if phase == .expired || phase == .failed {
-                                Button("刷新二维码") { Task { await start() } }.font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 38).background(Capsule().fill(AE.accentDeep)).buttonStyle(.plain)
+                                Button("刷新二维码") { flowGeneration += 1 }.font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 38).background(Capsule().fill(AE.accentDeep)).buttonStyle(.plain)
                             }
                         }.frame(maxWidth: .infinity).padding(.vertical, 4)
                         Button { showCookie.toggle() } label: { Text(showCookie ? "收起粘贴 Cookie" : "扫码不方便？粘贴官方网页 Cookie 登录").font(.ae(size: 12, weight: .semibold)).foregroundStyle(AE.accentDeep) }.buttonStyle(.plain)
@@ -355,8 +497,7 @@ struct HongguoLoginSheet: View {
                 }
             }.padding(20).padding(.top, 12)
         }
-        .onAppear { Task { await start() } }
-        .onDisappear { stop() }
+        .task(id: flowGeneration) { await runFlow() }
     }
 
     private func qrImage(_ dataURL: String) -> UIImage? {
@@ -366,40 +507,69 @@ struct HongguoLoginSheet: View {
         return UIImage(data: d)
     }
 
-    private func stop() { pollTimer?.invalidate(); pollTimer = nil }
-
-    private func start() async {
-        stop(); errorText = ""; phase = .waiting; qr = nil; statusText = "正在获取官方登录二维码…"
-        do {
-            let q = try await HongguoOfficial.qrStart()
-            await MainActor.run {
-                qr = q; statusText = "请用已登录的抖音 App 扫码（有效期约 \(max(1, q.expiresIn / 60)) 分钟）"
-                pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in Task { await poll() } }
-            }
-        } catch {
-            await MainActor.run { phase = .failed; errorText = (error as? LocalizedError)?.errorDescription ?? "获取二维码失败"; statusText = "获取官方登录二维码失败，请点刷新重试" }
-        }
+    private func setPhase(_ p: Phase, _ text: String, error: String = "") {
+        phase = p; statusText = text; errorText = error
     }
 
-    private func poll() async {
-        guard let q = qr, phase == .waiting || phase == .scanned else { return }
-        if q.expiresIn > 0, Int(Date().timeIntervalSince1970) > Int(Date().timeIntervalSince1970) + q.expiresIn { return }
+    /// 整个扫码流程：取码 → 每 2 秒轮询（直到确认且拿到 sessionid）→ 校验账号 → 保存并回读 → 回调
+    private func runFlow() async {
+        await MainActor.run { qr = nil; setPhase(.waiting, "正在获取官方登录二维码…") }
         do {
-            let res = try await HongguoOfficial.qrPoll(q)
-            let st = res.status
-            if st == "scanned" {
-                await MainActor.run { if phase == .waiting { phase = .scanned; statusText = "已扫码，请在手机上点确认登录" } }
-            } else if st == "expired" {
-                stop(); await MainActor.run { phase = .expired; statusText = "二维码已过期，点下方刷新重新获取" }
-            } else if st == "confirmed" || res.cookies["sessionid"] != nil {
-                stop()
-                var cookies = HongguoOfficial.parseCookies(q.cookie)
-                for (k, v) in res.cookies where !v.isEmpty { cookies[k] = v }
-                let session = finish(cookies: cookies)
-                await complete(session)
+            let q = try await HongguoOfficial.qrStart()
+            if Task.isCancelled { return }
+            await MainActor.run {
+                qr = q
+                setPhase(.waiting, "请用已登录的抖音 App 扫码（有效期约 \(max(1, q.expiresIn / 60)) 分钟）")
             }
+            var merged = HongguoOfficial.parseCookies(q.cookie)
+            let deadline = Date().addingTimeInterval(TimeInterval(max(30, q.expiresIn > 0 ? q.expiresIn : 300)))
+            var confirmRounds = 0
+            while !Task.isCancelled {
+                if Date() > deadline {
+                    await MainActor.run { if phase != .done { setPhase(.expired, "二维码已过期，点下方刷新重新获取") } }
+                    return
+                }
+                let res: (status: String, cookies: [String: String])
+                do { res = try await HongguoOfficial.qrPoll(q, cookieOverride: nil) }
+                catch is CancellationError { return }
+                catch { // 偶发网络错误：等下一次
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    continue
+                }
+                for (k, v) in res.cookies where !v.isEmpty { merged[k] = v }
+                let hasSession = !(merged["sessionid"] ?? "").isEmpty || !(merged["sessionid_ss"] ?? "").isEmpty
+                switch res.status {
+                case "scanned":
+                    await MainActor.run { if phase == .waiting { setPhase(.scanned, "已扫码，请在手机上点确认登录") } }
+                case "mfa":
+                    await MainActor.run { if phase != .done { setPhase(.failed, "需要二次验证，请在汽水 App 完成验证后重试") } }
+                    return
+                case "refused":
+                    await MainActor.run { if phase != .done { setPhase(.expired, "二维码已过期或被拒绝，点下方刷新重新获取") } }
+                    return
+                case "confirmed":
+                    if hasSession {
+                        let session = finish(cookies: merged)
+                        await complete(session)
+                        return
+                    }
+                    confirmRounds += 1
+                    await MainActor.run { if phase != .done { setPhase(.scanned, "已确认，正在获取登录态…") } }
+                    if confirmRounds >= 8 {
+                        await MainActor.run { if phase != .done { setPhase(.failed, "已确认但官方没有下发登录态，请点刷新重新扫码") } }
+                        return
+                    }
+                default:
+                    break
+                }
+                if Task.isCancelled { return }
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            }
+        } catch is CancellationError {
+            return
         } catch {
-            // 轮询偶发网络错误不打断，等下一次
+            if Task.isCancelled { return }
+            await MainActor.run { if phase != .done { setPhase(.failed, "获取官方登录二维码失败：\((error as? LocalizedError)?.errorDescription ?? "网络异常")") } }
         }
     }
 
@@ -409,18 +579,27 @@ struct HongguoLoginSheet: View {
 
     private func complete(_ base: HongguoOfficialSession) async {
         do {
-            let info = try await HongguoOfficial.accountInfo(cookie: base.cookieHeader)
-            let p = (try? await HongguoOfficial.profile(session: base))
+            let info = try? await HongguoOfficial.accountInfo(cookie: base.cookieHeader)
+            let p = try? await HongguoOfficial.profile(session: base)
             var s = base
-            s.nickname = p?.nickname ?? info?.nickname ?? "红果用户"
-            s.avatar = p?.avatar ?? info?.avatar ?? ""
-            s.userId = p?.userId ?? info?.userId ?? ""
+            s.nickname = (p?.nickname.isEmpty == false ? p!.nickname : nil) ?? (info?.nickname.isEmpty == false ? info!.nickname : nil) ?? "红果用户"
+            s.avatar = (p?.avatar.isEmpty == false ? p!.avatar : nil) ?? (info?.avatar.isEmpty == false ? info!.avatar : nil) ?? ""
+            s.userId = (p?.userId.isEmpty == false ? p!.userId : nil) ?? (info?.userId.isEmpty == false ? info!.userId : nil) ?? ""
+            guard !s.sessionID.isEmpty else {
+                await MainActor.run { setPhase(.failed, "登录确认了但没拿到 sessionid，请点刷新重新扫码") }
+                return
+            }
+            let saved = HongguoSessionStore.save(s)
+            guard saved else {
+                await MainActor.run { setPhase(.failed, "登录态保存失败，请重试") }
+                return
+            }
             await MainActor.run {
                 phase = .done; statusText = "登录成功"; errorText = ""
-                HongguoSessionStore.save(s); onDone(s); stop(); dismiss()
+                onDone(s); dismiss()
             }
         } catch {
-            await MainActor.run { phase = .failed; errorText = "登录态校验失败：\((error as? LocalizedError)?.errorDescription ?? "网络异常")" }
+            await MainActor.run { setPhase(.failed, "登录态校验失败：\((error as? LocalizedError)?.errorDescription ?? "网络异常")") }
         }
     }
 
@@ -430,7 +609,6 @@ struct HongguoLoginSheet: View {
         busy = true; defer { busy = false }
         errorText = ""
         let s = finish(cookies: HongguoOfficial.parseCookies(raw))
-        stop()
         await complete(s)
     }
 }
