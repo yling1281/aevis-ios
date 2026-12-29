@@ -55,6 +55,9 @@ struct HomeView: View {
     /// 数据由客户端自己直连 music.163.com，不经过我们后端。
     @State private var showMusic = false
 
+    /// 红果短剧（2026-12-29 用户：「iOS 的红果现在也赶紧做一下」）：从主页服务宫格整屏进入。
+    @State private var showHongguo = false
+
     /// 真实用量（2026-11-24）：本周额度百分比 + 墨点余额 / 可聊条数。
     /// 取不到就是 nil，卡片显示「—」—— **不写死 92%、不按 /35 估算**。
     @State private var quota: APIClient.QuotaState? = nil
@@ -178,6 +181,10 @@ struct HomeView: View {
             // 必须走从底部整屏 present，不能有横向位移。
             .fullScreenCover(isPresented: $showMusic) {
                 MusicView()
+            }
+            // 红果短剧（2026-12-29）：和音乐一样从底部整屏 present（竖屏全屏，不做横向 push）。
+            .fullScreenCover(isPresented: $showHongguo) {
+                HongguoHomeView()
             }
             // 系统边缘右滑返回（2026-12-14）：必须在 `NavigationStack` **内部**挂，
             // 靠 parent 链才找得到 UINavigationController，挂在 stack 外面等于没挂。
@@ -934,6 +941,11 @@ struct HomeView: View {
         if AevisHosts.featureEnabled("music") {
             items.append(HomeEntry(key: "music", label: "音乐", color: Color.hex(0xE15C6B)))
         }
+        // 红果短剧（2026-12-29）：默认显示；云端 homeUi.services 下发 `hongguo` 项也可（后台可改名/关闭），
+        // 受 `featureEnabledOrTrue("hongguo")` 门禁（后台没这个开关时默认开；要下架可下发 hongguo=false）。
+        if AevisHosts.featureEnabledOrTrue("hongguo") {
+            items.append(HomeEntry(key: "hongguo", label: "红果短剧", color: Color.hex(0xE5484D)))
+        }
         // 2026-12-13 用户：「专门做了一个东西叫活动」—— 邀请好友收进活动页做子页，
         // 主页只留一个「活动」入口，避免宫格里出现两个意思相近的格子。
         if AevisHosts.featureEnabledOrTrue("activity") {
@@ -1048,6 +1060,7 @@ struct HomeView: View {
         case "activity": return AevisHosts.featureEnabled("activity")
         case "promo": return AevisHosts.featureEnabled("growth")
         case "music": return AevisHosts.featureEnabled("music")
+        case "hongguo": return AevisHosts.featureEnabledOrTrue("hongguo")
         default: return true
         }
     }
@@ -1203,6 +1216,9 @@ struct HomeView: View {
             case "music":
                 // 音乐：push 进二级页（自己带 AppBackground，别指望根层背景透上来）
                 showMusic = true
+            case "hongguo":
+                // 红果短剧（2026-12-29）：整屏短剧推荐页（数据来自红果短剧官网）
+                showHongguo = true
             case "plugins":
                 // 插件专区：push 进二级页，受 features.plugins 门禁（关掉时上面不会生成这一格）。
                 showPlugins = true

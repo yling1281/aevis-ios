@@ -77,7 +77,8 @@ extension DogIcon {
             "promo": .promo, "growth": .promo, "activity": .promo, "campaign": .promo,
             "deepseekimport": .importDeepSeek, "importds": .importDeepSeek,
             "dsimport": .importDeepSeek, "import": .importDeepSeek,
-            "music": .music, "netease": .music, "cloudmusic": .music
+            "music": .music, "netease": .music, "cloudmusic": .music,
+            "hongguo": .chat, "drama": .chat, "shortdrama": .chat
         ]
         if let hit = exact[k] { return hit }
 
