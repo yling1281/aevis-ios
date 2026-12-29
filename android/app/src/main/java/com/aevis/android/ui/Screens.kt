@@ -1650,7 +1650,17 @@ private fun SubPageHost(
         // 资源库（2026-11-16，129）：本地消息里的照片 / 视频 / 文档
         route == "library" -> LibraryScreen(onBack = back)
         route == "moments" -> MomentsScreen(onBack = back)
-        route == "settings" -> AnimScreen(onBack = back)
+        route == "settings" -> AnimScreen(onBack = back, onOpenFont = { go("font") })
+        // 2026-12-27 设置页入口重配：按行名落到真页面，不再「大乱配」
+        route == "security" -> AccountSecurityScreen(onBack = back, onOpen = { go(it) })
+        route == "notify" -> NotifySettingsScreen(onBack = back, onOpenInbox = { go("inbox") })
+        route == "themebg" -> ThemeBgScreen(onBack = back, onOpenPage = { go(it) })
+        route == "datastorage" -> DataStorageScreen(
+            onBack = back,
+            onOpenPage = { go(it) },
+            onOpenPermission = { go("permission") },
+            onOpenAbout = { go("about") }
+        )
         // 兜底：路由写错 / 已下线，别留一张白屏
         else -> ComingSoonScreen(tr("这个页面"), onBack = back)
     }
@@ -2904,7 +2914,7 @@ private data class ConfirmAsk(val row: ChatListRow, val action: RowAction)
  * `full != null` = 整机搬家包（manifest.ver == 2，走 `FullBackup.apply`）；
  * 否则 `legacy` = 117 那版聊天 ZIP / 更老的 JSON（走 `ChatArchive.apply`）。
  */
-private class PendingImport(
+internal class PendingImport(
     val full: com.aevis.android.core.FullBackup.Plan?,
     val legacy: com.aevis.android.core.ChatArchive.Plan?,
     val roles: Int,
@@ -3316,124 +3326,8 @@ private fun MeTab(
     // 直接复用首页同一个 `goLater`，不在这里再包一层专用回调。
     onOpenPage: (String) -> Unit
 ) {
-    // 「我」页自己的 Context（函数后面那个 `val ctx` 声明得太晚，这里要提前用）
-    val mctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var balance by remember { mutableStateOf<Int?>(null) }
-    // 导入预检结果（117 起是"压缩包"，124 起多了「整机搬家 v2」这一种）
-    var pendingArchive by remember { mutableStateOf<PendingImport?>(null) }
-    val scope = rememberCoroutineScope()
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val holder = withContext(Dispatchers.IO) {
-                runCatching {
-                    // 124：先按「整机搬家」认（manifest.ver == 2）；认不出再回落到聊天 ZIP / JSON
-                    val full = com.aevis.android.core.FullBackup.prepare(mctx, uri)
-                    if (full != null) {
-                        PendingImport(
-                            full = full, legacy = null,
-                            roles = full.roles, convs = full.convs, msgs = full.msgs,
-                            images = full.images, bgs = full.bgs,
-                            note = "整机搬家包（角色 + 聊天 + 设置 + 背景）"
-                        )
-                    } else {
-                        com.aevis.android.core.ChatArchive.prepare(mctx, uri)?.let { l ->
-                            PendingImport(
-                                full = null, legacy = l,
-                                roles = 0, convs = l.convs, msgs = l.msgs,
-                                images = l.images, bgs = 0, note = l.note
-                            )
-                        }
-                    }
-                }.getOrNull()
-            }
-            if (holder == null) {
-                android.widget.Toast.makeText(
-                    mctx, "不是 Aevis 的备份文件", android.widget.Toast.LENGTH_SHORT
-                ).show()
-            } else {
-                pendingArchive = holder
-            }
-        }
-    }
-
-    // 导入确认（117 / 124）：先报数量，再让用户选「合并 / 覆盖」——默认合并。
-    val pend = pendingArchive
-    if (pend != null) {
-        /** 真正执行导入（v2 走 FullBackup，其它走 ChatArchive）。返回一句给人看的结果。*/
-        fun runImport(merge: Boolean) {
-            pendingArchive = null
-            scope.launch {
-                val msg = withContext(Dispatchers.IO) {
-                    if (pend.full != null) {
-                        val r = com.aevis.android.core.FullBackup.apply(mctx, pend.full, merge)
-                        if (r.err.isNotBlank()) "导入失败：${r.err}"
-                        else "导入完成（" + (if (merge) "合并" else "恢复") + "）：" +
-                            "${r.roles} 个角色 · ${r.convs} 个会话 · " +
-                            "本次写入 ${r.msgs} 条消息 · ${r.images} 张图片" +
-                            if (r.bgs > 0) " · 背景 ${r.bgs} 张" else ""
-                    } else if (pend.legacy != null) {
-                        val r = com.aevis.android.core.ChatArchive.apply(mctx, pend.legacy, merge)
-                        if (r.err.isNotBlank()) "导入失败：${r.err}"
-                        else "导入完成（" + (if (merge) "合并" else "覆盖") + "）：" +
-                            "${r.convs} 个会话 · 本次写入 ${r.msgs} 条消息 · ${r.images} 张图片"
-                    } else "没有可导入的内容"
-                }
-                android.widget.Toast.makeText(mctx, msg, android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-
-        AlertDialog(
-            onDismissRequest = { pendingArchive = null },
-            title = { Text(if (pend.full != null) tr("整机搬家，导入这份备份？") else tr("导入聊天记录？")) },
-            text = {
-                Column {
-                    Text(
-                        buildString {
-                            if (pend.roles > 0) append(tr("%d 个角色", pend.roles)).append(" · ")
-                            append(tr("%d 个会话", pend.convs)).append(" · ")
-                            append(tr("%d 条消息", pend.msgs)).append(" · ")
-                            append(tr("%d 张图片", pend.images))
-                            if (pend.bgs > 0) append(" · " + tr("背景图 %d 张", pend.bgs))
-                        },
-                        fontSize = V2.body, fontWeight = FontWeight.Medium
-                    )
-                    if (pend.note.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            pend.note, fontSize = V2.micro,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        tr("默认合并：只补新消息，重复的会按内容去重，本地不会丢。"),
-                        fontSize = V2.tiny, lineHeight = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { runImport(true) }) {
-                    Text(tr("合并导入"), fontWeight = FontWeight.Medium)
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { runImport(false) }) {
-                        Text(tr("覆盖"), color = V2.alert)
-                    }
-                    TextButton(onClick = { pendingArchive = null }) {
-                        Text(tr("取消"))
-                    }
-                }
-            },
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    }
+    // 2026-12-27：导入预检 / 合并确认弹窗已收拢到二级页 `datastorage`（DataStorageScreen）。
     // 先上本地缓存（头像/名字立刻有），再后台刷新
     var me by remember { mutableStateOf<Api.MeInfo?>(Api.cachedMe()) }
     var unread by remember { mutableIntStateOf(0) }
@@ -3541,37 +3435,35 @@ private fun MeTab(
                 ) { onOpenRecharge() }
             }
             MeDivider()
-            MeRow(R.drawable.ic_set_shield, "账号与安全") { onOpenPage("wxbind") }
+            // 2026-12-27：按行名落到账号安全总览页，不再直接跳微信绑定
+            MeRow(R.drawable.ic_set_shield, "账号与安全") { onOpenPage("security") }
         }
 
         // ---------- 配置组：聊天 / 语音 / 主题 / 通知 / 外观（对齐 iOS SettingsView.configCard）----------
         Spacer(Modifier.height(12.dp))
         MeGroupLabel("配置")
         MeCard {
-            // 聊天配置：聊天模式/回复风格都在**角色设置**里，所以优先直接进角色设置；
-            // 本地还没有任何角色时退到「聊天外观」页（那里也能调气泡/字号/背景）。
-            MeRow(R.drawable.ic_chat_mode, "聊天配置") {
-                val pid = runCatching {
-                    com.aevis.android.core.PersonaLib.localList().firstOrNull()?.id
-                }.getOrNull()
-                onOpenPage(if (pid.isNullOrBlank()) "chatlook" else "roleset:$pid")
-            }
+            // 2026-12-27：聊天配置进真正的聊天设置页（ChatSettingsScreen），不再错进角色配置
+            MeRow(R.drawable.ic_chat_mode, "聊天配置") { onOpenPage("chatlook") }
             MeDivider()
             MeRow(R.drawable.ic_set_sliders, "语音通话 · Minimax") { onOpenPage("minimax") }
             MeDivider()
-            MeRow(R.drawable.ic_set_sliders, "主题与背景") { onOpenPage("chatbg") }
+            // 主题与背景：主背景 / 聊天背景 / 气泡配色统一收在 ThemeBgScreen
+            MeRow(R.drawable.ic_set_sliders, "主题与背景") { onOpenPage("themebg") }
             MeDivider()
+            // 通知与推送：真开关（系统权限 / 提示音 / 横幅 / 常驻），不再跳站内信列表
             MeRow(
                 R.drawable.ic_bell, "通知与推送",
                 value = if (unread > 0) tr("%d 条未读", unread) else null
-            ) { onOpenInbox() }
+            ) { onOpenPage("notify") }
             MeDivider()
+            // 外观与显示：主题 / 字号 / 字体 / 动效，不只是动效滑杆
             MeRow(R.drawable.ic_set_sliders, "外观与显示") { onOpenPage("settings") }
             MeDivider()
             MeRow(R.drawable.ic_font, "字体") { onOpenFont() }
         }
 
-        // ---------- 系统组：服务器 / 关于 / 更新 / 记录 + 数据（对齐 iOS systemCard）----------
+        // ---------- 系统组：精简主列表，导出导入 / 权限 / 记录 / 安装包收进「数据与存储」----------
         Spacer(Modifier.height(12.dp))
         MeGroupLabel("系统")
         MeCard {
@@ -3582,25 +3474,8 @@ private fun MeTab(
                 value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
             ) { onOpenAbout() }
             MeDivider()
-            MeRow(R.drawable.ic_info, "下载最新安装包", value = "APK") { onOpenAbout() }
-            MeDivider()
-            MeRow(R.drawable.ic_info, "记录") { onOpenPage("changes") }
-            MeDivider()
-            MeRow(R.drawable.ic_permission, "权限控制") { onOpenPermission() }
-            MeDivider()
-            // 聊天记录导出所有人都能用；导入**不限会员**。
-            MeRow(R.drawable.ic_export, "导出聊天记录") { exportChats(mctx, scope) }
-            MeDivider()
-            MeRow(R.drawable.ic_import, "导入聊天记录") {
-                runCatching {
-                    // 117：zip 优先；老用户手里的 .json 也还能选
-                    importLauncher.launch(
-                        arrayOf(
-                            "application/zip", "application/json",
-                            "application/octet-stream", "text/plain", "*/*"
-                        )
-                    )
-                }
+            MeRow(R.drawable.ic_export, "数据与存储", value = tr("备份 · 权限 · 更新")) {
+                onOpenPage("datastorage")
             }
         }
 

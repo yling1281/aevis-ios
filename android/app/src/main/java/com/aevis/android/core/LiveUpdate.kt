@@ -43,7 +43,7 @@ object LiveUpdate {
         val ch = NotificationChannel(
             CHANNEL_ID, "进行中", NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "通话、一起听这类正在进行的活动"
+            description = "通话、音乐播放这类正在进行的活动"
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)

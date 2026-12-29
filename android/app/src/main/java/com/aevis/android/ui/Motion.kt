@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 /**
@@ -310,4 +311,38 @@ fun Modifier.pressFeedback(
         }
     }
     return observe.graphicsLayer { scaleX = anim.value; scaleY = anim.value }
+}
+
+/**
+ * 错峰入场（iOS `StaggerIn` 同款，2026-12-27 收银台用）：
+ * 第 [index] 级先等 `index × stepMillis`，再从下方 [distanceDp] + 透明，
+ * 用 `spring(response 0.5, dampingFraction 0.86)` 升到位（几乎不弹）。
+ *
+ * 和 `Screens.kt` 的 `EnterOnce` 同一套参数，但不吃条目 key —— 给「进页只演一次」的整块卡片 /
+ * 主按钮用。只写 `graphicsLayer`（绘制阶段读值，不触发重组）；系统关动画 / 无障碍时直接落终态。
+ */
+@Composable
+fun Modifier.staggerEnter(
+    index: Int,
+    distanceDp: Int = AEMotion.RISE_DISTANCE_DP,
+    stepMillis: Int = AEMotion.STAGGER_STEP_MS,
+    response: Float = 0.5f,
+    damping: Float = 0.86f,
+): Modifier {
+    val on = motionEnabled()
+    val p = remember { Animatable(if (on) 0f else 1f) }
+    LaunchedEffect(on, index) {
+        if (!on) {
+            p.snapTo(1f)
+            return@LaunchedEffect
+        }
+        p.snapTo(0f)
+        if (index > 0) delay(index.coerceAtMost(8) * stepMillis.toLong())
+        p.animateTo(1f, iosSpring(damping = damping, response = response))
+    }
+    return this.graphicsLayer {
+        val v = p.value
+        alpha = v.coerceIn(0f, 1f)
+        translationY = (1f - v) * distanceDp.dp.toPx()
+    }
 }

@@ -4,6 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,7 +23,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,6 +64,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -125,6 +136,11 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
     var qrTip by remember(info.orderNo) { mutableStateOf("") }
     var errorText by remember(info.orderNo) { mutableStateOf("") }
     var hintText by remember(info.orderNo) { mutableStateOf("") }
+    // 「我已完成支付」手动查单的进行态 / 结果提示（只在二维码 sheet 里显示，别让用户点了没反应）
+    var checking by remember(info.orderNo) { mutableStateOf(false) }
+    var checkHint by remember(info.orderNo) { mutableStateOf("") }
+    // 每次切换 sheet 都清掉上一次的「我已完成支付」查单结论（重新出码不带着旧提示）
+    LaunchedEffect(sheet) { checkHint = "" }
 
     // 订单信息里的用户名 / 邮箱：先用本地登录态；空的（QQ / 微信登录不一定写 email）再补拉 /v1/me。
     var userName by remember(info.orderNo) { mutableStateOf(Api.cachedMe()?.nickname.orEmpty()) }
@@ -159,10 +175,12 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
             if (!r.ok) { fail(r.msg.ifBlank { tr("暂时无法生成付款码，请稍后重试") }); return@launch }
             val content = r.qrcode.trim()
             if (content.startsWith("weixin:", ignoreCase = true)) {
-                tryOpenExternal(ctx, content)
+                // 拉起微信成功 → 去微信付；没拉起（没装 / 被系统拦）也如实说，别谎称「已打开」
+                val opened = tryOpenExternal(ctx, content)
                 qrTitle = tr("微信扫码支付")
                 qrContent = ""
-                qrTip = tr("已在微信里为你打开付款页，付完回到这里会自动确认到账")
+                qrTip = if (opened) tr("已在微信里为你打开付款页，付完回到这里会自动确认到账")
+                        else tr("请打开微信继续付款，付完回到这里会自动确认到账")
                 sheet = CashierSheet.QR
                 return@launch
             }
@@ -260,16 +278,26 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
     /** 查一次单（免鉴权）。`manual = true` 是手动点刷新 / 「我已完成支付」。*/
     fun checkNow(manual: Boolean) {
         if (paidFired || info.orderNo.isBlank()) return
+        if (manual && checking) return
+        if (manual) {
+            checking = true
+            checkHint = tr("正在查询到账…")
+        }
         scope.launch {
             val st = withContext(Dispatchers.IO) {
                 runCatching { Api.paylinkState(info.orderNo) }.getOrNull()
             }
+            if (manual) checking = false
             if (st != null && st.paid) {
                 paidFired = true
                 sheet = CashierSheet.NONE
                 latestOnPaid(info.qty)
             } else if (manual) {
-                hintText = tr("还没查到到账；付完会自动确认，也可以稍等几秒")
+                // 没查到也要有回音：二维码 sheet 里就地显示，主页面 hint 同步写一份
+                val msg = if (st == null) tr("网络开小差了，请稍后再试")
+                          else tr("还没查到到账；付完会自动确认，也可以稍等几秒")
+                checkHint = msg
+                hintText = msg
             }
         }
     }
@@ -302,13 +330,23 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
     }
 
     Dialog(
-        onDismissRequest = onClose,
+        onDismissRequest = {
+            // 系统返回：先收当前 sheet，没有 sheet 才退出收银台（避免手滑把已下的单丢在后台）
+            if (sheet != CashierSheet.NONE) sheet = CashierSheet.NONE else onClose()
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         // 自定义背景也透出来（对齐 iOS `.appBackground()`）；default 模式下就是奶油底色。
         PageBackdrop {
+            // 整页进场：从下往上托起（48dp → 0）+ 淡入 + 微缩放（0.965 → 1），对应 iOS 收银台
+            // `.transition(.move(edge: .bottom).combined(with: .opacity))` 的观感。
+            // Dialog 自带窗口动画不受控，可见的过渡全在页内做；页内卡片再由 staggerEnter 错峰上浮。
             Box(
                 Modifier.fillMaxSize()
+                    .motionAppear(
+                        fromBlur = 0.dp, fromScale = 0.965f,
+                        fromOffsetYDp = 48f, durationMillis = 340
+                    )
                     .background(MaterialTheme.colorScheme.background)
                     .statusBarsPadding()
             ) {
@@ -329,66 +367,53 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                             .verticalScroll(rememberScrollState())
                     ) {
                         Spacer(Modifier.height(6.dp))
-                        AmountCard(amount = info.amountYuan, title = info.title)
-
-                        Spacer(Modifier.height(20.dp))
-                        SectionLabel(tr("订单信息"))
-                        InfoCard(
-                            userName = userName, userEmail = userEmail,
-                            itemTitle = info.title, orderNo = info.orderNo, ctx = ctx
+                        // 卡片错峰上浮（每级 55ms，14dp → 0，spring 几乎不弹）：金额 → 订单 → 支付方式 → 主按钮
+                        AmountCard(
+                            amount = info.amountYuan, title = info.title,
+                            modifier = Modifier.staggerEnter(index = 0, stepMillis = 55)
                         )
 
                         Spacer(Modifier.height(20.dp))
-                        SectionLabel(tr("支付方式"))
-                        MethodCard(
-                            wxOn = wxOn, aliOn = aliOn, selected = selected, busy = busy,
-                            onSelect = { brand ->
-                                if (!busy) {
-                                    selected = brand
-                                    errorText = ""
-                                    hintText = ""
+                        Column(Modifier.staggerEnter(index = 1, stepMillis = 55)) {
+                            SectionLabel(tr("订单信息"))
+                            InfoCard(
+                                userName = userName, userEmail = userEmail,
+                                itemTitle = info.title, orderNo = info.orderNo, ctx = ctx
+                            )
+                        }
+
+                        Spacer(Modifier.height(20.dp))
+                        Column(Modifier.staggerEnter(index = 2, stepMillis = 55)) {
+                            SectionLabel(tr("支付方式"))
+                            MethodCard(
+                                wxOn = wxOn, aliOn = aliOn, selected = selected, busy = busy,
+                                onSelect = { brand ->
+                                    if (!busy) {
+                                        selected = brand
+                                        errorText = ""
+                                        hintText = ""
+                                    }
                                 }
-                            }
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            tr("虚拟商品一经充值/开通即视为使用，不支持退款；付款前会再确认一次。"),
-                            fontSize = 11.sp, lineHeight = 16.sp,
-                            color = ink.copy(alpha = 0.45f),
-                            modifier = Modifier.padding(horizontal = V2.gutter + 6.dp)
-                        )
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                tr("虚拟商品一经充值/开通即视为使用，不支持退款；付款前会再确认一次。"),
+                                fontSize = 11.sp, lineHeight = 16.sp,
+                                color = ink.copy(alpha = 0.45f),
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+                        }
 
                         // ---------- 继续支付（大胶囊，accentDeep 底白字）----------
                         Spacer(Modifier.height(24.dp))
                         val canPay = !busy && !paidFired && info.orderNo.isNotBlank() && (wxOn || aliOn)
-                        Box(
-                            Modifier.fillMaxWidth()
-                                .padding(horizontal = V2.gutter)
-                                .height(50.dp)
-                                .clip(squircle(25.dp))
-                                .background(
-                                    if (canPay) V2.accentDeep else V2.accentDeep.copy(alpha = 0.45f)
-                                )
-                                .tapable(enabled = canPay) { continueTapped() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (busy) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp, color = Color.White
-                                    )
-                                }
-                                Text(
-                                    if (busy) tr("处理中…") else tr("继续支付"),
-                                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                            }
-                        }
+                        CashierPrimaryPill(
+                            text = if (busy) tr("处理中…") else tr("继续支付"),
+                            enabled = canPay, busy = busy,
+                            modifier = Modifier.staggerEnter(index = 3, stepMillis = 55)
+                                .padding(horizontal = V2.gutter),
+                            onClick = { continueTapped() }
+                        )
                         if (hintText.isNotBlank()) {
                             Spacer(Modifier.height(12.dp))
                             Text(
@@ -415,11 +440,25 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                     }
                 }
 
-                // ---------- 付款前请确认（notice sheet）----------
-                if (sheet == CashierSheet.NOTICE) {
-                    SheetScrim { sheet = CashierSheet.NONE }
+                // ---------- 遮罩：淡入淡出（任一 sheet 打开就显示，不再硬切出现）----------
+                AnimatedVisibility(
+                    visible = sheet != CashierSheet.NONE,
+                    modifier = Modifier.matchParentSize(),
+                    enter = fadeIn(animationSpec = tween<Float>(durationMillis = 220)),
+                    exit = fadeOut(animationSpec = tween<Float>(durationMillis = 160, easing = Motion.easeIn))
+                ) {
+                    SheetScrim { if (sheet != CashierSheet.NONE) sheet = CashierSheet.NONE }
+                }
+
+                // ---------- 付款前请确认（notice sheet）：从下往上弹簧滑入 + 淡入 ----------
+                AnimatedVisibility(
+                    visible = sheet == CashierSheet.NOTICE,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = sheetEnter,
+                    exit = sheetExit
+                ) {
                     Column(
-                        Modifier.align(Alignment.BottomCenter)
+                        Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                             .background(frostedSheetColor())
@@ -455,11 +494,12 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            // 整颗胶囊一起按压缩放：tapable 排最外层（底色跟着缩），不是只缩文字
                             Box(
                                 Modifier.weight(1f).height(50.dp)
+                                    .tapable { sheet = CashierSheet.NONE }
                                     .clip(squircle(25.dp))
-                                    .background(V2.buttonPlain)
-                                    .tapable { sheet = CashierSheet.NONE },
+                                    .background(V2.buttonPlain),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -469,29 +509,47 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                             }
                             Box(
                                 Modifier.weight(1f).height(50.dp)
-                                    .clip(squircle(25.dp))
-                                    .background(V2.accentDeep)
-                                    .tapable {
+                                    .tapable(enabled = !busy) {
+                                        // 确认支付：先收确认 sheet，再按当前选中的渠道去出码 / 唤起支付宝
                                         sheet = CashierSheet.NONE
                                         noticeDone = true
                                         proceed()
-                                    },
+                                    }
+                                    .clip(squircle(25.dp))
+                                    .background(
+                                        if (busy) V2.accentDeep.copy(alpha = 0.55f) else V2.accentDeep
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    tr("同意并支付"), fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold, color = Color.White
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (busy) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp, color = Color.White
+                                        )
+                                    }
+                                    Text(
+                                        tr("同意并支付"), fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold, color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // ---------- 二维码 / 已唤起微信（qr sheet）----------
-                if (sheet == CashierSheet.QR) {
-                    SheetScrim { sheet = CashierSheet.NONE }
+                // ---------- 二维码 / 已唤起微信（qr sheet）：同上，从下往上弹簧滑入 ----------
+                AnimatedVisibility(
+                    visible = sheet == CashierSheet.QR,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = sheetEnter,
+                    exit = sheetExit
+                ) {
                     Column(
-                        Modifier.align(Alignment.BottomCenter)
+                        Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                             .background(frostedSheetColor())
@@ -515,7 +573,7 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                             Text(
                                 tr("关闭"), fontSize = 14.sp, color = ink.copy(alpha = 0.6f),
                                 modifier = Modifier.tapable { sheet = CashierSheet.NONE }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                         Spacer(Modifier.height(16.dp))
@@ -527,6 +585,11 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                         LaunchedEffect(qrContent) {
                             bmp = if (qrContent.isBlank()) null
                                   else withContext(Dispatchers.IO) { qrBitmap(qrContent, 640) }
+                        }
+                        // 码面出图：0.9 倍 + 透明 → 1 倍淡入（弹簧收尾），别「啪」一下硬切出来
+                        val qrIn = remember(qrContent) { Animatable(0f) }
+                        LaunchedEffect(qrContent, bmp) {
+                            if (bmp != null) qrIn.animateTo(1f, iosSpring(damping = 0.86f, response = 0.36f))
                         }
                         // 码面外托一层浅玻璃（与 iOS CashierQRSheet 同观感），码本身保持纯白底好扫
                         Box(
@@ -540,7 +603,14 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                             val b = bmp
                             if (b != null) {
                                 Box(
-                                    Modifier.clip(squircle(18.dp)).background(Color.White)
+                                    Modifier
+                                        .graphicsLayer {
+                                            val v = qrIn.value
+                                            alpha = v.coerceIn(0f, 1f)
+                                            val s = 0.90f + 0.10f * v
+                                            scaleX = s; scaleY = s
+                                        }
+                                        .clip(squircle(18.dp)).background(Color.White)
                                         .padding(12.dp)
                                 ) {
                                     Image(
@@ -602,15 +672,41 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                         Spacer(Modifier.height(14.dp))
                         Box(
                             Modifier.fillMaxWidth().height(50.dp)
+                                .tapable(enabled = !checking) { checkNow(true) }
                                 .clip(squircle(25.dp))
-                                .background(V2.accentDeep)
-                                .tapable { checkNow(true) },
+                                .background(
+                                    if (checking) V2.accentDeep.copy(alpha = 0.7f) else V2.accentDeep
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (checking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp, color = Color.White
+                                    )
+                                }
+                                Text(
+                                    when {
+                                        checking -> tr("正在查询…")
+                                        left <= 0 -> tr("二维码已失效，刷新")
+                                        else -> tr("我已完成支付")
+                                    },
+                                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        // 手动查单的结果就地反馈（以前只写主页面 hint，被 sheet 盖住看不见）
+                        if (checkHint.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
                             Text(
-                                if (left <= 0) tr("二维码已失效，刷新") else tr("我已完成支付"),
-                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                checkHint, fontSize = 12.sp, lineHeight = 17.sp,
+                                color = V2.textSecondary, textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -627,6 +723,62 @@ private enum class PayBrand { WECHAT, ALIPAY }
 
 /** 同一时间只展示一个 sheet（notice / qr），避免互相顶掉（iOS `CashierSheet`）。*/
 private enum class CashierSheet { NONE, NOTICE, QR }
+
+/**
+ * 底部 sheet 进场：从屏幕下方整块托起（iOS `.spring(response: 0.42, dampingFraction: 0.86)`）
+ * + 同步淡入。用 spring 才有「托上来」的重量感，不再是 `if (...) Column` 那样硬切出现。
+ */
+private val sheetEnter: EnterTransition =
+    slideInVertically(
+        animationSpec = iosSpring<IntOffset>(damping = 0.86f, response = 0.42f)
+    ) { it } + fadeIn(animationSpec = tween<Float>(durationMillis = 180))
+
+/** 底部 sheet 退场：短促加速下滑 + 淡出（别拖泥带水）。*/
+private val sheetExit: ExitTransition =
+    slideOutVertically(
+        animationSpec = tween<IntOffset>(durationMillis = 220, easing = Motion.easeIn)
+    ) { it } + fadeOut(animationSpec = tween<Float>(durationMillis = 150))
+
+/**
+ * 收银台主按钮（深墨靛蓝大胶囊，白字 / 忙时转圈）。
+ *
+ * `tapable` 排最外层：按下时整颗胶囊（底 + 文案）一起缩到 0.94 再果冻回弹；
+ * 放在 `background` 后面的话只有文字会缩、底色不动，看着像没按到。禁用态同时降透明度并禁点。
+ */
+@Composable
+private fun CashierPrimaryPill(
+    text: String,
+    enabled: Boolean,
+    busy: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .tapable(enabled = enabled) { onClick() }
+            .clip(squircle(25.dp))
+            .background(if (enabled) V2.accentDeep else V2.accentDeep.copy(alpha = 0.45f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp, color = Color.White
+                )
+            }
+            Text(
+                text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+        }
+    }
+}
 
 /** iOS `.green` 的安卓近似（「安全支付」绿盾）。*/
 private val SafeGreen = Color(0xFF34A853)
@@ -653,9 +805,9 @@ private fun noRippleClick(onClick: () -> Unit): Modifier {
     return Modifier.clickable(interactionSource = src, indication = null, onClick = onClick)
 }
 
-/** 整页遮罩：点一下关掉当前 sheet。*/
+/** 整页遮罩：点一下关掉当前 sheet。（不带 BoxScope 接收者：要在 AnimatedVisibility 里也能直接调）*/
 @Composable
-private fun BoxScope.SheetScrim(onDismiss: () -> Unit) {
+private fun SheetScrim(onDismiss: () -> Unit) {
     Box(
         Modifier.fillMaxSize()
             .background(Color.Black.copy(alpha = 0.30f))
@@ -744,10 +896,11 @@ private fun CashierBackPill(title: String, onClick: () -> Unit) {
     val shape = squircle(20.dp)
     Row(
         Modifier.height(40.dp)
+            // tapable 排 clip 前面：整颗玻璃胶囊跟着按压一起缩（iOS 胶囊返回键手感）
+            .tapable(onClick = onClick)
             .clip(shape)
             .background(V2.cardLight.copy(alpha = 0.92f))
             .border(1.dp, V2.cardStroke, shape)
-            .tapable(onClick = onClick)
             .padding(start = 10.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -769,10 +922,11 @@ private fun CashierBackPill(title: String, onClick: () -> Unit) {
 private fun RefreshCircle(onClick: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     Box(
-        Modifier.size(40.dp).clip(CircleShape)
+        Modifier.size(40.dp)
+            .tapable(onClick = onClick)
+            .clip(CircleShape)
             .background(V2.cardLight.copy(alpha = 0.92f))
-            .border(1.dp, V2.cardStroke, CircleShape)
-            .tapable(onClick = onClick),
+            .border(1.dp, V2.cardStroke, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         RefreshGlyph(ink.copy(alpha = 0.75f), 18.dp)
@@ -825,9 +979,9 @@ private fun SectionLabel(text: String) {
 
 /** 金额区：`待支付总额` + ¥ 46sp 粗圆体金额 + 商品标题（accent）+ 安全支付（绿盾）。*/
 @Composable
-private fun AmountCard(amount: String, title: String) {
+private fun AmountCard(amount: String, title: String, modifier: Modifier = Modifier) {
     val ink = MaterialTheme.colorScheme.onSurface
-    V2Card(Modifier.padding(horizontal = V2.gutter), pad = 18.dp) {
+    V2Card(modifier.padding(horizontal = V2.gutter), pad = 18.dp) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(tr("待支付总额"), fontSize = 13.sp, color = V2.textSecondary)
             Spacer(Modifier.height(2.dp))
@@ -1002,24 +1156,42 @@ private fun BrandRow(brand: PayBrand, on: Boolean, enabled: Boolean, onClick: ()
 /** 单选圆点：选中 = accent 实心圆 + 白色对勾；未选 = 空心圆（`checkmark.circle.fill` / `circle`）。*/
 @Composable
 private fun SelectMark(on: Boolean, accent: Color, idle: Color) {
-    Canvas(Modifier.size(24.dp)) {
-        val w = size.width
-        val c = Offset(w / 2f, w / 2f)
-        if (on) {
+    // 切换渠道：空心圆淡出，实心圆 + 对勾从小到大弹出来（spring 轻微过冲）
+    val p by animateFloatAsState(
+        targetValue = if (on) 1f else 0f,
+        animationSpec = iosSpring(damping = 0.7f, response = 0.28f),
+        label = "selectMark"
+    )
+    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        // 未选：空心圆
+        Canvas(
+            Modifier.size(24.dp).graphicsLayer { alpha = (1f - p).coerceIn(0f, 1f) }
+        ) {
+            val w = size.width
+            drawCircle(
+                color = idle, radius = w * 0.42f, center = Offset(w / 2f, w / 2f),
+                style = Stroke(width = w * 0.075f)
+            )
+        }
+        // 选中：实心圆 + 白勾（整体从 0.6 倍弹到 1）
+        Canvas(
+            Modifier.size(24.dp).graphicsLayer {
+                alpha = p.coerceIn(0f, 1f)
+                val s = 0.6f + 0.4f * p
+                scaleX = s; scaleY = s
+            }
+        ) {
+            val w = size.width
+            val c = Offset(w / 2f, w / 2f)
             drawCircle(color = accent, radius = w * 0.46f, center = c)
-            val p = Path().apply {
+            val check = Path().apply {
                 moveTo(w * 0.28f, w * 0.52f)
                 lineTo(w * 0.44f, w * 0.68f)
                 lineTo(w * 0.72f, w * 0.36f)
             }
             drawPath(
-                p, Color.White,
+                check, Color.White,
                 style = Stroke(width = w * 0.105f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        } else {
-            drawCircle(
-                color = idle, radius = w * 0.42f, center = c,
-                style = Stroke(width = w * 0.075f)
             )
         }
     }

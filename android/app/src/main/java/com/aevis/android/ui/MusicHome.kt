@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.aevis.android.core.I18n.tr
 import com.aevis.android.core.LiveUpdate
 import com.aevis.android.core.MediaContext
+import com.aevis.android.core.MusicSourcePrefs
 import com.aevis.android.core.NeteaseAuth
 import com.aevis.android.data.Api
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +88,6 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val player = remember { android.media.MediaPlayer() }
-    val backdrop = rememberBackdropSource()
 
     var tab by remember { mutableIntStateOf(0) }
     var kw by remember { mutableStateOf("") }
@@ -115,6 +116,10 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
     var liked by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
+    var showSource by remember { mutableStateOf(false) }
+    // 音源配置版本号：切换后音乐页立刻重绘（当前曲库仅网易云已接入）
+    MusicSourcePrefs.version
+    val musicSource = MusicSourcePrefs.current
 
     fun parseSongs(obj: JSONObject?): List<Api.Track> {
         val arr = obj?.optJSONArray("tracks")
@@ -313,6 +318,19 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
         return
     }
 
+    if (showSource) {
+        MusicSourceSheet(
+            onClose = { showSource = false },
+            onChanged = { s ->
+                // 切音源即清空上一家的列表与队列，避免把旧曲库挂在新音源名下
+                hot = null; recPls = null; newSongs = null; search = null
+                queue = emptyList(); queueIdx = -1
+                note = if (s.ready) tr("已切换到%s", s.title)
+                       else tr("已选「%s」，曲库接入中，当前仍显示网易云内容", s.title)
+            }
+        )
+    }
+
     if (full) {
         val c = current
         if (c == null) full = false else {
@@ -341,6 +359,7 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
                 onLetra = { showLyrics = !showLyrics },
                 onCola = { showQueue = !showQueue },
                 onClose = { full = false; showLyrics = false; showQueue = false },
+                subtitle = listOf(c.album, musicSource.title).filter { it.isNotBlank() }.joinToString(" · "),
                 showLyrics = showLyrics,
                 showQueue = showQueue,
                 queueContent = {
@@ -385,9 +404,8 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
         return
     }
 
-    // ---------- 主页面 ----------
+    // ---------- 主页面（2026-12-27：精简玻璃，改苹果风白卡 + 发丝线）----------
     Box(Modifier.fillMaxSize().background(bg)) {
-        Box(Modifier.fillMaxSize().backdropSource(backdrop))
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
         ) {
@@ -400,16 +418,42 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
             }
             Text(tr("音乐"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = ink)
             Spacer(Modifier.weight(1f))
+            // 音源配置 / 切换入口（对齐 iOS 顶栏切换音源按钮）
+            Row(
+                Modifier.clip(squircle(16.dp))
+                    .background(V2.cardLight)
+                    .border(0.8.dp, V2.cardStroke, squircle(16.dp))
+                    .tapable { showSource = true }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape)
+                    .background(Color(musicSource.colorHex)))
+                Spacer(Modifier.width(5.dp))
+                Text(musicSource.title, fontSize = 11.5.sp, color = ink,
+                    fontWeight = FontWeight.Medium)
+                Spacer(Modifier.width(2.dp))
+                Text("⌄", fontSize = 11.sp, color = ink.copy(alpha = 0.45f))
+            }
+            Spacer(Modifier.width(6.dp))
             if (NeteaseAuth.loggedIn(ctx)) {
                 Text(NeteaseAuth.nickName(ctx).ifEmpty { "已登录" }, fontSize = 11.5.sp, color = accent,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.1f))
+                    modifier = Modifier.clip(squircle(16.dp)).background(accent.copy(alpha = 0.1f))
                         .tapable { tab = 2 }.padding(horizontal = 10.dp, vertical = 5.dp))
             } else {
                 Text("登录", fontSize = 11.5.sp, color = accent,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.1f))
+                    modifier = Modifier.clip(squircle(16.dp)).background(accent.copy(alpha = 0.1f))
                         .tapable { showLogin = true }.padding(horizontal = 10.dp, vertical = 5.dp))
             }
+        }
+        // 诚实状态：选了尚未接入的音源，如实说明曲库仍来自网易云，不把歌伪装成别家
+        if (!musicSource.ready) {
+            Text(
+                tr("已选「%s」，安卓端曲库接入中，当前仍显示网易云内容", musicSource.title),
+                fontSize = 11.sp, color = V2.textSecondary,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            )
         }
 
         // 分段 tab（玻璃胶囊 + 滑动指示器，跟 Dock 一样滑过去）
@@ -418,7 +462,9 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
             val off by animateDpAsState(targetValue = itemW * tab, label = "tabOff")
             Box(
                 Modifier.fillMaxWidth().height(42.dp)
-                    .glass(backdrop, playerGlass(true, 21.dp))
+                    .clip(squircle(14.dp))
+                    .background(V2.cardLight)
+                    .border(1.dp, V2.cardStroke, squircle(14.dp))
             ) {
                 Box(
                     Modifier.offset(x = off).width(itemW).fillMaxHeight().padding(3.dp)
@@ -495,7 +541,10 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
                     }
                     1 -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f).glass(backdrop, playerGlass(true, 22.dp)).padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            Box(Modifier.weight(1f).clip(squircle(14.dp))
+                                .background(V2.cardLight)
+                                .border(1.dp, V2.cardStroke, squircle(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 11.dp)) {
                                 if (kw.isEmpty()) Text("搜歌名 / 歌手", fontSize = 13.5.sp, color = ink.copy(alpha = 0.35f))
                                 BasicTextField(kw, { kw = it }, textStyle = TextStyle(fontSize = 13.5.sp, color = ink), singleLine = true, modifier = Modifier.fillMaxWidth())
                             }
@@ -590,7 +639,10 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
             val showBar by animateFloatAsState(if (c != null) 1f else 0f, label = "mini")
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                    .glass(backdrop, playerGlass(true, 26.dp)).tapable { full = true }
+                    .clip(squircle(16.dp))
+                    .background(V2.cardLight)
+                    .border(1.dp, V2.cardStroke, squircle(16.dp))
+                    .tapable { full = true }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -664,20 +716,15 @@ private fun parseLrc(lrc: String): List<Pair<Int, String>> {
 private fun fmtTime(ms: Int): String =
     String.format("%02d:%02d", ms / 60000, (ms / 1000) % 60)
 
-/** 一起听隐藏上下文：播放描述 + 整首带时间戳歌词 + 当前句（前后各一句）。 */
+/**
+ * 一起听 / 聊天共享的当前播放摘要（2026-12-27 精简）。
+ * 旧版把整首带时间戳歌词（最多 4000 字）塞进 `MediaContext`，既拖慢逐句刷新，
+ * 又让聊天侧拿到一大坨噪声。现在只给「歌名 - 歌手 · 进度 + 当前一句」。
+ */
 private fun buildDetail(t: Api.Track, lines: List<Pair<Int, String>>, idx: Int, posMs: Int): String {
-    val sb = StringBuilder()
-    sb.append("歌名：${t.name} - ${t.artist}（${fmtTime(posMs)} / ${fmtTime(t.durationMs)}）\n")
-    if (lines.isEmpty()) {
-        sb.append("（暂无歌词）")
-        return sb.toString()
-    }
-    sb.append("整首歌（带时间戳）：\n")
-    lines.take(150).forEach { sb.append("[${fmtTime(it.first)}] ${it.second}\n") }
+    val base = "${t.name} - ${t.artist}（${fmtTime(posMs)} / ${fmtTime(t.durationMs)}）"
+    if (lines.isEmpty()) return base
     val i = idx.coerceIn(0, lines.size - 1)
-    val from = maxOf(0, i - 1)
-    val to = minOf(lines.size - 1, i + 1)
-    sb.append("【当前正在播放的歌词】\n")
-    for (j in from..to) sb.append((if (j == i) ">> " else "   ") + "[${fmtTime(lines[j].first)}] ${lines[j].second}\n")
-    return sb.toString().take(4000)
+    val line = lines[i].second
+    return if (line.isBlank()) base else "$base · 歌词：${line.take(80)}"
 }

@@ -318,7 +318,7 @@ private fun buildItems(ctx: Context): List<PermItem> {
             }
         ),
         PermItem(
-            "overlay", "悬浮窗", "通话、一起听时的小窗",
+            "overlay", "悬浮窗", "通话、音乐播放时的小窗",
             R.drawable.ic_row_layers,
             null,
             { c -> runCatching { Settings.canDrawOverlays(c) }.getOrDefault(false) },

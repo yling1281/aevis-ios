@@ -98,6 +98,19 @@ object BackgroundStore {
     )
 
     /**
+     * 纯色预设（2026-12-27 新增，索引复用 `ChatPrefs.bgPreset`）。
+     * 第 0 项 `null` = 跟随主题默认底色，后面五项都是 Aevis 苹果风浅色，保证深色文字可读。
+     */
+    val solidPresets: List<Color?> = listOf(
+        null,
+        Color(0xFFF7F5F0),
+        Color(0xFFEAEDF4),
+        Color(0xFFF2F0FA),
+        Color(0xFFEDF4F0),
+        Color(0xFFFBF1E9)
+    )
+
+    /**
      * 渲染背景。`ver` 只在换图时变，用来触发 recomposition。
      */
     @Composable
@@ -138,12 +151,13 @@ object BackgroundStore {
                             .background(Brush.linearGradient(c))
                     )
                 }
-                // 纯色（默认）：**跟主题走**（2026-11-16）。
-                // 以前写死 `Color(0xFFF6F3EC)`（米白），结果深色主题下聊天页是米白底 +
-                // 半透明白气泡 + 白字 —— 白底白字，等于没做深色模式。
+                // 纯色：第 0 项跟随主题底色，其余用 `solidPresets[preset]`（2026-12-27）。
                 else -> Box(
                     Modifier.fillMaxSize()
-                        .background(androidx.compose.material3.MaterialTheme.colorScheme.background)
+                        .background(
+                            solidPresets.getOrElse(preset) { null }
+                                ?: androidx.compose.material3.MaterialTheme.colorScheme.background
+                        )
                 )
             }
             // 遮罩：图太亮时压暗，文字才看得清。

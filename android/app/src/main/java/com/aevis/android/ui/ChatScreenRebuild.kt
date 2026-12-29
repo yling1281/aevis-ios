@@ -184,6 +184,61 @@ internal fun liveChatHistory(pid: String, fallback: List<Api.Msg>): List<Api.Msg
     return merged.takeLast(ctxLimitOf())
 }
 
+/**
+ * 聊天气泡进场账本（2026-12-27 重做，对齐 iOS `ChatView.poppedIDs`）。
+ *
+ * iOS 用 `Msg.id` 记「已弹过」；Android 的 `Api.Msg` **没有 id 字段**，这里用
+ * 「msgs 里的绝对下标 + 已结算条数」认新消息：
+ *  · `loaded` 第一次为 true 时拿到的那一批 = 历史消息 → 只记基线（[settled]），一条都不播
+ *    （旧版 `remember { msgs.indices… }` 首帧 msgs 还是空表 → 历史全被当成新消息）；
+ *  · 之后 msgs 变长（发送 / AI 拆条逐条 pushOut / 表情图 / 浮窗或主动消息写盘后重读）
+ *    → 超过基线的下标全部进 `pending`，气泡首次组合时 [claim] 领走；
+ *  · msgs 变短（`resend` 截断 / 清空）或换成另一条列表 → 清空 pending、重定基线，不回放旧消息；
+ *  · [claim] 是一次性的：领过就删 —— 滚出屏再滚回来 / 「加载更早」翻出旧下标都领不到。
+ *
+ * 不是 Compose state：只在组合期同步读写，不触发重组、不额外分配可观察对象。
+ */
+private class ChatPopBook {
+    /** 已结算的消息条数（<0 = 还没拿到首次加载）；`0 until settled` 一律算历史。*/
+    private var settled = -1
+    /** 上次结算的 msgs 引用（同一引用重复进来直接 return，保住 pending）。*/
+    private var seen: List<Api.Msg>? = null
+    /** 本次新到那批的末尾下标（不含），用来算同批错峰档位。*/
+    private var batchEnd = -1
+    /** 新到、还没被气泡领走的下标。*/
+    private val pending = HashSet<Int>()
+
+    /** 由 ChatScreen 在 LazyColumn 之前调用：把这次 msgs 的变化结算成待领取的新到下标。*/
+    fun settle(msgs: List<Api.Msg>, loaded: Boolean) {
+        if (!loaded) return
+        if (msgs === seen) return
+        seen = msgs
+        pending.clear()
+        batchEnd = -1
+        val n = msgs.size
+        when {
+            settled < 0 -> settled = n                 // 首次加载：整批都是历史
+            n > settled -> {                           // 末尾追加：这一段是新到的
+                for (i in settled until n) pending.add(i)
+                batchEnd = n
+                settled = n
+            }
+            n < settled -> settled = n                 // 截断 / 清空：不回放
+        }
+    }
+
+    /**
+     * 气泡首次组合时来领名额：
+     *  · ≥ 0：本次新到的消息，返回值 = 同批里「离末尾第几条」（0 = 最新那条，立即弹；
+     *         越早到的越晚 55ms 起步，最多叠 3 档，与 iOS `popSlot` 同口径）；
+     *  · -1：历史消息 / 滚动复用 / 翻出的旧消息，不播进场。
+     */
+    fun claim(absIndex: Int): Int {
+        if (!pending.remove(absIndex)) return -1
+        return (batchEnd - 1 - absIndex).coerceIn(0, 3)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
@@ -687,13 +742,17 @@ fun ChatScreen(
             }
 
             // ── 消息列表 ──────────────────────────────────────────────────
-            // 已"弹"过的消息。`Api.Msg` **没有 id 字段**（只有 role/content/who/img/skip/quote），
-            // 所以这里用「在 msgs 里的绝对下标」当身份：列表只在末尾追加
-            // （`resend` 会截断重发，属于可接受的例外），下标是稳定的。
-            // 首帧把已有下标全塞进去，之后只有新出现的下标才播进场动效；
-            // 滚动出屏再回来（重新 compose）时命中集合，一帧都不播。
+            // 进场动效账本（2026-12-27 重做，对齐 iOS `ChatView.poppedIDs`）：
+            // 旧版 `poppedIds = remember { msgs.indices… }` 是坏的 —— 首帧 msgs 还是空表
+            // （消息在 :403 的 LaunchedEffect 里异步读盘），预置出来是个空集合，历史消息
+            // 全被当成「新消息」；而且同一方连发被 `prevSameSide` 拦掉（见下）。
+            // 现在：`popBook` 每帧在 LazyColumn 之前结算「这次 msgs 里哪些下标是新到的」
+            // （首次加载 = 历史，一条都不播；之后只在末尾追加的才发名额），条目首次组合时
+            // `claim` 领走名额并锁进 `remember(absIndex)` —— 每条新消息都播，历史 / 滚动复用 /
+            // 「加载更早」翻出来的旧消息一律领不到。
             val renderOffset = msgs.size - render.size
-            val poppedIds = remember { msgs.indices.mapTo(mutableSetOf<Int>()) { it } }
+            val popBook = remember(pid) { ChatPopBook() }
+            popBook.settle(msgs, loaded)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -728,12 +787,15 @@ fun ChatScreen(
                 }
                 itemsIndexed(render) { index, m ->
                     val mine = m.role == "user"
-                    // 只有"第一次见到这个下标"才弹：`add` 返回 true 表示新插入。
-                    // `render` 是 `msgs.takeLast(shown)` 的切片，所以要加上 `renderOffset`
-                    // 才是 msgs 里的绝对下标。历史消息首帧已预置 → add 返回 false；
-                    // 滚动把它们移出再移回（重新 compose）时同样返回 false。
+                    // 进场名额：`render` 是 `msgs.takeLast(shown)` 的切片，要加上 `renderOffset`
+                    // 才是 msgs 里的绝对下标。首次组合时向账本领一次：
+                    //   ≥0 → 本次新到的消息（值 = 同批里离末尾第几条，用来错峰，见 BubblePopIn）；
+                    //   -1 → 历史消息 / 滚动复用 / 「加载更早」翻出来的旧消息，不播。
+                    // `remember(absIndex)` 把它锁在这一行上：之后父级怎么重组都不会改判，
+                    // 滚出屏重新组合时账本里已无名额 → 不会重播。
                     val absIndex = renderOffset + index
-                    val isNew = remember(absIndex) { poppedIds.add(absIndex) }
+                    val popSlot = remember(absIndex) { popBook.claim(absIndex) }
+                    val isNew = popSlot >= 0
                     // 逐字气泡：只对「新到的 AI 回复」生效，历史消息一次性画全。
                     // visibleLen = -1 表示不截断（chatAnnotated 的既有语义）。
                     val animateTyping = isNew && !mine && m.img.isBlank() &&
@@ -762,10 +824,9 @@ fun ChatScreen(
                         mine -> avatarMode == 0
                         else -> avatarMode != 2
                     }
-                    // 2026-12-12：同一方连续多条（机器人分段发 5 句）不再逐条做进场动效 ——
-                    // 5 次淡入+位移看着很吵。只有「换了说话人」的第一条才动。
-                    val prevSameSide = index > 0 &&
-                        (render[index - 1].role == "user") == mine
+                    // 2026-12-27：删掉旧的 `prevSameSide` 拦截 —— 以前同一方连发（微信模式一轮回复
+                    // 被拆成 3–8 条 assistant 逐条 pushOut）只有换说话人的第一条弹，后面全部硬切。
+                    // 现在跟 iOS 一样**每条新到的气泡都播**，同批到达靠 popSlot 错峰。
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
@@ -779,8 +840,8 @@ fun ChatScreen(
                         // 气泡进场（2026-12-27 对齐 iOS ChatView.BubblePopIn）：
                         // opacity 0→1 + scale 0.86→1（锚点贴朝头像的内侧下角）+ 12dp 位移（我方右下来、
                         // 对方左下来），弹簧 `.spring(response: 0.42, dampingFraction: 0.72)`；按下再缩 0.97。
-                        // 同一方连发不播（见 prevSameSide），历史消息 / 滚动复用不播。
-                        BubblePopIn(animate = isNew && !prevSameSide, mine = mine) {
+                        // 每条新到的消息都播（不再按同侧连发拦），历史消息 / 滚动复用不播（animate=false）。
+                        BubblePopIn(animate = isNew, mine = mine, slot = popSlot) {
                             val shape = bubbleShape(mine)
                             if (m.call.isNotEmpty()) {
                                 // 2026-12-19：通话记录气泡（对齐 iOS CallRecordBubble）——点一下重拨
@@ -1368,22 +1429,31 @@ private val toastExit: ExitTransition =
  * iOS 原版（ChatView.swift:3863-3908 / :3914-3926）：
  *  · 进场：opacity 0→1、scale 0.86→1（锚点贴朝头像的内侧下角：我方 bottomTrailing，对方 bottomLeading）、
  *    12pt 位移（我方从右下、对方从左下抬上来），弹簧 `.spring(response: 0.42, dampingFraction: 0.72)`；
+ *    同批到达的多条按 `popSlot`（离末尾第几条）错峰 55ms、最多叠 3 档，一条条「弹」出来；
  *  · 按压：`.scaleEffect(pressed ? 0.97 : 1)` + `.spring(response: 0.2, dampingFraction: 0.8)`，
  *    用 `simultaneousGesture` 旁听，不抢列表滚动 —— Android 这边用 [pressFeedback]（Initial pass 只看不吞）。
  *
- * `animate = false`（历史消息 / 滚动复用 / 同一方连发）时直接是终态，一帧都不播；
- * `motionEnabled()` 关闭时同样直接到位。缩放 / 位移 / 透明度都只在 `graphicsLayer` 绘制阶段读，
- * 弹簧跑起来不触发重组。
+ * `animate = false`（历史消息 / 滚动复用）时直接是终态，一帧都不播；
+ * `motionEnabled()` 关闭时同样直接到位。
+ * 「播不播」在首次组合时锁存进 `play` —— 之后父级重组、`animate` 变成 false 也不会打断
+ * 正在跑的弹簧（旧版 `else if (!animate) p.snapTo(1f)` 会把播到一半的气泡直接拍到终态硬切）。
+ * 缩放 / 位移 / 透明度都只在 `graphicsLayer` 绘制阶段读，弹簧跑起来不触发重组。
  */
 @Composable
-private fun BubblePopIn(animate: Boolean, mine: Boolean, content: @Composable () -> Unit) {
+private fun BubblePopIn(animate: Boolean, mine: Boolean, slot: Int = 0, content: @Composable () -> Unit) {
     val on = motionEnabled()
+    // 只在首次组合时决定播不播，并锁住：不随之后的重组变化中断 / 重来。
+    val play = remember { animate && on }
     // 0 = 刚出现，1 = 落定；damping 0.72 会有一点点过冲（约 3.8%），alpha 夹到 [0,1]。
-    val p = remember { Animatable(if (animate && on) 0f else 1f) }
-    LaunchedEffect(animate, on) {
-        if (animate && on && p.value < 1f) {
+    val p = remember { Animatable(if (play) 0f else 1f) }
+    LaunchedEffect(play, on) {
+        if (play && on) {
+            // iOS 同款错峰：同批到的多条，离末尾越远越晚起步（最多 3 档 × 55ms）。
+            // 等待期间 p 停在 0（透明），但气泡已占好 layout 位置，不会引起列表跳动。
+            val wait = slot.coerceIn(0, 3) * 55L
+            if (wait > 0) delay(wait)
             p.animateTo(1f, iosSpring(damping = 0.72f, response = 0.42f))
-        } else if (!animate || !on) {
+        } else {
             p.snapTo(1f)
         }
     }
