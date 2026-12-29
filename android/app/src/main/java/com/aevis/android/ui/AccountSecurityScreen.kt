@@ -58,8 +58,7 @@ fun AccountSecurityScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
         if (r != null) ids = r.platforms
     }
 
-    // 头像只存本机（aevis_local_avatar/mine），云端不存；和「设置」页用户卡同一口径
-    val localAvatar = mineLocalAvatar(ctx)
+    // 头像只存本机（local://），Avatar 直接解析；和「设置」页用户卡同一口径
     val mail = me?.email?.takeIf { it.isNotBlank() } ?: Api.email()
     val uid = me?.uid?.takeIf { it.isNotBlank() } ?: Api.uid()
     val displayName = me?.nickname?.takeIf { it.isNotBlank() }
@@ -82,7 +81,7 @@ fun AccountSecurityScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             // ---------- 当前账号 ----------
             V2Card(Modifier.padding(horizontal = V2.gutter)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(localAvatar.ifBlank { me?.avatar.orEmpty() }, displayName, 52.dp)
+                    Avatar(me?.avatar.orEmpty(), displayName, 52.dp)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
