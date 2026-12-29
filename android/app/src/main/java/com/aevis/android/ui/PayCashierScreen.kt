@@ -133,6 +133,10 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
     var sheet by remember(info.orderNo) { mutableStateOf(CashierSheet.NONE) }
     var qrTitle by remember(info.orderNo) { mutableStateOf("扫码支付") }
     var qrContent by remember(info.orderNo) { mutableStateOf("") }
+    /** 服务端直出的小程序码 / 静态码图 URL：非空时直接显示图片，不拿 zxing 再编码一遍。 */
+    var qrImageUrl by remember(info.orderNo) { mutableStateOf("") }
+    /** true = 已拉起微信 App，码面显示微信图标占位（区别于码图加载中）。 */
+    var qrLaunched by remember(info.orderNo) { mutableStateOf(false) }
     var qrTip by remember(info.orderNo) { mutableStateOf("") }
     var errorText by remember(info.orderNo) { mutableStateOf("") }
     var hintText by remember(info.orderNo) { mutableStateOf("") }
@@ -173,12 +177,24 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
             busy = false
             if (r == null) { fail(tr("网络错误，请重试")); return@launch }
             if (!r.ok) { fail(r.msg.ifBlank { tr("暂时无法生成付款码，请稍后重试") }); return@launch }
-            val content = r.qrcode.trim()
+            // 小程序码 / 静态码图：服务端只给图片 URL，直接显示这张图，别把 URL 当文本编码
+            if (r.isImageQr && r.displayQr.isNotBlank()) {
+                qrTitle = tr("微信扫码支付")
+                qrImageUrl = r.displayQr.trim()
+                qrContent = ""
+                qrLaunched = false
+                qrTip = tr("这是微信支付小程序码，截图后在微信「扫一扫 → 相册」识别，或用另一台手机扫")
+                sheet = CashierSheet.QR
+                return@launch
+            }
+            val content = r.qrPayload.ifBlank { r.qrcode }.trim()
             if (content.startsWith("weixin:", ignoreCase = true)) {
                 // 拉起微信成功 → 去微信付；没拉起（没装 / 被系统拦）也如实说，别谎称「已打开」
                 val opened = tryOpenExternal(ctx, content)
                 qrTitle = tr("微信扫码支付")
                 qrContent = ""
+                qrImageUrl = ""
+                qrLaunched = opened
                 qrTip = if (opened) tr("已在微信里为你打开付款页，付完回到这里会自动确认到账")
                         else tr("请打开微信继续付款，付完回到这里会自动确认到账")
                 sheet = CashierSheet.QR
@@ -187,6 +203,8 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
             if (content.isNotEmpty()) {
                 qrTitle = tr("微信扫码支付")
                 qrContent = content
+                qrImageUrl = ""
+                qrLaunched = false
                 qrTip = tr("截图后到微信「扫一扫 → 相册」识别，或用另一台手机扫这个码")
                 sheet = CashierSheet.QR
                 return@launch
@@ -221,6 +239,8 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                 busy = false
                 qrTitle = tr("支付宝扫码支付")
                 qrContent = r.payUrl
+                qrImageUrl = ""
+                qrLaunched = false
                 qrTip = r.msg.ifBlank { tr("支付宝今日额度已用完，请扫码付款") }
                 sheet = CashierSheet.QR
                 return@launch
@@ -250,10 +270,21 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
             busy = false
             val fbMsg = tr("没能唤起支付宝，已改用扫码")
             if (fb != null && fb.ok) {
-                val content = fb.qrcode.trim()
+                if (fb.isImageQr && fb.displayQr.isNotBlank()) {
+                    qrTitle = tr("支付宝扫码支付")
+                    qrImageUrl = fb.displayQr.trim()
+                    qrContent = ""
+                    qrLaunched = false
+                    qrTip = fbMsg
+                    sheet = CashierSheet.QR
+                    return@launch
+                }
+                val content = fb.qrPayload.ifBlank { fb.qrcode }.trim()
                 if (content.isNotEmpty()) {
                     qrTitle = tr("支付宝扫码支付")
                     qrContent = content
+                    qrImageUrl = ""
+                    qrLaunched = false
                     qrTip = fbMsg
                     sheet = CashierSheet.QR
                     return@launch
@@ -578,17 +609,23 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                         }
                         Spacer(Modifier.height(16.dp))
 
-                        // 码面：后台把内容捻成位图（主线程只做一次 remember）
-                        var bmp by remember(qrContent) {
+                        // 码面：小程序码图片直出，或把真实码内容本地画成二维码
+                        val qrKey = qrContent.ifBlank { qrImageUrl }
+                        var bmp by remember(qrKey) {
                             mutableStateOf<android.graphics.Bitmap?>(null)
                         }
-                        LaunchedEffect(qrContent) {
-                            bmp = if (qrContent.isBlank()) null
-                                  else withContext(Dispatchers.IO) { qrBitmap(qrContent, 640) }
+                        LaunchedEffect(qrKey) {
+                            bmp = when {
+                                qrImageUrl.isNotBlank() ->
+                                    withContext(Dispatchers.IO) { Api.fetchImage(qrImageUrl, 640) }
+                                qrContent.isNotBlank() ->
+                                    withContext(Dispatchers.IO) { qrBitmap(qrContent, 640) }
+                                else -> null
+                            }
                         }
                         // 码面出图：0.9 倍 + 透明 → 1 倍淡入（弹簧收尾），别「啪」一下硬切出来
-                        val qrIn = remember(qrContent) { Animatable(0f) }
-                        LaunchedEffect(qrContent, bmp) {
+                        val qrIn = remember(qrKey) { Animatable(0f) }
+                        LaunchedEffect(qrKey, bmp) {
                             if (bmp != null) qrIn.animateTo(1f, iosSpring(damping = 0.86f, response = 0.36f))
                         }
                         // 码面外托一层浅玻璃（与 iOS CashierQRSheet 同观感），码本身保持纯白底好扫
@@ -620,7 +657,8 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                                         modifier = Modifier.size(220.dp)
                                     )
                                 }
-                            } else if (qrContent.isNotBlank()) {
+                            } else if (qrKey.isNotBlank() || !qrLaunched) {
+                                // 小程序码图片还在加载（或已拉起微信但未确认），别误显示成微信图标
                                 Box(
                                     Modifier.size(220.dp).clip(squircle(18.dp))
                                         .background(V2.wellLight),
@@ -655,8 +693,8 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                         )
 
                         // 二维码倒计时（5 分钟），最后 1 分钟变红
-                        var left by remember(qrContent, qrTitle) { mutableIntStateOf(300) }
-                        LaunchedEffect(qrContent, qrTitle) {
+                        var left by remember(qrKey, qrTitle) { mutableIntStateOf(300) }
+                        LaunchedEffect(qrKey, qrTitle) {
                             while (left > 0) {
                                 delay(1000)
                                 left -= 1

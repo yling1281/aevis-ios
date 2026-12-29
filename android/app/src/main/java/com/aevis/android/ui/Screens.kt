@@ -816,14 +816,15 @@ fun Shell(onSignOut: () -> Unit) {
     // 只吞返回键、不做事：根状态下 `lastSub == null` → `exiting` 恒为 false，
     // 根页面的"返回即退出 App"行为一点没变。
     // 115：系统返回也走 `goBack()` —— 一级一级退，不会原地打转，也不会顺手记新的一层。
-    BackHandler(enabled = sub != null || exiting) {
+    // 音乐全屏播放时 Dock 隐藏、系统返回键交给播放页逐层退（先收播放页，不退 tab）
+    BackHandler(enabled = (sub != null || exiting) && !MusicPlayerFull.active) {
         if (sub != null) goBack()
     }
 
     // 2026-12-12：从 `by` 改成显式持有 State —— 只有这样才能把 `openState.value`
     // 交给 `depthBlur` 的 progress lambda（deferred read，不触发重组）。
     val openState = animateFloatAsState(
-        targetValue = if (sub != null) 1f else 0f,
+        targetValue = if (sub != null && !MusicPlayerFull.active) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 320f),
         label = "pageOpen"
     )
@@ -860,6 +861,8 @@ fun Shell(onSignOut: () -> Unit) {
                     // 2026-12-03：QQ 接入是**独立页**。用户原话：「点 QQ 接入下面那个
                     // Doc 栏居然还在，这不是单独的吗」—— 进这一页就把 Dock 收起来。
                     if (sub?.startsWith("qqbind") == true) return@dock
+                    // 音乐全屏播放（点 Dock 音乐 → 点歌播放）时真隐藏 Dock，退出全屏自动恢复。
+                    if (MusicPlayerFull.active) return@dock
                     // iOS 的**悬浮胶囊 Dock**。
                     // 2026-11-14 用户：「下面那个圆圈拉长一点」「下面那个 Dock 栏可以拉长一点」——
                     // 通栏底栏 + 细分割线是最"安卓"的两个特征，所以改成：
@@ -1579,7 +1582,7 @@ private fun SubPageHost(
         // 可导入多个、可删、换完全 App 立刻生效（`FontStore.version` 在 MainActivity 根节点订阅）。
         route == "font" -> FontSettingsScreen(onBack = back)
         route == "models" -> FeatureGate("modelStatus", back) { ModelScreen(onBack = back) }
-        route == "wxbind" -> WxBindScreen(onBack = back)
+        route == "hongguo" -> HongguoScreen(onBack = back)
         // 2026-11-28：QQ 接入（扫码出六位码 → QQ 会话内发码确认 → 自动变已绑定）
         // 2026-12-11：页内「可用工具」那行跳全局工具页（工具不分机器人）
         route == "qqbind" -> QQBindScreen(onBack = back, onOpenTools = { go("tools") })
@@ -2047,6 +2050,8 @@ private fun HomeTab(
             .verticalScroll(rememberScrollState())
             .padding(bottom = bottomInset + 28.dp)   // 180：16 → 28，最后一行与 Dock 至少留 20dp
     ) {
+        // 顶部留白：状态栏下面先空出一段，头像与「今天想聊点什么？」整体下移，不贴着状态栏
+        Spacer(Modifier.height(28.dp))
 
         // ---------- 顶部问候（2026-12-19 回 iOS HomeView.greeting） ----------
         // 头像在左（点开个人资料）、昵称 18sp 粗体 +「今天想聊点什么？」、
@@ -2336,6 +2341,10 @@ private fun HomeTab(
             }
             if (Api.featureEnabled("music")) {
                 serviceItems.add(HomeServiceItem("music", tr("音乐"), R.drawable.ic_row_music, dog = DogIcon.Music) { onOpenPage("music") })
+            }
+            // 红果短剧（对齐 iOS HomeView.swift）：后台没配 hongguo 开关时默认显示，下发 false 可下架
+            if (Api.featureEnabledOrTrue("hongguo")) {
+                serviceItems.add(HomeServiceItem("hongguo", tr("红果短剧"), R.drawable.ic_play, dog = DogIcon.variant("hongguo")) { onOpenPage("hongguo") })
             }
             if (Api.featureEnabled("member")) {
                 serviceItems.add(HomeServiceItem("member", tr("会员"), R.drawable.ic_row_persona, dog = DogIcon.Member) { onOpenPage("mall") })

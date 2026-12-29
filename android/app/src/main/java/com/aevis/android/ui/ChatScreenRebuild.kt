@@ -149,6 +149,9 @@ private const val MIN_CTX_MSGS = 20
 /** 进程内只补拉一次 `/v1/me`（本地缓存里没有头像时）。*/
 private var meAvatarFetched = false
 
+/** 气泡长按动作表的一行：`danger` = 红色（删除 / 撤回）。*/
+private data class BubbleAction(val label: String, val danger: Boolean, val run: () -> Unit)
+
 internal fun ctxLimitOf(): Int = maxOf(ChatPrefs.ctxWindow, MIN_CTX_MSGS)
 
 /** 「星期五」这种中文星期，拿不到就空串。*/
@@ -281,6 +284,36 @@ fun ChatScreen(
     var packs by remember(pid) { mutableStateOf<List<Api.EmojiPack>>(emptyList()) }
     var speechHint by remember(pid) { mutableStateOf("") }
     var listening by remember(pid) { mutableStateOf(false) }
+
+    // ── 气泡长按菜单 / 引用回复 / 轻提示 ────────────────────────────────
+    // `Api.Msg` 没有 id，用 msgs 里的绝对下标定位（菜单打开期间列表只会追加，下标稳定）。
+    var msgMenu by remember(pid) { mutableStateOf<Pair<Int, Api.Msg>?>(null) }
+    // 输入栏上方的引用条；发送时写进 Api.Msg.quote（loadConv/saveConv 已持久化 `"q"`）。
+    var pendingQuote by remember(pid) { mutableStateOf("") }
+    var toast by remember(pid) { mutableStateOf("") }
+    var toastSeq by remember(pid) { mutableIntStateOf(0) }
+    fun showToast(s: String) { toast = s; toastSeq++ }
+    LaunchedEffect(toastSeq) {
+        if (toast.isNotBlank()) {
+            delay(1800L)
+            toast = ""
+        }
+    }
+    /** 一条消息用于「复制 / 引用」的文本（表情图用正文占位如 `[表情]`）。*/
+    fun menuText(m: Api.Msg): String {
+        val t = m.content.trim()
+        if (t.isNotEmpty()) return t
+        return if (m.img.isNotEmpty()) "[表情]" else ""
+    }
+    /** 删除 / 撤回：从当前会话移除并落盘（saveConv 自带云备份节流推送）。*/
+    fun removeMessageAt(idx: Int, recalled: Boolean) {
+        if (idx !in msgs.indices) return
+        val after = msgs.filterIndexed { i, _ -> i != idx }
+        msgs = after
+        Api.saveConv(pid, after)
+        msgMenu = null
+        showToast(if (recalled) "已撤回（仅本地）" else "已删除")
+    }
 
     // 角色级外观设置：uiVersion 变了就重组，设置页改完返回立刻生效。
     val uiVer = ChatPrefs.uiVersion
@@ -540,7 +573,9 @@ fun ChatScreen(
         focus.clearFocus()
         kickInputBar()          // 发送瞬间输入条 0.98 → 1 回弹（iOS inputBounce）
         stickBottom = true
-        val withUser = msgs + Api.Msg("user", text)
+        // 长按「引用回复」带的引用快照随这条消息一起落盘（Api.Msg.quote → "q"）
+        val withUser = msgs + Api.Msg("user", text, quote = pendingQuote)
+        pendingQuote = ""
         msgs = withUser
         Api.saveConv(pid, withUser)
         scrollTick++
@@ -849,10 +884,15 @@ fun ChatScreen(
                                 val status = runCatching {
                                     org.json.JSONObject(m.call).optString("status")
                                 }.getOrNull()?.takeIf { it.isNotBlank() } ?: m.content
+                                // pressScale 内部就是 combinedClickable：单击仍重拨，
+                                    // 长按弹气泡动作表；pressScale 排在 clip/background 之前整块缩放。
                                 Row(
-                                    Modifier.clip(shape)
+                                    Modifier.pressScale(
+                                        scale = 0.985f, response = 0.2f, damping = 0.85f,
+                                        onLongClick = { msgMenu = absIndex to m }
+                                    ) { outgoingCall() }
+                                        .clip(shape)
                                         .background(bubbleFill(mine))
-                                        .pressScale(scale = 1f) { outgoingCall() }
                                         .padding(horizontal = bubblePadH, vertical = bubblePadV - 1.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -868,8 +908,14 @@ fun ChatScreen(
                                     )
                                 }
                             } else {
+                                // 长按气泡：pressScale（内部 combinedClickable）让按住时轻微压缩，
+                                // 松手 / 弹出菜单后由弹簧还原；单击保留原「无动作」行为，不抢列表滚动。
                                 Box(
                                     Modifier.widthIn(max = maxBubble)
+                                        .pressScale(
+                                            scale = 0.985f, response = 0.2f, damping = 0.85f,
+                                            onLongClick = { msgMenu = absIndex to m }
+                                        ) {}
                                         .clip(shape)
                                         .then(
                                             // 2026-12-19：默认档气泡改走共享协议的自绘（BubblePainter：
@@ -895,6 +941,20 @@ fun ChatScreen(
                                         )
                                         .padding(horizontal = bubblePadH, vertical = bubblePadV)
                                 ) {
+                                    // 引用回复的原文块（Api.Msg.quote，持久化 "q"）
+                                    if (m.quote.isNotBlank()) {
+                                        Box(Modifier.padding(bottom = 6.dp)) {
+                                            Text(
+                                                "引用：${m.quote.take(40)}",
+                                                fontSize = V2.micro,
+                                                color = bubbleTextFor(mine).copy(alpha = 0.72f),
+                                                maxLines = 2,
+                                                modifier = Modifier.clip(squircle(8.dp))
+                                                    .background(bubbleTextFor(mine).copy(alpha = 0.08f))
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
                                     if (m.img.isNotBlank()) {
                                         EmojiImage(
                                             url = m.img,
@@ -958,6 +1018,30 @@ fun ChatScreen(
                 }
             }
 
+            // 引用条（长按气泡「引用回复」后钉在输入栏上方；× 取消）
+            AnimatedVisibility(
+                visible = pendingQuote.isNotBlank(),
+                enter = toastEnter,
+                exit = toastExit
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
+                        .clip(squircle(12.dp)).background(glassFill)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("引用：", fontSize = V2.tiny, color = accent, fontWeight = FontWeight.Medium)
+                    Text(
+                        pendingQuote.take(40), fontSize = V2.tiny, color = dimInk,
+                        maxLines = 1, modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "取消", fontSize = V2.tiny, color = accent,
+                        modifier = Modifier.pressScale(scale = 0.94f) { pendingQuote = "" }
+                    )
+                }
+            }
+
             Column(
                 Modifier.fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -1001,6 +1085,8 @@ fun ChatScreen(
                                 imeAction = if (enterSend) ImeAction.Done else ImeAction.Default
                             ),
                             // 点输入框（首次聚焦）给输入条一个 0.98 → 1 的轻弹；用数组记状态，不触发重组。
+                            // 只挂 onFocusChanged，绝不挂 pointerInput 抢手势 —— 长按由 BasicTextField
+                            // 原生处理，系统「全选 / 复制 / 粘贴」文本选择菜单照常弹出。
                             modifier = Modifier.fillMaxWidth().onFocusChanged { fs ->
                                 if (fs.isFocused && !inputFocusWas[0]) kickInputBar(0.98f)
                                 inputFocusWas[0] = fs.isFocused
@@ -1058,6 +1144,25 @@ fun ChatScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // 长按菜单动作轻提示（复制 / 引用 / 删除 / 撤回），弹簧 + 淡入，1.8s 后自行收起
+        AnimatedVisibility(
+            visible = toast.isNotBlank(),
+            enter = toastEnter,
+            exit = toastExit,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp)
+        ) {
+            Box(
+                Modifier.clip(squircle(14.dp))
+                    .background(
+                        if (dark) Color(0xFF2B3140).copy(alpha = 0.94f)
+                        else Color(0xFF1C2231).copy(alpha = 0.88f)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(toast, fontSize = V2.tiny, color = Color.White)
             }
         }
     }
@@ -1129,6 +1234,81 @@ fun ChatScreen(
                                 sendSticker(url)
                                 stickerOpen = false
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 消息气泡长按菜单（苹果风底部动作表，对齐 iOS bubbleActionMenu）──────
+    // 只列真实可用的项：项目没有跨会话转发能力，也不显示「转发」空按钮；
+    // 后端没有聊天消息撤回接口，「撤回」按要求走本地删除并明确提示「仅本地」。
+    val menu = msgMenu
+    if (menu != null) {
+        val (idx, m) = menu
+        val source = menuText(m)
+        val actions = buildList {
+            if (source.isNotEmpty()) {
+                add(BubbleAction("复制", false) {
+                    copyToClipboard(ctx, source)   // ChatScreen.kt 的 internal 剪贴板工具
+                    showToast("已复制")
+                })
+                add(BubbleAction("引用回复", false) {
+                    pendingQuote = source.take(40)
+                    showToast("已引用，输入回复")
+                })
+            }
+            if (m.role == "user") {
+                add(BubbleAction("撤回", true) { removeMessageAt(idx, recalled = true) })
+            }
+            add(BubbleAction("删除", true) { removeMessageAt(idx, recalled = false) })
+        }
+        ModalBottomSheet(
+            onDismissRequest = { msgMenu = null },
+            containerColor = frostedSheetColor()
+        ) {
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(tween(180, easing = Motion.easeOut)) +
+                    slideInVertically(iosSpring(damping = 0.82f, response = 0.3f)) { it / 3 },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = V2.gutter)
+                    .padding(bottom = 26.dp)
+            ) {
+                Column {
+                    Text(
+                        "消息", fontSize = V2.title, fontWeight = FontWeight.SemiBold, color = ink,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                    if (source.isNotEmpty()) {
+                        Text(
+                            source.take(80), fontSize = V2.tiny, color = dimInk, maxLines = 2,
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        )
+                    }
+                    actions.forEachIndexed { i, a ->
+                        if (i > 0) Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                // pressScale 排在 clip/background 之前，整行一起压回弹
+                                .pressScale(scale = 0.97f, response = 0.2f, damping = 0.8f) {
+                                    msgMenu = null
+                                    a.run()
+                                }
+                                .clip(squircle(14.dp))
+                                .background(
+                                    if (a.danger) V2.alert.copy(alpha = 0.10f)
+                                    else (if (dark) Color.White.copy(alpha = 0.10f)
+                                    else Color.White.copy(alpha = 0.72f))
+                                )
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                a.label, fontSize = V2.body,
+                                fontWeight = if (a.danger) FontWeight.Medium else FontWeight.Normal,
+                                color = if (a.danger) V2.alert else ink
+                            )
                         }
                     }
                 }

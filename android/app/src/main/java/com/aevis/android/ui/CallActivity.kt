@@ -4,11 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,8 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -50,17 +49,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.aevis.android.call.CallManager
 import com.aevis.android.call.CallNotifier
 import kotlinx.coroutines.delay
 import java.util.Locale
 
 /**
- * 通话页（2026-12-19，对齐 iOS `CallView` / `VoIPCallCenter`）。
+ * 通话页（2026-12-19，对齐 iOS `CallView` / `VoIPCallCenter`；2026-12-30 修稳识别与播报）。
  *
  * 一个 Activity 两种形态：
  *  - 来电（`EXTRA_INCOMING=true`）：系统来电风格，接听 / 挂断；
- *  - 通话中：头像 + 名字 + 计时 + 双字幕 + 静音 / 挂断 / 最小化。
+ *  - 通话中：头像 + 名字 + 计时 + 状态 + 引擎口径 + 双字幕（含实时识别）+ 静音 / 挂断 / 最小化。
  *
  * 最小化 = 结束本 Activity，CallManager 继续跑；通知「正在通话」点一下回来。
  */
@@ -156,13 +158,39 @@ private fun CallActivityScreen(
     val phase = CallManager.phase
     var ringing by remember { mutableStateOf(incoming && phase != CallManager.PHASE_CONNECTED) }
     var started by remember { mutableStateOf(false) }
+    var permTip by remember { mutableStateOf("") }
+    var showVoiceSettings by remember { mutableStateOf(false) }
+
+    val startConnected: () -> Unit = {
+        CallNotifier.onCallStarting(ctx, name0.ifBlank { CallManager.personaName })
+        CallManager.start(ctx, pid0, name0, avatar0)
+        ringing = false
+        permTip = ""
+    }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
+        if (ok) {
+            permTip = ""
+            if (ringing) {
+                startConnected()
+            } else {
+                CallManager.onMicPermissionGranted(ctx)
+                if (CallManager.phase != CallManager.PHASE_CONNECTED && !incoming) startConnected()
+            }
+        } else {
+            permTip = "没给麦克风权限，听不到你说话。点「去授权」再试；若已选「不再询问」，请到系统设置开启。"
+        }
+    }
 
     // 从聊天页拨出时 CallManager 已经 start；这里兜底：只开了页面没接通就补一次。
+    // 权限没开时 CallManager.start 返回 false 并落到「权限未开」状态，立即弹一键授权。
     LaunchedEffect(Unit) {
         if (!incoming && !started && CallManager.phase != CallManager.PHASE_CONNECTED) {
             started = true
-            CallNotifier.onCallStarting(ctx, name0)
-            CallManager.start(ctx, pid0, name0, avatar0)
+            val ok = CallManager.start(ctx, pid0, name0, avatar0)
+            if (ok) CallNotifier.onCallStarting(ctx, name0)
+            else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -176,25 +204,21 @@ private fun CallActivityScreen(
     }
 
     val acceptNow: () -> Unit = {
-        CallNotifier.onCallStarting(ctx, name0)
-        CallManager.start(ctx, pid0, name0, avatar0)
-        ringing = false
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED
+        ) startConnected()
+        else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
-    val permLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { ok -> if (ok) acceptNow() }
 
-    if (ringing) {
+    if (showVoiceSettings) {
+        MiniMaxVoiceScreen(onBack = { showVoiceSettings = false })
+    } else if (ringing) {
         RingingScreen(
             name = name0.ifBlank { CallManager.personaName },
             pid = pid0,
             avatar = avatar0,
-            onAccept = {
-                if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED
-                ) acceptNow()
-                else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            },
+            permTip = permTip,
+            onAccept = acceptNow,
             onDecline = {
                 CallNotifier.onCallEnded(ctx)
                 onClose()
@@ -205,6 +229,17 @@ private fun CallActivityScreen(
             pid = CallManager.personaId.ifBlank { pid0 },
             name = CallManager.personaName.ifBlank { name0 }.ifBlank { "Aevis" },
             avatar = CallManager.personaAvatar.ifBlank { avatar0 },
+            permTip = permTip,
+            onGrantMic = { permLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            onOpenMicSettings = {
+                runCatching {
+                    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:" + ctx.packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+            },
+            onOpenMiniMaxSettings = { showVoiceSettings = true },
             onMinimize = {
                 CallManager.toggleMinimized(true)
                 CallNotifier.showOngoing(ctx, CallManager.personaName.ifBlank { name0 })
@@ -234,6 +269,7 @@ private fun RingingScreen(
     name: String,
     pid: String,
     avatar: String,
+    permTip: String,
     onAccept: () -> Unit,
     onDecline: () -> Unit
 ) {
@@ -253,6 +289,10 @@ private fun RingingScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text("AI 来电…", fontSize = 14.sp, color = Color.White.copy(alpha = 0.65f))
+                if (permTip.isNotBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(permTip, fontSize = 12.sp, color = Color(0xFFFFD180))
+                }
             }
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 20.dp),
@@ -284,10 +324,13 @@ private fun ActiveCallScreen(
     pid: String,
     name: String,
     avatar: String,
+    permTip: String,
+    onGrantMic: () -> Unit,
+    onOpenMicSettings: () -> Unit,
+    onOpenMiniMaxSettings: () -> Unit,
     onMinimize: () -> Unit,
     onEnd: () -> Unit
 ) {
-    val ctx = LocalContext.current
     val connectedAt = CallManager.connectedAt
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -299,12 +342,13 @@ private fun ActiveCallScreen(
     val elapsed = if (connectedAt > 0) ((now - connectedAt) / 1000L).toInt().coerceAtLeast(0) else 0
 
     val statusText = when {
-        CallManager.errorText.isNotEmpty() -> CallManager.errorText
-        CallManager.stage.isNotEmpty() -> CallManager.stage
-        CallManager.speaking -> "对方正在说话…"
-        CallManager.listening -> "正在听你说…"
+        CallManager.status == CallManager.STATUS_NO_PERMISSION -> "权限未开 · 无法识别语音"
+        CallManager.status == CallManager.STATUS_RECOGNIZER_UNAVAILABLE -> "识别不可用"
+        CallManager.status == CallManager.STATUS_THINKING -> "思考中…"
+        CallManager.status == CallManager.STATUS_SPEAKING -> "正在说话 · ${CallManager.ttsEngine}"
         CallManager.muted -> "已静音"
-        else -> "通话中"
+        CallManager.status == CallManager.STATUS_LISTENING -> CallManager.stage.ifBlank { "正在听" }
+        else -> CallManager.stage.ifBlank { "通话中" }
     }
 
     CallBackdrop {
@@ -312,9 +356,9 @@ private fun ActiveCallScreen(
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(28.dp))
-            PersonaAvatar(pid, avatar, name, 132.dp)
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(20.dp))
+            PersonaAvatar(pid, avatar, name, 116.dp)
+            Spacer(Modifier.height(12.dp))
             Text(name, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -322,17 +366,63 @@ private fun ActiveCallScreen(
                 fontSize = 15.sp, color = Color.White.copy(alpha = 0.72f)
             )
             Spacer(Modifier.height(2.dp))
-            Text(statusText, fontSize = 13.sp, color = Color.White.copy(alpha = 0.62f))
-            Spacer(Modifier.height(14.dp))
+            Text(statusText, fontSize = 13.sp, color = Color.White.copy(alpha = 0.78f))
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "语音输出：" + CallManager.ttsEngine,
+                fontSize = 11.sp, color = Color.White.copy(alpha = 0.5f)
+            )
+            Spacer(Modifier.height(12.dp))
 
-            // 双字幕
+            // 可操作提示：权限未开 / MiniMax Key 不足或失败 / 其它错误
+            val bannerText = CallManager.errorText.ifBlank { permTip }
+            val needMic = CallManager.status == CallManager.STATUS_NO_PERMISSION ||
+                permTip.isNotBlank() ||
+                bannerText.contains("麦克风") ||
+                bannerText.contains("权限")
+            val needMiniMax = bannerText.contains("MiniMax") || bannerText.contains("Key")
+            if (bannerText.isNotBlank()) {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFFFB74D).copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(bannerText, fontSize = 12.sp, color = Color(0xFFFFD180))
+                    if (needMic) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CallBannerButton("去授权") { onGrantMic() }
+                            CallBannerButton("系统设置") { onOpenMicSettings() }
+                        }
+                    }
+                    if (needMiniMax) {
+                        Spacer(Modifier.height(8.dp))
+                        Column {
+                            CallBannerButton("去填 MiniMax Key") { onOpenMiniMaxSettings() }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "不填也能通话，自动用系统语音",
+                                fontSize = 11.sp, color = Color.White.copy(alpha = 0.65f)
+                            )
+                        }
+                    }
+                    if (!needMic && !needMiniMax) {
+                        Spacer(Modifier.height(6.dp))
+                        CallBannerButton("知道了") { CallManager.clearError() }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            // 双字幕（含实时识别中的文字）
             val listState = rememberLazyListState()
             val count = CallManager.captions.size
-            LaunchedEffect(count) {
+            val partial = CallManager.partialText
+            LaunchedEffect(count, partial) {
                 if (count > 0) runCatching { listState.scrollToItem(count - 1) }
             }
             Box(
-                Modifier.fillMaxWidth().height(180.dp)
+                Modifier.fillMaxWidth().weight(1f)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color.White.copy(alpha = 0.06f))
             ) {
@@ -358,10 +448,26 @@ private fun ActiveCallScreen(
                             )
                         }
                     }
+                    if (partial.isNotBlank()) {
+                        item {
+                            Row(Modifier.fillMaxWidth()) {
+                                Text(
+                                    "我", fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    modifier = Modifier.width(52.dp)
+                                )
+                                Text(
+                                    partial + "…", fontSize = 14.sp,
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(14.dp))
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 16.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -378,6 +484,18 @@ private fun ActiveCallScreen(
                 ) { onMinimize() }
             }
         }
+    }
+}
+
+@Composable
+private fun CallBannerButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.16f))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
     }
 }
 

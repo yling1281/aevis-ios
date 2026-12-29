@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +36,7 @@ import com.aevis.android.core.AeviService
 import com.aevis.android.core.ChatPrefs
 import com.aevis.android.core.CloudSync
 import com.aevis.android.core.I18n.tr
+import com.aevis.android.core.MusicOverlayService
 import com.aevis.android.data.Api
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,6 +63,7 @@ fun NotifySettingsScreen(onBack: () -> Unit, onOpenInbox: () -> Unit = {}) {
     var sound by remember { mutableStateOf(ChatPrefs.soundOn) }
     var banner by remember { mutableStateOf(ChatPrefs.msgBanner) }
     var keepAlive by remember { mutableStateOf(ChatPrefs.keepAlive) }
+    var musicOverlay by remember { mutableStateOf(MusicOverlayService.enabled) }
     var unread by remember { mutableIntStateOf(0) }
     var sysOn by remember { mutableStateOf(notifyPermissionOn(ctx)) }
 
@@ -184,6 +187,31 @@ fun NotifySettingsScreen(onBack: () -> Unit, onOpenInbox: () -> Unit = {}) {
                         keepAlive = it
                         ChatPrefs.keepAlive = it
                         runCatching { AeviService.apply(ctx.applicationContext) }
+                    }
+                )
+                NotifyDivider()
+                NotifySwitchRow(
+                    title = tr("音乐悬浮窗"),
+                    sub = tr("播放时在屏幕上悬一条可拖动的迷你播放条"),
+                    checked = musicOverlay,
+                    onChange = { on ->
+                        if (on) {
+                            if (!MusicOverlayService.canDraw(ctx)) {
+                                Toast.makeText(ctx, tr("先允许「显示在其他应用上层」"), Toast.LENGTH_SHORT).show()
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:" + ctx.packageName))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            } else {
+                                musicOverlay = MusicOverlayService.start(ctx)
+                            }
+                        } else {
+                            MusicOverlayService.stop(ctx)
+                            musicOverlay = false
+                        }
                     }
                 )
             }

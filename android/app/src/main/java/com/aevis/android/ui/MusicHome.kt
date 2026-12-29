@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -62,11 +64,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aevis.android.R
 import com.aevis.android.core.I18n.tr
-import com.aevis.android.core.LiveUpdate
 import com.aevis.android.core.MediaContext
+import com.aevis.android.core.MusicEngine
+import com.aevis.android.core.MusicOverlayService
+import com.aevis.android.core.MusicTransport
 import com.aevis.android.core.MusicSourcePrefs
 import com.aevis.android.core.NeteaseAuth
 import com.aevis.android.data.Api
@@ -76,9 +82,17 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * 音乐专区（2026-12-26 全面重做，参考 Cloudy 液态玻璃 + Cirro 播放页）：
- * 首页（热歌榜）/ 搜索 / 我的（资料·歌单·最近播放）
- * + 悬浮迷你播控 + 全屏播放页（模糊封面背景、黑胶唱片、可拖进度、逐句高亮歌词）
+ * 音乐全屏播放状态（模块级，Screens.kt 共享）：
+ *  · true 时 Dock 真隐藏、系统返回键先退全屏（不直接退音乐 tab / App）；
+ *  · 由 MusicHome 在进出全屏时同步，组件销毁兜底复位。
+ */
+object MusicPlayerFull {
+    var active by mutableStateOf(false)
+}
+
+/**
+ * 音乐专区（对齐 iOS `MusicView.swift` / `MusicPlayerView.swift`）：
+ * 标题栏 + 顶部迷你播放横条 + 推荐/搜索/我的 + 全屏播放页（滚动歌词 / 封面 / 队列 / 分享页）。
  */
 @Composable
 fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
@@ -87,7 +101,8 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
     val accent = V2.accent
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val player = remember { android.media.MediaPlayer() }
+    // 播放器与播放状态是进程级单例：离开音乐 tab / 切到其它 App 时音乐不停，悬浮窗与通知是真播控
+    val player = MusicEngine.player
 
     var tab by remember { mutableIntStateOf(0) }
     var kw by remember { mutableStateOf("") }
@@ -97,11 +112,11 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
     var pls by remember { mutableStateOf<List<JSONObject>?>(null) }
     var mineSongs by remember { mutableStateOf<List<Api.Track>?>(null) }
     var mineTitle by remember { mutableStateOf("") }
-    var current by remember { mutableStateOf<Api.Track?>(null) }
-    var playing by remember { mutableStateOf(false) }
-    var posMs by remember { mutableStateOf(0) }
-    var lines by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
-    var lineIdx by remember { mutableStateOf(0) }
+    var current by remember { mutableStateOf(MusicEngine.track) }
+    var playing by remember { mutableStateOf(MusicEngine.playing) }
+    var posMs by remember { mutableStateOf(MusicEngine.posMs) }
+    var lines by remember { mutableStateOf(MusicEngine.lines) }
+    var lineIdx by remember { mutableStateOf(MusicEngine.lineIdx) }
     var full by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
@@ -110,16 +125,42 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
     var showProfile by remember { mutableStateOf(false) }
     var recPls by remember { mutableStateOf<List<JSONObject>?>(null) }
     var newSongs by remember { mutableStateOf<List<Api.Track>?>(null) }
-    var queue by remember { mutableStateOf<List<Api.Track>>(emptyList()) }
-    var queueIdx by remember { mutableStateOf(-1) }
+    var queue by remember { mutableStateOf(MusicEngine.queue) }
+    var queueIdx by remember { mutableStateOf(MusicEngine.queueIdx) }
     var drag by remember { mutableStateOf<Float?>(null) }
     var liked by remember { mutableStateOf(false) }
-    var showLyrics by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(true) }
     var showQueue by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
+    var showShare by remember { mutableStateOf(false) }
     // 音源配置版本号：切换后音乐页立刻重绘（当前曲库仅网易云已接入）
     MusicSourcePrefs.version
     val musicSource = MusicSourcePrefs.current
+
+    fun openFull() {
+        full = true
+        MusicPlayerFull.active = true
+    }
+
+    fun closeFull() {
+        full = false
+        MusicPlayerFull.active = false
+        showLyrics = true
+        showQueue = false
+        showShare = false
+    }
+
+    /** 播放状态同步到进程级 MusicEngine + 音乐悬浮窗 + 普通通知（不用通话专属的 LiveUpdate 胶囊）。 */
+    fun syncOverlay() {
+        MusicEngine.track = current
+        MusicEngine.playing = playing
+        MusicEngine.lines = lines
+        MusicEngine.lineIdx = lineIdx
+        MusicEngine.posMs = posMs
+        MusicEngine.queue = queue
+        MusicEngine.queueIdx = queueIdx
+        MusicEngine.syncOverlay(ctx)
+    }
 
     fun parseSongs(obj: JSONObject?): List<Api.Track> {
         val arr = obj?.optJSONArray("tracks")
@@ -206,7 +247,9 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
                 } else {
                     player.start(); playing = true
                     MediaContext.update("listen", t.name, buildDetail(t, lines, lineIdx, posMs))
+                    openFull()
                 }
+                syncOverlay()
             }
             return
         }
@@ -223,9 +266,11 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
                 player.setOnPreparedListener {
                     it.start(); playing = true; current = t; liked = false
                     MediaContext.update("listen", t.name, buildDetail(t, lines, 0, 0))
-                    runCatching { LiveUpdate.start(ctx, "正在播放", t.name, -1, android.R.drawable.ic_media_play) }
+                    syncOverlay()
+                    // 点歌播放 → 直接全屏且 Dock 消失（对齐 iOS 整页播放页）
+                    openFull()
                 }
-                player.setOnCompletionListener { playing = false; LiveUpdate.stop(ctx) }
+                player.setOnCompletionListener { playing = false; syncOverlay() }
                 player.setOnErrorListener { _, _, _ -> note = "播放出错"; playing = false; true }
                 player.prepareAsync()
             }.onFailure { note = "播放器打不开：" + (it.message ?: "") }
@@ -245,15 +290,23 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
     }
 
     DisposableEffect(Unit) {
+        // 音乐页在场时，悬浮窗按钮操作完顺带刷新 Compose UI 状态；离场后恢复常驻播控
+        MusicTransport.toggle = {
+            MusicEngine.toggle(ctx) {
+                playing = MusicEngine.playing
+                posMs = runCatching { player.currentPosition }.getOrDefault(0)
+            }
+        }
         onDispose {
-            runCatching { if (player.isPlaying) player.stop() }
-            runCatching { player.release() }
-            MediaContext.clear()
-            LiveUpdate.stop(ctx)
+            MusicTransport.toggle = { MusicEngine.toggle(ctx) }
+            MusicPlayerFull.active = false
+            // 播放器是进程级单例：不 stop / 不 release，切 tab 或退后台音乐仍继续
+            syncOverlay()
         }
     }
 
     LaunchedEffect(current?.id, playing) {
+        syncOverlay()
         while (true) {
             val c = current
             if (c == null) break
@@ -264,6 +317,7 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
                 if (idx != lineIdx) {
                     lineIdx = idx
                     MediaContext.update("listen", c.name, buildDetail(c, lines, idx, pos))
+                    syncOverlay()
                 }
             }
             kotlinx.coroutines.delay(500)
@@ -333,14 +387,30 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
 
     if (full) {
         val c = current
-        if (c == null) full = false else {
-            androidx.activity.compose.BackHandler { full = false }
+        if (c == null) {
+            closeFull()
+        } else {
             var coverBmp by remember(c.id) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
             LaunchedEffect(c.cover) {
                 if (c.cover.isNotBlank()) {
                     val b = withContext(Dispatchers.IO) { runCatching { Api.fetchImage(coverOf(c.cover, 600)) }.getOrNull() }
                     if (b != null) coverBmp = b.asImageBitmap()
                 }
+            }
+            // 返回键逐层退：分享页 → 队列 → 全屏播放页 → 音乐主页
+            androidx.activity.compose.BackHandler(enabled = showShare) { showShare = false }
+            androidx.activity.compose.BackHandler(enabled = !showShare && showQueue) { showQueue = false }
+            androidx.activity.compose.BackHandler(enabled = !showShare && !showQueue) { closeFull() }
+
+            if (showShare) {
+                MusicShareSheet(
+                    songName = c.name,
+                    artist = c.artist.ifBlank { c.album },
+                    coverUrl = c.cover,
+                    coverBitmap = coverBmp,
+                    sourceTitle = musicSource.title,
+                    onClose = { showShare = false }
+                )
             }
             val dur = c.durationMs.coerceAtLeast(1)
             AppleMusicPlayerScreen(
@@ -356,46 +426,67 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
                 },
                 onAnterior = { next(-1) },
                 onSiguiente = { next(1) },
-                onLetra = { showLyrics = !showLyrics },
+                onLetra = { showLyrics = !showLyrics; showQueue = false },
                 onCola = { showQueue = !showQueue },
-                onClose = { full = false; showLyrics = false; showQueue = false },
+                onShare = { showShare = true; showQueue = false },
+                onClose = { closeFull() },
                 subtitle = listOf(c.album, musicSource.title).filter { it.isNotBlank() }.joinToString(" · "),
                 showLyrics = showLyrics,
                 showQueue = showQueue,
+                lyrics = lines,
+                lineIdx = lineIdx,
+                onSeekMs = { ms ->
+                    runCatching { player.seekTo(ms); posMs = ms }
+                },
                 queueContent = {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        Text("播放队列（${queue.size}）", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                            color = Color.White, modifier = Modifier.padding(bottom = 8.dp))
-                        queue.forEachIndexed { i, t ->
-                            val on = i == queueIdx
-                            Row(Modifier.fillMaxWidth().tapable { play(t, queue); showQueue = false }
-                                .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text((i + 1).toString(), fontSize = 12.sp,
-                                    color = if (on) Color.White else Color.White.copy(alpha = 0.45f),
-                                    modifier = Modifier.width(26.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(t.name, fontSize = 14.sp, color = if (on) Color.White else Color.White.copy(alpha = 0.8f),
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(t.artist, fontSize = 11.sp, color = Color.White.copy(alpha = 0.5f),
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                tr("播放队列") + "（${queue.size}）",
+                                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                tr("完成"), fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.tapable { showQueue = false }.padding(4.dp)
+                            )
+                        }
+                        Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                            if (queue.isEmpty()) {
+                                Text(
+                                    tr("队列是空的，先挑一首歌"),
+                                    fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.55f),
+                                    modifier = Modifier.padding(vertical = 16.dp)
+                                )
+                            } else queue.forEachIndexed { i, t ->
+                                val on = i == queueIdx
+                                Row(
+                                    Modifier.fillMaxWidth().tapable { play(t, queue); showQueue = false }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        (i + 1).toString(), fontSize = 12.sp,
+                                        color = if (on) Color.White else Color.White.copy(alpha = 0.45f),
+                                        modifier = Modifier.width(26.dp)
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            t.name, fontSize = 14.sp,
+                                            color = if (on) Color.White else Color.White.copy(alpha = 0.8f),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            t.artist, fontSize = 11.sp,
+                                            color = Color.White.copy(alpha = 0.5f),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    }
-                },
-                lyricsContent = {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        if (lines.isEmpty()) {
-                            Text("暂无歌词", fontSize = 15.sp, color = Color.White.copy(alpha = 0.6f),
-                                modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                        } else lines.forEachIndexed { i, l ->
-                            val on = i == lineIdx
-                            Text(l.second,
-                                fontSize = if (on) 19.sp else 15.sp,
-                                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                                color = if (on) Color.White else Color.White.copy(alpha = 0.55f),
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp))
                         }
                     }
                 }
@@ -454,6 +545,99 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
                 fontSize = 11.sp, color = V2.textSecondary,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             )
+        }
+
+        // ── 顶部横条（对齐 iOS MusicView / MusicSheets 的 miniBar）：
+        // 有播放歌曲时显示迷你播控（封面 + 歌名/歌手 + 播放/暂停 + 底部细进度），点整条进全屏；
+        // 没有歌曲时显示可点的搜索横条，不放多余假按钮。
+        val topTrack = current
+        if (topTrack != null) {
+            val frac = (posMs.toFloat() / topTrack.durationMs.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+            Column(
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .motionAppear(
+                        fromBlur = 0.dp, fromScale = 1f,
+                        fromOffsetYDp = -10f, durationMillis = 300
+                    )
+                    .clip(squircle(16.dp))
+                    .background(V2.cardLight)
+                    .border(1.dp, V2.cardStroke, squircle(16.dp))
+                    .tapable { openFull() }
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (topTrack.cover.isNotBlank()) {
+                        BigImage(
+                            coverOf(topTrack.cover, 120), topTrack.name,
+                            Modifier.size(40.dp).clip(squircle(10.dp))
+                        )
+                    } else {
+                        Box(
+                            Modifier.size(40.dp).clip(squircle(10.dp))
+                                .background(accent.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                topTrack.name.take(1), fontSize = 14.sp,
+                                color = accent, fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            topTrack.name, fontSize = 13.5.sp, color = ink,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            topTrack.artist.ifBlank { topTrack.album },
+                            fontSize = 11.sp, color = ink.copy(alpha = 0.5f),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape)
+                            .background(accent.copy(alpha = 0.10f))
+                            .tapable { play(topTrack, queue) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (playing) "❚❚" else "▶",
+                            fontSize = 12.sp, color = accent
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(2.dp).background(ink.copy(alpha = 0.06f))) {
+                    Box(
+                        Modifier.fillMaxWidth(frac).fillMaxHeight()
+                            .background(accent)
+                    )
+                }
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(squircle(14.dp))
+                    .background(V2.cardLight)
+                    .border(1.dp, V2.cardStroke, squircle(14.dp))
+                    .tapable { tab = 1 }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_search),
+                    contentDescription = null,
+                    tint = V2.textSecondary, modifier = Modifier.size(17.dp)
+                )
+                Spacer(Modifier.width(9.dp))
+                Text(
+                    tr("搜歌名 / 歌手 / 专辑"),
+                    fontSize = 13.sp, color = ink.copy(alpha = 0.42f)
+                )
+            }
         }
 
         // 分段 tab（玻璃胶囊 + 滑动指示器，跟 Dock 一样滑过去）
@@ -629,39 +813,7 @@ fun MusicHome(onBack: () -> Unit, asTab: Boolean = false) {
                 if (note.isNotBlank() && t != 1) {
                     Spacer(Modifier.height(8.dp)); Text(note, fontSize = 12.5.sp, color = accent)
                 }
-                Spacer(Modifier.height(110.dp))
-            }
-        }
-
-        // 悬浮迷你播控
-        val c = current
-        if (c != null) {
-            val showBar by animateFloatAsState(if (c != null) 1f else 0f, label = "mini")
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                    .clip(squircle(16.dp))
-                    .background(V2.cardLight)
-                    .border(1.dp, V2.cardStroke, squircle(16.dp))
-                    .tapable { full = true }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (c.cover.isNotBlank()) BigImage(coverOf(c.cover, 120), c.name, Modifier.size(40.dp).clip(CircleShape))
-                else Box(Modifier.size(40.dp).clip(CircleShape).background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                    Text(c.name.take(1), fontSize = 14.sp, color = accent, fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(c.name, fontSize = 13.5.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(c.artist, fontSize = 11.sp, color = ink.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Box(Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)).tapable { play(c, queue) }, contentAlignment = Alignment.Center) {
-                    Text(if (playing) "❚❚" else "▶", fontSize = 12.sp, color = accent)
-                }
-                Spacer(Modifier.width(6.dp))
-                Box(Modifier.size(34.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)).tapable { next(1) }, contentAlignment = Alignment.Center) {
-                    Text("⏭", fontSize = 12.sp, color = accent)
-                }
+                Spacer(Modifier.height(20.dp))
             }
         }
         }
@@ -692,7 +844,7 @@ private fun TrackRow(no: Int, t: Api.Track, current: Api.Track?, accent: Color, 
     }
 }
 
-private fun coverOf(url: String, size: Int): String {
+fun coverOf(url: String, size: Int): String {
     if (url.isBlank() || !url.startsWith("http")) return url
     val https = if (url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
     val sep = if (https.contains("?")) "&" else "?"

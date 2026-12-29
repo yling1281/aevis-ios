@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.aevis.android.call.AutoCallScheduler
+import com.aevis.android.call.CallManager
 import com.aevis.android.call.MiniMaxVoice
 import com.aevis.android.data.Api
 import kotlinx.coroutines.Dispatchers
@@ -175,6 +176,13 @@ fun MiniMaxVoiceScreen(onBack: () -> Unit) {
     var previewPlaying by remember { mutableStateOf(false) }
     var demoAudio by remember { mutableStateOf("") }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var micOk by remember { mutableStateOf(CallManager.hasMicPermission(ctx)) }
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { ok ->
+        micOk = ok
+        toast = if (ok) "麦克风权限已开，可以识别语音了" else "没给麦克风权限，通话时听不到你说话"
+    }
 
     fun playUrl(url: String) {
         runCatching {
@@ -268,6 +276,29 @@ fun MiniMaxVoiceScreen(onBack: () -> Unit) {
 
     CallSettingsScaffold("语音通话 · MiniMax", onBack) {
         CallSettingsCard {
+            CallSettingsTitle("通话语音状态")
+            Spacer(Modifier.height(6.dp))
+            CallSettingsTip(
+                "当前语音输出：" + MiniMaxVoice.engineLabel() +
+                    if (MiniMaxVoice.directConfigured) "（花你自己的 MiniMax 额度）"
+                    else "（没填 Key，自动用系统中文语音兜底，不会静默不说话）"
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                CallSettingsTip(
+                    "麦克风识别：" + if (micOk) "已授权" else "未授权（通话听不到你说话）"
+                )
+                Spacer(Modifier.weight(1f))
+                if (!micOk) {
+                    Text(
+                        "去授权", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = V2.accent,
+                        modifier = Modifier.clickable { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                    )
+                }
+            }
+        }
+
+        CallSettingsCard {
             CallSettingsTitle("MiniMax 配置")
             Spacer(Modifier.height(8.dp))
             CallSettingsInput(key, { key = it }, "MiniMax API Key", password = true)
@@ -276,7 +307,7 @@ fun MiniMaxVoiceScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             CallSettingsInput(model, { model = it }, "模型（默认 speech-02-hd）")
             Spacer(Modifier.height(8.dp))
-            CallSettingsTip("打电话的语音只走你自己的 MiniMax Key（不再用服务端 key，省我们的费用）。")
+            CallSettingsTip("填了 Key + GroupId 就用 MiniMax 音色（花你自己的额度）；没填或合成失败时自动兜底系统中文语音。")
             Spacer(Modifier.height(8.dp))
             CallSettingsButton("保存") {
                 MiniMaxVoice.apiKey = key
@@ -437,7 +468,10 @@ fun VoicePickScreen(pid: String, personaName: String, onBack: () -> Unit) {
     }
 
     CallSettingsScaffold("声音 · " + (personaName.ifBlank { "角色" }), onBack) {
-        CallSettingsTip("这个人设打电话时用的声音。点一行选中；右边「试听」听一下。")
+        CallSettingsTip(
+            "这个人设打电话时用的声音（当前输出：" + MiniMaxVoice.engineLabel() +
+                "）。点一行选中；右边「试听」听一下。没填 MiniMax Key 时会用系统语音播报。"
+        )
         if (loading) CallSettingsTip("正在获取音色…")
         voices.forEach { v ->
             CallSettingsCard {

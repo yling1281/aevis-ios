@@ -9,7 +9,8 @@ import android.os.Build
 /**
  * Android 16（API 36）的 **Live Updates** —— 用户说的「安卓的灵动岛」。
  *
- * 效果：通话 / 一起听进行中时，状态栏最左边出现一颗胶囊（ProgressStyle），
+ * 效果：**仅通话进行中**时，状态栏最左边出现一颗胶囊（ProgressStyle）；
+ * 音乐播放与活动通知已按用户口径改走普通通知，不再申请胶囊（logo 未完全优化）。
  * 点它直接回到 App。Android 16 以下系统没有这个能力，`supported()` 返回 false，
  * 调用方走普通通知就行 —— **不会崩，也不会装作有**。
  *
@@ -43,7 +44,7 @@ object LiveUpdate {
         val ch = NotificationChannel(
             CHANNEL_ID, "进行中", NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "通话、音乐播放这类正在进行的活动"
+            description = "通话进行中（音乐播放走普通通知）"
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)

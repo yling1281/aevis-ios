@@ -193,6 +193,16 @@ object Api {
         return prefs().getBoolean(FEATURE_PREF + name, false)
     }
 
+    /** 与 iOS `featureEnabledOrTrue` 对齐：后台没显式下发该开关时默认开。 */
+    fun featureEnabledOrTrue(name: String): Boolean {
+        com.aevis.android.core.AppBootstrap.snapshot?.let { snap ->
+            val f = snap.optJSONObject("features") ?: return true
+            return if (f.has(name)) f.optBoolean(name, true) else true
+        }
+        val m = featureMap ?: return true
+        return if (m.containsKey(name)) m[name] != false else true
+    }
+
     /** 服务端有没有接管过开关（给「关于」页/诊断用）。*/
     fun featuresSynced(): Boolean {
         val m = featureMap
@@ -3749,16 +3759,35 @@ object Api {
         val ok: Boolean,
         val qrcode: String,
         val scheme: String,
-        val msg: String
-    )
+        val msg: String,
+        /** 服务端直出的码图 URL（小程序码 / 静态码图片）：非空时直接显示这张图，别当文本编码。 */
+        val qrImage: String = "",
+        /** 可扫的真实码内容（wxp:// / qr.alipay.com / liteapp 短链等）：非空时本地 zxing 画码。 */
+        val qrPayload: String = "",
+        val codeType: String = "",
+        val via: String = ""
+    ) {
+        /** 是否按图片显示（小程序码 / code_type=图片 / sjt 的 qr_code_url 小程序码）。 */
+        val isImageQr: Boolean
+            get() = qrImage.isNotBlank()
+                || codeType.contains("图片")
+                || (via.equals("sjt", ignoreCase = true) && qrcode.startsWith("http", ignoreCase = true))
+                || (qrPayload.isBlank() && qrcode.startsWith("http", ignoreCase = true)
+                    && !qrcode.contains("qr.alipay.com") && !qrcode.contains("openapi.alipay.com"))
+
+        /** 真正要展示/编码的码：图片 URL 或可编码文本。 */
+        val displayQr: String
+            get() = if (isImageQr) qrImage.ifBlank { qrcode } else qrPayload.ifBlank { qrcode }
+    }
 
     /**
      * `GET /v1/shop/paylink/<oid>/pay?type=wxpay|alipay`（免鉴权，订单号即凭证）。
      *
      * 返回是**裸 JSON**（`_issue_code` 直接 jsonify，没有 code/data 包装）：
-     *   `{ok:true, qrcode, scheme, amount, channel, via, order_no}` / `{ok:false, msg}`
-     * `qrcode` 是可直接画成二维码的内容（sjt 是 liteapp 短链 / epay 是网关码或 payurl /
-     * 少数通道给 `weixin://…`）；`scheme` 只在没 qrcode 时兜底。
+     *   `{ok:true, qrcode, qr_payload, qr_image, code_type, via, scheme, amount, channel, order_no}`
+     * 重要：sjt 发单助手 / payadmin 的 `code_type=图片` 通道只给**小程序码图片 URL**，
+     * `qrcode` 此时是图片地址而不是可编码文本；客户端必须按 `isImageQr` 直接加载图片，
+     * 否则会把图片地址编码成一个扫不出付款页的假二维码。
      */
     fun paylinkPay(orderId: String, type: String): PaylinkCode? {
         val enc = URLEncoder.encode(orderId, "UTF-8")
@@ -3770,7 +3799,11 @@ object Api {
             ok = okOf(d),
             qrcode = d.optString("qrcode"),
             scheme = d.optString("scheme"),
-            msg = d.optString("msg")
+            msg = d.optString("msg"),
+            qrImage = d.optString("qr_image").ifBlank { d.optString("qr_url") },
+            qrPayload = d.optString("qr_payload"),
+            codeType = d.optString("code_type"),
+            via = d.optString("via")
         )
     }
 

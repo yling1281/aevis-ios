@@ -167,6 +167,16 @@
                 android:value="展示一个可拖动的悬浮锁屏按钮，点击锁屏，长按关闭" />
         </service>
 
+        <!-- 音乐悬浮窗（2026-12-30）：普通通知 + 可拖动迷你播放条，不走 Live Updates 灵动岛 -->
+        <service
+            android:name=".core.MusicOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="展示一个可拖动的音乐迷你播放条，点击回音乐页" />
+        </service>
+
         <!-- AI 操控手机（2026-12-05，1.1.118）：无障碍服务。
              **必须用户手动在系统设置里勾选**，App 只能把人送到设置页（Settings.ACTION_ACCESSIBILITY_SETTINGS）。
              exported=true + BIND_ACCESSIBILITY_SERVICE 是系统绑定该服务的硬性要求。 -->

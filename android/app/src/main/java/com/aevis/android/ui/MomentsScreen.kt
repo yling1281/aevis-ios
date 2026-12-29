@@ -1,25 +1,33 @@
 package com.aevis.android.ui
 
 import android.content.Context
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aevis.android.R
+import com.aevis.android.core.I18n.tr
 import com.aevis.android.data.Api
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -28,14 +36,18 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** 微信朋友圈昵称蓝（真朋友圈版式要求，独立于 Aevis 主题色）。 */
+private val WeChatBlue = Color(0xFF576B95)
+
+private data class MomentComment(val author: String, val text: String)
+
 /**
- * 朋友圈（2026-11-17）。
+ * 朋友圈（2026-12-30 照真朋友圈重做）。
  *
- * 用户：「朋友圈也开始搞动态」「也要让 AI 可以发朋友圈」。
- *
- * - 卡片入场：整块上浮 + 透明度（不是逐元素），停下时 spring 轻微回弹
- * - AI 发一条：走现有 `Api.chat`，生成后作为卡片插到最前面
- * - 本地持久化：SharedPreferences 存 JSON，重启还在
+ * - 封面头图 + 右下角头像压过底边 + 顶部相机图标（无文字按钮、无底部发布栏）
+ * - 通栏白底 + 发丝线，无悬浮圆角卡片
+ * - 条目入场：整行上浮 + 淡入 + spring 轻微回弹
+ * - 本地持久化：SharedPreferences 存 JSON，重启还在；旧数据无 liked/comments 时按默认值读
  */
 private data class Moment(
     val id: Long,
@@ -44,7 +56,9 @@ private data class Moment(
     val ts: Long,
     val likes: Int,
     val mine: Boolean,
-    val ai: Boolean
+    val ai: Boolean,
+    val liked: Boolean = false,
+    val comments: List<MomentComment> = emptyList()
 )
 
 private object MomentStore {
@@ -60,10 +74,16 @@ private object MomentStore {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val cs = o.optJSONArray("comments")
+                val comments = if (cs == null) emptyList() else (0 until cs.length()).mapNotNull { j ->
+                    val c = cs.optJSONObject(j) ?: return@mapNotNull null
+                    MomentComment(c.optString("author"), c.optString("text"))
+                }
                 Moment(
                     o.optLong("id"), o.optString("author"), o.optString("text"),
                     o.optLong("ts"), o.optInt("likes"),
-                    o.optBoolean("mine"), o.optBoolean("ai")
+                    o.optBoolean("mine"), o.optBoolean("ai"),
+                    o.optBoolean("liked", false), comments
                 )
             }.toMutableList()
         } catch (e: Exception) {
@@ -74,9 +94,14 @@ private object MomentStore {
     fun save(ctx: Context, list: List<Moment>) {
         val arr = JSONArray()
         list.forEach {
+            val cs = JSONArray()
+            it.comments.forEach { c ->
+                cs.put(JSONObject().put("author", c.author).put("text", c.text))
+            }
             arr.put(
                 JSONObject().put("id", it.id).put("author", it.author).put("text", it.text)
                     .put("ts", it.ts).put("likes", it.likes).put("mine", it.mine).put("ai", it.ai)
+                    .put("liked", it.liked).put("comments", cs)
             )
         }
         sp(ctx).edit().putString(K, arr.toString()).apply()
@@ -96,151 +121,194 @@ private fun relTime(ts: Long): String {
 @Composable
 fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
     val ctx = LocalContext.current
-    val ink = MaterialTheme.colorScheme.onSurface
     val scope = rememberCoroutineScope()
 
     var list by remember { mutableStateOf<List<Moment>>(MomentStore.load(ctx)) }
-    var composing by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf("") }
     var aiBusy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
+    var replyTo by remember { mutableStateOf<Long?>(null) }
+    var replyText by remember { mutableStateOf("") }
 
-    fun push(m: Moment) {
-        list = listOf(m) + list
-        MomentStore.save(ctx, list)
+    val me = remember { Api.cachedMe() }
+    val meName = me?.nickname.orEmpty().ifBlank { tr("我") }
+    val meAvatar = me?.avatar.orEmpty()
+
+    fun save(next: List<Moment>) {
+        list = next
+        MomentStore.save(ctx, next)
+    }
+
+    fun toggleLike(m: Moment) {
+        save(list.map { if (it.id == m.id) it.copy(liked = !it.liked) else it })
+    }
+
+    fun sendComment(m: Moment, raw: String) {
+        val t = raw.trim()
+        if (t.isEmpty()) return
+        save(list.map {
+            if (it.id == m.id) it.copy(comments = it.comments + MomentComment(meName, t)) else it
+        })
+        replyText = ""
+        replyTo = null
+    }
+
+    fun askAiPost() {
+        if (aiBusy) return
+        aiBusy = true
+        note = ""
+        scope.launch {
+            val txt = withContext(Dispatchers.IO) {
+                runCatching {
+                    Api.chat(
+                        "deepseek-flash",
+                        listOf(Api.Msg("user",
+                            "用第一人称写一条朋友圈，20-40 字，生活化、有点情绪，" +
+                                "不要话题标签，不要引号，直接给正文。")),
+                        "你是一个真实的人，说话口语化，不发广告。"
+                    )
+                }.getOrNull()
+            }
+            aiBusy = false
+            if (txt.isNullOrBlank()) {
+                note = tr("AI 没写成，检查网络或额度")
+            } else {
+                val now = System.currentTimeMillis()
+                save(listOf(Moment(now, "TA", txt.trim(), now, 0, false, true)) + list)
+                note = tr("TA 发了一条")
+            }
+        }
     }
 
     Column(
         Modifier.fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(V2.bgLight)
             .statusBarsPadding()
     ) {
-        // 顶栏（2026-12-17 照壳：asTab 作为一级 tab 时无返回键、标题「动态」；
-        // 二级页路由 `moments` 仍保持「朋友圈」+ 返回箭头）
-        Row(
-            Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!asTab) {
+        // 封面头图（230dp）+ 右下角头像（下半部压过封面底边）
+        Box(Modifier.fillMaxWidth().height(264.dp)) {
+            Box(
+                Modifier.fillMaxWidth().height(230.dp).background(
+                    Brush.verticalGradient(listOf(V2.accent, V2.accentLift, V2.brandSoft))
+                )
+            ) {
+                // 苹果风柔光装饰
                 Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(50)).tapable { onBack() },
-                    contentAlignment = Alignment.Center
-                ) { Text("‹", fontSize = 26.sp, color = ink.copy(alpha = 0.75f)) }
-            } else {
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(if (asTab) "动态" else "朋友圈", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            if (aiBusy) {
-                Text("正在写…", fontSize = 12.sp, color = ink.copy(alpha = 0.4f))
-            } else {
+                    Modifier.size(180.dp).align(Alignment.TopStart).offset(x = (-55).dp, y = (-45).dp)
+                        .clip(CircleShape).background(Color.White.copy(alpha = 0.07f))
+                )
                 Box(
-                    Modifier.clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .tapable {
-                            aiBusy = true
-                            scope.launch {
-                                val txt = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        Api.chat(
-                                            "deepseek-flash",
-                                            listOf(Api.Msg("user",
-                                                "用第一人称写一条朋友圈，20-40 字，生活化、有点情绪，" +
-                                                    "不要话题标签，不要引号，直接给正文。")),
-                                            "你是一个真实的人，说话口语化，不发广告。"
-                                        )
-                                    }.getOrNull()
-                                }
-                                aiBusy = false
-                                if (txt.isNullOrBlank()) {
-                                    note = "AI 没写成，检查网络或额度"
-                                } else {
-                                    push(Moment(System.currentTimeMillis(), "TA", txt.trim(),
-                                        System.currentTimeMillis(), 0, false, true))
-                                    note = "TA 发了一条"
-                                }
-                            }
+                    Modifier.size(140.dp).align(Alignment.BottomStart).offset(x = 40.dp, y = 30.dp)
+                        .clip(CircleShape).background(Color.White.copy(alpha = 0.05f))
+                )
+
+                // 顶栏：一级 tab 无返回箭头；右上角只放白色相机图标
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!asTab) {
+                        Box(
+                            Modifier.size(44.dp).clip(CircleShape).tapable { onBack() },
+                            contentAlignment = Alignment.Center
+                        ) { Text("‹", fontSize = 28.sp, color = Color.White) }
+                    } else {
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).tapable { askAiPost() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (aiBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(R.drawable.ic_att_camera),
+                                contentDescription = tr("发布"),
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
-                ) { Text("让 TA 发一条", fontSize = 12.sp) }
+                    }
+                }
+
+                // 昵称压在封面右下、头像左侧（白色）
+                Text(
+                    meName,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(end = 96.dp, bottom = 22.dp)
+                )
+            }
+
+            // 头像：66dp 白边方框，向下偏移 33dp，下半部压过封面底边
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(end = 16.dp).offset(y = 197.dp)
+                    .size(66.dp).clip(squircle(16.dp)).background(V2.cardLight).padding(3.dp)
+            ) {
+                Avatar(meAvatar, meName, 60.dp)
             }
         }
 
         if (note.isNotBlank()) {
-            Text(note, fontSize = 12.sp, color = ink.copy(alpha = 0.45f),
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
+            Text(
+                note, fontSize = 11.5.sp, color = V2.hint,
+                modifier = Modifier.fillMaxWidth().background(V2.bgLight)
+                    .padding(horizontal = 16.dp, vertical = 5.dp)
+            )
         }
 
         if (list.isEmpty()) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Text("还没有动态。点右下角写一条，或让 TA 发一条。",
-                    fontSize = 13.sp, color = ink.copy(alpha = 0.35f))
+            Box(
+                Modifier.fillMaxWidth().weight(1f).background(V2.cardLight),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(tr("还没有动态，点右上角相机发布"), fontSize = 13.sp, color = V2.hint)
             }
         } else {
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
-                itemsIndexed(list) { i, m ->
-                    MomentCard(m, index = i) {
-                        list = list.map { if (it.id == m.id) it.copy(likes = it.likes + 1) else it }
-                        MomentStore.save(ctx, list)
-                    }
-                    Spacer(Modifier.height(12.dp))
+            LazyColumn(Modifier.weight(1f).background(V2.cardLight)) {
+                itemsIndexed(list, key = { _, m -> m.id }) { i, m ->
+                    MomentItem(
+                        m = m,
+                        index = i,
+                        meName = meName,
+                        replyOpen = replyTo == m.id,
+                        replyText = replyText,
+                        onReplyText = { replyText = it },
+                        onLike = { toggleLike(m) },
+                        onComment = {
+                            replyTo = if (replyTo == m.id) null else m.id
+                            replyText = ""
+                        },
+                        onSendComment = { sendComment(m, it) }
+                    )
+                    Spacer(Modifier.height(1.dp).fillMaxWidth().background(V2.lineLight))
                 }
-            }
-        }
-
-        // 发布
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (composing) {
-                BasicDraft(draft, ink, onDraft = { draft = it }, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier.clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .tapable {
-                            if (draft.isNotBlank()) {
-                                push(Moment(System.currentTimeMillis(), "我", draft.trim(),
-                                    System.currentTimeMillis(), 0, true, false))
-                                draft = ""; composing = false; note = ""
-                            }
-                        }
-                ) { Text("发布", fontSize = 13.sp, fontWeight = FontWeight.Medium) }
-            } else {
-                Box(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(vertical = 12.dp).tapable { composing = true },
-                    contentAlignment = Alignment.Center
-                ) { Text("写点什么…", fontSize = 14.sp, color = ink.copy(alpha = 0.45f)) }
             }
         }
     }
 }
 
+/** 真朋友圈条目：通栏、42dp 微圆角方头像、微信蓝昵称、灰薄底操作条、点赞与评论行。 */
 @Composable
-private fun BasicDraft(value: String, ink: androidx.compose.ui.graphics.Color,
-                       onDraft: (String) -> Unit, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.text.BasicTextField(
-        value = value,
-        onValueChange = onDraft,
-        textStyle = androidx.compose.ui.text.TextStyle(
-            fontSize = 14.sp, color = ink
-        ),
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    )
-}
-
-/** 卡片：入场时整块上浮 + 淡入，停下有轻微回弹。 */
-@Composable
-private fun MomentCard(m: Moment, index: Int, onLike: () -> Unit) {
-    val ink = MaterialTheme.colorScheme.onSurface
+private fun MomentItem(
+    m: Moment,
+    index: Int,
+    meName: String,
+    replyOpen: Boolean,
+    replyText: String,
+    onReplyText: (String) -> Unit,
+    onLike: () -> Unit,
+    onComment: () -> Unit,
+    onSendComment: (String) -> Unit
+) {
     var shown by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
     LaunchedEffect(m.id) {
         delay((index.coerceAtMost(5) * 60).toLong())
         shown = true
@@ -248,8 +316,21 @@ private fun MomentCard(m: Moment, index: Int, onLike: () -> Unit) {
     val p by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessLow),
-        label = "card"
+        label = "moment"
     )
+
+    val author = m.author.ifBlank { "TA" }
+    val tint = avatarSeedColor(author)
+    val likeText = buildString {
+        if (m.likes > 0) {
+            append("TA")
+            if (m.likes > 1) append(" 等 ${m.likes} 人")
+        }
+        if (m.liked) {
+            if (isNotEmpty()) append(", ")
+            append(meName)
+        }
+    }
 
     Column(
         Modifier.fillMaxWidth()
@@ -257,46 +338,120 @@ private fun MomentCard(m: Moment, index: Int, onLike: () -> Unit) {
                 alpha = p.coerceIn(0f, 1f)
                 translationY = (1f - p) * 26f
             }
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(14.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 14.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth()) {
             Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(50))
-                    .background(if (m.ai) MaterialTheme.colorScheme.secondary
-                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                Modifier.size(42.dp).clip(squircle(6.dp))
+                    .background(tint.copy(alpha = if (m.ai) 0.22f else 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    m.author.take(1),
-                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    color = if (m.ai) MaterialTheme.colorScheme.onSecondary else ink
+                    author.take(1), fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium, color = tint
                 )
             }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(m.author, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(relTime(m.ts), fontSize = 11.sp, color = ink.copy(alpha = 0.35f))
-            }
-            Spacer(Modifier.weight(1f))
-            if (m.ai) {
-                Text("AI", fontSize = 10.sp, color = ink.copy(alpha = 0.35f))
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(m.text, fontSize = 14.5.sp, color = ink.copy(alpha = 0.88f), lineHeight = 22.sp)
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.clip(RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                    .tapable { onLike() }
-            ) {
-                Text(
-                    if (m.likes > 0) "♡ ${m.likes}" else "♡ 赞",
-                    fontSize = 12.sp, color = ink.copy(alpha = 0.5f)
-                )
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(author, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = WeChatBlue)
+                Spacer(Modifier.height(5.dp))
+                Text(m.text, fontSize = 15.sp, color = V2.textPrimary, lineHeight = 22.sp)
+
+                // 时间 + 「··」更多
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 7.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(relTime(m.ts), fontSize = 11.5.sp, color = V2.hint)
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.size(24.dp).clip(squircle(5.dp)).tapable { moreOpen = !moreOpen },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("··", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = WeChatBlue)
+                    }
+                }
+                if (moreOpen) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 3.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Row(Modifier.clip(squircle(6.dp)).background(V2.cardLight)
+                            .padding(horizontal = 2.dp, vertical = 1.dp)) {
+                            Text(
+                                tr("赞"), fontSize = 12.sp, color = WeChatBlue,
+                                modifier = Modifier.tapable { moreOpen = false; onLike() }
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                            Spacer(Modifier.width(1.dp).height(16.dp).background(V2.lineLight)
+                                .align(Alignment.CenterVertically))
+                            Text(
+                                tr("评论"), fontSize = 12.sp, color = WeChatBlue,
+                                modifier = Modifier.tapable { moreOpen = false; onComment() }
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(7.dp))
+                // 灰薄底操作条：「♡ 赞」「评论」
+                Row(
+                    Modifier.clip(squircle(5.dp)).background(V2.wellLight)
+                        .padding(horizontal = 1.dp, vertical = 1.dp)
+                ) {
+                    Box(
+                        Modifier.clip(squircle(4.dp)).tapable { onLike() }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            if (m.liked) "♥ ${tr("已赞")}" else "♡ ${tr("赞")}",
+                            fontSize = 12.5.sp,
+                            color = if (m.liked) WeChatBlue else V2.textSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(1.dp).height(18.dp).background(V2.lineLight)
+                        .align(Alignment.CenterVertically))
+                    Box(
+                        Modifier.clip(squircle(4.dp)).tapable { onComment() }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(tr("评论"), fontSize = 12.5.sp, color = V2.textSecondary)
+                    }
+                }
+
+                if (likeText.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("♡ $likeText", fontSize = 13.5.sp, color = WeChatBlue, lineHeight = 20.sp)
+                }
+                if (m.comments.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    m.comments.forEach { c ->
+                        Text("${c.author}：${c.text}", fontSize = 13.5.sp,
+                            color = V2.textPrimary, lineHeight = 20.sp)
+                    }
+                }
+                if (replyOpen) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().clip(squircle(6.dp)).background(V2.wellLight)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BasicTextField(
+                            value = replyText,
+                            onValueChange = onReplyText,
+                            textStyle = TextStyle(fontSize = 13.5.sp, color = V2.textPrimary),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).padding(vertical = 4.dp)
+                        )
+                        Box(
+                            Modifier.clip(squircle(10.dp)).tapable { onSendComment(replyText) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) { Text(tr("发送"), fontSize = 12.5.sp, color = WeChatBlue) }
+                    }
+                }
             }
         }
     }

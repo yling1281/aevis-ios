@@ -167,9 +167,9 @@ fun appSkinFor(dark: Boolean): AppSkin {
     }
     // 文字色也跟主题（不再按背景亮度反转）
     val text = if (dark) OnDarkBg else OnLightBg
-    // 120：卡片/条目/输入栏的 alpha 走用户设置（默认 85%，下限 40%）。
-    val a = (ChatPrefs.glassAlpha / 100f + if (dark) 0f else adj).coerceIn(0.4f, 1f)
-    val barA = (a + 0.06f).coerceAtMost(1f)
+    // 厚实磨砂玻璃：再透也别薄过 88%，避免工具/宣传活动页卡片透出主背景显得怪。
+    val a = (ChatPrefs.glassAlpha / 100f + if (dark) 0f else adj).coerceIn(0.88f, 1f)
+    val barA = (a + 0.04f).coerceAtMost(1f)
     return if (text == OnDarkBg) {
         AppSkin(
             text = OnDarkBg,

@@ -350,8 +350,8 @@ fun frostedSheetColor(): Color {
     // 2026-12-12 暗色掐掉：固定走浅色分支。
     // 原判定保留：val dark = isSystemInDarkTheme() || MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val dark = false
-    return if (dark) Color(0xFF1E1D24).copy(alpha = 0.94f)
-    else Color(0xFFFFFFFF).copy(alpha = 0.93f)
+    return if (dark) Color(0xFF1E1D24).copy(alpha = 0.96f)
+    else Color(0xFFFFFFFF).copy(alpha = 0.96f)
 }
 
 /** 弹窗背后的遮罩：磨砂感（半透明），同样跟主题明暗。*/

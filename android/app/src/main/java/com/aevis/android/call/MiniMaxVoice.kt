@@ -1,6 +1,11 @@
 package com.aevis.android.call
 
 import android.content.Context
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import com.aevis.android.core.ChatPrefs
 import com.aevis.android.data.Http
 import okhttp3.MediaType.Companion.toMediaType
@@ -11,13 +16,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
  * MiniMax 语音（2026-12-19，对齐 iOS `MiniMaxVoice.swift`）。
  *
  * 用户自己填 MiniMax API Key + GroupId → 直接打 MiniMax（花用户自己的额度）；
- * 通话 TTS **只用用户自己的 Key**，没填就不发语音（不走我们服务端那把 key，省我们的费用）。
+ * 没填 / 合成失败时由 [SystemVoice] 兜底系统中文 TTS，不会静默不说话。
  *
  * 存储：SharedPreferences `aevis_minimax`（key / group / model / voice）、
  * `aevisVoice_<personaID>`（按角色选音色）、`aevisClonedVoices`（已克隆音色列表）。
@@ -32,11 +38,11 @@ object MiniMaxVoice {
         ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
 
     var apiKey: String
-        get() = prefs().getString("key", "") ?: ""
+        get() = (prefs().getString("key", "") ?: "").trim()
         set(v) = prefs().edit().putString("key", v.trim()).apply()
 
     var groupId: String
-        get() = prefs().getString("group", "") ?: ""
+        get() = (prefs().getString("group", "") ?: "").trim()
         set(v) = prefs().edit().putString("group", v.trim()).apply()
 
     var model: String
@@ -49,6 +55,9 @@ object MiniMaxVoice {
 
     val directConfigured: Boolean
         get() = apiKey.isNotEmpty() && groupId.isNotEmpty()
+
+    /** 通话页 / 设置页如实展示当前用的哪一路语音输出。 */
+    fun engineLabel(): String = if (directConfigured) "MiniMax 音色" else "系统语音"
 
     /** 这个角色打电话时用的音色：按角色存的优先，没选过回落到全局默认。 */
     fun voiceFor(ctx: Context, personaId: String): String {
@@ -192,6 +201,108 @@ object MiniMaxVoice {
             out
         } catch (e: Exception) {
             null
+        }
+    }
+}
+
+/**
+ * 系统中文 TTS 兜底（没配 MiniMax Key / MiniMax 失败时使用）。
+ *
+ * 复用同一个 TextToSpeech 实例，异步等待初始化完成；播完通过
+ * [UtteranceProgressListener] 回调，CallManager 再恢复麦克风监听。
+ */
+object SystemVoice {
+
+    private val main = Handler(Looper.getMainLooper())
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private var initializing = false
+    private var langChecked = false
+    private val waiters = mutableListOf<(Boolean) -> Unit>()
+
+    private fun ensure(ctx: Context, cb: (Boolean) -> Unit) {
+        synchronized(this) {
+            if (ready && tts != null) {
+                main.post { cb(true) }
+                return
+            }
+            waiters.add(cb)
+            if (initializing) return
+            initializing = true
+        }
+        val instance = runCatching {
+            TextToSpeech(ctx.applicationContext) { status ->
+                finishInit(status == TextToSpeech.SUCCESS)
+            }
+        }.getOrNull()
+        synchronized(this) { tts = instance }
+        if (instance == null) finishInit(false)
+    }
+
+    private fun finishInit(ok: Boolean) {
+        val list: List<(Boolean) -> Unit>
+        synchronized(this) {
+            ready = ok
+            initializing = false
+            list = waiters.toList()
+            waiters.clear()
+        }
+        main.post { list.forEach { it(ok) } }
+    }
+
+    fun speak(ctx: Context, text: String, onStart: () -> Unit, onDone: (Boolean) -> Unit) {
+        ensure(ctx) { ok ->
+            val engine = tts
+            if (!ok || engine == null) {
+                onDone(false)
+                return@ensure
+            }
+            if (!langChecked) {
+                langChecked = true
+                val langRes = engine.setLanguage(Locale.CHINA)
+                if (langRes == TextToSpeech.LANG_MISSING_DATA ||
+                    langRes == TextToSpeech.LANG_NOT_SUPPORTED
+                ) {
+                    shutdown()
+                    onDone(false)
+                    return@ensure
+                }
+            }
+            val id = "aevis_call_" + System.currentTimeMillis()
+            var finished = false
+            fun finish(success: Boolean) {
+                if (finished) return
+                finished = true
+                onDone(success)
+            }
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = onStart()
+                override fun onDone(utteranceId: String?) = finish(true)
+                override fun onError(utteranceId: String?) = finish(false)
+                override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(false)
+            })
+            val params = Bundle().apply {
+                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id)
+            }
+            val res = runCatching {
+                engine.speak(text.take(1200), TextToSpeech.QUEUE_FLUSH, params, id)
+            }.getOrDefault(TextToSpeech.ERROR)
+            if (res != TextToSpeech.SUCCESS) finish(false)
+        }
+    }
+
+    /** 挂断 / 通话页退出时立刻停掉播报，避免声音继续放。 */
+    fun stop() {
+        runCatching { tts?.stop() }
+    }
+
+    fun shutdown() {
+        runCatching { tts?.shutdown() }
+        synchronized(this) {
+            tts = null
+            ready = false
+            initializing = false
+            langChecked = false
         }
     }
 }
