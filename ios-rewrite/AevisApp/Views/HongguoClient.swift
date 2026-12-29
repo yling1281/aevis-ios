@@ -1,88 +1,441 @@
-// 红果短剧 · 模拟客户端扩展（2026-12-29）
+// 红果短剧 · 官方网页版登录 + 真实数据客户端扩展（2026-12-30）
 //
-// 用户口径：
-//   · iOS 红果做成「模拟客户端」：登录后能看到预约、搜索等功能；
-//   · 播放页不能只有上/下集：要能点、能全屏、能拖进度、能收藏/点赞/看弹幕/看评论；
-//   · 让 AI 分析这段剧情，并按我的人设进行对话。
-//
-// 说明（不糊弄）：
-//   · 红果官方 App 的登录 / 预约写回接口有 App 签名风控，网页端拿不到；这里做的是**本地模拟账号**
-//     （手机号 + 任意验证码即可登录，仅存在本机、不代表红果官方账号），登录后解锁 预约 / 搜索 / 追剧。
-//   · 评论真实来源：官网公开接口 `/api/social/?series_id=<id>&episode=<n>`（reviews / comments 双列表）。
-//   · 弹幕：官方弹幕接口被签名风控挡住，这里先支持**本机弹幕**（自己发的存在本地、播放时飘屏）。
-//   · 点赞 / 收藏：本机状态 + 官方公开的点赞/收藏数字（来自详情页 seriesSocialInfo）。
-//   · AI 剧情分析与对话：走我们自己后端的 `/v1/llm/chat`（按当前默认模型、取 PersonaStore 里的角色人设）。
+// 口径：走**红果短剧官方网页版**（hongguoduanju.com，aid=513755）的登录与数据，不是本机模拟账号：
+//   · 官方护照网页接口：GET  /passport/web/get_qrcode/      → data.qrcode（真实官方二维码）+ token + expire_time；响应带 passport_csrf_token Cookie
+//   · 轮询：            POST /passport/web/check_qrconnect/ → data.status = new / scanned / confirmed / expired
+//                        confirmed 时响应头 Set-Cookie 下发 sessionid / sessionid_ss / sid_tt 等 → 存为官方网页登录态
+//   · 校验：            GET  /passport/account/info/v2/?aid=513755 → 返回 user_id 等（未登录 error_code 13）
+//   · 用已登录的抖音 App 扫这个官方二维码确认（官方页面文案：「请使用已登录账号的设备扫码」/「抖音 APP」）
+// 登录后读取官方网页版接口：
+//   · GET /api/pc/profile              → 账号资料
+//   · GET /api/pc/liked-list           → 我喜欢的（收藏/点赞）列表
+//   · GET /api/pc/bookshelf-list       → 我的书架（追剧/收藏）列表
+//   · GET /api/pc/watch-history        → 观看记录
+//   · GET /api/pc/danmaku              → 真实弹幕（items[].offset_time_ms/content）
+//   · GET /api/social/?series_id=&episode= → 真实评论 / 剧评
+// 网页版没有公开的写接口（点赞/收藏/预约/发弹幕写入被风控/未暴露），这些按钮只是本机记录并明确标注「本机」。
 
 import SwiftUI
 import AVFoundation
 import UIKit
 
-// MARK: - 本地模拟账号 / 预约 / 收藏 / 弹幕
+// MARK: - 官方网页版登录态（官方 Cookie 持久化）
 
-struct HongguoLocalProfile: Codable, Equatable {
-    var phone: String = ""
+struct HongguoOfficialSession: Codable, Equatable {
+    var cookies: [String: String] = [:]
     var nickname: String = ""
-    var loggedIn: Bool { !phone.isEmpty }
+    var avatar: String = ""
+    var userId: String = ""
+    var loggedIn: Bool { cookies["sessionid"] != nil && !(cookies["sessionid"] ?? "").isEmpty }
+    var cookieHeader: String { cookies.keys.sorted().map { "\($0)=\(cookies[$0] ?? "")" }.joined(separator: "; ") }
 }
 
+enum HongguoSessionStore {
+    private static let key = "aevisHongguoOfficialSession"
+    static func load() -> HongguoOfficialSession {
+        guard let raw = UserDefaults.standard.data(forKey: key),
+              let s = try? JSONDecoder().decode(HongguoOfficialSession.self, from: raw) else { return HongguoOfficialSession() }
+        return s
+    }
+    static func save(_ s: HongguoOfficialSession) {
+        if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: key) }
+    }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+}
+
+// 本机交互状态（网页版没有公开写接口的部分，只存在本机；不代表官方账号数据）
 enum HongguoLocalStore {
-    private static let profileKey = "aevisHongguoProfile"
-    private static let reserveKey = "aevisHongguoReservations"
-    private static let likeKey = "aevisHongguoLikes"
-    private static let favKey = "aevisHongguoFavorites"
-    private static let danmakuKey = "aevisHongguoDanmaku"
-
-    static func profile() -> HongguoLocalProfile {
-        guard let raw = UserDefaults.standard.data(forKey: profileKey),
-              let p = try? JSONDecoder().decode(HongguoLocalProfile.self, from: raw) else { return HongguoLocalProfile() }
-        return p
-    }
-    static func saveProfile(_ p: HongguoLocalProfile) {
-        if let d = try? JSONEncoder().encode(p) { UserDefaults.standard.set(d, forKey: profileKey) }
-    }
-    static func logout() { UserDefaults.standard.removeObject(forKey: profileKey) }
-
-    // 预约存 {seriesID: {title, cover, episodes}}
     static func reservations() -> [String: [String: String]] {
-        (UserDefaults.standard.dictionary(forKey: reserveKey) as? [String: [String: String]]) ?? [:]
+        (UserDefaults.standard.dictionary(forKey: "aevisHongguoReservations") as? [String: [String: String]]) ?? [:]
     }
     static func isReserved(_ id: String) -> Bool { reservations()[id] != nil }
     static func toggleReserve(_ d: HongguoDrama) {
         var m = reservations()
         if m[d.id] != nil { m.removeValue(forKey: d.id) }
         else { m[d.id] = ["title": d.title, "cover": d.cover, "episodes": d.episodeRightText] }
-        UserDefaults.standard.set(m, forKey: reserveKey)
+        UserDefaults.standard.set(m, forKey: "aevisHongguoReservations")
     }
-
-    static func setStringSet(_ key: String, _ id: String) -> Bool {
+    private static func setStringSet(_ key: String, _ id: String) -> Bool {
         var arr = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
         if arr.contains(id) { arr.remove(id); UserDefaults.standard.set(Array(arr), forKey: key); return false }
         arr.insert(id); UserDefaults.standard.set(Array(arr), forKey: key); return true
     }
     static func contains(_ key: String, _ id: String) -> Bool { Set(UserDefaults.standard.stringArray(forKey: key) ?? []).contains(id) }
-    static func isLiked(_ id: String) -> Bool { contains(likeKey, id) }
-    static func toggleLike(_ id: String) -> Bool { setStringSet(likeKey, id) }
-    static func isFavorite(_ id: String) -> Bool { contains(favKey, id) }
-    static func toggleFavorite(_ id: String) -> Bool { setStringSet(favKey, id) }
-
+    static func isLiked(_ id: String) -> Bool { contains("aevisHongguoLikes", id) }
+    static func toggleLike(_ id: String) -> Bool { setStringSet("aevisHongguoLikes", id) }
+    static func isFavorite(_ id: String) -> Bool { contains("aevisHongguoFavorites", id) }
+    static func toggleFavorite(_ id: String) -> Bool { setStringSet("aevisHongguoFavorites", id) }
     static func danmaku(for vid: String) -> [String] {
-        let m = (UserDefaults.standard.dictionary(forKey: danmakuKey) as? [String: [String]]) ?? [:]
-        return m[vid] ?? defaultDanmaku(vid)
+        let m = (UserDefaults.standard.dictionary(forKey: "aevisHongguoDanmaku") as? [String: [String]]) ?? [:]
+        return m[vid] ?? []
     }
     static func addDanmaku(_ text: String, for vid: String) {
-        var m = (UserDefaults.standard.dictionary(forKey: danmakuKey) as? [String: [String]]) ?? [:]
-        var arr = m[vid] ?? defaultDanmaku(vid)
-        arr.append(text)
-        m[vid] = Array(arr.suffix(60))
-        UserDefaults.standard.set(m, forKey: danmakuKey)
+        var m = (UserDefaults.standard.dictionary(forKey: "aevisHongguoDanmaku") as? [String: [String]]) ?? [:]
+        var arr = m[vid] ?? []; arr.append(text); m[vid] = Array(arr.suffix(60))
+        UserDefaults.standard.set(m, forKey: "aevisHongguoDanmaku")
     }
-    /// 官方弹幕拉不到时给几条「本机示例弹幕」，让弹幕功能可看可发（UI 上标注为本机弹幕）
-    private static func defaultDanmaku(_ vid: String) -> [String] {
-        ["这剧情太上头了", "男主太帅了吧", "蹲一个后续", "哈哈哈哈哈", "这反转没想到", "保镖大人好厉害"]
+    /// 自动记录到本机的最近观看（官方观看记录写入接口未公开）
+    static func rememberWatch(_ title: String, seriesID: String, episode: Int) {
+        var arr = (UserDefaults.standard.array(forKey: "aevisHongguoLocalHistory") as? [[String: String]]) ?? []
+        arr.removeAll { $0["id"] == seriesID }
+        arr.insert(["id": seriesID, "title": title, "episode": "\(episode)", "at": "\(Int(Date().timeIntervalSince1970))"], at: 0)
+        UserDefaults.standard.set(Array(arr.prefix(30)), forKey: "aevisHongguoLocalHistory")
+    }
+    static func localHistory() -> [[String: String]] {
+        (UserDefaults.standard.array(forKey: "aevisHongguoLocalHistory") as? [[String: String]]) ?? []
     }
 }
 
-// MARK: - 官网公开社媒数据（评审 + 评论）
+// MARK: - 官方护照扫码登录 + 官方网页版数据
+
+struct HongguoOfficialQR: Equatable {
+    let qrDataURL: String
+    let token: String
+    let cookie: String
+    let expiresIn: Int
+}
+
+struct HongguoAccountProfile: Equatable {
+    var nickname: String = ""
+    var avatar: String = ""
+    var userId: String = ""
+}
+
+struct HongguoDramaItem: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let cover: String
+    let subtitle: String
+    let kind: String      // 喜欢 / 追剧 / 本机
+}
+
+struct HongguoDanmakuItem: Identifiable, Hashable {
+    let id: String
+    let timeMs: Int
+    let text: String
+}
+
+struct HongguoOfficial {
+    static let base = "https://hongguoduanju.com"
+    static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+    static let iidKey = "aevisHongguoPassportIID"
+    static let aid = "513755"
+
+    static func iid() -> String {
+        let d = UserDefaults.standard
+        if let s = d.string(forKey: iidKey), s.count >= 10 { return s }
+        var s = "7"; for _ in 0..<15 { s += String(Int.random(in: 0...9)) }
+        d.set(s, forKey: iidKey); return s
+    }
+    static func passportQuery() -> String {
+        "?aid=\(aid)&passport_jssdk_version=2.4.13&passport_jssdk_type=normal&is_from_ttaccountsdk=1&next=https://hongguoduanju.com&need_logo=false&need_short_url=false&is_frontier=true&is_new_login=1&iid=\(iid())"
+    }
+    static func parseSetCookies(_ http: HTTPURLResponse?) -> [String: String] {
+        guard let http = http else { return [:] }
+        var out: [String: String] = [:]
+        for (k, v) in http.allHeaderFields {
+            guard let name = k as? String, name.lowercased() == "set-cookie" else { continue }
+            for line in "\(v)".components(separatedBy: "\n") {
+                let first = line.components(separatedBy: ";").first ?? line
+                let kv = first.components(separatedBy: "=")
+                guard kv.count >= 2 else { continue }
+                out[kv[0].trimmingCharacters(in: .whitespaces)] = kv.dropFirst().joined(separator: "=")
+            }
+        }
+        return out
+    }
+    static func parseCookies(_ header: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for part in header.components(separatedBy: ";") {
+            let kv = part.components(separatedBy: "=")
+            guard kv.count >= 2 else { continue }
+            out[kv[0].trimmingCharacters(in: .whitespaces)] = kv.dropFirst().joined(separator: "=").trimmingCharacters(in: .whitespaces)
+        }
+        return out
+    }
+    static func request(_ url: String, method: String = "GET", cookie: String = "", body: String? = nil, timeout: TimeInterval = 15) async throws -> (Data, HTTPURLResponse?) {
+        guard let u = URL(string: url) else { throw HongguoError.badURL }
+        var req = URLRequest(url: u)
+        req.httpMethod = method
+        req.timeoutInterval = timeout
+        req.setValue(ua, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        req.setValue("https://hongguoduanju.com/", forHTTPHeaderField: "Referer")
+        req.setValue("https://hongguoduanju.com", forHTTPHeaderField: "Origin")
+        if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if let body {
+            req.httpBody = body.data(using: .utf8)
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let http = resp as? HTTPURLResponse
+            let st = http?.statusCode ?? 0
+            guard (200..<400).contains(st) else { throw HongguoError.network("官方接口返回 \(st)") }
+            return (data, http)
+        } catch let e as HongguoError { throw e } catch { throw HongguoError.network(error.localizedDescription) }
+    }
+    static func json(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:] }
+    static func str(_ any: Any?) -> String {
+        if let s = any as? String { return s }
+        if let n = any as? NSNumber { return n.stringValue }
+        return ""
+    }
+
+    // ---- 1) 官方扫码：取二维码 ----
+    static func qrStart() async throws -> HongguoOfficialQR {
+        let (data, http) = try await request(base + "/passport/web/get_qrcode/" + passportQuery())
+        let root = json(data)
+        let payload = root["data"] as? [String: Any] ?? [:]
+        let token = str(payload["token"])
+        let qr = str(payload["qrcode"])
+        guard !token.isEmpty, qr.hasPrefix("data:image/") else { throw HongguoError.parse("官方扫码接口没返回二维码") }
+        let expireAt = Int(str(payload["expire_time"])) ?? 0
+        let ttl = expireAt > 0 ? max(0, expireAt - Int(Date().timeIntervalSince1970)) : 300
+        // 保留 get_qrcode 的 Set-Cookie（passport_csrf_token 等），轮询必须带上（实测）
+        let setC = parseSetCookies(http)
+        let cookie = setC.keys.sorted().filter { !(setC[$0] ?? "").isEmpty }.map { "\($0)=\(setC[$0] ?? "")" }.joined(separator: "; ")
+        return HongguoOfficialQR(qrDataURL: qr, token: token, cookie: cookie, expiresIn: ttl)
+    }
+
+    // ---- 2) 轮询扫码状态 ----
+    /// 返回 (status, 新 cookie 字典)；status: new / scanned / confirmed / expired / error
+    static func qrPoll(_ qr: HongguoOfficialQR) async throws -> (status: String, cookies: [String: String]) {
+        let url = base + "/passport/web/check_qrconnect/" + passportQuery()
+        let body = "need_logo=false&need_short_url=false&is_frontier=true&token=\(qr.token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? qr.token)&is_new_login=1&next=https://hongguoduanju.com"
+        let (data, http) = try await request(url, method: "POST", cookie: qr.cookie, body: body)
+        let payload = json(data)["data"] as? [String: Any] ?? [:]
+        var status = str(payload["status"]).lowercased()
+        let code = str(payload["status_code"]).lowercased()
+        let newCookies = parseSetCookies(http)
+        if newCookies["sessionid"] != nil { status = "confirmed" }
+        if status.isEmpty { status = code }
+        if status == "3" { status = "expired" }
+        if status == "2" { status = "scanned" }
+        if status == "1" { status = "confirmed" }
+        return (status, newCookies)
+    }
+
+    // ---- 3) 账号信息校验（登录态）----
+    static func accountInfo(cookie: String) async throws -> HongguoAccountProfile? {
+        let (data, _) = try await request(base + "/passport/account/info/v2/?aid=\(aid)", cookie: cookie)
+        let root = json(data)
+        let d = root["data"] as? [String: Any] ?? [:]
+        let err = Int(str(d["error_code"])) ?? 0
+        let uid = str(d["user_id"])
+        if err != 0 || uid.isEmpty || uid == "0" { return nil }
+        var out = HongguoAccountProfile()
+        out.userId = uid
+        out.nickname = str(root["name"]).isEmpty ? str(d["name"]) : str(root["name"])
+        out.avatar = str(d["avatar_url"])
+        if out.avatar.isEmpty { out.avatar = str(d["avatar_uri"]) }
+        return out
+    }
+
+    // ---- 4) 官方账号资料 ----
+    static func profile(session: HongguoOfficialSession) async throws -> HongguoAccountProfile {
+        let (data, _) = try await request(base + "/api/pc/profile", cookie: session.cookieHeader)
+        let root = json(data)
+        let p = root["profile"] as? [String: Any] ?? [:]
+        var out = HongguoAccountProfile()
+        out.userId = str(p["userId"]).isEmpty ? str(p["user_id"]) : str(p["userId"])
+        out.nickname = str(p["nickname"]); if out.nickname.isEmpty { out.nickname = str(p["nickName"]) }
+        if out.nickname.isEmpty { out.nickname = str(p["name"]) }
+        out.avatar = str(p["avatarUrl"]); if out.avatar.isEmpty { out.avatar = str(p["avatar_url"]) }
+        if out.avatar.isEmpty { out.avatar = str(p["avatarUri"]) }
+        return out
+    }
+
+    // ---- 5) 官方列表：喜欢 / 追剧 ----
+    static func list(kind: String, session: HongguoOfficialSession) async throws -> [HongguoDramaItem] {
+        let path = kind == "likes" ? "/api/pc/liked-list" : "/api/pc/bookshelf-list"
+        let (data, _) = try await request(base + path + "?offset=0&count=50", cookie: session.cookieHeader)
+        let root = json(data)
+        if (root["isSuccess"] as? Bool) != true { throw HongguoError.network("官方\(kind == "likes" ? "喜欢" : "追剧")列表未返回（登录态可能过期）") }
+        let d = root["data"] as? [String: Any] ?? [:]
+        let items = d["items"] as? [[String: Any]] ?? []
+        var out: [HongguoDramaItem] = []
+        for it in items {
+            if kind == "likes" {
+                let detail = it["series_detail"] as? [String: Any] ?? [:]
+                let sid = str(it["item_id"]).isEmpty ? str(detail["series_id"]) : str(it["item_id"])
+                var title = str(detail["series_name"]); if title.isEmpty { title = str(it["title"]) }
+                guard !sid.isEmpty, !title.isEmpty else { continue }
+                out.append(HongguoDramaItem(id: sid, title: title, cover: str(detail["series_cover"]), subtitle: str(detail["episode_right_text"]), kind: "喜欢"))
+            } else {
+                let sid = str(it["series_id"]); let title = str(it["series_title"])
+                guard !sid.isEmpty, !title.isEmpty else { continue }
+                out.append(HongguoDramaItem(id: sid, title: title, cover: str(it["series_cover_url"]).isEmpty ? str(it["series_cover"]) : str(it["series_cover_url"]), subtitle: str(it["episode_right_text"]), kind: "追剧"))
+            }
+        }
+        return out
+    }
+
+    // ---- 6) 官方弹幕（真实，匿名可读）----
+    static func danmaku(vid: String, seriesID: String, duration: Double) async throws -> [HongguoDanmakuItem] {
+        let dur = Int(max(60, min(duration.isFinite && duration > 0 ? duration : 300, 4 * 3600)))
+        let q = "series_id=\(seriesID)&item_id=\(vid.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? vid)&start_time=0&end_time=\(dur + 5)&video_duration=\(dur + 5)&count=200&offset=0"
+        let (data, _) = try await request(base + "/api/pc/danmaku?" + q)
+        let root = json(data)
+        guard (root["isSuccess"] as? Bool) == true else { return [] }
+        let d = root["data"] as? [String: Any] ?? [:]
+        let arr = d["items"] as? [[String: Any]] ?? []
+        var out: [HongguoDanmakuItem] = []
+        for (i, it) in arr.enumerated() {
+            let txt = str(it["content"]); if txt.isEmpty { continue }
+            var ms = Int(str(it["offset_time_ms"])) ?? 0
+            if ms == 0 { ms = (Int(str(it["offset_time"])) ?? 0) * 1000 }
+            let id = str(it["id"]).isEmpty ? "dm-\(i)" : str(it["id"])
+            out.append(HongguoDanmakuItem(id: id, timeMs: max(0, ms), text: txt))
+        }
+        return out.sorted { $0.timeMs < $1.timeMs }
+    }
+
+    // ---- 7) 退出官方登录态（尽力而为）----
+    static func logout(session: HongguoOfficialSession) async {
+        _ = try? await request(base + "/passport/web/logout/?aid=\(aid)", method: "POST", cookie: session.cookieHeader, body: "next=https://hongguoduanju.com")
+        _ = try? await request(base + "/passport/web/logout/" + passportQuery(), cookie: session.cookieHeader)
+    }
+}
+
+// MARK: - 官方网页版登录 Sheet（扫码 / 粘贴 Cookie）
+
+struct HongguoLoginSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var qr: HongguoOfficialQR?
+    @State private var statusText = "正在获取官方登录二维码…"
+    @State private var errorText = ""
+    @State private var phase: Phase = .waiting
+    @State private var pollTimer: Timer?
+    @State private var showCookie = false
+    @State private var cookieText = ""
+    @State private var busy = false
+    var onDone: (HongguoOfficialSession) -> Void
+    private enum Phase { case waiting, scanned, done, expired, failed }
+
+    var body: some View {
+        ZStack {
+            AppBackground().ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("登录红果短剧").font(.ae(size: 18, weight: .bold)).foregroundStyle(AE.textPrimary)
+                        Text("红果短剧官方网页版 · 抖音扫码").font(.ae(size: 11)).foregroundStyle(AE.textSecondary)
+                    }
+                    Spacer()
+                    Button { stop(); dismiss() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(AE.textSecondary).frame(width: 32, height: 32).background(Circle().fill(AE.textSecondary.opacity(0.12))) }.buttonStyle(.plain)
+                }
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("这是红果短剧官网 hongguoduanju.com 的官方登录二维码（与浏览器里点「登录」看到的是同一个）。请用手机上**已登录的抖音 App** 扫码并确认；登录态只保存在本机。").font(.ae(size: 12)).foregroundStyle(AE.textSecondary).fixedSize(horizontal: false, vertical: true)
+                        VStack(spacing: 10) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 16).fill(Color.white).frame(width: 220, height: 220)
+                                if let qr, let img = qrImage(qr.qrDataURL) {
+                                    Image(uiImage: img).interpolation(.none).resizable().scaledToFit().frame(width: 204, height: 204).opacity(phase == .expired || phase == .done ? 0.25 : 1)
+                                } else {
+                                    ProgressView()
+                                }
+                            }.overlay(RoundedRectangle(cornerRadius: 16).stroke(AE.textSecondary.opacity(0.15), lineWidth: 0.6))
+                            Text(statusText).font(.ae(size: 12.5, weight: .medium)).foregroundStyle(phase == .expired || phase == .failed ? Color.hex(0xE5484D) : AE.textSecondary).multilineTextAlignment(.center)
+                            if !errorText.isEmpty { Text(errorText).font(.ae(size: 11.5)).foregroundStyle(Color.hex(0xE5484D)).multilineTextAlignment(.center) }
+                            if phase == .expired || phase == .failed {
+                                Button("刷新二维码") { Task { await start() } }.font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 20).frame(height: 38).background(Capsule().fill(AE.accentDeep)).buttonStyle(.plain)
+                            }
+                        }.frame(maxWidth: .infinity).padding(.vertical, 4)
+                        Button { showCookie.toggle() } label: { Text(showCookie ? "收起粘贴 Cookie" : "扫码不方便？粘贴官方网页 Cookie 登录").font(.ae(size: 12, weight: .semibold)).foregroundStyle(AE.accentDeep) }.buttonStyle(.plain)
+                        if showCookie {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("在已登录 hongguoduanju.com 的浏览器里复制完整 Cookie（须含 sessionid=…）粘贴到这里。").font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
+                                TextField("sessionid=...; ...", text: $cookieText).font(.system(size: 12)).textInputAutocapitalization(.never).autocorrectionDisabled().padding(10).background(RoundedRectangle(cornerRadius: 12).fill(AE.textPrimary.opacity(0.06)))
+                                Button { Task { await submitCookie() } } label: { Text(busy ? "正在验证…" : "用 Cookie 登录").font(.ae(size: 13, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 40).background(RoundedRectangle(cornerRadius: 12).fill(AE.accentDeep)) }.buttonStyle(.plain).disabled(busy)
+                            }
+                        }
+                    }
+                }
+            }.padding(20).padding(.top, 12)
+        }
+        .onAppear { Task { await start() } }
+        .onDisappear { stop() }
+    }
+
+    private func qrImage(_ dataURL: String) -> UIImage? {
+        guard let comma = dataURL.firstIndex(of: ",") else { return nil }
+        let b64 = String(dataURL[dataURL.index(after: comma)...])
+        guard let d = Data(base64Encoded: b64) else { return nil }
+        return UIImage(data: d)
+    }
+
+    private func stop() { pollTimer?.invalidate(); pollTimer = nil }
+
+    private func start() async {
+        stop(); errorText = ""; phase = .waiting; qr = nil; statusText = "正在获取官方登录二维码…"
+        do {
+            let q = try await HongguoOfficial.qrStart()
+            await MainActor.run {
+                qr = q; statusText = "请用已登录的抖音 App 扫码（有效期约 \(max(1, q.expiresIn / 60)) 分钟）"
+                pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in Task { await poll() } }
+            }
+        } catch {
+            await MainActor.run { phase = .failed; errorText = (error as? LocalizedError)?.errorDescription ?? "获取二维码失败"; statusText = "获取官方登录二维码失败，请点刷新重试" }
+        }
+    }
+
+    private func poll() async {
+        guard let q = qr, phase == .waiting || phase == .scanned else { return }
+        if q.expiresIn > 0, Int(Date().timeIntervalSince1970) > Int(Date().timeIntervalSince1970) + q.expiresIn { return }
+        do {
+            let res = try await HongguoOfficial.qrPoll(q)
+            let st = res.status
+            if st == "scanned" {
+                await MainActor.run { if phase == .waiting { phase = .scanned; statusText = "已扫码，请在手机上点确认登录" } }
+            } else if st == "expired" {
+                stop(); await MainActor.run { phase = .expired; statusText = "二维码已过期，点下方刷新重新获取" }
+            } else if st == "confirmed" || res.cookies["sessionid"] != nil {
+                stop()
+                var cookies = HongguoOfficial.parseCookies(q.cookie)
+                for (k, v) in res.cookies where !v.isEmpty { cookies[k] = v }
+                let session = finish(cookies: cookies)
+                await complete(session)
+            }
+        } catch {
+            // 轮询偶发网络错误不打断，等下一次
+        }
+    }
+
+    private func finish(cookies: [String: String]) -> HongguoOfficialSession {
+        var s = HongguoOfficialSession(); s.cookies = cookies; return s
+    }
+
+    private func complete(_ base: HongguoOfficialSession) async {
+        do {
+            let info = try await HongguoOfficial.accountInfo(cookie: base.cookieHeader)
+            let p = (try? await HongguoOfficial.profile(session: base))
+            var s = base
+            s.nickname = p?.nickname ?? info?.nickname ?? "红果用户"
+            s.avatar = p?.avatar ?? info?.avatar ?? ""
+            s.userId = p?.userId ?? info?.userId ?? ""
+            await MainActor.run {
+                phase = .done; statusText = "登录成功"; errorText = ""
+                HongguoSessionStore.save(s); onDone(s); stop(); dismiss()
+            }
+        } catch {
+            await MainActor.run { phase = .failed; errorText = "登录态校验失败：\((error as? LocalizedError)?.errorDescription ?? "网络异常")" }
+        }
+    }
+
+    private func submitCookie() async {
+        let raw = cookieText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.contains("sessionid=") else { errorText = "Cookie 里需要包含 sessionid=…（官方网页版登录后的完整 Cookie）"; return }
+        busy = true; defer { busy = false }
+        errorText = ""
+        let s = finish(cookies: HongguoOfficial.parseCookies(raw))
+        stop()
+        await complete(s)
+    }
+}
+
+// MARK: - 评论 / 剧评（官方 /api/social 真实数据）
 
 struct HongguoReview: Identifiable, Hashable {
     let id: String
@@ -102,32 +455,20 @@ struct HongguoSocialData {
 }
 
 extension HongguoAPI {
-    /// 公开接口：`/api/social/?series_id=<id>&episode=<n>`，返回 reviews（剧评）与 comments（本集评论），真实数据。
     static func fetchSocial(seriesID: String, episode: Int) async throws -> HongguoSocialData {
         let urlStr = "https://hongguoduanju.com/api/social/?series_id=\(seriesID)&episode=\(max(1, episode))"
-        guard let url = URL(string: urlStr) else { return HongguoSocialData() }
-        var req = URLRequest(url: url)
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("https://hongguoduanju.com/", forHTTPHeaderField: "Referer")
-        req.timeoutInterval = 15
-        let (data, _) = try await URLSession.shared.data(for: req)
-        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let (data, _) = try await HongguoOfficial.request(urlStr, timeout: 15)
+        let obj = HongguoOfficial.json(data)
         func parse(_ key: String) -> (rows: [HongguoReview], total: Int) {
             let grp = obj[key] as? [String: Any] ?? [:]
             let arr = grp["reviews"] as? [[String: Any]] ?? []
-            let total = Int(MusicDirectParse.string(grp["total_count"])) ?? arr.count
+            let total = Int(HongguoOfficial.str(grp["total_count"])) ?? arr.count
             let rows: [HongguoReview] = arr.enumerated().map { (i, r) in
-                let ts = Double(MusicDirectParse.string(r["create_time"])) ?? 0
+                let ts = Double(HongguoOfficial.str(r["create_time"])) ?? 0
                 let df = DateFormatter(); df.locale = Locale(identifier: "zh_CN"); df.dateFormat = "MM-dd HH:mm"
                 let time = ts > 0 ? df.string(from: Date(timeIntervalSince1970: ts)) : ""
-                return HongguoReview(id: MusicDirectParse.string(r["review_id"]).isEmpty ? "\(key)-\(i)" : MusicDirectParse.string(r["review_id"]),
-                                     user: MusicDirectParse.string(r["user_name"]),
-                                     avatar: MusicDirectParse.string(r["user_avatar"]),
-                                     content: MusicDirectParse.string(r["content"]),
-                                     digg: MusicDirectParse.string(r["digg_count"]),
-                                     time: time,
-                                     rating: r["rating"] == nil ? nil : MusicDirectParse.int(r["rating"]))
+                let rid = HongguoOfficial.str(r["review_id"])
+                return HongguoReview(id: rid.isEmpty ? "\(key)-\(i)" : rid, user: HongguoOfficial.str(r["user_name"]), avatar: HongguoOfficial.str(r["user_avatar"]), content: HongguoOfficial.str(r["content"]), digg: HongguoOfficial.str(r["digg_count"]), time: time, rating: r["rating"] == nil ? nil : MusicDirectParse.int(r["rating"]))
             }
             return (rows, total)
         }
@@ -135,16 +476,11 @@ extension HongguoAPI {
         return HongguoSocialData(reviews: r.rows, comments: c.rows, reviewTotal: r.total, commentTotal: c.total)
     }
 
-    /// 热播榜（真实公开页 SSR）→ 给搜索补充片库（官网搜索接口有签名风控，用已加载的推荐+热榜做本地搜索）
     static func fetchHotRankTitles() async -> [HongguoDrama] {
-        let urlStr = "https://hongguoduanju.com/rank/hot-drama"
-        guard let url = URL(string: urlStr) else { return [] }
-        var req = URLRequest(url: url)
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
-        req.timeoutInterval = 15
-        guard let (data, _) = try? await URLSession.shared.data(for: req), let html = String(data: data, encoding: .utf8) else { return [] }
-        // 取出 _ROUTER_DATA 里的 rankList（结构同 SSR loaderData）
-        guard let json = try? routerData(from: html), let ld = json["loaderData"] as? [String: Any] else { return [] }
+        guard let url = URL(string: "https://hongguoduanju.com/rank/hot-drama") else { return [] }
+        var req = URLRequest(url: url); req.setValue(HongguoOfficial.ua, forHTTPHeaderField: "User-Agent"); req.timeoutInterval = 15
+        guard let (data, _) = try? await URLSession.shared.data(for: req), let html = String(data: data, encoding: .utf8),
+              let json = try? routerData(from: html), let ld = json["loaderData"] as? [String: Any] else { return [] }
         var content: [String: Any] = [:]
         for (_, v) in ld {
             if let d = v as? [String: Any], let c = d["content"] as? [String: Any] { content = c; break }
@@ -152,67 +488,20 @@ extension HongguoAPI {
         }
         if content.isEmpty {
             for (_, v) in ld {
-                if let d = v as? [String: Any], let s = d["content"] as? String,
-                   let cd = s.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: cd)) as? [String: Any] { content = o; break }
+                if let d = v as? [String: Any], let s = d["content"] as? String, let cd = s.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: cd)) as? [String: Any] { content = o; break }
             }
         }
         let list = content["rankList"] as? [[String: Any]] ?? []
         return list.compactMap { row -> HongguoDrama? in
-            let id = MusicDirectParse.string(row["seriesId"]).isEmpty ? MusicDirectParse.string(row["id"]) : MusicDirectParse.string(row["seriesId"])
-            let title = MusicDirectParse.string(row["title"])
-            guard !id.isEmpty, !title.isEmpty else { return nil }
-            let cover = MusicDirectParse.string(row["cover"])
-            return HongguoDrama(id: id, title: title, cover: cover, episodeCount: 0, episodeRightText: "", intro: "", tags: ["热播榜"], categoryName: "热播榜", categoryKey: "all")
+            let sid = HongguoOfficial.str(row["seriesId"]).isEmpty ? HongguoOfficial.str(row["id"]) : HongguoOfficial.str(row["seriesId"])
+            let title = HongguoOfficial.str(row["title"])
+            guard !sid.isEmpty, !title.isEmpty else { return nil }
+            return HongguoDrama(id: sid, title: title, cover: HongguoOfficial.str(row["cover"]), episodeCount: 0, episodeRightText: "", intro: "", tags: ["热播榜"], categoryName: "热播榜", categoryKey: "all")
         }
     }
 }
 
-// MARK: - 模拟登录页
-
-struct HongguoLoginSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var phone = ""
-    @State private var code = ""
-    @State private var nickname = ""
-    @State private var sent = false
-    @State private var errorText = ""
-    var onDone: (HongguoLocalProfile) -> Void
-
-    var body: some View {
-        ZStack {
-            AppBackground().ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("登录红果短剧（模拟客户端）").font(.ae(size: 18, weight: .bold)).foregroundStyle(AE.textPrimary)
-                    Spacer()
-                    Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(AE.textSecondary).frame(width: 32, height: 32).background(Circle().fill(AE.textSecondary.opacity(0.12))) }.buttonStyle(.plain)
-                }
-                Text("这是本机模拟账号：输入 11 位手机号获取一个演示验证码即可登录，用于解锁 预约 / 搜索 / 追剧 等客户端功能，不会向红果官方发送任何数据。").font(.ae(size: 12)).foregroundStyle(AE.textSecondary).fixedSize(horizontal: false, vertical: true)
-                TextField("手机号", text: $phone).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
-                HStack(spacing: 8) {
-                    TextField("验证码", text: $code).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
-                    Button(sent ? "已发送（演示码 8888）" : "获取验证码") {
-                        if phone.filter({ $0.isNumber }).count == 11 { sent = true; code = "8888"; errorText = "" } else { errorText = "请输入 11 位手机号" }
-                    }.font(.ae(size: 12.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 36).background(Capsule().fill(AE.accent)).buttonStyle(.plain)
-                }
-                TextField("昵称（可选）", text: $nickname).textFieldStyle(.roundedBorder)
-                if !errorText.isEmpty { Text(errorText).font(.ae(size: 12)).foregroundStyle(Color.hex(0xE5484D)) }
-                Button {
-                    let digits = phone.filter { $0.isNumber }
-                    guard digits.count == 11 else { errorText = "请输入 11 位手机号"; return }
-                    guard code == "8888" else { errorText = "验证码不对：演示客户端请先点「获取验证码」（演示码 8888）"; return }
-                    let p = HongguoLocalProfile(phone: digits, nickname: nickname.isEmpty ? "红果用户\(digits.suffix(4))" : nickname)
-                    HongguoLocalStore.saveProfile(p); onDone(p); dismiss()
-                } label: {
-                    Text("登录").font(.ae(size: 15.5, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 46).background(RoundedRectangle(cornerRadius: 14).fill(AE.accentDeep))
-                }.buttonStyle(.plain).padding(.top, 6)
-                Spacer()
-            }.padding(20).padding(.top, 12)
-        }
-    }
-}
-
-// MARK: - 评论 / 剧评面板（真实官网数据）
+// MARK: - 评论 / 剧评面板
 
 struct HongguoCommentsSheet: View {
     let seriesID: String
@@ -405,7 +694,7 @@ struct HongguoAISheet: View {
     }
 }
 
-// MARK: - 增强版播放页（全屏 / 点击显隐控制 / 拖动进度 / 点赞 / 收藏 / 弹幕 / 评论 / AI）
+// MARK: - 增强版播放页（全屏 / 点击显隐 / 拖动进度 / 点赞收藏 / 真实弹幕 / 评论 / AI）
 
 final class HGPlayerModel: ObservableObject {
     let player = AVPlayer()
@@ -425,7 +714,7 @@ final class HGPlayerModel: ObservableObject {
             let err = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
             self?.onError?(err ?? "视频播放失败，可能是网络不稳定")
         }
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.4, preferredTimescale: 600), queue: .main) { [weak self] t in
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.3, preferredTimescale: 600), queue: .main) { [weak self] t in
             guard let self else { return }
             if t.seconds.isFinite { self.current = max(0, t.seconds) }
             if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
@@ -470,13 +759,19 @@ final class HGVideoUIView: UIView {
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
 
-private struct HGFlyingDanmaku: Identifiable {
-    let id = UUID()
+/// 飞过屏幕的弹幕：在给定时间 y 从右到左；由播放页按当前播放时间触发
+private struct HGDmTextView: View {
     let text: String
     let y: CGFloat
-    let delay: Double
-    let speed: Double
+    @State private var x: CGFloat
+    init(text: String, y: CGFloat, startX: CGFloat) { self.text = text; self.y = y; _x = State(initialValue: startX) }
+    var body: some View {
+        Text(text).font(.ae(size: 14, weight: .semibold)).foregroundColor(.white).shadow(color: .black.opacity(0.7), radius: 1.5, x: 0, y: 1).fixedSize().position(x: x, y: y)
+            .onAppear { withAnimation(.linear(duration: 8.0)) { x = -220 } }
+    }
 }
+
+private struct HGFlying: Identifiable { let id: String; let text: String; let y: CGFloat }
 
 struct HongguoPlayerScreen: View {
     let episode: HongguoEpisode
@@ -493,15 +788,19 @@ struct HongguoPlayerScreen: View {
     @State private var showControls = true
     @State private var liked = false
     @State private var favorited = false
-    @State private var likeBump = 0
     @State private var danmakuOn = true
     @State private var danmakuText = ""
-    @State private var danmakuItems: [HGFlyingDanmaku] = []
+    @State private var officialDanmaku: [HongguoDanmakuItem] = []
+    @State private var localDanmaku: [String] = []
+    @State private var flying: [HGFlying] = []
+    @State private var nextIndex = 0
+    @State private var firedIds = Set<String>()
     @State private var showComments = false
     @State private var showAI = false
     @State private var dragging = false
     @State private var dragValue: Double = 0
     @State private var info: HongguoDramaDetail?
+    @State private var screenW: CGFloat = 390
 
     init(episode: HongguoEpisode, title: String, seriesID: String, all: [HongguoEpisode], intro: String, onClose: @escaping () -> Void) {
         self.episode = episode; self.title = title; self.seriesID = seriesID; self.all = all; self.intro = intro; self.onClose = onClose
@@ -516,95 +815,92 @@ struct HongguoPlayerScreen: View {
     private var favCountText: String { let base = Int(info?.favoriteCount ?? 0) + (favorited ? 1 : 0); return base > 10000 ? String(format: "%.1f万", Double(base) / 10000.0) : "\(base)" }
 
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             Color.black.ignoresSafeArea()
             HGVideoSurface(player: ctl.player, fill: ctl.fill).ignoresSafeArea()
-            // 弹幕层（本机弹幕，播放时循环飘过）
+            // 弹幕层（官方真实弹幕 + 本机发送）
             if danmakuOn {
-                GeometryReader { geo in
-                    ZStack(alignment: .topLeading) {
-                        ForEach(danmakuItems) { it in
-                            HGDanmakuText(text: it.text, width: geo.size.width, y: it.y, delay: it.delay, speed: it.speed)
-                        }
-                    }.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-                }.allowsHitTesting(false)
-            }
-            if !showControls {
-                Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { showControls = true } }
-            }
+                ZStack(alignment: .topLeading) {
+                    ForEach(flying) { it in
+                        HGDmTextView(text: it.text, y: it.y, startX: screenW + 120).id(it.id)
+                    }
+                }.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading).allowsHitTesting(false)
+            } else { EmptyView() }
             if loading && errorText.isEmpty { ProgressView().tint(.white) }
             if !errorText.isEmpty {
                 VStack(spacing: 10) {
-                    Text(errorText).foregroundStyle(.white).font(.ae(size: 13)).multilineTextAlignment(.center)
-                    Button("重试") { start(current) }.foregroundStyle(.white).padding(.horizontal, 18).frame(height: 34).background(Capsule().fill(Color.white.opacity(0.2))).buttonStyle(.plain)
+                    Text(errorText).foregroundColor(.white).font(.ae(size: 13)).multilineTextAlignment(.center)
+                    Button("重试") { beginPlayback(current) }.foregroundColor(.white).padding(.horizontal, 18).frame(height: 34).background(Capsule().fill(Color.white.opacity(0.2))).buttonStyle(.plain)
                 }.padding(.horizontal, 24)
             }
             if showControls {
                 VStack(spacing: 0) {
-                    // 顶部栏
                     HStack(spacing: 10) {
-                        Button { close() } label: { Image(systemName: "chevron.left").font(.system(size: 15, weight: .bold)).foregroundStyle(.white).frame(width: 38, height: 38).background(Circle().fill(Color.black.opacity(0.45))) }.buttonStyle(.plain).accessibilityLabel("返回")
+                        Button { close() } label: { Image(systemName: "chevron.left").font(.system(size: 15, weight: .bold)).foregroundColor(.white).frame(width: 38, height: 38).background(Circle().fill(Color.black.opacity(0.45))) }.buttonStyle(.plain).accessibilityLabel("返回")
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(title).font(.ae(size: 14, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
-                            Text("第 \(current.index) 集 · 共 \(all.count) 集可试看").font(.ae(size: 10.5)).foregroundStyle(.white.opacity(0.75))
+                            Text(title).font(.ae(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                            Text("第 \(current.index) 集 · 共 \(all.count) 集可试看").font(.ae(size: 10.5)).foregroundColor(.white.opacity(0.75))
                         }
                         Spacer()
-                        Button { withAnimation { ctl.fill.toggle() } } label: { HStack(spacing: 4) { Image(systemName: ctl.fill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .bold)); Text(ctl.fill ? "适应" : "全屏").font(.ae(size: 11.5, weight: .semibold)) }.foregroundStyle(.white).padding(.horizontal, 10).frame(height: 34).background(Capsule().fill(Color.black.opacity(0.45))) }.buttonStyle(.plain).accessibilityLabel(ctl.fill ? "退出全屏填充" : "全屏填充")
+                        Button { withAnimation { ctl.fill.toggle() } } label: { HStack(spacing: 4) { Image(systemName: ctl.fill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .bold)); Text(ctl.fill ? "适应" : "全屏").font(.ae(size: 11.5, weight: .semibold)) }.foregroundColor(.white).padding(.horizontal, 10).frame(height: 34).background(Capsule().fill(Color.black.opacity(0.45))) }.buttonStyle(.plain).accessibilityLabel(ctl.fill ? "退出全屏填充" : "全屏填充")
                     }.padding(.horizontal, 14).padding(.top, 8)
                     Spacer()
-                    // 中间大播放键
-                    Button { ctl.toggle() } label: { Image(systemName: ctl.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 24, weight: .bold)).foregroundStyle(.white).frame(width: 64, height: 64).background(Circle().fill(Color.black.opacity(0.42))) }.buttonStyle(.plain).accessibilityLabel(ctl.isPlaying ? "暂停" : "播放")
+                    Button { ctl.toggle() } label: { Image(systemName: ctl.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 24, weight: .bold)).foregroundColor(.white).frame(width: 64, height: 64).background(Circle().fill(Color.black.opacity(0.42))) }.buttonStyle(.plain).accessibilityLabel(ctl.isPlaying ? "暂停" : "播放")
                     Spacer()
-                    // 底部控制区
                     VStack(spacing: 10) {
                         HStack(spacing: 8) {
-                            Text(fmt(shownTime)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white).frame(width: 42, alignment: .leading)
+                            Text(fmt(shownTime)).font(.system(size: 11, design: .monospaced)).foregroundColor(.white).frame(width: 42, alignment: .leading)
                             Slider(value: Binding(get: { shownTime }, set: { v in dragging = true; dragValue = v }), in: 0...max(1, ctl.duration), onEditingChanged: { ed in
                                 dragging = ed
                                 if !ed { ctl.seek(dragValue) }
                             }).tint(.white)
-                            Text(fmt(ctl.duration)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white).frame(width: 42, alignment: .trailing)
+                            Text(fmt(ctl.duration)).font(.system(size: 11, design: .monospaced)).foregroundColor(.white).frame(width: 42, alignment: .trailing)
                         }
                         HStack(spacing: 0) {
-                            Button { switchTo(-1) } label: { VStack(spacing: 3) { Image(systemName: "backward.end.fill").font(.system(size: 15)); Text("上一集").font(.ae(size: 10.5)) }.foregroundStyle(hasPrev ? .white : .white.opacity(0.32)).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain).disabled(!hasPrev)
-                            Button { ctl.seek(max(0, ctl.current - 15)) } label: { VStack(spacing: 3) { Image(systemName: "gobackward.15").font(.system(size: 16)); Text("后退15秒").font(.ae(size: 10.5)) }.foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain)
-                            Button { switchTo(1) } label: { VStack(spacing: 3) { Image(systemName: "forward.end.fill").font(.system(size: 15)); Text("下一集").font(.ae(size: 10.5)) }.foregroundStyle(hasNext ? .white : .white.opacity(0.32)).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain).disabled(!hasNext)
+                            Button { switchTo(-1) } label: { VStack(spacing: 3) { Image(systemName: "backward.end.fill").font(.system(size: 15)); Text("上一集").font(.ae(size: 10.5)) }.foregroundColor(hasPrev ? .white : .white.opacity(0.32)).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain).disabled(!hasPrev)
+                            Button { ctl.seek(max(0, ctl.current - 15)) } label: { VStack(spacing: 3) { Image(systemName: "gobackward.15").font(.system(size: 16)); Text("后退15秒").font(.ae(size: 10.5)) }.foregroundColor(.white).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain)
+                            Button { switchTo(1) } label: { VStack(spacing: 3) { Image(systemName: "forward.end.fill").font(.system(size: 15)); Text("下一集").font(.ae(size: 10.5)) }.foregroundColor(hasNext ? .white : .white.opacity(0.32)).frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain).disabled(!hasNext)
                         }
                         HStack(spacing: 0) {
-                            actBtn(icon: liked ? "hand.thumbsup.fill" : "hand.thumbsup", text: likeCountText) { liked = HongguoLocalStore.toggleLike(seriesID); likeBump += 1 }
-                            actBtn(icon: favorited ? "star.fill" : "star", text: "收藏 \(favCountText)") { favorited = HongguoLocalStore.toggleFavorite(seriesID) }
+                            actBtn(icon: liked ? "hand.thumbsup.fill" : "hand.thumbsup", text: likeCountText) { liked = HongguoLocalStore.toggleLike(seriesID) }
+                            actBtn(icon: favorited ? "star.fill" : "star", text: "本机收藏 \(favCountText)") { favorited = HongguoLocalStore.toggleFavorite(seriesID) }
                             actBtn(icon: "text.bubble", text: "评论") { showComments = true }
-                            actBtn(icon: danmakuOn ? "captions.bubble.fill" : "captions.bubble", text: "弹幕") { danmakuOn.toggle() }
+                            actBtn(icon: danmakuOn ? "captions.bubble.fill" : "captions.bubble", text: "弹幕 \(officialDanmaku.count)") { danmakuOn.toggle() }
                             actBtn(icon: "sparkles", text: "AI 分析") { showAI = true }
                         }
-                        // 发弹幕（本机）
                         HStack(spacing: 8) {
-                            TextField("", text: $danmakuText, prompt: Text("发一条弹幕（本机）").foregroundColor(.white.opacity(0.55))).font(.ae(size: 12.5)).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 34).background(Capsule().fill(Color.white.opacity(0.14)))
-                            Button("发送") { sendDanmaku() }.font(.ae(size: 12.5, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 34).background(Capsule().fill(AE.accentDeep)).buttonStyle(.plain).disabled(danmakuText.trimmingCharacters(in: .whitespaces).isEmpty)
+                            TextField("", text: $danmakuText, prompt: Text("发一条弹幕（仅本机显示）").foregroundColor(.white.opacity(0.55))).font(.ae(size: 12.5)).foregroundColor(.white).padding(.horizontal, 12).frame(height: 34).background(Capsule().fill(Color.white.opacity(0.14)))
+                            Button("发送") { sendDanmaku() }.font(.ae(size: 12.5, weight: .semibold)).foregroundColor(.white).padding(.horizontal, 14).frame(height: 34).background(Capsule().fill(AE.accentDeep)).buttonStyle(.plain).disabled(danmakuText.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                     }.padding(.horizontal, 14).padding(.bottom, 18).padding(.top, 24)
                     .background(LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.72)], startPoint: .top, endPoint: .bottom))
                 }
                 .transition(.opacity)
             }
+            if !showControls && errorText.isEmpty && !loading {
+                Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { showControls = true } }
+            }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { showControls.toggle() } }
+        .onAppear { screenW = geo.size.width }
+        }
         .statusBarHidden(true)
+        .onTapGesture { withAnimation(.easeInOut(duration: 0.18)) { showControls.toggle() } }
         .onAppear {
             liked = HongguoLocalStore.isLiked(seriesID); favorited = HongguoLocalStore.isFavorite(seriesID)
             ctl.onEnd = { if let i = all.firstIndex(where: { $0.vid == current.vid }), all.indices.contains(i + 1) { switchTo(1) } else { ctl.isPlaying = false } }
             ctl.onError = { msg in DispatchQueue.main.async { loading = false; errorText = msg } }
-            start(current)
-            seedDanmaku(); loadInfo()
+            beginPlayback(current); loadInfo(); loadDanmaku(current); loadLocalDanmaku()
+            HongguoLocalStore.rememberWatch(title, seriesID: seriesID, episode: current.index)
         }
         .onDisappear { ctl.stop() }
         .sheet(isPresented: $showComments) { HongguoCommentsSheet(seriesID: seriesID, episode: current.index, title: title) }
         .sheet(isPresented: $showAI) { HongguoAISheet(title: title, intro: intro, episode: current.index, tags: info?.tags ?? [], episodeCount: info?.episodeCount ?? 0) }
+        .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in tickDanmaku() }
     }
 
     private func actBtn(icon: String, text: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { VStack(spacing: 3) { Image(systemName: icon).font(.system(size: 17)); Text(text).font(.ae(size: 10.5)).lineLimit(1) }.foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 46) }.buttonStyle(.plain)
+        Button(action: action) { VStack(spacing: 3) { Image(systemName: icon).font(.system(size: 17)); Text(text).font(.ae(size: 9.5)).lineLimit(1) }.foregroundColor(.white).frame(maxWidth: .infinity, minHeight: 46) }.buttonStyle(.plain)
     }
 
     private func fmt(_ s: Double) -> String {
@@ -612,13 +908,45 @@ struct HongguoPlayerScreen: View {
         let t = Int(s); return String(format: "%02d:%02d", t / 60, t % 60)
     }
 
-    private func seedDanmaku() {
-        let rows = HongguoLocalStore.danmaku(for: current.vid)
-        var out: [HGFlyingDanmaku] = []
-        for (i, t) in rows.enumerated() {
-            out.append(HGFlyingDanmaku(text: t, y: CGFloat(72 + (i % 6) * 30), delay: Double(i) * 1.9, speed: Double(6.5 + Double(i % 3) * 1.2)))
+    private func loadLocalDanmaku() { localDanmaku = HongguoLocalStore.danmaku(for: current.vid) }
+
+    private func loadDanmaku(_ ep: HongguoEpisode) {
+        officialDanmaku = []; flying = []; firedIds = []; nextIndex = 0
+        let sid = seriesID; let vid = ep.vid
+        Task {
+            let rows = (try? await HongguoOfficial.danmaku(vid: vid, seriesID: sid, duration: ctl.duration > 0 ? ctl.duration : 180)) ?? []
+            await MainActor.run { if current.vid == vid { officialDanmaku = rows; nextIndex = 0 } }
         }
-        danmakuItems = out
+    }
+
+    private func tickDanmaku() {
+        guard danmakuOn, ctl.isPlaying else { return }
+        let nowMs = Int(shownTime * 1000)
+        // 官方弹幕：到点就发射（窗口 100ms~1.2s 内未发过的）
+        var guardCount = 0
+        while nextIndex < officialDanmaku.count && guardCount < 8 {
+            let dm = officialDanmaku[nextIndex]
+            if dm.timeMs <= nowMs + 350 {
+                if dm.timeMs >= nowMs - 2000 && !firedIds.contains(dm.id) {
+                    firedIds.insert(dm.id)
+                    let y = CGFloat(80 + (abs(dm.id.hashValue) % 6) * 30)
+                    flying.append(HGFlying(id: "o-" + dm.id, text: dm.text, y: y))
+                }
+                nextIndex += 1; guardCount += 1
+            } else { break }
+        }
+        // 本机弹幕：按时间循环撒（每 6 秒一条）
+        if !localDanmaku.isEmpty {
+            let slot = Int(shownTime / 6.0)
+            let key = "l-\(slot)"
+            if !firedIds.contains(key) {
+                firedIds.insert(key)
+                let txt = localDanmaku[slot % localDanmaku.count]
+                flying.append(HGFlying(id: key + "-\(UUID().uuidString.prefix(4))", text: txt, y: CGFloat(80 + (slot % 5) * 30)))
+            }
+        }
+        // 清理飞出屏幕的
+        if flying.count > 24 { flying = Array(flying.suffix(24)) }
     }
 
     private func sendDanmaku() {
@@ -627,18 +955,17 @@ struct HongguoPlayerScreen: View {
         danmakuText = ""
         danmakuOn = true
         HongguoLocalStore.addDanmaku(t, for: current.vid)
-        seedDanmaku()
+        localDanmaku = HongguoLocalStore.danmaku(for: current.vid)
+        flying.append(HGFlying(id: "mine-\(UUID().uuidString.prefix(6))", text: t, y: 96))
     }
 
     private func loadInfo() {
         Task {
-            if let d = try? await HongguoAPI.fetchDetail(seriesID: seriesID) {
-                await MainActor.run { info = d }
-            }
+            if let d = try? await HongguoAPI.fetchDetail(seriesID: seriesID) { await MainActor.run { info = d } }
         }
     }
 
-    private func start(_ ep: HongguoEpisode) {
+    private func beginPlayback(_ ep: HongguoEpisode) {
         loading = true; errorText = ""
         ctl.load(ep.mp4)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { if current.vid == ep.vid { loading = false } }
@@ -648,38 +975,14 @@ struct HongguoPlayerScreen: View {
         let j = idx + off
         guard all.indices.contains(j) else { return }
         current = all[j]
-        seedDanmaku()
-        start(current)
+        loadDanmaku(current); loadLocalDanmaku()
+        HongguoLocalStore.rememberWatch(title, seriesID: seriesID, episode: current.index)
+        beginPlayback(current)
     }
 
     private func close() {
         ctl.stop()
         if all.indices.contains(idx + 1) { UserDefaults.standard.set("\(title)|\(all[idx + 1].vid)", forKey: "aevisHongguoLastWatched") }
         onClose()
-    }
-}
-
-private struct HGDanmakuText: View {
-    let text: String
-    let width: CGFloat
-    let y: CGFloat
-    let delay: Double
-    let speed: Double
-    @State private var x: CGFloat = 0
-    var body: some View {
-        Text(text)
-            .font(.ae(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.7), radius: 1.5, x: 0, y: 1)
-            .fixedSize()
-            .position(x: x, y: y)
-            .onAppear {
-                x = width + 80
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    withAnimation(.linear(duration: speed).repeatForever(autoreverses: false)) {
-                        x = -180
-                    }
-                }
-            }
     }
 }
