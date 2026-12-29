@@ -3,6 +3,11 @@ package com.aevis.android.ui
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,12 +23,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,27 +54,36 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.aevis.android.core.HongguoClient
 import com.aevis.android.core.HongguoDrama
 import com.aevis.android.core.HongguoDramaDetail
 import com.aevis.android.core.HongguoEpisode
+import com.aevis.android.core.HongguoException
+import com.aevis.android.core.HongguoMyData
+import com.aevis.android.core.HongguoMyItem
+import com.aevis.android.core.HongguoOfficialQr
 import com.aevis.android.core.I18n.tr
 import com.aevis.android.data.Api
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Collections
 import java.util.LinkedHashMap
 
 /**
- * 红果短剧（2026-12-30，Android 移植自 iOS `HongguoView.swift` / `HongguoClient.swift`）。
+ * 红果短剧（2026-12-30，Android 对齐 iOS `HongguoView.swift` / `HongguoOfficial`）。
  *
- * · 数据全部来自红果短剧官网 https://hongguoduanju.com 的 SSR `_ROUTER_DATA`，不编数据；
- * · 首页分栏 推荐 / 热播真人剧 / 漫剧 / AI 剧，封面走项目现有 `Api.fetchImage(url, reqPx)`；
- * · 详情展示剧情简介、标称集数、官网公开可试看集数；选集用 `Intent.ACTION_VIEW` 外跳
- *   官网公开 `<video src="/video/public/<vid>/360p.mp4">`，页面如实说明是外跳；
- * · 官网搜索接口有签名风控，这里如实标注「搜索暂未接入」，不伪造搜索结果；
- * · 网页端只公开少量试看集，全集需到官方 App —— 与 iOS 同一口径。
+ * · 数据全部来自红果短剧官网 https://hongguoduanju.com 的 SSR `_ROUTER_DATA` 与官网热播榜分页，不编数据；
+ * · 右上角「登录」走官网官方扫码（/passport/web/get_qrcode/）+ 官方网页 WebView 入口；
+ *   官方网页 Cookie 只用于同一官方域名的 SSR 与 `/api/pc/` 公开可读数据，不转 App 登录态；
+ * · 「我的」展示官方网页版实际返回的喜欢 / 书架 / 观看记录，拿不到如实提示；
+ * · 详情页右上角「分享」调起 [HongguoShareSheet] 生成 9:16 卡片；
+ * · 选集按 `accessible_episode_cnt` 标注「可试看」与「官方 App 全集 · 不可播」，不隐藏未开放集；
+ * · 官网搜索接口有签名风控，这里如实标注「搜索暂未接入」，不伪造搜索结果。
  *
  * 路由接入由主线程在 `Screens.kt` 统一做，本文件只暴露 [HongguoScreen]。
  */
@@ -77,6 +95,10 @@ fun HongguoScreen(onBack: () -> Unit) {
     var category by remember { mutableStateOf("all") }
     var selected by remember { mutableStateOf<HongguoDrama?>(null) }
     var showSearchNotice by remember { mutableStateOf(false) }
+    var loggedIn by remember { mutableStateOf(false) }
+    var nickname by remember { mutableStateOf("") }
+    var showLogin by remember { mutableStateOf(false) }
+    var showMine by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun loadHome() {
@@ -93,8 +115,35 @@ fun HongguoScreen(onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) { loadHome() }
+    fun refreshLogin() {
+        scope.launch {
+            val state = withContext(Dispatchers.IO) { runCatching { HongguoClient.isLoggedIn() }.getOrDefault(false) }
+            loggedIn = state
+            if (state) {
+                val name = withContext(Dispatchers.IO) { runCatching { HongguoClient.fetchMyData().nickname }.getOrDefault("") }
+                nickname = name
+                loadHome()
+            }
+        }
+    }
 
+    LaunchedEffect(Unit) {
+        loadHome()
+        refreshLogin()
+    }
+
+    val categories = remember(dramas) {
+        val fixed = linkedMapOf(
+            "all" to tr("推荐"),
+            "human" to tr("热播真人剧"),
+            "comic" to tr("漫剧"),
+            "ai" to tr("AI 剧")
+        )
+        dramas.forEach { d ->
+            if (d.categoryKey !in fixed && d.categoryKey.isNotEmpty()) fixed[d.categoryKey] = d.categoryName
+        }
+        fixed.toList()
+    }
     val filtered = if (category == "all") dramas else dramas.filter { it.categoryKey == category }
 
     PageBackdrop {
@@ -107,18 +156,13 @@ fun HongguoScreen(onBack: () -> Unit) {
                     subtitle = tr("数据来自红果短剧官网 · 免费试看"),
                     onBack = onBack,
                     trailing = {
-                        Text(
-                            tr("搜索"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = V2.accentDeep,
-                            modifier = Modifier
-                                .clip(squircle(12.dp))
-                                .background(Color.White.copy(alpha = 0.92f))
-                                .border(1.dp, V2.cardStroke, squircle(12.dp))
-                                .tapable { showSearchNotice = !showSearchNotice }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            HongguoHeaderPill(label = tr("我的"), accent = false) { showMine = true }
+                            HongguoHeaderPill(
+                                label = if (loggedIn) tr("已登录") else tr("登录"),
+                                accent = !loggedIn
+                            ) { showLogin = true }
+                        }
                     }
                 )
                 Column(
@@ -143,12 +187,7 @@ fun HongguoScreen(onBack: () -> Unit) {
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(
-                            "all" to tr("推荐"),
-                            "human" to tr("热播真人剧"),
-                            "comic" to tr("漫剧"),
-                            "ai" to tr("AI 剧")
-                        ).forEach { (key, label) ->
+                        categories.forEach { (key, label) ->
                             val on = category == key
                             Text(
                                 label,
@@ -166,7 +205,16 @@ fun HongguoScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (loggedIn && nickname.isNotEmpty()) tr("官网已登录：$nickname · 我的收藏/观看记录点右上角查看")
+                        else tr("官网公开剧目 ${dramas.size} 部 · 搜索暂未接入（点此查看说明）"),
+                        fontSize = 11.sp,
+                        color = V2.textSecondary,
+                        modifier = Modifier.fillMaxWidth().tapable { showSearchNotice = !showSearchNotice }
+                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
                     HongguoGrid(
                         filtered = filtered,
                         loading = loading && dramas.isEmpty(),
@@ -178,7 +226,8 @@ fun HongguoScreen(onBack: () -> Unit) {
                     Text(
                         tr(
                             "红果短剧官网目前只公开试看前几集，点开剧目可看剧情简介并选集播放；" +
-                                "想看完整剧集请到红果短剧官方 App。搜索暂未接入（官网搜索接口有签名风控）。"
+                                "登录仅走红果官方网页版扫码，登录态只用于访问官方网页公开可见内容，" +
+                                "不转为 App 登录态。想看完整剧集请到红果短剧官方 App。"
                         ),
                         fontSize = 11.sp,
                         color = V2.textSecondary,
@@ -189,6 +238,53 @@ fun HongguoScreen(onBack: () -> Unit) {
             }
         }
     }
+
+    if (showLogin) {
+        HongguoLoginSheet(
+            loggedIn = loggedIn,
+            onClose = { showLogin = false },
+            onLoggedIn = {
+                loggedIn = true
+                refreshLogin()
+            }
+        )
+    }
+    if (showMine) {
+        HongguoMySheet(
+            onClose = { showMine = false },
+            onLogin = { showMine = false; showLogin = true },
+            onOpenDrama = { item ->
+                showMine = false
+                selected = HongguoDrama(
+                    id = item.id,
+                    title = item.title,
+                    cover = item.cover,
+                    episodeCount = 0,
+                    episodeRightText = item.subtitle,
+                    intro = "",
+                    tags = listOf(item.kind),
+                    categoryName = "我的",
+                    categoryKey = "all"
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun HongguoHeaderPill(label: String, accent: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = if (accent) Color.White else V2.accentDeep,
+        modifier = Modifier
+            .clip(squircle(12.dp))
+            .background(if (accent) V2.accentDeep else Color.White.copy(alpha = 0.92f))
+            .border(1.dp, V2.cardStroke, squircle(12.dp))
+            .tapable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    )
 }
 
 /** 三列封面网格（与 iOS `coverCard` 同结构：3:4 封面 + 集数状态角标 + 标题 + 题材）。 */
@@ -244,7 +340,6 @@ private fun HongguoGrid(
             )
         }
         else -> {
-            // 每行三列直接铺在页面 verticalScroll 里，避免 LazyVerticalGrid 嵌套滚动
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 filtered.chunked(3).forEachIndexed { rowIdx, row ->
                     Row(
@@ -321,7 +416,7 @@ private fun HongguoDramaCard(drama: HongguoDrama, index: Int, onClick: () -> Uni
     }
 }
 
-/** 详情页：简介 / 标称集数 / 可试看集数 / 选集外跳播放（与 iOS `HongguoDetailView` 同口径）。 */
+/** 详情页：简介 / 标称集数 / 可试看集数 / 全部分集如实标注 / 右上角分享。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HongguoDetail(drama: HongguoDrama, onBack: () -> Unit) {
@@ -329,6 +424,7 @@ private fun HongguoDetail(drama: HongguoDrama, onBack: () -> Unit) {
     var loading by remember(drama.id) { mutableStateOf(true) }
     var errorText by remember(drama.id) { mutableStateOf("") }
     var playMsg by remember(drama.id) { mutableStateOf("") }
+    var showShare by remember(drama.id) { mutableStateOf(false) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -346,7 +442,11 @@ private fun HongguoDetail(drama: HongguoDrama, onBack: () -> Unit) {
     LaunchedEffect(drama.id) { loadDetail() }
 
     fun play(ep: HongguoEpisode) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(HongguoClient.videoUrl(ep.vid))).apply {
+        if (!ep.playable || ep.mp4.isEmpty()) {
+            playMsg = tr("第 %d 集官网网页版未开放试看，全集需到红果短剧官方 App。", ep.index)
+            return
+        }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ep.mp4)).apply {
             setType("video/mp4")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -362,7 +462,10 @@ private fun HongguoDetail(drama: HongguoDrama, onBack: () -> Unit) {
     SubPageHeader(
         title = tr("剧集详情"),
         subtitle = tr("数据来自红果短剧官网"),
-        onBack = onBack
+        onBack = onBack,
+        trailing = {
+            HongguoHeaderPill(label = tr("分享"), accent = true) { showShare = true }
+        }
     )
     Column(
         Modifier.fillMaxSize()
@@ -371,7 +474,6 @@ private fun HongguoDetail(drama: HongguoDrama, onBack: () -> Unit) {
             .padding(bottom = 28.dp)
             .motionAppear()
     ) {
-        // 顶部信息卡
         Row(Modifier.fillMaxWidth().hongguoGlass(18.dp).padding(12.dp)) {
             HongguoCover(
                 url = detail?.cover?.ifEmpty { drama.cover } ?: drama.cover,
@@ -393,7 +495,7 @@ private fun HongguoDetail(drama: HongguoDrama, onBack: () -> Unit) {
                 if (d != null) {
                     if (d.episodeCount > 0) {
                         Text(
-                            tr("共 %d 集 · 当前可免费试看 %d 集", d.episodeCount, minOf(d.accessibleCount, d.episodes.size)),
+                            tr("共 %d 集 · 当前可免费试看 %d 集", d.episodeCount, d.episodes.count { it.playable }),
                             fontSize = 11.5.sp,
                             color = V2.textSecondary,
                             lineHeight = 17.sp
@@ -464,44 +566,63 @@ private fun HongguoDetail(drama: HongguoDrama, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(12.dp))
                 }
+                val playable = d.episodes.filter { it.playable }
+                val locked = d.episodes.filter { !it.playable }
                 Column(Modifier.fillMaxWidth().hongguoGlass().padding(13.dp)) {
-                    Text(tr("选集（官网公开试看）"), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = V2.textPrimary)
+                    Text(
+                        tr("选集（官网公开试看 %d 集）", playable.size),
+                        fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = V2.textPrimary
+                    )
                     Spacer(Modifier.height(10.dp))
-                    if (d.episodes.isEmpty()) {
+                    if (playable.isEmpty()) {
                         Text(
                             tr("这部剧官网当前没有返回可播放的分集，可能还没上线，稍后再试。"),
-                            fontSize = 12.sp,
-                            color = V2.textSecondary,
-                            lineHeight = 18.sp
+                            fontSize = 12.sp, color = V2.textSecondary, lineHeight = 18.sp
                         )
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            d.episodes.forEach { ep ->
+                            playable.forEach { ep ->
                                 Text(
-                                    tr("第 %d 集", ep.index),
-                                    fontSize = 12.5.sp,
+                                    tr("第 %d 集 · 可试看", ep.index),
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = V2.accentDeep,
                                     modifier = Modifier
                                         .clip(squircle(10.dp))
                                         .background(V2.brandSoft)
                                         .tapable { play(ep) }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        .padding(horizontal = 11.dp, vertical = 8.dp)
                                 )
                             }
                         }
-                        if (d.episodeCount > d.episodes.size) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                tr(
-                                    "官网网页版仅开放前 %d 集试看，其余 %d 集需到红果短剧官方 App 观看。",
-                                    d.episodes.size,
-                                    maxOf(0, d.episodeCount - d.episodes.size)
-                                ),
-                                fontSize = 11.sp,
-                                color = V2.textSecondary,
-                                lineHeight = 17.sp
-                            )
+                    }
+                    if (locked.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            tr("其余 %d 集（官方 App 全集 · 网页版不可播）", locked.size),
+                            fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = V2.textSecondary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            locked.take(30).forEach { ep ->
+                                Text(
+                                    tr("第 %d 集", ep.index),
+                                    fontSize = 11.5.sp,
+                                    color = V2.hint,
+                                    modifier = Modifier
+                                        .clip(squircle(9.dp))
+                                        .background(V2.buttonDisabled)
+                                        .tapable { play(ep) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                            if (locked.size > 30) {
+                                Text(
+                                    tr("…其余 %d 集同样需到官方 App", locked.size - 30),
+                                    fontSize = 11.5.sp, color = V2.hint,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -526,6 +647,375 @@ private fun HongguoDetail(drama: HongguoDrama, onBack: () -> Unit) {
             }
         }
     }
+
+    if (showShare) {
+        HongguoShareSheet(drama = drama, detail = detail, onClose = { showShare = false })
+    }
+}
+
+/** 官方网页版扫码登录底部弹层：真二维码 + WebView 打开官网 + 已登录刷新。 */
+@Composable
+private fun HongguoLoginSheet(
+    loggedIn: Boolean,
+    onClose: () -> Unit,
+    onLoggedIn: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var qr by remember { mutableStateOf<HongguoOfficialQr?>(null) }
+    var status by remember { mutableStateOf("正在获取红果短剧官网登录二维码…") }
+    var error by remember { mutableStateOf("") }
+    var showWeb by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun startQr() {
+        scope.launch {
+            qr = null
+            error = ""
+            status = "正在获取红果短剧官网登录二维码…"
+            val result = withContext(Dispatchers.IO) { runCatching { HongguoClient.qrStart() } }
+            result.onSuccess { q ->
+                qr = q
+                status = "${q.title}（有效期约 ${maxOf(1, q.expiresIn / 60)} 分钟）"
+            }.onFailure {
+                error = it.message ?: "获取官方二维码失败，可改在官方网页版登录"
+                status = "官方二维码暂不可用，可打开官网页面自行扫码登录"
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { startQr() }
+
+    LaunchedEffect(qr?.token) {
+        val q = qr ?: return@LaunchedEffect
+        val deadline = System.currentTimeMillis() + (q.expiresIn.coerceAtLeast(60) * 1000L)
+        while (System.currentTimeMillis() < deadline && qr?.token == q.token) {
+            delay(2000)
+            val st = withContext(Dispatchers.IO) { runCatching { HongguoClient.qrPoll(q) }.getOrNull() } ?: continue
+            when (st) {
+                "scanned" -> status = "已扫码，请在手机上点确认登录"
+                "confirmed" -> {
+                    status = "登录成功"
+                    onLoggedIn()
+                    onClose()
+                    return@LaunchedEffect
+                }
+                "expired" -> {
+                    status = "二维码已过期，请点下方「刷新二维码」"
+                    qr = null
+                    return@LaunchedEffect
+                }
+            }
+        }
+        if (qr?.token == q.token) status = "二维码已过期，请点下方「刷新二维码」"
+    }
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).tapable(onClick = onClose),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .motionAppear(fromBlur = 0.dp, fromScale = 1f, fromOffsetYDp = 40f, durationMillis = 300)
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(MaterialTheme.colorScheme.background)
+                    .tapable {}
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = V2.gutter, vertical = 16.dp)
+                    .navigationBarsPadding()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("取消"), fontSize = 13.5.sp, color = V2.textSecondary,
+                        modifier = Modifier.tapable(onClick = onClose).padding(vertical = 4.dp))
+                    Spacer(Modifier.weight(1f))
+                    Text(tr("登录红果短剧"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = V2.textPrimary)
+                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(32.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    tr("红果短剧官方网页版 · 这是官网官方登录二维码，请用已登录的抖音 App 扫码确认。登录态仅保存在官方网页域名，只用于读取官方网页版公开可见内容，不会转为 App 登录态。"),
+                    fontSize = 11.5.sp, color = V2.textSecondary, lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                if (!showWeb) {
+                    Column(
+                        Modifier.fillMaxWidth().hongguoGlass().padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier.size(208.dp).clip(squircle(16.dp)).background(Color.White)
+                                .border(1.dp, V2.cardStroke, squircle(16.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bmp = qr?.qrBitmap
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = tr("红果官网登录二维码"),
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(8.dp)
+                                )
+                            } else {
+                                CircularProgressIndicator(color = V2.accent, strokeWidth = 2.dp)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(status, fontSize = 12.sp, color = V2.accentDeep, textAlign = TextAlign.Center)
+                        if (error.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(error, fontSize = 11.sp, color = V2.alert, textAlign = TextAlign.Center)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            tr("刷新二维码"),
+                            fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                            modifier = Modifier.clip(squircle(12.dp)).background(V2.accentDeep)
+                                .tapable { startQr() }.padding(horizontal = 20.dp, vertical = 8.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        tr("在下方官方网页里点「登录」自行扫码；Cookie 仅留在红果官网域名，登录后点「已登录则刷新」。"),
+                        fontSize = 11.sp, color = V2.textSecondary, lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().height(400.dp).clip(squircle(16.dp))
+                            .border(1.dp, V2.cardStroke, squircle(16.dp)),
+                        factory = { c ->
+                            WebView(c).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.useWideViewPort = true
+                                settings.loadWithOverviewMode = true
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        super.onPageFinished(view, url)
+                                        scope.launch {
+                                            val ok = withContext(Dispatchers.IO) {
+                                                runCatching { HongguoClient.isLoggedIn() }.getOrDefault(false)
+                                            }
+                                            if (ok) {
+                                                onLoggedIn()
+                                                onClose()
+                                            }
+                                        }
+                                    }
+                                }
+                                loadUrl(HongguoClient.officialLoginUrl())
+                            }
+                        }
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (showWeb) tr("返回二维码") else tr("在官网网页中登录"),
+                        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = V2.accentDeep,
+                        modifier = Modifier.weight(1f).hongguoGlass(12.dp)
+                            .tapable { showWeb = !showWeb }.padding(vertical = 10.dp),
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        tr("已登录则刷新"),
+                        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = V2.accentDeep,
+                        modifier = Modifier.weight(1f).hongguoGlass(12.dp)
+                            .tapable {
+                                scope.launch {
+                                    busy = true
+                                    val ok = withContext(Dispatchers.IO) { runCatching { HongguoClient.isLoggedIn() }.getOrDefault(false) }
+                                    busy = false
+                                    if (ok) {
+                                        onLoggedIn()
+                                        onClose()
+                                    } else {
+                                        Toast.makeText(ctx, tr("官网登录态尚未生效，请先扫码或在官网页面登录"), Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }.padding(vertical = 10.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    tr("浏览器打开官网：hongguoduanju.com"),
+                    fontSize = 11.5.sp, color = V2.accentDeep,
+                    modifier = Modifier.fillMaxWidth().tapable {
+                        runCatching {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(HongguoClient.officialLoginUrl())))
+                        }.onFailure { Toast.makeText(ctx, tr("没有可用的浏览器"), Toast.LENGTH_SHORT).show() }
+                    }.padding(vertical = 6.dp),
+                    textAlign = TextAlign.Center
+                )
+                if (loggedIn) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        tr("退出官网登录"),
+                        fontSize = 11.5.sp, color = V2.alert,
+                        modifier = Modifier.fillMaxWidth().tapable {
+                            HongguoClient.clearOfficialSession()
+                            onClose()
+                        }.padding(vertical = 6.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
+                if (busy) Spacer(Modifier.height(2.dp))
+            }
+        }
+    }
+}
+
+/** 「我的」：官方网页版公开可见的喜欢 / 书架 / 观看记录；拿不到如实提示，不造假。 */
+@Composable
+private fun HongguoMySheet(
+    onClose: () -> Unit,
+    onLogin: () -> Unit,
+    onOpenDrama: (HongguoMyItem) -> Unit
+) {
+    var data by remember { mutableStateOf<HongguoMyData?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        val res = withContext(Dispatchers.IO) { runCatching { HongguoClient.fetchMyData() } }
+        res.onSuccess { data = it }.onFailure { error = (it as? HongguoException)?.message ?: tr("加载失败，请稍后重试") }
+        loading = false
+    }
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).tapable(onClick = onClose),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .motionAppear(fromBlur = 0.dp, fromScale = 1f, fromOffsetYDp = 40f, durationMillis = 300)
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(MaterialTheme.colorScheme.background)
+                    .tapable {}
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = V2.gutter, vertical = 16.dp)
+                    .navigationBarsPadding()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("取消"), fontSize = 13.5.sp, color = V2.textSecondary,
+                        modifier = Modifier.tapable(onClick = onClose).padding(vertical = 4.dp))
+                    Spacer(Modifier.weight(1f))
+                    Text(tr("我的 · 红果官网"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = V2.textPrimary)
+                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(32.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+                if (loading) {
+                    Column(Modifier.fillMaxWidth().hongguoGlass().padding(vertical = 36.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = V2.accent, strokeWidth = 2.dp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(tr("正在读取官方网页版账号数据…"), fontSize = 12.sp, color = V2.textSecondary)
+                    }
+                } else if (error.isNotEmpty()) {
+                    Text(error, fontSize = 12.5.sp, color = V2.textSecondary,
+                        modifier = Modifier.fillMaxWidth().hongguoGlass().padding(18.dp))
+                } else {
+                    val d = data
+                    if (d == null || !d.loggedIn) {
+                        Text(
+                            tr("需在红果官方网页版登录后查看收藏与观看记录。点下方按钮用官方二维码扫码登录；网页版拿不到的数据会如实提示，不会伪造。"),
+                            fontSize = 12.5.sp, color = V2.textSecondary, lineHeight = 19.sp,
+                            modifier = Modifier.fillMaxWidth().hongguoGlass().padding(16.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            tr("去官方网页版登录"),
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                            modifier = Modifier.fillMaxWidth().clip(squircle(14.dp)).background(V2.accentDeep)
+                                .tapable(onClick = onLogin).padding(vertical = 12.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    } else {
+                        Column(Modifier.fillMaxWidth().hongguoGlass().padding(14.dp)) {
+                            Text(
+                                tr("官网账号：%s", d.nickname.ifEmpty { "红果用户" }),
+                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = V2.textPrimary
+                            )
+                            if (d.userId.isNotEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(tr("ID：%s", d.userId), fontSize = 11.sp, color = V2.textSecondary)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        val tabs = listOf(
+                            tr("喜欢") to d.likes,
+                            tr("追剧（书架）") to d.bookshelf,
+                            tr("观看记录") to d.history
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            tabs.forEachIndexed { i, (label, rows) ->
+                                val on = tab == i
+                                Text(
+                                    "$label ${rows.size}",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (on) Color.White else V2.textSecondary,
+                                    modifier = Modifier.weight(1f).clip(squircle(12.dp))
+                                        .background(if (on) V2.accentDeep else Color.White.copy(alpha = 0.92f))
+                                        .border(1.dp, V2.cardStroke, squircle(12.dp))
+                                        .tapable { tab = i }.padding(vertical = 8.dp),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        val rows = tabs[tab].second
+                        if (rows.isEmpty()) {
+                            Text(
+                                tr("这一栏官网网页版当前没有返回记录；可能需到红果官方 App 查看。"),
+                                fontSize = 12.sp, color = V2.textSecondary,
+                                modifier = Modifier.fillMaxWidth().hongguoGlass().padding(16.dp)
+                            )
+                        } else {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rows.forEach { item ->
+                                    Row(
+                                        Modifier.fillMaxWidth().hongguoGlass(14.dp).tapable { onOpenDrama(item) }.padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        HongguoCover(url = item.cover, modifier = Modifier.width(46.dp).height(62.dp), reqPx = 256)
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(item.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                                color = V2.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(listOf(item.kind, item.subtitle).filter { it.isNotEmpty() }.joinToString(" · "),
+                                                fontSize = 10.5.sp, color = V2.textSecondary, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (d.unavailableReason.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                tr("说明：%s", d.unavailableReason),
+                                fontSize = 11.sp, color = V2.textSecondary, lineHeight = 17.sp,
+                                modifier = Modifier.fillMaxWidth().hongguoGlass().padding(12.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+    }
 }
 
 /** 厚实白玻璃卡（对齐 Aevis 苹果风：纯白 92% + 1dp 暖灰描边 + squircle）。 */
@@ -534,8 +1024,8 @@ private fun Modifier.hongguoGlass(radius: Dp = 16.dp): Modifier =
         .background(Color.White.copy(alpha = 0.92f))
         .border(1.dp, V2.cardStroke, squircle(radius))
 
-/** 进程内小缓存：切分栏 / 进详情不重复解码官网封面。 */
-private object HongguoCoverCache {
+/** 进程内小缓存：切分栏 / 进详情 / 分享不重复解码官网封面。 */
+internal object HongguoCoverCache {
     private val map = Collections.synchronizedMap(LinkedHashMap<String, Bitmap>())
 
     fun get(url: String): Bitmap? = map[url]
@@ -555,7 +1045,8 @@ private fun HongguoCover(url: String, modifier: Modifier = Modifier, reqPx: Int 
     LaunchedEffect(url, reqPx) {
         if (url.isBlank() || bmp != null) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
-            runCatching { Api.fetchImage(url, reqPx) }.getOrNull()
+            HongguoCoverCache.get(url) ?: runCatching { Api.fetchImage(url, reqPx) }
+                .getOrNull()?.also { HongguoCoverCache.put(url, it) }
         }
         if (loaded != null) {
             HongguoCoverCache.put(url, loaded)

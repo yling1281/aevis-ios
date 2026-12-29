@@ -1,6 +1,9 @@
 package com.aevis.android.core
 
 import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import java.math.BigInteger
 import java.net.HttpURLConnection
@@ -145,14 +148,32 @@ object NeteaseAuth {
     private fun sp(ctx: android.content.Context) =
         ctx.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE)
 
+    /**
+     * 登录态版本号：Compose 订阅它，扫码/WebView/Token 登录成功后立即触发音乐页重组。
+     * 之前音乐页只靠 `LaunchedEffect(tab)` 加载「我的歌单」，在「我的」tab 里登录完
+     * tab 没变，歌单就永远停在「加载中…」。
+     */
+    var version by mutableIntStateOf(0)
+        private set
+
     fun cookie(ctx: android.content.Context): String =
         sp(ctx).getString(k(ctx, KEY_COOKIE), "").orEmpty()
 
     fun loggedIn(ctx: android.content.Context): Boolean = cookie(ctx).contains("MUSIC_U=")
 
+    /** 立即写盘并通知界面；`commit()` 保证登录成功返回时数据已经落盘。 */
     fun saveLogin(ctx: android.content.Context, cookie: String, uid: String, name: String) {
         sp(ctx).edit()
             .putString(k(ctx, KEY_COOKIE), cookie)
+            .putString(k(ctx, KEY_UID), uid)
+            .putString(k(ctx, KEY_NAME), name)
+            .commit()
+        version++
+    }
+
+    /** 仅补 uid / 昵称，不递增 version（避免加载流程里触发二次重组）。 */
+    private fun saveProfileSilent(ctx: android.content.Context, uid: String, name: String) {
+        sp(ctx).edit()
             .putString(k(ctx, KEY_UID), uid)
             .putString(k(ctx, KEY_NAME), name)
             .apply()
@@ -170,19 +191,40 @@ object NeteaseAuth {
             .remove(k(ctx, KEY_COOKIE))
             .remove(k(ctx, KEY_UID))
             .remove(k(ctx, KEY_NAME))
-            .apply()
+            .commit()
+        version++
         AccountScope.purgeWebCookies()
     }
 
-    /** 登录后查一次自己的 uid / 昵称，用来显示「已登录：xxx」。*/
-    fun fetchAccount(ctx: android.content.Context): Pair<String, String>? {
-        val ck = cookie(ctx)
+    /** 登录后查一次自己的 uid / 昵称，用来显示「已登录：xxx」。失败时重试一次。 */
+    fun fetchAccount(ctx: android.content.Context): Pair<String, String>? =
+        fetchAccountWithCookie(cookie(ctx))
+
+    fun fetchAccountWithCookie(ck: String): Pair<String, String>? {
         if (ck.isEmpty()) return null
-        val r = post("/weapi/w/nuser/account/get", JSONObject().put("csrf_token", ""), ck)
-        if (r.code !in 200..299) return null
-        val o = runCatching { JSONObject(r.text) }.getOrNull() ?: return null
-        val prof = o.optJSONObject("profile") ?: return null
-        return prof.optString("userId") to prof.optString("nickname")
+        repeat(2) {
+            val r = post("/weapi/w/nuser/account/get", JSONObject().put("csrf_token", ""), ck)
+            if (r.code in 200..299) {
+                val o = runCatching { JSONObject(r.text) }.getOrNull()
+                val prof = o?.optJSONObject("profile") ?: return@repeat
+                val id = prof.optString("userId")
+                if (id.isNotEmpty()) return id to prof.optString("nickname")
+            }
+        }
+        return null
+    }
+
+    /**
+     * 兜底补齐 uid：WebView / 扫码 / Token 登录有时会先只存 cookie（uid 为空），
+     * 而 `/weapi/user/playlist` 必须带 uid，uid 空会直接返回空歌单。
+     * 加载「我的」时调用一次，拿不到就如实报「无法获取账号信息」，不再静默显示空列表。
+     */
+    fun ensureAccount(ctx: android.content.Context): Boolean {
+        if (!loggedIn(ctx)) return false
+        if (uid(ctx).isNotEmpty()) return true
+        val acc = fetchAccount(ctx) ?: return false
+        saveProfileSilent(ctx, acc.first, acc.second)
+        return true
     }
 
     // ---------------- eapi（客户端直连，扫码用） ----------------

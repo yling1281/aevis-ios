@@ -1,6 +1,9 @@
 package com.aevis.android.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -9,45 +12,64 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aevis.android.R
+import com.aevis.android.core.ChatPrefs
 import com.aevis.android.core.I18n.tr
 import com.aevis.android.data.Api
+import com.aevis.android.data.decodeSampledFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /** 微信朋友圈昵称蓝（真朋友圈版式要求，独立于 Aevis 主题色）。 */
 private val WeChatBlue = Color(0xFF576B95)
 
+/** 封面 230dp 减去顶栏 52dp：滚过这段距离后顶栏离开封面，切成磨砂白底。 */
+private val MomentCoverScrollThreshold = 178.dp
+
 private data class MomentComment(val author: String, val text: String)
 
 /**
- * 朋友圈（2026-12-30 照真朋友圈重做）。
+ * 朋友圈（2026-12-30 照真朋友圈重做，build288 区分背景与右上角）。
  *
- * - 封面头图 + 右下角头像压过底边 + 顶部相机图标（无文字按钮、无底部发布栏）
- * - 通栏白底 + 发丝线，无悬浮圆角卡片
- * - 条目入场：整行上浮 + 淡入 + spring 轻微回弹
- * - 本地持久化：SharedPreferences 存 JSON，重启还在；旧数据无 liked/comments 时按默认值读
+ * - 封面头图（230dp）：优先取用户自定义主背景（AppBgStore / ChatPrefs 同一份本机图），
+ *   叠墨靛蓝渐层蒙版保证白色昵称与相机图标可读；没自定义图时沿用墨靛蓝渐变。
+ * - 右下角 66dp 白边头像压过封面底边；列表通栏白底 + 发丝线，无悬浮圆角白卡。
+ * - 右上角在封面内是白色相机，滚出封面后顶栏切 `frostedSheetColor()` + 墨靛蓝图标；
+ *   点击相机弹「写一条动态 / 让 TA 发一条（AI）/ 从相册选图」小菜单，不再静默发 AI 文案。
+ * - 滚动判定走 `snapshotFlow` + `distinctUntilChanged`，只有布尔翻转才重组，不逐帧抖动。
+ * - 本地持久化：SharedPreferences 存 JSON，重启还在；旧数据无 liked/comments/image 时按默认值读。
  */
 private data class Moment(
     val id: Long,
@@ -58,7 +80,8 @@ private data class Moment(
     val mine: Boolean,
     val ai: Boolean,
     val liked: Boolean = false,
-    val comments: List<MomentComment> = emptyList()
+    val comments: List<MomentComment> = emptyList(),
+    val image: String = ""
 )
 
 private object MomentStore {
@@ -83,7 +106,8 @@ private object MomentStore {
                     o.optLong("id"), o.optString("author"), o.optString("text"),
                     o.optLong("ts"), o.optInt("likes"),
                     o.optBoolean("mine"), o.optBoolean("ai"),
-                    o.optBoolean("liked", false), comments
+                    o.optBoolean("liked", false), comments,
+                    o.optString("image")
                 )
             }.toMutableList()
         } catch (e: Exception) {
@@ -102,6 +126,7 @@ private object MomentStore {
                 JSONObject().put("id", it.id).put("author", it.author).put("text", it.text)
                     .put("ts", it.ts).put("likes", it.likes).put("mine", it.mine).put("ai", it.ai)
                     .put("liked", it.liked).put("comments", cs)
+                    .put("image", it.image)
             )
         }
         sp(ctx).edit().putString(K, arr.toString()).apply()
@@ -118,24 +143,104 @@ private fun relTime(ts: Long): String {
     }
 }
 
+/** 动态页封面专用背景：读主背景用户图（AppBgStore.import 写进 appBgValue 的本机图）。*/
+@Composable
+private fun momentCoverBitmap(): Bitmap? {
+    val type = ChatPrefs.appBgType
+    val bgValue = ChatPrefs.appBgValue
+    val ver = ChatPrefs.bgVersion
+    val key = "$type|$bgValue|$ver"
+    return produceState<Bitmap?>(initialValue = null, key) {
+        if (type != "image" || bgValue.isBlank()) {
+            value = null
+            return@produceState
+        }
+        // 复用 PageBackdrop 已解码的那一份，切进动态页不再解第二次
+        if (AppBackdropCache.key.startsWith("$bgValue|")) {
+            val cached = AppBackdropCache.blurred ?: AppBackdropCache.bitmap
+            if (cached != null) {
+                value = cached
+                return@produceState
+            }
+        }
+        value = withContext(Dispatchers.IO) {
+            if (isLocalFile(bgValue)) decodeSampledFile(localImagePath(bgValue), 1080, 1080)
+            else Api.fetchImage(bgValue, 1080)
+        }
+    }.value
+}
+
+/** 本地动态配图（相册选图复制到 files/moments/ 后的绝对路径）。*/
+@Composable
+private fun momentImage(path: String): Bitmap? = produceState<Bitmap?>(
+    initialValue = null, path
+) {
+    if (path.isBlank()) {
+        value = null
+        return@produceState
+    }
+    value = withContext(Dispatchers.IO) { decodeSampledFile(localImagePath(path), 900, 900) }
+}.value
+
 @Composable
 fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val thresholdPx = with(LocalDensity.current) { MomentCoverScrollThreshold.toPx() }
 
     var list by remember { mutableStateOf<List<Moment>>(MomentStore.load(ctx)) }
     var aiBusy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<Long?>(null) }
     var replyText by remember { mutableStateOf("") }
+    var publishMenu by remember { mutableStateOf(false) }
+    var composeOpen by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
 
     val me = remember { Api.cachedMe() }
     val meName = me?.nickname.orEmpty().ifBlank { tr("我") }
     val meAvatar = me?.avatar.orEmpty()
+    val coverBmp = momentCoverBitmap()
+
+    // 只有「是否还在封面区」这一个布尔翻转才重组顶栏，避免每帧 recomposition 抖动
+    var onCover by remember { mutableStateOf(true) }
+    LaunchedEffect(listState, thresholdPx) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex == 0 &&
+                listState.firstVisibleItemScrollOffset < thresholdPx
+        }.distinctUntilChanged().collect { onCover = it }
+    }
 
     fun save(next: List<Moment>) {
         list = next
         MomentStore.save(ctx, next)
+    }
+
+    val photoPick = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val path = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(ctx.filesDir, "moments")
+                    if (!dir.exists()) dir.mkdirs()
+                    val dst = File(dir, "m_${System.currentTimeMillis()}.jpg")
+                    ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        dst.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    dst.absolutePath
+                }.getOrNull()
+            }
+            if (path.isNullOrBlank()) {
+                note = tr("图片读取失败，换一张试试")
+            } else {
+                val now = System.currentTimeMillis()
+                save(listOf(Moment(now, meName, "", now, 0, true, false, image = path)) + list)
+                note = tr("已发布图片动态")
+            }
+        }
     }
 
     fun toggleLike(m: Moment) {
@@ -152,6 +257,7 @@ fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
         replyTo = null
     }
 
+    /** 显式菜单项「让 TA 发一条」：保留 AI 代写，但绝不静默直接发。 */
     fun askAiPost() {
         if (aiBusy) return
         aiBusy = true
@@ -179,99 +285,32 @@ fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize()
-            .background(V2.bgLight)
-            .statusBarsPadding()
-    ) {
-        // 封面头图（230dp）+ 右下角头像（下半部压过封面底边）
-        Box(Modifier.fillMaxWidth().height(264.dp)) {
-            Box(
-                Modifier.fillMaxWidth().height(230.dp).background(
-                    Brush.verticalGradient(listOf(V2.accent, V2.accentLift, V2.brandSoft))
-                )
-            ) {
-                // 苹果风柔光装饰
-                Box(
-                    Modifier.size(180.dp).align(Alignment.TopStart).offset(x = (-55).dp, y = (-45).dp)
-                        .clip(CircleShape).background(Color.White.copy(alpha = 0.07f))
-                )
-                Box(
-                    Modifier.size(140.dp).align(Alignment.BottomStart).offset(x = 40.dp, y = 30.dp)
-                        .clip(CircleShape).background(Color.White.copy(alpha = 0.05f))
-                )
+    val fg = if (onCover) Color.White else V2.accent
 
-                // 顶栏：一级 tab 无返回箭头；右上角只放白色相机图标
-                Row(
-                    Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!asTab) {
-                        Box(
-                            Modifier.size(44.dp).clip(CircleShape).tapable { onBack() },
-                            contentAlignment = Alignment.Center
-                        ) { Text("‹", fontSize = 28.sp, color = Color.White) }
-                    } else {
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Spacer(Modifier.weight(1f))
+    Box(Modifier.fillMaxSize().background(V2.bgLight)) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            item(key = "cover") {
+                MomentCoverHeader(coverBmp, meName, meAvatar)
+            }
+            if (note.isNotBlank()) {
+                item(key = "note") {
+                    Text(
+                        note, fontSize = 11.5.sp, color = V2.hint,
+                        modifier = Modifier.fillMaxWidth().background(V2.bgLight)
+                            .padding(horizontal = 16.dp, vertical = 5.dp)
+                    )
+                }
+            }
+            if (list.isEmpty()) {
+                item(key = "empty") {
                     Box(
-                        Modifier.size(44.dp).clip(CircleShape).tapable { askAiPost() },
+                        Modifier.fillMaxWidth().height(260.dp).background(V2.cardLight),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (aiBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(R.drawable.ic_att_camera),
-                                contentDescription = tr("发布"),
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
+                        Text(tr("还没有动态，点右上角相机发布"), fontSize = 13.sp, color = V2.hint)
                     }
                 }
-
-                // 昵称压在封面右下、头像左侧（白色）
-                Text(
-                    meName,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.BottomEnd)
-                        .padding(end = 96.dp, bottom = 22.dp)
-                )
-            }
-
-            // 头像：66dp 白边方框，向下偏移 33dp，下半部压过封面底边
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(end = 16.dp).offset(y = 197.dp)
-                    .size(66.dp).clip(squircle(16.dp)).background(V2.cardLight).padding(3.dp)
-            ) {
-                Avatar(meAvatar, meName, 60.dp)
-            }
-        }
-
-        if (note.isNotBlank()) {
-            Text(
-                note, fontSize = 11.5.sp, color = V2.hint,
-                modifier = Modifier.fillMaxWidth().background(V2.bgLight)
-                    .padding(horizontal = 16.dp, vertical = 5.dp)
-            )
-        }
-
-        if (list.isEmpty()) {
-            Box(
-                Modifier.fillMaxWidth().weight(1f).background(V2.cardLight),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(tr("还没有动态，点右上角相机发布"), fontSize = 13.sp, color = V2.hint)
-            }
-        } else {
-            LazyColumn(Modifier.weight(1f).background(V2.cardLight)) {
+            } else {
                 itemsIndexed(list, key = { _, m -> m.id }) { i, m ->
                     MomentItem(
                         m = m,
@@ -290,6 +329,185 @@ fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
                     Spacer(Modifier.height(1.dp).fillMaxWidth().background(V2.lineLight))
                 }
             }
+            item(key = "bottom") { Spacer(Modifier.height(72.dp).background(V2.cardLight)) }
+        }
+
+        // 悬浮顶栏：封面内透明 + 白图标；滚出封面切磨砂白底 + 墨靛蓝图标
+        Column(
+            Modifier.align(Alignment.TopStart).fillMaxWidth()
+                .statusBarsPadding()
+        ) {
+            Row(
+                Modifier.fillMaxWidth().height(52.dp)
+                    .background(if (onCover) Color.Transparent else frostedSheetColor())
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!asTab) {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).tapable { onBack() },
+                        contentAlignment = Alignment.Center
+                    ) { Text("‹", fontSize = 28.sp, color = fg) }
+                } else {
+                    Spacer(Modifier.width(8.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape).tapable { publishMenu = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (aiBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = fg
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_att_camera),
+                            contentDescription = tr("发布"),
+                            tint = fg,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = publishMenu,
+                        onDismissRequest = { publishMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(tr("写一条动态")) },
+                            onClick = { publishMenu = false; composeOpen = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("让 TA 发一条（AI 代写）")) },
+                            onClick = { publishMenu = false; askAiPost() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("从相册选图")) },
+                            onClick = {
+                                publishMenu = false
+                                photoPick.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+            if (!onCover) {
+                Box(Modifier.fillMaxWidth().height(0.6.dp).background(V2.lineLight))
+            }
+        }
+    }
+
+    if (composeOpen) {
+        AlertDialog(
+            onDismissRequest = { composeOpen = false },
+            title = { Text(tr("发一条动态")) },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text(tr("这一刻的想法…")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3,
+                    maxLines = 5
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = draft.trim()
+                    if (t.isNotBlank()) {
+                        val now = System.currentTimeMillis()
+                        save(listOf(Moment(now, meName, t, now, 0, true, false)) + list)
+                        draft = ""
+                        note = tr("已发布")
+                    }
+                    composeOpen = false
+                }) { Text(tr("发布")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { composeOpen = false }) { Text(tr("取消")) }
+            }
+        )
+    }
+}
+
+/** 封面头图（独立动态页背景 + 墨靛蓝渐层蒙版）+ 右下角头像（下半部压过封面底边）。 */
+@Composable
+private fun MomentCoverHeader(
+    coverBmp: Bitmap?,
+    meName: String,
+    meAvatar: String
+) {
+    Box(Modifier.fillMaxWidth().height(264.dp)) {
+        Box(Modifier.fillMaxWidth().height(230.dp)) {
+            if (coverBmp != null) {
+                // 用户自定义主背景：铺满封面 + 墨靛蓝渐层蒙版，白字/白图标始终可读
+                Image(
+                    bitmap = coverBmp.asImageBitmap(), contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            listOf(
+                                V2.accent.copy(alpha = 0.78f),
+                                V2.accentLift.copy(alpha = 0.52f),
+                                V2.accentDeep.copy(alpha = 0.76f)
+                            )
+                        )
+                    )
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.22f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.16f)
+                            )
+                        )
+                    )
+                )
+            } else {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(V2.accent, V2.accentLift, V2.brandSoft))
+                    )
+                )
+            }
+
+            // 苹果风柔光装饰
+            Box(
+                Modifier.size(180.dp).align(Alignment.TopStart).offset(x = (-55).dp, y = (-45).dp)
+                    .clip(CircleShape).background(Color.White.copy(alpha = 0.07f))
+            )
+            Box(
+                Modifier.size(140.dp).align(Alignment.BottomStart).offset(x = 40.dp, y = 30.dp)
+                    .clip(CircleShape).background(Color.White.copy(alpha = 0.05f))
+            )
+
+            // 昵称压在封面右下、头像左侧（白色）
+            Text(
+                meName,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 96.dp, bottom = 22.dp)
+            )
+        }
+
+        // 头像：66dp 白边方框，向下偏移 33dp，下半部压过封面底边
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(end = 16.dp).offset(y = 197.dp)
+                .size(66.dp).clip(squircle(16.dp)).background(V2.cardLight).padding(3.dp)
+        ) {
+            Avatar(meAvatar, meName, 60.dp)
         }
     }
 }
@@ -331,6 +549,7 @@ private fun MomentItem(
             append(meName)
         }
     }
+    val photo = momentImage(m.image)
 
     Column(
         Modifier.fillMaxWidth()
@@ -355,7 +574,19 @@ private fun MomentItem(
             Column(Modifier.weight(1f)) {
                 Text(author, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = WeChatBlue)
                 Spacer(Modifier.height(5.dp))
-                Text(m.text, fontSize = 15.sp, color = V2.textPrimary, lineHeight = 22.sp)
+                if (m.text.isNotBlank()) {
+                    Text(m.text, fontSize = 15.sp, color = V2.textPrimary, lineHeight = 22.sp)
+                }
+                if (photo != null) {
+                    Spacer(Modifier.height(7.dp))
+                    Image(
+                        bitmap = photo.asImageBitmap(),
+                        contentDescription = tr("动态图片"),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                            .clip(squircle(8.dp))
+                    )
+                }
 
                 // 时间 + 「··」更多
                 Row(

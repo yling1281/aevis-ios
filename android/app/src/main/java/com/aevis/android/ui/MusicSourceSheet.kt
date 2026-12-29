@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -20,11 +21,15 @@ import androidx.compose.ui.window.DialogProperties
 import com.aevis.android.core.I18n.tr
 import com.aevis.android.core.MusicSource
 import com.aevis.android.core.MusicSourcePrefs
+import com.aevis.android.core.MusicSourceRuntime
+import com.aevis.android.core.NeteaseAuth
+import com.aevis.android.core.QqMusicAuth
 
 /**
- * 切换音源面板（2026-12-27 新增，对齐 iOS 音乐页「切换音源」sheet）。
+ * 切换音源面板（对齐 iOS 音乐页「切换音源」sheet）。
  *
- * 苹果风底部浮卡：四家音源按 iOS 同款名称与标识色排列，标出「已接入 / 接入中」。
+ * 苹果风底部浮卡：四家音源按 iOS 同款名称与标识色排列，逐条标明
+ * 「已接入 / 曲库接入中」、是否支持「我的歌单」、是否需要自登。
  * 选中会真实写 `MusicSourcePrefs` 并通知音乐页重绘；未接入的音源不会伪装成已可播放。
  */
 @Composable
@@ -32,8 +37,12 @@ internal fun MusicSourceSheet(
     onClose: () -> Unit,
     onChanged: (MusicSource) -> Unit
 ) {
+    val ctx = LocalContext.current
     val ink = MaterialTheme.colorScheme.onSurface
     val current = MusicSourcePrefs.current
+    // 订阅登录态，选中后能立刻看到「已登录 / 未登录」
+    NeteaseAuth.version
+    QqMusicAuth.version
 
     Dialog(
         onDismissRequest = onClose,
@@ -50,7 +59,7 @@ internal fun MusicSourceSheet(
                     .motionAppear(fromBlur = 0.dp, fromScale = 1f,
                         fromOffsetYDp = 36f, durationMillis = 280)
                     .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(frostedSheetColor())
                     .tapable {}
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = V2.gutter, vertical = 18.dp)
@@ -84,6 +93,7 @@ internal fun MusicSourceSheet(
                             )
                         }
                         val on = current == s
+                        val acc = MusicSourceRuntime.account(ctx, s)
                         Row(
                             Modifier.fillMaxWidth()
                                 .tapable {
@@ -105,14 +115,26 @@ internal fun MusicSourceSheet(
                             }
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(s.title, fontSize = 14.sp,
-                                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                                    color = ink)
-                                Spacer(Modifier.height(1.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(s.title, fontSize = 14.sp,
+                                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                                        color = ink)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (s.ready) tr("已接入") else tr("曲库接入中"),
+                                        fontSize = 10.sp,
+                                        color = if (s.ready) V2.accent else ink.copy(alpha = 0.4f)
+                                    )
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                val loginPart = if (s.ready && s.needsLogin) {
+                                    if (acc.loggedIn) " · 已登录${acc.nickname}" else " · 需自登"
+                                } else ""
+                                val minePart = if (s.supportsMine) "支持我的歌单" else "不支持我的歌单"
                                 Text(
-                                    if (s.ready) tr("已接入") else tr("曲库接入中"),
-                                    fontSize = 10.5.sp,
-                                    color = if (s.ready) V2.accent else ink.copy(alpha = 0.4f)
+                                    s.note + loginPart + "（$minePart）",
+                                    fontSize = 10.5.sp, color = ink.copy(alpha = 0.5f),
+                                    lineHeight = 14.sp
                                 )
                             }
                             if (on) {
@@ -123,6 +145,10 @@ internal fun MusicSourceSheet(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                Text(
+                    "登录态仅存本机；各音源只在公开可访问范围内使用，不绕过会员或版权限制。",
+                    fontSize = 10.5.sp, color = ink.copy(alpha = 0.4f), lineHeight = 15.sp
+                )
             }
         }
     }

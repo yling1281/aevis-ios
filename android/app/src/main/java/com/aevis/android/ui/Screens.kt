@@ -1664,6 +1664,11 @@ private fun SubPageHost(
             onOpenPermission = { go("permission") },
             onOpenAbout = { go("about") }
         )
+        // 2026-12-30 build288：设置主列表收成三组后，安卓独有/低频入口收进本二级页
+        route == "settingsextras" -> SettingsExtrasScreen(
+            onBack = back,
+            onOpenPage = { go(it) }
+        )
         // 兜底：路由写错 / 已下线，别留一张白屏
         else -> ComingSoonScreen(tr("这个页面"), onBack = back)
     }
@@ -3340,22 +3345,6 @@ private fun MeTab(
     // 先上本地缓存（头像/名字立刻有），再后台刷新
     var me by remember { mutableStateOf<Api.MeInfo?>(Api.cachedMe()) }
     var unread by remember { mutableIntStateOf(0) }
-    val ctx = LocalContext.current
-    // 原生扫一扫（2026-11-13）：扫电脑上的登录码，回来给网页授权。
-    // 用系统 Camera + zxing 解码，不依赖 CameraX / ML Kit。
-    val scanLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK) {
-            val raw = res.data?.getStringExtra("code").orEmpty()
-            val ticket = parseScanTicket(raw)
-            if (ticket.isEmpty()) {
-                Toast.makeText(ctx, tr("这不是 Aevis 的登录码"), Toast.LENGTH_LONG).show()
-            } else {
-                (ctx as? com.aevis.android.MainActivity)?.handleScanTicket(ticket)
-            }
-        }
-    }
     // 2026-12-12（Phase 2）：回前台重拉。失败**不写 state**，保留上一次的值 ——
     // 以前 `Api.me()` 失败会写 null，昵称/头像瞬间掉回邮箱首字母。
     val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
@@ -3419,11 +3408,11 @@ private fun MeTab(
             }
         })
 
-        // ---------- 账号组（2026-12-27 晚：按 iOS `SettingsView.swift` 整页重做）----------
-        // 用户：「1. 设置页你没有重做。…你要对齐一下苹果。」
+        // ---------- 账号组（build288：对照 iOS SettingsView.swift 精简，只留高频项）----------
         // 版式照 iOS：顶部用户卡（头像 52 / 昵称 17 圆体 / 账号行 11.5）+ 白玻璃卡
         // 圆角 16 / 阴影 7% / 行高 52 / 发丝线从标题起 36dp / 右值 13sp 灰 + 淡灰箭头。
-        // 分组照 iOS：账号 / 配置 / 系统；安卓独有的入口收进「更多」，功能一个没删。
+        // 删掉的「个人信息」(platform ID/第三方绑定) 仍在「账号与安全 → 个人账号」里；
+        // 被收拢的安卓独有入口全部在「系统 → 更多功能」二级页里，功能一个没丢。
         MeGroupLabel("账号")
         MeUserCard(
             avatar = me?.avatar.orEmpty(),
@@ -3433,8 +3422,6 @@ private fun MeTab(
             onTap = { onOpenAccount() }
         )
         MeCard {
-            MeRow(R.drawable.ic_set_person, "个人信息") { onOpenAccount() }
-            MeDivider()
             MeRow(R.drawable.ic_set_person, "个人资料") { onOpenPage("profile") }
             if (Api.featureEnabled("shop")) {
                 MeDivider()
@@ -3444,7 +3431,7 @@ private fun MeTab(
                 ) { onOpenRecharge() }
             }
             MeDivider()
-            // 2026-12-27：按行名落到账号安全总览页，不再直接跳微信绑定
+            // 按行名落到账号安全总览页（含 QQ 绑定 / 合并账号 / 个人账号 / 邮箱手机）
             MeRow(R.drawable.ic_set_shield, "账号与安全") { onOpenPage("security") }
         }
 
@@ -3452,7 +3439,6 @@ private fun MeTab(
         Spacer(Modifier.height(12.dp))
         MeGroupLabel("配置")
         MeCard {
-            // 2026-12-27：聊天配置进真正的聊天设置页（ChatSettingsScreen），不再错进角色配置
             MeRow(R.drawable.ic_chat_mode, "聊天配置") { onOpenPage("chatlook") }
             MeDivider()
             MeRow(R.drawable.ic_set_sliders, "语音通话 · Minimax") { onOpenPage("minimax") }
@@ -3466,13 +3452,13 @@ private fun MeTab(
                 value = if (unread > 0) tr("%d 条未读", unread) else null
             ) { onOpenPage("notify") }
             MeDivider()
-            // 外观与显示：主题 / 字号 / 字体 / 动效，不只是动效滑杆
+            // 外观与显示内含「字体」，主列表不再单列
             MeRow(R.drawable.ic_set_sliders, "外观与显示") { onOpenPage("settings") }
-            MeDivider()
-            MeRow(R.drawable.ic_font, "字体") { onOpenFont() }
         }
 
-        // ---------- 系统组：精简主列表，导出导入 / 权限 / 记录 / 安装包收进「数据与存储」----------
+        // ---------- 系统组：服务器 / 关于 / 数据与存储 / 记录 / 帮助 / 更多功能 ----------
+        // iOS 的「记录」= 日志，对应 ChatLogScreen；iOS「下载最新安装包」在安卓已收进「数据与存储」；
+        // 隐私政策 / 用户协议 / SDK 清单在「关于」里，客服 QQ 在「关于」与「帮助与文档」里。
         Spacer(Modifier.height(12.dp))
         MeGroupLabel("系统")
         MeCard {
@@ -3486,33 +3472,14 @@ private fun MeTab(
             MeRow(R.drawable.ic_export, "数据与存储", value = tr("备份 · 权限 · 更新")) {
                 onOpenPage("datastorage")
             }
-        }
-
-        // ---------- 更多：安卓侧独有入口（工具 / 扫一扫 / 模型 / 日记 / 合并 / 帮助 / 锁 / SDK）----------
-        Spacer(Modifier.height(12.dp))
-        MeGroupLabel("更多")
-        MeCard {
-            MeRow(R.drawable.ic_set_sliders, "工具") { onOpenPage("tools") }
             MeDivider()
-            MeRow(R.drawable.ic_scan, "扫一扫") {
-                scanLauncher.launch(Intent(ctx, CameraScanActivity::class.java))
+            MeRow(R.drawable.ic_row_chart, "记录", value = tr("对话日志")) { onOpenPage("chatlogs") }
+            MeDivider()
+            MeRow(R.drawable.ic_info, "帮助与文档", value = tr("客服 · 常见问题")) { onOpenPage("help") }
+            MeDivider()
+            MeRow(R.drawable.ic_set_sliders, "更多功能", value = tr("工具 · 扫一扫 · 合规")) {
+                onOpenPage("settingsextras")
             }
-            // 2026-11-25：模型状态区按 flag 门禁
-            if (Api.featureEnabled("modelStatus")) {
-                MeDivider()
-                MeRow(R.drawable.ic_cpu, "模型") { onOpenModels() }
-            }
-            MeDivider()
-            MeRow(R.drawable.ic_diary, "日记") { onOpenDiary() }
-            MeDivider()
-            MeRow(R.drawable.ic_set_person, "合并账号") { onOpenPage("merge") }
-            MeDivider()
-            MeRow(R.drawable.ic_info, "帮助与文档") { onOpenPage("help") }
-            MeDivider()
-            MeRow(R.drawable.ic_set_shield, "锁 APP") { onOpenPage("applock") }
-            MeDivider()
-            // 合规清单（2026-12-03 起在 App 内 WebView 渲染）
-            MeRow(R.drawable.ic_shield, "第三方 SDK 清单") { onOpenPage("legal:sdk") }
         }
 
         // ---------- 退出登录：iOS `logoutPlain` —— 纯红字居中，没有卡片底 ----------

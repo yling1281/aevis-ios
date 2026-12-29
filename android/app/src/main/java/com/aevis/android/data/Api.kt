@@ -1323,7 +1323,9 @@ object Api {
     // 后端 `/v1/music/url` 带 `Cookie: os=ios` 代取，否则网易回 -110 风控。
 
     data class Track(val id: String, val name: String, val artist: String,
-                     val album: String, val cover: String, val durationMs: Int)
+                     val album: String, val cover: String, val durationMs: Int,
+                     val source: com.aevis.android.core.MusicSource =
+                         com.aevis.android.core.MusicSource.NETEASE)
 
     fun searchMusic(keyword: String): List<Track> {
         val kw = keyword.trim()
@@ -1343,11 +1345,11 @@ object Api {
             }
             conn.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            return emptyList()
+            throw IllegalStateException("网易云搜索失败（网络异常），检查一下网络", e)
         }
         val arr = runCatching {
             JSONObject(text).optJSONObject("result")?.optJSONArray("songs")
-        }.getOrNull() ?: return emptyList()
+        }.getOrNull() ?: throw IllegalStateException("网易云搜索没有返回结果")
 
         val out = ArrayList<Track>(arr.length())
         for (i in 0 until arr.length()) {
@@ -4373,10 +4375,25 @@ object Api {
         return o.optInt("code", 0) == 200
     }
 
-    /** 推荐歌单（客户端直连 weapi）。 */
+    /** 通用歌曲数组解析（热歌榜等明文接口返回 tracks / songs / result.songs）。 */
+    fun parseTrackList(obj: JSONObject?): List<Track> {
+        val arr = obj?.optJSONArray("tracks")
+            ?: obj?.optJSONArray("songs")
+            ?: obj?.optJSONObject("result")?.optJSONArray("tracks")
+            ?: obj?.optJSONObject("result")?.optJSONArray("songs")
+            ?: return emptyList()
+        val out = ArrayList<Track>()
+        for (i in 0 until arr.length()) songFromJson(arr.optJSONObject(i))?.let { out.add(it) }
+        return out
+    }
+
+    /** 推荐歌单（客户端直连 weapi）。失败抛真实原因，由界面显示错误 + 重试。 */
     fun neteaseRecommendPlaylists(ctx: android.content.Context): List<JSONObject> {
         val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/personalized/playlist",
-            JSONObject().put("limit", 12).put("total", true).put("n", 1000)) ?: return emptyList()
+            JSONObject().put("limit", 12).put("total", true).put("n", 1000))
+            ?: throw IllegalStateException("网易云推荐歌单加载失败，检查一下网络")
+        val code = o.optInt("code", -1)
+        if (code != 200) throw IllegalStateException("网易云推荐歌单加载失败（code $code）")
         val arr = o.optJSONArray("result") ?: return emptyList()
         val out = ArrayList<JSONObject>()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
@@ -4386,7 +4403,10 @@ object Api {
     /** 推荐新歌（客户端直连 weapi）。 */
     fun neteaseNewSongs(ctx: android.content.Context): List<Track> {
         val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/personalized/newsong",
-            JSONObject().put("limit", 12).put("type", "recommend")) ?: return emptyList()
+            JSONObject().put("limit", 12).put("type", "recommend"))
+            ?: throw IllegalStateException("网易云推荐新歌加载失败，检查一下网络")
+        val code = o.optInt("code", -1)
+        if (code != 200) throw IllegalStateException("网易云推荐新歌加载失败（code $code）")
         val arr = o.optJSONArray("result") ?: return emptyList()
         val out = ArrayList<Track>()
         for (i in 0 until arr.length()) {
@@ -4400,7 +4420,10 @@ object Api {
     /** 最近播放（客户端直连网易云，带本机登录 cookie）。 */
     fun neteaseRecent(ctx: android.content.Context, limit: Int = 30): List<Track> {
         val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/v1/play/record?type=1",
-            JSONObject().put("limit", limit).put("offset", 0)) ?: return emptyList()
+            JSONObject().put("limit", limit).put("offset", 0))
+            ?: throw IllegalStateException("网易云最近播放加载失败，检查一下网络或重新登录")
+        val code = o.optInt("code", -1)
+        if (code != 200) throw IllegalStateException("网易云最近播放加载失败（code $code），请重新登录")
         val arr = o.optJSONArray("allData") ?: return emptyList()
         val out = ArrayList<Track>()
         for (i in 0 until arr.length()) {
@@ -4410,13 +4433,19 @@ object Api {
         return out
     }
 
-    /** 我的歌单（返回 playlist 原始 JSON）。 */
+    /** 我的歌单（返回 playlist 原始 JSON）；uid 缺失会先补一次账号信息，失败如实抛错。 */
     fun neteasePlaylists(ctx: android.content.Context): List<JSONObject> {
-        val uid = com.aevis.android.core.NeteaseAuth.uid(ctx).ifEmpty { return emptyList() }
+        if (!com.aevis.android.core.NeteaseAuth.ensureAccount(ctx)) {
+            throw IllegalStateException("没能取到网易云账号 uid，请重新登录网易云")
+        }
+        val uid = com.aevis.android.core.NeteaseAuth.uid(ctx)
         val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/user/playlist",
             JSONObject().put("uid", uid).put("limit", 30).put("offset", 0)
-                .put("includeVideo", true)) ?: return emptyList()
-        val arr = o.optJSONArray("playlist") ?: return emptyList()
+                .put("includeVideo", true))
+            ?: throw IllegalStateException("网易云歌单加载失败，检查一下网络或登录态是否失效")
+        val code = o.optInt("code", -1)
+        if (code != 200) throw IllegalStateException("网易云歌单加载失败（code $code），请重新登录")
+        val arr = o.optJSONArray("playlist") ?: throw IllegalStateException("网易云没有返回歌单数据，请重新登录试试")
         val out = ArrayList<JSONObject>()
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
         return out
@@ -4425,8 +4454,11 @@ object Api {
     /** 歌单详情里的歌曲列表（客户端直连网易云）。 */
     fun neteasePlaylistTracks(ctx: android.content.Context, pid: String): List<Track> {
         val o = com.aevis.android.core.NeteaseAuth.weapiJson(ctx, "/weapi/v6/playlist/detail",
-            JSONObject().put("id", pid).put("n", 1000).put("s", 8)) ?: return emptyList()
-        val pl = o.optJSONObject("playlist") ?: return emptyList()
+            JSONObject().put("id", pid).put("n", 1000).put("s", 8))
+            ?: throw IllegalStateException("歌单曲目加载失败，检查一下网络")
+        val code = o.optInt("code", -1)
+        if (code != 200) throw IllegalStateException("歌单曲目加载失败（code $code）")
+        val pl = o.optJSONObject("playlist") ?: throw IllegalStateException("歌单没有返回曲目数据")
         val arr = pl.optJSONArray("tracks") ?: return emptyList()
         val out = ArrayList<Track>()
         for (i in 0 until arr.length()) songFromJson(arr.optJSONObject(i))?.let { out.add(it) }
