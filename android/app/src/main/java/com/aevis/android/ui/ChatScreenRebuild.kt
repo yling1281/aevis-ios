@@ -905,7 +905,9 @@ fun ChatScreen(
                     // 2026-12-30：改成组合期直接读账本的可观察状态（不再用一次性 claim + remember）。
                     // 旧写法一旦首次组合前 pending 被下一次 settle 清掉，remember 会把 -1 永久锁死
                     // 在这条消息上 → 气泡永远不弹（用户反馈：2.0.7 气泡弹跳又没了）。
-                    val popSlot = popBook.slotOf(absIndex)
+                    // 用 derivedStateOf 包一层：fresh 区间变化时只有「结果真的变了」的那几条消息会重组，
+                    // 其余几十条历史消息不会被拖着重画（气泡弹跳时不能掉帧）。
+                    val popSlot by remember(absIndex) { derivedStateOf { popBook.slotOf(absIndex) } }
                     val isNew = popSlot >= 0
                     // 逐字气泡：只对「新到的 AI 回复」生效，历史消息一次性画全。
                     // visibleLen = -1 表示不截断（chatAnnotated 的既有语义）。
