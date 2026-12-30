@@ -58,16 +58,67 @@ final class VoIPCallCenter: NSObject, ObservableObject {
 
     // MARK: - 来电
 
+    /// 是不是「没写角色名」的占位名（与后端 `_ac_call_placeholder` 同口径）。
+    static func isPlaceholderName(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ["", "ai", "aevis", "助手", "ai助手", "角色", "小助手"].contains(s)
+    }
+
+    private static func firstNonEmpty(_ values: [Any?]) -> String {
+        for v in values {
+            if let s = v as? String {
+                let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty { return t }
+            }
+        }
+        return ""
+    }
+
+    /// 用本机角色库把来电身份补全成完整角色（正文 / 关系 / 头像 / 昵称）。
+    ///
+    /// 2026-12-30：后端来电 payload 只带 persona_id、昵称、头像，不带人设正文，
+    /// 旧代码把 `persona` 写死成空串 → 电话里模型拿不到角色设定、只走默认人格；
+    /// 昵称是占位名时也没用本机角色名。现在按 id 查 `PersonaStore`，查不到再按唯一同名匹配。
+    static func resolveIncomingPersona(personaID: String, name: String, avatar: String) -> Persona {
+        let wantName = isPlaceholderName(name) ? "" : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wantID = personaID.trimmingCharacters(in: .whitespacesAndNewlines)
+        var local: Persona?
+        if !wantID.isEmpty { local = PersonaStore.get(id: wantID) }
+        if local == nil, !wantName.isEmpty {
+            // 两端 id 体系可能不一样（本机 local-xxxx / 云端 PSxxxx）：只认唯一的同名角色，重名不猜。
+            let hits = PersonaStore.all().filter {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == wantName
+            }
+            if hits.count == 1 { local = hits[0] }
+        }
+        if var p = local {
+            let localName = p.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isPlaceholderName(localName) {
+                p.name = wantName.isEmpty ? "Aevis" : wantName
+            }
+            if p.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p.id = wantID }
+            if p.avatar.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p.avatar = avatar }
+            return p
+        }
+        return Persona(id: wantID, name: wantName.isEmpty ? "Aevis" : wantName,
+                       avatar: avatar, persona: "")
+    }
+
     func reportIncoming(name: String, handle: String, uuid: UUID,
                         personaID: String = "", avatar: String = "") {
-        meta[uuid] = (name, handle)
+        // 先补全角色（本机能找到就用本机昵称/头像/正文），CallKit 和 App 内通话页都用同一个名字。
+        let resolved = Self.resolveIncomingPersona(personaID: personaID, name: name, avatar: avatar)
+        let displayName = resolved.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = displayName.isEmpty ? "Aevis" : displayName
+        let finalHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? finalName : handle
+        meta[uuid] = (finalName, finalHandle)
         activeCallUUID = uuid
-        callerName = name
-        incomingPersona = Persona(id: personaID, name: name, avatar: avatar, persona: "")
+        callerName = finalName
+        incomingPersona = resolved
 
         let update = CXCallUpdate()
-        update.localizedCallerName = name
-        update.remoteHandle = CXHandle(type: .generic, value: handle)
+        update.localizedCallerName = finalName
+        update.remoteHandle = CXHandle(type: .generic, value: finalHandle)
         update.hasVideo = false
         update.supportsHolding = false
         update.supportsDTMF = false
@@ -75,11 +126,15 @@ final class VoIPCallCenter: NSObject, ObservableObject {
         update.supportsUngrouping = false
 
         provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
-            guard error != nil else { return }
-            DispatchQueue.main.async {
-                if self?.activeCallUUID == uuid {
-                    self?.activeCallUUID = nil
-                    self?.callerName = ""
+            // 2026-12-30：旧代码 guard error != nil 写反了 —— 成功时反而去清状态，失败时什么都不做。
+            // 正确：成功不做事；失败才记日志并清掉这次来电的状态（系统已经不会显示来电了）。
+            if let error = error {
+                NSLog("[VoIPCallCenter] reportNewIncomingCall failed: %@", error.localizedDescription)
+                DispatchQueue.main.async {
+                    if self?.activeCallUUID == uuid {
+                        self?.activeCallUUID = nil
+                        self?.callerName = ""
+                    }
                 }
             }
         }
@@ -126,17 +181,14 @@ extension VoIPCallCenter: PKPushRegistryDelegate {
                       for type: PKPushType,
                       completion: @escaping () -> Void) {
         let d = payload.dictionaryPayload
-        let name = (d["caller"] as? String)
-            ?? (d["name"] as? String)
-            ?? (d["caller_name"] as? String)
-            ?? "Aevis"
-        let handle = (d["handle"] as? String)
-            ?? (d["number"] as? String)
-            ?? name
-        let uuidStr = (d["uuid"] as? String) ?? (d["call_id"] as? String) ?? ""
+        // 空字符串不能挡住后面的候选字段（旧写法 `??` 遇到 "" 就停住）。
+        let name = Self.firstNonEmpty([d["caller"], d["name"], d["caller_name"]])
+        let handleRaw = Self.firstNonEmpty([d["handle"], d["number"]])
+        let handle = handleRaw.isEmpty ? name : handleRaw
+        let uuidStr = Self.firstNonEmpty([d["uuid"], d["call_id"]])
         let uuid = UUID(uuidString: uuidStr) ?? UUID()
-        let pid = (d["persona_id"] as? String) ?? (d["personaId"] as? String) ?? ""
-        let avatar = (d["avatar"] as? String) ?? (d["avatar_url"] as? String) ?? ""
+        let pid = Self.firstNonEmpty([d["persona_id"], d["personaId"]])
+        let avatar = Self.firstNonEmpty([d["avatar"], d["avatar_url"]])
         reportIncoming(name: name, handle: handle, uuid: uuid, personaID: pid, avatar: avatar)
         completion()
     }

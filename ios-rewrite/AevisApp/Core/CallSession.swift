@@ -2,13 +2,23 @@ import Foundation
 import AVFoundation
 import Combine
 import UIKit
+import Speech
 
-/// 语音通话（2026-12-17）。
+/// 语音通话（2026-12-17；2026-12-30 稳定性重做）。
 ///
-/// 链路：分段录音（6s）→ `VoiceTranscriber` 转文字（我方字幕）→ `/v1/llm/chat` 取角色回复
-/// （对方字幕）→ `MiniMaxVoice.synth` 合成语音 → AVAudioPlayer 播放 → 循环。
+/// 链路：分段录音（静音检测自动收尾）→ 语音识别（用文字给我方字幕）→ `/v1/llm/chat` 取角色回复
+/// （对方字幕）→ 优先 `MiniMaxVoice.synth`（用户自己的 Key，角色音色）合成播放；
+/// 未配置 / 合成失败 / 播放失败 → 自动退回系统中文语音 `AVSpeechSynthesizer`，保证「一定会回话」。
+/// 2026-12-30：新增「原生语音模式」（`MiniMaxVoice.nativeMode`）—— 用户可在设置里打开，
+/// 通话始终用系统原生中文语音，完全不调用 MiniMax。
 ///
-/// 接通 = CallKit 答接 / 自己拨出；结束时同步到 `VoIPCallCenter`（系统通话状态）。
+/// 2026-12-30 修的问题：
+///   · 没申请麦克风 / 语音识别权限 → 现在会弹框，拒绝时明确提示去设置；
+///   · 录音失败、没听清、识别服务不可用全部静默 return → 现在给出提示并短暂停顿后重试，不再空转/卡死；
+///   · 模型失败/空回复只写一行小字 → 现在给出提示、退避后重试；
+///   · MiniMax 没配 Key 或失败就整轮抛错（表现为「不会回复」）→ 现在自动降级系统语音；
+///   · 挂断时重复写入通话记录（CallView 点挂断会经 CallKit 再回调一次 `.aevisCallEnded`）→ 现在 end 幂等。
+///
 /// 通话页（`CallView`）显示角色头像 + 双字幕；`minimized` 时缩成「通话小气泡」。
 @MainActor
 final class CallSession: NSObject, ObservableObject {
@@ -32,12 +42,15 @@ final class CallSession: NSObject, ObservableObject {
     @Published private(set) var listening = false     // 正在听我说话
     @Published private(set) var muted = false
     @Published private(set) var statusText = ""
-    /// 当前阶段：正在听 / 识别中 / 思考中 / MiniMax 合成中 / 播放中
+    /// 当前阶段：正在听 / 识别中 / 思考中 / 合成中 / 播放中
     @Published private(set) var stage = ""
     @Published private(set) var errorText = ""
+    /// 提示类信息（例如「未配置 MiniMax，当前用系统声音」），不算错误，不打断通话。
+    @Published private(set) var voiceNotice = ""
     @Published var minimized = false
 
-    private var recorder: AVAudioRecorder?
+    private let callRecorder = CallVoiceRecorder()
+    private let systemSpeaker = SystemVoiceSpeaker()
     private var player: AVAudioPlayer?
     private var loopTask: Task<Void, Never>?
     private var history: [[String: String]] = []
@@ -51,7 +64,10 @@ final class CallSession: NSObject, ObservableObject {
             Task { @MainActor in self?.handleCallKitAnswered() }
         })
         observers.append(nc.addObserver(forName: .aevisCallEnded, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.end() }
+            Task { @MainActor in
+                guard let self, self.phase == .connected else { return }
+                self.end()
+            }
         })
     }
 
@@ -62,23 +78,32 @@ final class CallSession: NSObject, ObservableObject {
         guard phase == .idle else { return }
         self.persona = persona
         self.errorText = ""
+        self.voiceNotice = ""
+        self.stage = ""
         self.captions = []
         self.history = []
         self.muted = false
         self.minimized = false
+        self.speaking = false
+        self.listening = false
         self.statusText = "正在接通…"
         self.phase = .connected
         self.connectedAt = Date()
         self.statusText = ""
-        if persona.id.isEmpty {
+        if persona.id.isEmpty && persona.persona.isEmpty {
             // 从 CallKit 来电进来的（没有 persona 对象）：用 id 兜底
-            self.persona = Persona(id: "", name: persona.name, avatar: persona.avatar, persona: "")
+            self.persona = Persona(id: "", name: persona.name.isEmpty ? "Aevis" : persona.name, avatar: persona.avatar, persona: "")
         }
-        try? audio.setCategory(.playAndRecord, mode: .voiceChat,
-                               options: [.allowBluetooth, .defaultToSpeaker])
-        try? audio.setActive(true)
+        do {
+            try audio.setCategory(.playAndRecord, mode: .voiceChat,
+                                  options: [.allowBluetooth, .defaultToSpeaker])
+            try audio.setActive(true)
+        } catch {
+            // 不吞错：录音那一步还会再检查一次，这里先让用户看到原因。
+            errorText = "音频会话启动失败：\(error.localizedDescription)"
+        }
         // 告诉系统：这通电话接起来了
-        VoIPCallCenter.shared.markConnected(name: persona.name)
+        VoIPCallCenter.shared.markConnected(name: self.persona.name)
         startLoop()
     }
 
@@ -112,14 +137,15 @@ final class CallSession: NSObject, ObservableObject {
         VoIPCallCenter.shared.markConnected(name: persona.name)
     }
 
-    /// 挂断。
+    /// 挂断。幂等：CallView 点挂断会经 CallKit 再回调一次 `.aevisCallEnded`，旧代码会记两条通话记录。
     func end() {
+        guard phase != .idle else { return }
         let dur = connectedAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
         let pid = persona.id
         loopTask?.cancel()
         loopTask = nil
-        recorder?.stop()
-        recorder = nil
+        callRecorder.stop()
+        systemSpeaker.stop()
         player?.stop()
         player = nil
         speaking = false
@@ -128,6 +154,9 @@ final class CallSession: NSObject, ObservableObject {
         minimized = false
         connectedAt = nil
         statusText = ""
+        stage = ""
+        errorText = ""
+        voiceNotice = ""
         VoIPCallCenter.shared.markEnded()
         try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
         if !pid.isEmpty { recordCall(pid: pid, seconds: dur) }
@@ -156,7 +185,7 @@ final class CallSession: NSObject, ObservableObject {
     func clearError() { errorText = "" }
 
     private func handleCallKitAnswered() {
-        // CallKit 来电被接听时，persona 由 VoIPCallCenter 的 payload 带过来
+        // CallKit 来电被接听时，persona 由 VoIPCallCenter 的 payload 带过来（已用本机角色库补全）
         let p = VoIPCallCenter.shared.incomingPersona
         start(persona: p)
     }
@@ -169,6 +198,7 @@ final class CallSession: NSObject, ObservableObject {
             while !Task.isCancelled {
                 guard let self, self.phase == .connected else { break }
                 if self.muted {
+                    self.stage = "已静音"
                     try? await Task.sleep(nanoseconds: 200_000_000)
                     continue
                 }
@@ -177,71 +207,117 @@ final class CallSession: NSObject, ObservableObject {
         }
     }
 
-    private func turn() async {
-        guard phase == .connected else { return }
-        stage = "正在听你说…"
-        listening = true
-        let url = await recordChunk()
-        listening = false
-        stage = "识别中…"
-        guard let url else { return }
-        defer { try? FileManager.default.removeItem(at: url) }
-        let text = (await VoiceTranscriber.transcribe(url: url, token: Session.shared.token))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, phase == .connected else { return }
-        append(.me, text)
-        do {
-            stage = "思考中…"
-            let reply = try await ask(text)
-            guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            append(.them, reply)
-            stage = "MiniMax 合成语音…"
-            speaking = true
-            defer { speaking = false }
-            try await speak(reply)
-            stage = "正在听你说…"
-        } catch {
-            errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    /// 用户能看懂的短提示；显示在通话页状态位置。
+    private func message(of error: Error) -> String {
+        if let e = error as? CallVoiceError, let d = e.errorDescription { return d }
+        if let e = error as? LocalizedError, let d = e.errorDescription, !d.isEmpty { return d }
+        return error.localizedDescription
+    }
+
+    /// 提示 + 短暂等待再重试，避免空转（挂断时立刻返回）。
+    private func pauseAfterProblem(_ msg: String, seconds: Double = 1.6) async {
+        guard phase == .connected, !Task.isCancelled else { return }
+        errorText = msg
+        stage = ""
+        let until = Date().addingTimeInterval(seconds)
+        while Date() < until && !Task.isCancelled && phase == .connected {
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }
 
-    private func recordChunk() async -> URL? {
-        guard phase == .connected else { return nil }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("aevis-call-\(UUID().uuidString).m4a")
-        let settings: [String: Any] = [
-            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-            AVSampleRateKey: 16000,
-            AVNumberOfChannelsKey: 1,
-            AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
-        ]
+    private func turn() async {
+        guard phase == .connected else { return }
+        errorText = ""
+        stage = "正在听你说…"
+        listening = true
+        let url: URL
         do {
-            let r = try AVAudioRecorder(url: url, settings: settings)
-            r.isMeteringEnabled = true
-            recorder = r
-            r.record()
-            // 2026-12-18：不再固定录 5 秒（会把一句话拦腰切断 → 识别不准）。
-            // 改成：最多 12 秒，检测到「说过话 + 后面静音 1 秒」就提前停。
-            var speechAt: Date?
-            let deadline = Date().addingTimeInterval(12)
-            while r.isRecording && Date() < deadline {
-                try? await Task.sleep(nanoseconds: 150_000_000)
-                r.updateMeters()
-                let level = r.averagePower(forChannel: 0)
-                if level > -38 {
-                    if speechAt == nil { speechAt = Date() }
-                } else if let s = speechAt, Date().timeIntervalSince(s) > 1.0 {
-                    break
+            url = try await recordChunk()
+        } catch {
+            listening = false
+            if let e = error as? CallVoiceError, case .cancelled = e { return }
+            await pauseAfterProblem(message(of: error))
+            return
+        }
+        listening = false
+        guard phase == .connected else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        stage = "识别中…"
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        do {
+            let text = try await CallVoiceASR.recognize(url: url, token: Session.shared.token)
+            await handleRecognized(text)
+        } catch {
+            if let e = error as? CallVoiceError, case .cancelled = e { return }
+            // 没听清：自动再听一次，仍不行再提示。
+            if let e = error as? CallVoiceError, case .noSpeech = e {
+                stage = "没听清，正在再听一次…"
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if phase == .connected, !muted, let url2 = try? await recordChunk() {
+                    defer { try? FileManager.default.removeItem(at: url2) }
+                    if let text2 = try? await CallVoiceASR.recognize(url: url2, token: Session.shared.token), !text2.isEmpty {
+                        await handleRecognized(text2)
+                        return
+                    }
                 }
             }
-            r.stop()
-            recorder = nil
-            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-            let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
-            return size > 2000 ? url : nil
+            await pauseAfterProblem(message(of: error))
+        }
+    }
+
+    /// 拿到用户这句话后的：显示字幕 → 问模型 → 显示回复 → 播放（MiniMax 优先，失败/未配置自动系统语音）。
+    private func handleRecognized(_ text: String) async {
+        guard phase == .connected else { return }
+        errorText = ""
+        append(.me, text)
+        let reply: String
+        do {
+            stage = "思考中…"
+            let raw = try await ask(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { throw CallVoiceError.emptyReply }
+            reply = raw
         } catch {
-            errorText = "录音失败：\(error.localizedDescription)"
-            return nil
+            if Task.isCancelled || phase != .connected { return }
+            // 这轮失败：把刚塞进 history 的 user 消息撤掉，下一轮用户重说不会重复。
+            if let last = history.last, last["role"] == "user" { history.removeLast() }
+            await pauseAfterProblem("回复失败：" + message(of: error), seconds: 2.0)
+            return
+        }
+        append(.them, reply)
+        speaking = true
+        defer { speaking = false }
+        await speak(reply)
+    }
+
+    /// 录音一段，返回文件 URL；失败抛 `CallVoiceError`（权限 / 音频 / 没听清）。
+    private func recordChunk() async throws -> URL {
+        guard phase == .connected else { throw CallVoiceError.cancelled }
+        let ok = await CallVoiceRecorder.ensureMicPermission()
+        guard ok else {
+            let st = AVAudioSession.sharedInstance().recordPermission
+            throw CallVoiceError.notAuthorized(st == .denied
+                ? "没有麦克风权限，请到 系统设置 → Aevis 打开「麦克风」"
+                : "麦克风权限未开启，没法听到你说话")
+        }
+        guard phase == .connected else { throw CallVoiceError.cancelled }
+        let url = try callRecorder.begin(category: [.allowBluetooth, .defaultToSpeaker])
+        do {
+            // 2026-12-18 起不再固定录 5 秒（会把一句话拦腰切断）。
+            // 等开口最多 8 秒；开口后静音超过 1.0 秒收尾；一句话最长 15 秒。
+            let size = try await callRecorder.capture(maxWait: 8, maxSpeak: 15, hangover: 1.0)
+            if size <= 2000 {
+                try? FileManager.default.removeItem(at: url)
+                if Task.isCancelled { throw CallVoiceError.cancelled }
+                throw CallVoiceError.noSpeech
+            }
+            return url
+        } catch {
+            callRecorder.stop()
+            try? FileManager.default.removeItem(at: url)
+            throw error
         }
     }
 
@@ -261,18 +337,52 @@ final class CallSession: NSObject, ObservableObject {
         return turn.reply
     }
 
-    private func speak(_ text: String) async throws {
-        let data = try await MiniMaxVoice.synth(text: text, voice: MiniMaxVoice.voice(forPersona: persona.id), token: Session.shared.token)
-        stage = "播放中…"
-        guard phase == .connected else { return }
-        let p = try AVAudioPlayer(data: data)
-        player = p
-        p.prepareToPlay()
-        p.play()
-        while p.isPlaying && !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 120_000_000)
+    /// 说话：优先 MiniMax（用户自己的 Key + 角色音色）；未配置 / 合成失败 / 播放失败 → 系统中文语音兜底。
+    /// 只有挂断或 Task 被取消才中断；正常播完或被系统静音打断后返回继续听。
+    private func speak(_ text: String) async {
+        guard phase == .connected, !Task.isCancelled else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var fallbackReason = ""
+        if MiniMaxVoice.nativeMode {
+            // 原生语音模式（用户在设置里明确选择）：直接用系统原生中文语音，不调用 MiniMax、不需要 Key。
+            voiceNotice = "原生语音模式 · 使用系统原生语音回复"
+            stage = "播放中（系统原生语音）…"
+            await systemSpeaker.speak(trimmed)
+            return
         }
-        player = nil
+        if MiniMaxVoice.directConfigured {
+            do {
+                stage = "MiniMax 合成语音…"
+                let data = try await MiniMaxVoice.synth(text: trimmed, voice: MiniMaxVoice.voice(forPersona: persona.id), token: Session.shared.token)
+                guard phase == .connected, !Task.isCancelled else { return }
+                stage = "播放中…"
+                let p = try AVAudioPlayer(data: data)
+                player = p
+                p.prepareToPlay()
+                guard p.play() else { throw VoiceError(message: "语音播放器启动失败") }
+                while p.isPlaying && !Task.isCancelled && phase == .connected {
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                }
+                player?.stop()
+                player = nil
+                if Task.isCancelled || phase != .connected { return }
+                voiceNotice = ""
+                return
+            } catch {
+                player?.stop()
+                player = nil
+                if Task.isCancelled || phase != .connected { return }
+                fallbackReason = message(of: error)
+            }
+        } else {
+            fallbackReason = "未配置 MiniMax Key"
+        }
+        // 系统中文语音兜底：保证这轮一定有声音回复（不消耗 MiniMax 额度）。
+        voiceNotice = fallbackReason.isEmpty ? "使用系统语音回复" : "\(fallbackReason)，已改用系统语音回复"
+        stage = "播放中（系统语音）…"
+        await systemSpeaker.speak(trimmed)
+        if Task.isCancelled || phase != .connected { return }
     }
 
     private func append(_ who: Caption.Speaker, _ text: String) {
@@ -309,4 +419,352 @@ struct CallRecordInfo: Codable {
 extension Notification.Name {
     /// 通话结束写了一条记录气泡 → 聊天页收到后重新读本地消息。
     static let aevisCallRecorded = Notification.Name("aevisCallRecorded")
+}
+
+// MARK: - 2026-12-30 新增：通话语音引擎（录音 / 识别 / 系统语音兜底）
+// 说明：直接写在本文件里而不是新建文件 —— 工程是传统 pbxproj，新文件要手工登记引用才进编译。
+
+// MARK: 通话语音错误（用户能看懂的话）
+
+enum CallVoiceError: LocalizedError {
+    case notAuthorized(String)
+    case audio(String)
+    case noSpeech
+    case emptyReply
+    case cancelled
+
+    var errorDescription: String? {
+        switch self {
+        case .notAuthorized(let m): return m
+        case .audio(let m): return m
+        case .noSpeech: return "没听清，请再说一遍"
+        case .emptyReply: return "对方没有回复出内容，请再说一遍"
+        case .cancelled: return nil
+        }
+    }
+}
+
+// MARK: 系统语音播放（MiniMax 不可用时的兜底）
+
+/// `AVSpeechSynthesizer` 的 async 封装：保活 + 只 resume 一次 + 可被 `stop()` 打断。
+/// `@MainActor`：合成器回调和状态都只在主线程碰，避免 continuation 跨线程 double-resume。
+@MainActor
+final class SystemVoiceSpeaker: NSObject, AVSpeechSynthesizerDelegate {
+    private let synth = AVSpeechSynthesizer()
+    private var cont: CheckedContinuation<Void, Never>?
+    private var finished = false
+    private var activeUtterance: AVSpeechUtterance?
+    private var speakToken: UUID?
+
+    override init() {
+        super.init()
+        synth.delegate = self
+    }
+
+    /// 朗读一段中文文字，正常播完或被 `stop()` 打断后都返回（不抛错）。
+    func speak(_ text: String) async {
+        stop()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        finished = false
+        let utt = AVSpeechUtterance(string: String(trimmed.prefix(1200)))
+        utt.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+        utt.rate = 0.5
+        utt.pitchMultiplier = 1.0
+        utt.volume = 1.0
+        activeUtterance = utt
+        let token = UUID()
+        speakToken = token
+        // 看门狗：系统合成器偶发不回调 didFinish/didCancel，估算时长到点强行收尾，绝不把通话循环卡死。
+        let expected = Double(min(trimmed.count, 1200)) * 0.24 + 4.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + expected) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.speakToken == token else { return }
+                // 看门狗到时仍在说：真的停掉合成器再放行，避免边播边录。
+                if self.synth.isSpeaking || self.synth.isPaused { self.synth.stopSpeaking(at: .immediate) }
+                self.stop()
+            }
+        }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            self.cont = c
+            self.synth.speak(utt)
+        }
+        activeUtterance = nil
+        speakToken = nil
+    }
+
+    /// 立刻打断朗读并让等待返回。
+    func stop() {
+        if synth.isSpeaking || synth.isPaused { synth.stopSpeaking(at: .immediate) }
+        speakToken = nil
+        finish()
+    }
+
+    private func finish() {
+        if finished { return }
+        finished = true
+        let c = cont
+        cont = nil
+        c?.resume()
+    }
+
+    // AVSpeechSynthesizerDelegate（主线程回调）
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            guard let self, self.activeUtterance === utterance else { return }
+            self.finish()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            guard let self, self.activeUtterance === utterance else { return }
+            self.finish()
+        }
+    }
+}
+
+// MARK: 录音
+
+/// 录一段通话音频。由 `CallSession` 持有；挂断时 `stop()` 立刻停录。
+/// 注意：用 `AVAudioSession.recordPermission`（iOS 17 才有的 `AVAudioApplication` 在 16 上不存在）。
+@MainActor
+final class CallVoiceRecorder {
+    private(set) var recorder: AVAudioRecorder?
+    private(set) var lastError: String = ""
+
+    /// 麦克风权限：没定过就弹系统框；拒绝/受限返回 false（调用方给出「去设置」提示，不再空转）。
+    static func ensureMicPermission() async -> Bool {
+        switch AVAudioSession.sharedInstance().recordPermission {
+        case .granted:
+            return true
+        case .denied:
+            return false
+        case .undetermined:
+            return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                AVAudioSession.sharedInstance().requestRecordPermission { ok in
+                    cont.resume(returning: ok)
+                }
+            }
+        @unknown default:
+            return false
+        }
+    }
+
+    /// 权限 / 分类 / 录音器任意一步失败都抛 `CallVoiceError.audio`（不再 try? 吞掉）。
+    func begin(category: AVAudioSession.CategoryOptions) throws -> URL {
+        lastError = ""
+        stop()
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: category)
+            try session.setActive(true)
+        } catch {
+            lastError = "音频会话启动失败：\(error.localizedDescription)"
+            throw CallVoiceError.audio(lastError)
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aevis-call-\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 16000,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
+        ]
+        do {
+            let r = try AVAudioRecorder(url: url, settings: settings)
+            r.isMeteringEnabled = true
+            r.prepareToRecord()
+            guard r.record() else {
+                lastError = "录音器启动失败（可能被其他 App 或系统占用了麦克风）"
+                throw CallVoiceError.audio(lastError)
+            }
+            recorder = r
+            return url
+        } catch let e as CallVoiceError {
+            throw e
+        } catch {
+            lastError = "录音器创建失败：\(error.localizedDescription)"
+            throw CallVoiceError.audio(lastError)
+        }
+    }
+
+    /// 录一句：等到开口（最多 `maxWait` 秒）；说过话后静音超过 `hangover` 秒就收尾；
+    /// 一直没开口或超过 `maxSpeak` 秒也会收尾。返回录音文件字节数。挂断/取消时抛 `.cancelled`。
+    func capture(maxWait: TimeInterval, maxSpeak: TimeInterval, hangover: TimeInterval) async throws -> Int {
+        let start = Date()
+        var lastLoud: Date?
+        defer { stop() }
+        while true {
+            if Task.isCancelled { throw CallVoiceError.cancelled }
+            guard let r = recorder, r.isRecording else {
+                if Task.isCancelled { throw CallVoiceError.cancelled }
+                lastError = "录音意外中断了"
+                throw CallVoiceError.audio(lastError)
+            }
+            r.updateMeters()
+            let power = r.averagePower(forChannel: 0)
+            let now = Date()
+            if power > -42 { lastLoud = now }
+            if let loud = lastLoud {
+                if now.timeIntervalSince(loud) > hangover && now.timeIntervalSince(start) > 1.2 { break }
+                if now.timeIntervalSince(start) > maxSpeak { break }
+            } else if now.timeIntervalSince(start) > maxWait {
+                break
+            }
+            do {
+                try await Task.sleep(nanoseconds: 120_000_000)
+            } catch {
+                throw CallVoiceError.cancelled
+            }
+        }
+        let url = recorder?.url
+        stop()
+        guard let url else { return 0 }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        return size
+    }
+
+    func stop() {
+        recorder?.stop()
+        recorder = nil
+    }
+}
+
+// MARK: 识别
+
+enum CallVoiceASR {
+    /// 通话里的语音转文字：返回文字或抛 `CallVoiceError`（区分权限拒绝 / 服务不可用 / 没听清 / 已挂断），
+    /// 不再用空串表示一切。最多 `timeout` 秒。
+    static func recognize(url: URL, token: String?, timeout: TimeInterval = 13) async throws -> String {
+        if APIClient.voiceASRReady, let token, !token.isEmpty {
+            if let text = try? await APIClient.transcribeVoice(fileURL: url, token: token) {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return try await apple(url: url, timeout: timeout)
+    }
+
+    private static func speechAuth() async -> Bool {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized:
+            return true
+        case .denied, .restricted:
+            return false
+        default:
+            return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                SFSpeechRecognizer.requestAuthorization { st in cont.resume(returning: st == .authorized) }
+            }
+        }
+    }
+
+    private static func apple(url: URL, timeout: TimeInterval) async throws -> String {
+        if Task.isCancelled { throw CallVoiceError.cancelled }
+        guard await speechAuth() else {
+            throw CallVoiceError.notAuthorized("没有语音识别权限，请到 系统设置 → Aevis 打开「语音识别」")
+        }
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else {
+            throw CallVoiceError.audio("语音识别服务暂时不可用，请稍后再试")
+        }
+        let request = SFSpeechURLRecognitionRequest(url: url)
+        request.shouldReportPartialResults = false
+        request.taskHint = .dictation
+        request.requiresOnDeviceRecognition = false
+
+        // 只 resume 一次的结果盒子 + 识别任务盒子（挂断时取消识别，立刻放行等待）。
+        let once = SpeechResultOnce()
+        let box = SpeechTaskBox()
+        let raw: String = await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<String, Never>) in
+                once.install(cont)
+                if box.isCancelled { once.finish(""); return }
+                let task = recognizer.recognitionTask(with: request) { result, error in
+                    if let result, result.isFinal {
+                        once.finish(result.bestTranscription.formattedString)
+                    } else if error != nil {
+                        once.finish("")
+                    }
+                }
+                box.set(task)
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { once.finish("") }
+            }
+        } onCancel: {
+            // 挂断（Task 取消）时：取消底层识别 + 立刻放行等待，不等回调也不等 13 秒超时。
+            box.cancel()
+            once.finish("")
+        }
+        box.clear()
+        if Task.isCancelled { throw CallVoiceError.cancelled }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw CallVoiceError.noSpeech }
+        return trimmed
+    }
+}
+
+/// 识别结果的“只完成一次”盒子：回调 / 超时 / 取消三方都调 `finish`，只有第一个生效。
+private final class SpeechResultOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<String, Never>?
+    private var finished = false
+    private var queued: String?
+
+    func install(_ c: CheckedContinuation<String, Never>) {
+        lock.lock()
+        if let q = queued {
+            queued = nil
+            finished = true
+            lock.unlock()
+            c.resume(returning: q)
+            return
+        }
+        continuation = c
+        lock.unlock()
+    }
+
+    func finish(_ s: String) {
+        lock.lock()
+        if finished { lock.unlock(); return }
+        finished = true
+        let c = continuation
+        continuation = nil
+        if c == nil { queued = s }
+        lock.unlock()
+        c?.resume(returning: s)
+    }
+}
+
+/// 识别任务盒子：挂断（Task 取消）→ `cancel()` 把底层识别也取消；晚到的 set 立即取消。
+private final class SpeechTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: SFSpeechRecognitionTask?
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelled
+    }
+
+    func set(_ t: SFSpeechRecognitionTask) {
+        lock.lock()
+        task = t
+        let c = cancelled
+        lock.unlock()
+        if c { t.cancel() }
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let t = task
+        lock.unlock()
+        t?.cancel()
+    }
+
+    func clear() {
+        lock.lock()
+        task = nil
+        lock.unlock()
+    }
 }

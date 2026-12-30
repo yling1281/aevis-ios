@@ -5,13 +5,26 @@ import Foundation
 /// 2026-12-17 用户口径：「打电话需要让用户填 MiniMax，克隆那个也要接上」。
 /// 配置存 UserDefaults（设置页「语音通话」里填 key / group；model / voice 有默认值）。
 /// 填了 key + group → 直连 MiniMax（花用户自己的额度）；
-/// 没填 → 落回我们服务端 `/v1/tts/speech`（服务端那把 key，官方系统音色）。
+/// 没填 → 不回落服务端（2026-12-18 起：后台 MiniMax 要扣费）；通话里由 `CallSession.speak`
+/// 自动改用系统中文语音 `AVSpeechSynthesizer` 兜底，仍然保证有声音回复。
+/// 2026-12-30：新增 `nativeMode`（原生语音模式）显式开关 —— 打开后通话始终只用系统原生中文语音。
 enum MiniMaxVoice {
 
     private static let kKey = "aevisMiniMaxKey"
     private static let kGroup = "aevisMiniMaxGroup"
     private static let kModel = "aevisMiniMaxModel"
     private static let kVoice = "aevisMiniMaxVoice"
+    private static let kNative = "aevisVoiceNativeMode"
+
+    /// 原生语音模式（2026-12-30 用户口径「原生模式 / 原生态」）。
+    ///
+    /// 打开后：打电话始终用系统原生中文语音 `AVSpeechSynthesizer` 回复 —— 不调用 MiniMax、
+    /// 不需要填 Key、不消耗任何额度。关闭时（默认）：填了 MiniMax 就用角色音色；没填或失败
+    /// 仍会自动退回系统原生语音，不会没声音。
+    static var nativeMode: Bool {
+        get { UserDefaults.standard.bool(forKey: kNative) }
+        set { UserDefaults.standard.set(newValue, forKey: kNative) }
+    }
 
     static var apiKey: String {
         get { UserDefaults.standard.string(forKey: kKey) ?? "" }

@@ -44,8 +44,18 @@ struct CallView: View {
                 }
                 Text(statusText)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.65))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(call.errorText.isEmpty ? Color.white.opacity(0.65) : Color(red: 1.0, green: 0.78, blue: 0.36))
                     .padding(.top, 2)
+                    .padding(.horizontal, 8)
+                if !call.voiceNotice.isEmpty {
+                    // 2026-12-30：MiniMax 未配置/失败改用系统中文语音时告知用户（不是错误）。
+                    Text(call.voiceNotice)
+                        .font(.caption2)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Color.white.opacity(0.55))
+                        .padding(.horizontal, 8)
+                }
 
                 subtitles
                 Spacer(minLength: 8)
@@ -159,10 +169,19 @@ struct CallBubbleView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.7))
+                        // 2026-12-30：小气泡看不到整页状态，出问题时在这里显示原因（点气泡回到整页可看详情）。
+                        if !call.errorText.isEmpty {
+                            Text(call.errorText)
+                                .font(.system(size: 9))
+                                .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.36))
+                                .lineLimit(1)
+                                .frame(maxWidth: 110, alignment: .leading)
+                        } else {
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.7))
+                            }
                         }
                     }
                 }
@@ -207,6 +226,8 @@ struct MiniMaxVoiceSettingsView: View {
     @State private var demoAudioURL = ""
     @State private var previewPlayer: AVAudioPlayer?
     @State private var showAudioPicker = false
+    /// 原生语音模式开关（2026-12-30）：打开后通话只用系统原生中文语音，不碰 MiniMax。
+    @State private var nativeMode = MiniMaxVoice.nativeMode
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -217,6 +238,7 @@ struct MiniMaxVoiceSettingsView: View {
                 }
                 .padding(.top, 2)
 
+                nativeModeCard
                 apiCard
                 cloneCard
                 voiceListCard
@@ -232,6 +254,37 @@ struct MiniMaxVoiceSettingsView: View {
         }
     }
 
+    /// 原生语音模式卡片（2026-12-30）：系统原生语音 = 不依赖 MiniMax、免费、离线也能说。
+    private var nativeModeCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("通话语音")
+                .font(.ae(size: 15, weight: .semibold))
+                .foregroundStyle(AE.textPrimary)
+            Toggle(isOn: $nativeMode) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("原生语音模式")
+                        .font(.ae(size: 14, weight: .semibold))
+                        .foregroundStyle(AE.textPrimary)
+                    Text("用系统原生语音（中文）回复：不需要 MiniMax Key，不消耗额度。")
+                        .font(.ae(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                }
+            }
+            .tint(AE.accentDeep)
+            .onChange(of: nativeMode) { on in
+                MiniMaxVoice.nativeMode = on
+            }
+            Text(nativeMode
+                 ? "当前：原生语音模式（系统原生语音）"
+                 : (MiniMaxVoice.directConfigured
+                    ? "当前：MiniMax 音色（失败时自动改用系统原生语音）"
+                    : "当前：未填 MiniMax Key，自动使用系统原生语音"))
+                .font(.ae(size: 11.5))
+                .foregroundStyle(AE.textSecondary)
+        }
+        .padding(14).glassCard(cornerRadius: 16, tintOpacity: 0.12)
+    }
+
     private var apiCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("MiniMax 配置")
@@ -245,7 +298,7 @@ struct MiniMaxVoiceSettingsView: View {
                 .padding(10).background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
             TextField("模型（默认 speech-02-hd）", text: $model)
                 .padding(10).background(Color.white.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
-            Text("打电话的语音只走你自己的 MiniMax Key（不再用服务端 key，省我们的费用）。")
+            Text("打电话的语音优先用你自己的 MiniMax Key 和角色音色（不再用服务端 key，省我们的费用）。没填 Key、合成或播放失败时，会自动改用系统原生中文语音，照样能回话。不想用 MiniMax 可以打开上面的「原生语音模式」，全程用系统原生语音。")
                 .font(.ae(size: 11.5)).foregroundStyle(AE.textSecondary)
             Button {
                 MiniMaxVoice.apiKey = key; MiniMaxVoice.groupId = group
