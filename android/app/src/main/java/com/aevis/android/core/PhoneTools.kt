@@ -49,7 +49,9 @@ object PhoneTools {
         "mihome_cloud_devices" to "列出用户米家账号下的云端设备（名称、在线状态、型号、家庭）。用户问「米家有啥设备 / 家里哪些设备在线」时先调这个。",
         "mihome_cloud_get" to "读取米家设备的一个属性（MIoT 属性 siid/piid）。属性编号因型号而异；不确定编号时先用 mihome_cloud_devices 看型号并向用户确认。",
         "mihome_cloud_set" to "写入米家设备的一个属性（MIoT siid/piid/value），会真实改变设备状态（如开关、亮度、温度）。只在用户明确要求操作设备时调用。",
-        "mihome_cloud_action" to "对米家设备执行一个动作（MIoT siid/aiid，input 为参数数组，可空）。只在用户明确要求时调用。"
+        "mihome_cloud_action" to "对米家设备执行一个动作（MIoT siid/aiid，input 为参数数组，可空）。只在用户明确要求时调用。",
+        "get_health_summary" to "读取用户手机上 Health Connect 的本机健康摘要（只读）：今日步数、距离、活动消耗，最近一次心率、最近静息心率、过去 24 小时睡眠时长、最近一次运动。用户问「我今天走了多少步 / 我睡得怎么样 / 心率多少 / 最近运动」时调用。只返回真实读到的数据；缺失就如实说没读到，不要编造数字，不要做医疗诊断。",
+        "get_health_workouts" to "读取用户手机上 Health Connect 近 N 天的运动记录（只读，最多 50 条，N 默认 7、范围 1–90）。用户问「我最近运动记录 / 这周锻炼了几次」时调用。没有记录就如实说没有，不要编造。"
     )
 
     /**
@@ -69,7 +71,9 @@ object PhoneTools {
         "mihome_cloud_devices" to emptyList(),
         "mihome_cloud_get" to listOf(Triple("device", "string", true), Triple("siid", "integer", true), Triple("piid", "integer", true)),
         "mihome_cloud_set" to listOf(Triple("device", "string", true), Triple("siid", "integer", true), Triple("piid", "integer", true), Triple("value", "string", true)),
-        "mihome_cloud_action" to listOf(Triple("device", "string", true), Triple("siid", "integer", true), Triple("aiid", "integer", true), Triple("input", "string", false))
+        "mihome_cloud_action" to listOf(Triple("device", "string", true), Triple("siid", "integer", true), Triple("aiid", "integer", true), Triple("input", "string", false)),
+        "get_health_summary" to emptyList(),
+        "get_health_workouts" to listOf(Triple("days", "integer", false))
     )
 
     /**
@@ -93,6 +97,11 @@ object PhoneTools {
             if (name.startsWith("mihome_cloud_")) {
                 val ctx0 = runCatching { ChatPrefs.appCtx }.getOrNull() ?: continue
                 if (!XiaomiCloud.isLoggedIn(ctx0) || !XiaomiCloud.aiControlEnabled(ctx0)) continue
+            }
+            // 2.0.12：健康数据工具只在 Health Connect 可用、用户已授权至少一项只读权限、且没在连接器里关掉 AI 开关时下发。
+            if (name.startsWith("get_health_")) {
+                val ctx0 = runCatching { ChatPrefs.appCtx }.getOrNull() ?: continue
+                if (!HealthCenter.aiToolsReady(ctx0)) continue
             }
             val props = JSONObject()
             val required = JSONArray()
@@ -185,6 +194,17 @@ object PhoneTools {
                     XiaomiCloud.toolAction(c, args.optString("device"), args.optInt("siid", -1), args.optInt("aiid", -1), arr)
                 }
                 else -> "失败：未知的米家工具"
+            }
+        }
+
+        // ── 健康数据工具（2.0.12）：不依赖无障碍，只读本机 Health Connect ────────
+        if (name.startsWith("get_health_")) {
+            val c = ctx ?: return "失败：拿不到应用上下文，无法读取健康数据"
+            if (!HealthCenter.aiControlEnabled(c)) return "失败：用户已在连接器中心关闭了「允许 AI 读取健康数据」，请让用户到 设置 → 连接器中心 → 健康数据 里打开。"
+            return when (name) {
+                "get_health_summary" -> HealthCenter.toolSummary(c)
+                "get_health_workouts" -> HealthCenter.toolWorkouts(c, args.optInt("days", 7))
+                else -> "失败：未知的健康数据工具"
             }
         }
 

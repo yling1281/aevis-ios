@@ -19,6 +19,17 @@
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- ============ 健康数据（2026-12-31 / 2.0.12）============
+         Health Connect 只读权限：对应 core/HealthCenter.kt 的 READ_PERMISSIONS。
+         均需用户在系统 Health Connect 授权页逐项同意；App 不写健康数据、不申请后台/历史读取。 -->
+    <uses-permission android:name="android.permission.health.READ_STEPS" />
+    <uses-permission android:name="android.permission.health.READ_DISTANCE" />
+    <uses-permission android:name="android.permission.health.READ_ACTIVE_CALORIES_BURNED" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_EXERCISE" />
+
     <!-- ============ 权限中心（2026-11-15）============
          这一批是「App 会用到、但必须用户自己在系统里点同意」的权限。
          声明在这里，申请/跳转在 `ui/PermissionScreen.kt` 里统一做 ——
@@ -64,6 +75,8 @@
         <package android:name="com.tencent.mobileqq" />
         <package android:name="com.tencent.tim" />
         <package android:name="com.tencent.minihd.qq" />
+        <!-- 2.0.12：查 Health Connect 可用性 / 跳转（Android 11+ 包可见性） -->
+        <package android:name="com.google.android.apps.healthdata" />
     </queries>
 
         <!-- 2026-12-24: 锁 APP 需要拿到所有已安装 App 的列表 -->
@@ -248,6 +261,18 @@
             android:name="com.tencent.connect.common.AssistActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:screenOrientation="behind" />
+
+        <!-- Health Connect（2.0.12）：Android 13 及以下需要在系统授权页里能打开「隐私说明」。
+             系统以 START_VIEW_PERMISSION_USAGE 身份拉起这个别名（实际落到 MainActivity）。 -->
+        <activity-alias
+            android:name=".HealthPermissionUsageActivity"
+            android:exported="true"
+            android:targetActivity=".MainActivity"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+            </intent-filter>
+        </activity-alias>
 
 </application>
 </manifest>

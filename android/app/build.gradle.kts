@@ -93,7 +93,9 @@ android {
         //   点通知经 PendingNav 打开对应会话；主动消息通知的点击跳转一并修好。
         // 2026-12-31（versionCode 295 / 2.0.11）：设置新增连接器中心（主动感知可关闭；网易云登录/退出、红果登录状态与入口；通知与权限入口）；
         //   米家账号支持扫码登录、云端设备列表、MIoT 属性读写；AI 可经云端控制米家设备，可在连接器中心关闭。
-        versionCode = 295
+        // 2026-12-31（versionCode 296 / 2.0.12）：连接器中心新增「健康数据」：只读本机 Android Health Connect（步数、距离、活动消耗、心率、静息心率、睡眠、运动记录）；
+        //   用户逐项授权后才读取，可随时关闭「允许 AI 读取健康数据」；AI 新增健康摘要 / 运动记录工具。不写健康数据、不上传。
+        versionCode = 296
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -137,7 +139,7 @@ android {
         // 2026-12-11 第六轮（versionCode 224 / 1.1.123）：配对码登录 + 第三方账号绑定管理 + 逐字气泡。
         // 2026-12-11 第八轮（versionCode 226 / 1.1.125）：2 秒全量配置轮询。
         // 2026-12-12 第十三轮（versionCode 234 / 1.1.133）：换正式签名钥匙（旧钥匙丢失不可恢复）。
-        versionName = "2.0.11"
+        versionName = "2.0.12"
     }
 
     signingConfigs {
@@ -207,4 +209,6 @@ dependencies {
     // Custom Tabs（2026-12-09）：第三方登录（微博/抖音/华为/小米）用真浏览器窗口开授权页 ——
     // 和浏览器同一套 cookie，不会被平台当成「内嵌 WebView」拦；302 回 aevis://login 照样拉起 App。
     implementation("androidx.browser:browser:1.8.0")
+    // 2026-12-31（versionCode 296 / 2.0.12）：连接器中心接入 Android Health Connect（本机健康数据，只读）。
+    implementation("androidx.health.connect:connect-client:1.1.0")
 }

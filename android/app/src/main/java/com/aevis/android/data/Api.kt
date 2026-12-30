@@ -1601,7 +1601,8 @@ object Api {
         // **只有「AI 操控」开关打开 + 无障碍服务真的连着** 才把工具表塞进请求体。
         // 否则不带 —— 带了模型就会一直想动手，动不了还白花墨点。
         // 2026-12-31（2.0.11）：米家云端工具不依赖无障碍，但必须登录了米家账号才下发。
-        val toolsOn = allowTools && (com.aevis.android.core.PhoneTools.available() || com.aevis.android.core.XiaomiCloud.isLoggedIn(appCtx))
+        // 2026-12-31（2.0.12）：健康数据工具同样不依赖无障碍，但必须已授予 Health Connect 只读权限且 AI 开关未关。
+        val toolsOn = allowTools && (com.aevis.android.core.PhoneTools.available() || com.aevis.android.core.XiaomiCloud.isLoggedIn(appCtx) || com.aevis.android.core.HealthCenter.aiToolsReady(appCtx))
         if (toolsOn) body.put("tools", com.aevis.android.core.PhoneTools.spec())
 
         // 多轮循环：模型要动手 → 我们执行 → 把结果当 role:"tool" 回传 → 再问一次。
@@ -1712,6 +1713,8 @@ object Api {
         "mihome_cloud_get" -> "读取米家设备属性"
         "mihome_cloud_set" -> "设置米家设备属性"
         "mihome_cloud_action" -> "执行米家设备动作"
+        "get_health_summary" -> "读取健康摘要"
+        "get_health_workouts" -> "读取运动记录"
         else -> name
     }
 

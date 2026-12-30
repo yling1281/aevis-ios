@@ -36,6 +36,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aevis.android.R
+import com.aevis.android.core.HealthCenter
 import com.aevis.android.core.HongguoClient
 import com.aevis.android.core.NeteaseAuth
 import com.aevis.android.core.ProactiveService
@@ -75,10 +76,24 @@ fun ConnectorCenterScreen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
     var hongguoNote by remember { mutableStateOf("") }
     var neteaseDialog by remember { mutableStateOf(false) }
     var neteaseLogoutAsk by remember { mutableStateOf(false) }
+    // 2.0.12：健康数据（Health Connect）入口副标题与回到列表后的刷新计数
+    var healthNote by remember { mutableStateOf("读取本机健康数据（只读）") }
+    var healthTick by remember { mutableIntStateOf(0) }
 
     if (page == "xiaomi") {
         XiaomiCloudScreen(onBack = { page = "" }, onAccountChanged = { xiaomiIn = XiaomiCloud.isLoggedIn(ctx) })
         return
+    }
+    if (page == "health") {
+        HealthConnectScreen(onBack = { page = ""; healthTick += 1 })
+        return
+    }
+
+    // 2.0.12：健康数据入口副标题（Health Connect 可用性 / 已授权项数；不含任何健康数值）
+    LaunchedEffect(healthTick) {
+        healthNote = withContext(Dispatchers.IO) {
+            runCatching { HealthCenter.listNote(ctx) }.getOrDefault("读取本机健康数据（只读）")
+        }
     }
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -92,6 +107,7 @@ fun ConnectorCenterScreen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
         neteaseIn = NeteaseAuth.loggedIn(ctx)
         neteaseName = NeteaseAuth.nickName(ctx)
         xiaomiIn = XiaomiCloud.isLoggedIn(ctx)
+        healthTick += 1
     }
 
     LaunchedEffect(Unit) {
@@ -194,10 +210,20 @@ fun ConnectorCenterScreen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
                 )
             }
 
+            // ---------- 健康数据（2.0.12）----------
+            HubGroup("健康")
+            V2Card(modifier = Modifier.fillMaxWidth(), pad = 6.dp) {
+                HubRow(
+                    R.drawable.ic_row_chart, "健康数据",
+                    healthNote,
+                    onClick = { page = "health" }
+                )
+            }
+
             // ---------- 暂不可连接 ----------
             HubGroup("暂不可连接")
             V2Card(modifier = Modifier.fillMaxWidth(), pad = 6.dp) {
-                HubRow(R.drawable.ic_row_chart, "手环 / 运动健康", "尚未接入 · 步数、心率、睡眠", onClick = null)
+                HubRow(R.drawable.ic_row_chart, "手环 / 手表直连", "小米运动健康 / 华为健康云端同步暂未接入 · 本机记录请用上方「健康数据」", onClick = null)
                 HubSep()
                 HubRow(R.drawable.ic_row_bolt, "蓝牙设备", "尚未接入 · 需扫描配对", onClick = null)
                 HubSep()
@@ -208,7 +234,7 @@ fun ConnectorCenterScreen(onBack: () -> Unit, onOpenPage: (String) -> Unit) {
 
             Spacer(Modifier.height(14.dp))
             Text(
-                "米家云端控制走小米账号协议，凭据只保存在本机加密存储，不经过 Aevis 服务器。各型号设备的属性编号（siid / piid）不同，以设备返回为准。",
+                "米家云端控制走小米账号协议，凭据只保存在本机加密存储，不经过 Aevis 服务器。各型号设备的属性编号（siid / piid）不同，以设备返回为准。\n\n健康数据来自手机上的 Android Health Connect，Aevis 只读不写、不上传，也不直接连接手环 / 手表。",
                 fontSize = V2.micro, color = ink.copy(alpha = 0.4f), lineHeight = 17.sp,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
