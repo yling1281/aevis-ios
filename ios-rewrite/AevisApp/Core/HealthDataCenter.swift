@@ -313,7 +313,7 @@ final class HealthDataCenter: ObservableObject {
         guard !list.isEmpty else { return "过去 \(d) 天没有在 Apple 健康里查到运动记录（可能未授权读取，或确实没有记录）。如实告诉用户，不要编造。" }
         var lines: [String] = ["最近 \(d) 天的运动记录（来自本机 Apple 健康，共 \(list.count) 条，最多列 20 条）："]
         for w in list {
-            var s = "- \(w.name)：\(timeText(w.start)) 开始，\(w.minutes) 分钟"
+            var s = "- \(w.name)：\(HealthDataCenter.timeText(w.start)) 开始，\(w.minutes) 分钟"
             if let k = w.kcal { s += String(format: "，约 %.0f 千卡", k) }
             lines.append(s)
         }

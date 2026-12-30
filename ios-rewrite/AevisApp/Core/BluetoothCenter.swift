@@ -729,8 +729,7 @@ final class BluetoothCenter: NSObject, ObservableObject, CBCentralManagerDelegat
                 }
                 let key = target.identifier.uuidString + "|" + ch.uuid.uuidString
                 if self.readWaiters[key] != nil { done("上一次读取还没结束，请稍等再试。"); return }
-                self.readWaiters[key] = { [weak self] data in
-                    guard let self else { return }
+                self.readWaiters[key] = { data in
                     guard let data else {
                         done("读取特征 \(ch.uuid.uuidString) 超时或失败（设备未返回值）。")
                         return
