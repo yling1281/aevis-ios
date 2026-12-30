@@ -89,7 +89,9 @@ android {
         //   （名额被下一次 settle 清掉就把 -1 永久锁死）；BubblePopIn 改为首次看到 animate 才起播。
         // 2026-12-30（versionCode 293 / 2.0.9）：气泡进场判定用 derivedStateOf 包一层 ——
         //   fresh 区间变化只重组结果真变的那几条消息，不会把整屏历史气泡一起重画导致掉帧。
-        versionCode = 293
+        // 2026-12-31（versionCode 294 / 2.0.10）：AI 回复整条落库后发系统通知（前台聊天页也发），
+        //   点通知经 PendingNav 打开对应会话；主动消息通知的点击跳转一并修好。
+        versionCode = 294
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -133,7 +135,7 @@ android {
         // 2026-12-11 第六轮（versionCode 224 / 1.1.123）：配对码登录 + 第三方账号绑定管理 + 逐字气泡。
         // 2026-12-11 第八轮（versionCode 226 / 1.1.125）：2 秒全量配置轮询。
         // 2026-12-12 第十三轮（versionCode 234 / 1.1.133）：换正式签名钥匙（旧钥匙丢失不可恢复）。
-        versionName = "2.0.9"
+        versionName = "2.0.10"
     }
 
     signingConfigs {

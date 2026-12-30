@@ -428,6 +428,16 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         // 2026-11-29：没过门禁的跳转一律丢掉（防 `aevis://login?token=` 绕过门禁）。
         if (!gatePassed) return
+        // 2026-12-31（build 294）：点「AI 回复」或主动消息的系统通知进来。
+        // 通知不是 aevis:// 深链，原样没有 data，必须在读 uri 之前单独处理；
+        // 进 PendingNav，由已登录的 Shell 观察到后进对应会话（冷启动等门禁放行后才会走到这里）。
+        val notifyPid = intent?.getStringExtra(com.aevis.android.core.ProactiveService.EXTRA_PID)
+            ?: intent?.getStringExtra(com.aevis.android.core.ReplyNotifier.EXTRA_PID)
+        if (!notifyPid.isNullOrBlank()) {
+            com.aevis.android.core.PendingNav.openChat(notifyPid)
+            // 同一次 intent 不再当作深链继续处理（它本来也没有 data，这里只是明确语义）。
+            return
+        }
         val uri = intent?.data ?: return
         if (uri.scheme != "aevis") return
         when (uri.host) {

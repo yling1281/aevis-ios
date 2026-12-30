@@ -673,6 +673,13 @@ fun ChatScreen(
                 if (i > 0) delay(if (part.length > 40) 900L else 620L)
                 pushOut(part)
             }
+            // 2026-12-31（build 294）：整条回复落库后发一条系统通知（不管在前台聊天页还是别的页面）。
+            // 拆条逐气泡上屏是界面动效，通知只发一次，文案用完整正文（已去掉状态标记）。
+            runCatching {
+                com.aevis.android.core.ReplyNotifier.notifyReply(
+                    ctx, pid, charName.ifBlank { "Aevis" }, clean
+                )
+            }
           } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
           } catch (e: Throwable) {

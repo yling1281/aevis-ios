@@ -801,6 +801,17 @@ fun Shell(onSignOut: () -> Unit) {
         page = route
     }
 
+    // 2026-12-31（build 294）：点系统通知（AI 回复 / 主动消息）→ 打开对应角色的会话。
+    // PendingNav 由 MainActivity.handleIntent 在冷启动/onNewIntent 时写入；这里消费一次。
+    val pendingChatPid = com.aevis.android.core.PendingNav.openChatPid.value
+    LaunchedEffect(pendingChatPid) {
+        val pid = com.aevis.android.core.PendingNav.consume()
+        if (!pid.isNullOrBlank()) {
+            com.aevis.android.core.ReplyNotifier.clear(shellCtx, pid)
+            goNow("chat:" + pid)
+        }
+    }
+
     /** Dock 切 tab 同理：先让按压和胶囊动效走完再换内容。*/
     fun tabLater(i: Int) {
         if (navLock || i == tabIdx) return

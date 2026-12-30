@@ -787,6 +787,10 @@ struct ChatView: View {
             UserDefaults.standard.set(persona.id, forKey: "aevisLastPersonaID")
             LocalStore.setUnread(persona.id, 0)
             PushCenter.shared.setChatVisible(persona.id)
+            // 2026-12-31（build 181）：用户要求聊天时 AI 回复也要弹系统通知。
+            // 没进过「设置」的人以前从没请求过通知权限，前台/后台都不会有横幅——
+            // 在这里也补一次幂等的授权请求（PushCenter.askedKey 保证整机只弹一次；已授权只刷新状态）。
+            PushCenter.shared.requestAuthorizationIfNeeded()
             reloadPersonaConfig()
             // 2026-12-12：进聊天页 = 切到这个人设 → 人设正文 + 聊天记录各推一次云。
             // QQ 机器人只认服务端的人设正文和 chat_backup，不推就永远是旧人设/旧对话。
@@ -3676,15 +3680,15 @@ struct ChatView: View {
     }
 
     /// AI 最终回复落库后发本地通知。
-    /// A. App 不在前台 → 一定发；B. 前台但不在这个角色聊天页 → 发；
-    /// C. 前台且正停在这个角色聊天页 → 不发（消息就在眼前）。
+    /// 2026-12-31（build 181）：用户要求「iOS 如果回复消息是在前端的话，也要调用系统通知」——
+    /// 不再区分前台/后台，也不再因为「正停在这个角色聊天页」而抑制：整条回复收完落库后一律发一次。
+    /// 前台横幅/声音由 PushCenter 的 willPresent（[.banner, .sound, .badge]）决定；免打扰交给系统。
+    /// 拆条逐气泡弹出（BubblePopIn）只是在界面上一条条出现，这里仍只在整条落定时调用一次，不重复。
     @MainActor
     private func notifyAssistantReply(_ full: String) {
         #if DEBUG
         if demo { return }
         #endif
-        let isForeground = scenePhase == .active
-        if isForeground && PushCenter.shared.currentOpenPersonaID == persona.id { return }
         let body = Self.notificationPreview(full)
         guard !body.isEmpty else { return }
         let n = LocalStore.unread(persona.id) + 1
