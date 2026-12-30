@@ -42,8 +42,8 @@ object PhoneTools {
         "home" to "回到桌面",
         "recents" to "打开最近任务",
         "type" to "往当前输入框输入文字（会覆盖原有内容）",
-        "lock" to "锁手机屏幕：立刻把手机锁上（优先设备管理员，其次无障碍）。用户说「锁手机/锁屏/把手机锁了」时必须调用这个工具",
-        "lock_app" to "按名称或包名锁住某个 App：加入锁定名单并为它单独写一句接管台词，之后打开该 App 会被拦回桌面并显示它自己的图标、名称和那句台词。用户说「锁住 xx / 把 xx 锁了 / 不许再打开 xx」时必须调用，不要只口头回复",
+        "lock" to "锁手机整机屏幕（立刻灭屏锁屏）。只有用户明确说「锁手机 / 锁屏 / 把手机锁了 / 把屏幕锁了」时才用这个；用户说「锁微信 / 锁抖音 / 锁住某个 App」是锁 App，绝对不能用这个，必须用 lock_app",
+        "lock_app" to "锁住某个 App（不是锁手机）：把该 App 加入拦截名单并为它单独写一句接管台词，之后打开它会被拦回桌面并显示该 App 自己的图标、名称和那句台词。用户说「锁微信 / 锁住 xx / 把 xx 锁了 / 不许再打开 xx」时必须调用本工具（name 传 App 名称如 微信、抖音、QQ，或包名），不要用 lock、不要只口头回复",
         "unlock_app" to "按名称或包名解除某个 App 的锁定，让它恢复可以正常打开",
         "read_screen" to "读取当前屏幕上的文字，用来判断下一步"
     )
@@ -115,32 +115,26 @@ object PhoneTools {
         when (name) {
             "lock" -> {
                 val c = ctx ?: return "失败：拿不到应用上下文，无法锁屏"
-                val admin = PhoneLocker.adminActive(c)
-                val ok = PhoneLocker.lock(c) || (svc != null && PhoneLocker.lockWithService(svc))
-                return when {
-                    ok && admin -> "已锁屏（设备管理员）"
-                    ok -> "已锁屏（无障碍）；若没生效，去 设置 → 锁 APP 授权设备管理员"
-                    else -> "失败：需要授权设备管理员或无障碍才能锁手机。去 设置 → 锁 APP 开一次"
+                // 防呆（build290）：模型把「锁微信」误挑成 lock 且带了 App 名 → 按锁 App 处理，绝不锁整机屏
+                val misnamed = args.optString("name").trim().ifBlank { args.optString("app").trim() }
+                if (misnamed.isNotEmpty()) {
+                    return lockApp(c, svc, misnamed)
                 }
+                // 关键（build290）：不在这里立刻 lockNow()。否则屏幕一黑，本轮还没发出去的
+                // 第二次模型请求就在后台被网络限制/冻结，聊天页永远停在「正在输入…」。
+                // 改成「挂起」：等这句话的回复真正显示出来，再由聊天页调 runPendingLock 锁屏。
+                if (!PhoneLocker.canLock(c)) {
+                    return "失败：需要授权设备管理员或无障碍才能锁手机。去 设置 → 锁 APP 开一次"
+                }
+                pendingLock.set(true)
+                return "已安排好锁屏：回复发出去之后立刻锁屏。简短回用户一句话即可，不要再重复调用 lock"
             }
 
             "lock_app" -> {
                 val want = args.optString("name").trim()
                 if (want.isEmpty()) return "失败：lock_app 需要 name（App 名称或包名）"
                 val c = ctx ?: return "失败：拿不到应用上下文，无法锁 APP"
-                val hit = findLauncherApp(c, want)
-                    ?: return "失败：没找到叫「$want」的 App"
-                val (pkg, label) = hit
-                // name 存被锁 App 自己的名字（不是角色名）；图标由 Overlay 实时从 PackageManager 取
-                val locked = AppLock.Locked(pkg = pkg, name = label)
-                AppLock.lock(c, locked)
-                // 立刻后台为这个 App 单独写一句接管台词并落盘
-                Thread {
-                    runCatching { AppLock.ensureLine(c, locked, force = true) }
-                }.apply { isDaemon = true }.start()
-                return "已把「$label」加入锁定名单，打开时会被接管；" +
-                    if (svc == null) "若还没开无障碍授权，去 设置 → 锁 APP 开一次，才能真正拦住打开。"
-                    else "正在为它单独写接管台词。"
+                return lockApp(c, svc, want)
             }
 
             "unlock_app" -> {
@@ -219,6 +213,48 @@ object PhoneTools {
 
             else -> "失败：没有这个工具（$name）"
         }
+    }
+
+    /**
+     * 锁 App（不是锁手机）：写入锁定名单 + 后台为该 App 单独写一句接管台词。
+     * 不依赖无障碍服务实例；没开无障碍时如实提示「拦不住」。
+     */
+    private fun lockApp(c: Context, svc: AevisAccessibilityService?, want: String): String {
+        val hit = findLauncherApp(c, want)
+            ?: return "失败：没找到叫「$want」的 App（可以换成它在桌面上显示的名字再试）"
+        val (pkg, label) = hit
+        // name 存被锁 App 自己的名字（不是角色名）；图标由 Overlay 实时从 PackageManager 取
+        val locked = AppLock.Locked(pkg = pkg, name = label)
+        AppLock.lock(c, locked)
+        // 立刻后台为这个 App 单独写一句接管台词并落盘
+        Thread {
+            runCatching { AppLock.ensureLine(c, locked, force = true) }
+        }.apply { isDaemon = true }.start()
+        return "已把「$label」加入锁定名单，打开时会被接管（不是锁手机屏）；" +
+            if (svc == null) "若还没开无障碍授权，去 设置 → 锁 APP 开一次，才能真正拦住打开。"
+            else "正在为它单独写接管台词。"
+    }
+
+    /**
+     * build290：挂起的锁屏请求。
+     * `lock` 工具不再当场 `lockNow()`（否则屏幕一黑，回复请求就被后台掐了，一直「正在输入…」），
+     * 而是在回复真正显示后由聊天页调 [runPendingLock] 执行。
+     */
+    private val pendingLock = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 回复发完后真正执行锁屏。返回是否执行了。*/
+    fun runPendingLock(ctx: Context?): Boolean {
+        if (!pendingLock.compareAndSet(true, false)) return false
+        val c = ctx ?: runCatching { ChatPrefs.appCtx }.getOrNull() ?: return false
+        return runCatching {
+            PhoneLocker.lock(c) ||
+                (AevisAccessibilityService.instance?.let { PhoneLocker.lockWithService(it) } == true)
+        }.getOrDefault(false)
+    }
+
+    /** 放弃挂起的锁屏（例如发送失败且用户已取消）。*/
+    fun clearPendingLock() {
+        pendingLock.set(false)
     }
 
     /** 按包名精确匹配或按名称模糊匹配已安装的桌面 App，返回 (pkg, label)。*/

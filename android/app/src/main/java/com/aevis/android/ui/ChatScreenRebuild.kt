@@ -596,6 +596,9 @@ fun ChatScreen(
             runCatching { com.aevis.android.core.RealityEnv.refreshIfStale() }
         }
         scope.launch {
+          // build290：整个发送过程兜底 —— 任何异常 / 协程被取消都要把 sending 复位，
+          // 否则聊天页会永远卡在「正在输入…」（锁屏后尤其容易触发）。
+          try {
             val isOs = ChatPrefs.chatMode == 1
             // 2026-12-11「上下文不是动态的」：以前 sys 里的人设是**进页面那一刻**的
             // `remember(personaVer)` 快照；真正的杀手是上下文窗口 —— `Api.chat` 里按
@@ -626,7 +629,7 @@ fun ChatScreen(
                 // 能直接锁 APP / 锁手机，绝不让用户把手机递过来或自己下指纹锁。
                 appendLine("【身份与能力】你住在用户手机里（你是这部手机里的 AI，不是云端机器人）。你能直接锁 APP、锁手机，绝不要让用户把手机递过来、也不要让用户去下指纹锁或自己动手。")
                 if (com.aevis.android.core.PhoneTools.available()) {
-                    appendLine("【手机工具】你现在可以直接操作这部手机，工具名：tap、swipe、back、home、recents、type、lock、lock_app、unlock_app、read_screen。用户说「把抖音锁了」「锁住 xx」「锁手机」「锁屏」时直接调工具（lock_app 的 name 传 App 名或包名；锁手机调 lock），不要只回嘴、不要口头说已锁。")
+                    appendLine("【手机工具】你现在可以直接操作这部手机，工具名：tap、swipe、back、home、recents、type、lock、lock_app、unlock_app、read_screen。用户说「把抖音锁了」「锁住 xx」「锁微信」是锁这个 App，调 lock_app（name 传 App 名或包名），绝对不要调 lock；只有用户明确说「锁手机」「锁屏」「把手机锁了」才调 lock。用户说「解锁 xx」调 unlock_app。要动手就调工具，不要只回嘴、不要口头说已锁。")
                 }
                 if (isOs) {
                     appendLine("【内心 OS 模式】这一轮只写一段内心独白，200-600 字；可以用括号写动作神态；不分条、不加小标题。")
@@ -647,8 +650,7 @@ fun ChatScreen(
             }
             if (reply.isNullOrBlank()) {
                 err = Api.lastChatError.ifBlank { "发送失败，可点右侧重发" }
-                sending = false
-                return@launch
+                return@launch   // finally 里统一复位 sending
             }
             val clean = reply.replace(Regex("\\[\\[状态\\]\\].*"), "").trim()
             val parts = if (isOs) listOf(clean) else {
@@ -662,7 +664,16 @@ fun ChatScreen(
                 if (i > 0) delay(if (part.length > 40) 900L else 620L)
                 pushOut(part)
             }
+          } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+          } catch (e: Throwable) {
+            err = "发送失败：" + (e.message ?: "未知错误")
+          } finally {
             sending = false
+            // build290：AI 调了 lock（锁手机）时不立刻锁屏，等回复真正显示出来再锁，
+            // 否则屏幕一黑后续请求被后台掐掉，聊天页永远停在「正在输入…」。
+            runCatching { com.aevis.android.core.PhoneTools.runPendingLock(ctx) }
+          }
         }
     }
 

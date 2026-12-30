@@ -1704,6 +1704,8 @@ object Api {
         "recents" -> "最近任务"
         "type" -> "输入文字"
         "lock" -> "锁屏"
+        "lock_app" -> "锁 App"
+        "unlock_app" -> "解锁 App"
         "read_screen" -> "读取屏幕"
         else -> name
     }
