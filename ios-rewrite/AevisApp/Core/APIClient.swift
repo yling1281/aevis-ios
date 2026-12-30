@@ -2324,9 +2324,10 @@ struct APIClient {
         let channel: String      // 服务端真实出码通道
         let via: String          // sjt / epay / payadmin / wx_skd
         /// 2026-12-30：服务端直出的小程序码图（`data:image/jpeg;base64,…` 或 http 图地址）。
-        let qrImage: String = ""
-        let codeType: String = ""
-        let qrPayload: String = ""
+        /// 用 var 带默认值（不是 let）：这样自动合成的 memberwise init 才能接收显式传参。
+        var qrImage: String = ""
+        var codeType: String = ""
+        var qrPayload: String = ""
 
         /// 按图片显示（微信收款单小程序码 / 静态码图），而不是把内容拿去画二维码。
         var isImageQr: Bool {
