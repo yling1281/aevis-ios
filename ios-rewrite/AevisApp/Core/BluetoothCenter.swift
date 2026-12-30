@@ -57,7 +57,7 @@ final class BluetoothCenter: NSObject, ObservableObject, CBCentralManagerDelegat
     // 等待中的回调（全部在主队列访问）
     private var powerWaiters: [UUID: (Bool) -> Void] = [:]
     private var connectWaiters: [UUID: (Bool) -> Void] = [:]
-    private var scanWaiters: [(ok: Bool) -> Void] = []
+    private var scanWaiters: [(Bool) -> Void] = []
     private var discoverWaiter: ((Bool) -> Void)?
     private var discoverTimer: DispatchWorkItem?
     private var scanTimer: DispatchWorkItem?
