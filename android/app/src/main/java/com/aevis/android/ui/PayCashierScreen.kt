@@ -177,13 +177,13 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
             busy = false
             if (r == null) { fail(tr("网络错误，请重试")); return@launch }
             if (!r.ok) { fail(r.msg.ifBlank { tr("暂时无法生成付款码，请稍后重试") }); return@launch }
-            // 小程序码 / 静态码图：服务端只给图片 URL，直接显示这张图，别把 URL 当文本编码
+            // 小程序码 / 码图：服务端直出图片（data:image 或 http 图），直接显示这张图，别当文本编码
             if (r.isImageQr && r.displayQr.isNotBlank()) {
                 qrTitle = tr("微信扫码支付")
                 qrImageUrl = r.displayQr.trim()
                 qrContent = ""
                 qrLaunched = false
-                qrTip = tr("这是微信支付小程序码，截图后在微信「扫一扫 → 相册」识别，或用另一台手机扫")
+                qrTip = tr("这是微信收款小程序码：点下方「保存到相册」或截图，再打开微信「扫一扫 → 相册」识别付款")
                 sheet = CashierSheet.QR
                 return@launch
             }
@@ -692,6 +692,57 @@ internal fun PayCashier(info: PayInfo, onClose: () -> Unit, onPaid: (String) -> 
                             modifier = Modifier.fillMaxWidth()
                         )
 
+                        // 2026-12-30：小程序码只能"用微信扫"——给「保存到相册」+「打开微信」两步，
+                        // 不再只摆一张图让用户干瞪眼（跳不进微信、相册里也没图）。
+                        if (qrImageUrl.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    Modifier.weight(1f).height(44.dp)
+                                        .tapable(enabled = bmp != null) {
+                                            val saved = bmp?.let {
+                                                saveQrToGallery(ctx, it, "aevis_pay_" + info.orderNo + ".jpg")
+                                            } ?: false
+                                            android.widget.Toast.makeText(
+                                                ctx,
+                                                if (saved) "已保存到相册，去微信「扫一扫 → 相册」识别"
+                                                else "保存失败，可直接截图后用微信扫一扫识别",
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                        .clip(squircle(22.dp)).background(V2.wellLight),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        tr("保存到相册"), fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium, color = ink
+                                    )
+                                }
+                                Box(
+                                    Modifier.weight(1f).height(44.dp)
+                                        .tapable {
+                                            val ok = openWeChatApp(ctx)
+                                            android.widget.Toast.makeText(
+                                                ctx,
+                                                if (ok) "已打开微信：点「扫一扫 → 相册」选刚保存的码图"
+                                                else "没能打开微信，请手动打开微信扫一扫",
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                        .clip(squircle(22.dp)).background(V2.accentDeep),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        tr("打开微信"), fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold, color = Color.White
+                                    )
+                                }
+                            }
+                        }
+
                         // 二维码倒计时（5 分钟），最后 1 分钟变红
                         var left by remember(qrKey, qrTitle) { mutableIntStateOf(300) }
                         LaunchedEffect(qrKey, qrTitle) {
@@ -863,6 +914,54 @@ private fun tryOpenExternal(ctx: Context, url: String): Boolean {
         )
     }.isSuccess
 }
+
+/** 2026-12-30：打开微信 App（收款单小程序码要用户去微信扫一扫 → 相册）。*/
+private fun openWeChatApp(ctx: Context): Boolean {
+    val byPkg = runCatching {
+        val it = ctx.packageManager.getLaunchIntentForPackage("com.tencent.mm")
+            ?: return@runCatching false
+        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(it)
+        true
+    }.getOrDefault(false)
+    if (byPkg) return true
+    return tryOpenExternal(ctx, "weixin://")
+}
+
+/** 2026-12-30：把收款码图存进相册（MediaStore；Android 9 及以下退公共 Pictures 目录）。*/
+private fun saveQrToGallery(ctx: Context, bmp: android.graphics.Bitmap, name: String): Boolean = runCatching {
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(
+                android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                android.os.Environment.DIRECTORY_PICTURES + "/Aevis"
+            )
+        }
+        val uri = ctx.contentResolver.insert(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+        ) ?: return false
+        ctx.contentResolver.openOutputStream(uri)?.use { out ->
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, out)
+        } ?: return false
+        true
+    } else {
+        val dir = java.io.File(
+            android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_PICTURES
+            ), "Aevis"
+        ).apply { mkdirs() }
+        val f = java.io.File(dir, name)
+        java.io.FileOutputStream(f).use { out ->
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, out)
+        }
+        android.media.MediaScannerConnection.scanFile(
+            ctx, arrayOf(f.absolutePath), arrayOf("image/jpeg"), null
+        )
+        true
+    }
+}.getOrDefault(false)
 
 /**
  * RFC3986 unreserved 编码（只留 `A-Za-z0-9-._~`）—— 与 iOS `openAlipayApp` 同一套口径。

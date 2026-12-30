@@ -2322,16 +2322,34 @@ struct APIClient {
         let scheme: String
         let amount: String       // 形如 "19.90"：服务端金额，客户端不自己算
         let channel: String      // 服务端真实出码通道
-        let via: String          // sjt / epay / payadmin
+        let via: String          // sjt / epay / payadmin / wx_skd
+        /// 2026-12-30：服务端直出的小程序码图（`data:image/jpeg;base64,…` 或 http 图地址）。
+        let qrImage: String = ""
+        let codeType: String = ""
+        let qrPayload: String = ""
+
+        /// 按图片显示（微信收款单小程序码 / 静态码图），而不是把内容拿去画二维码。
+        var isImageQr: Bool {
+            if !qrImage.isEmpty { return true }
+            if codeType.contains("图片") || codeType.lowercased() == "image" { return true }
+            if qrPayload.lowercased().hasPrefix("data:image/") { return true }
+            return via.lowercased() == "sjt" && qrcode.lowercased().hasPrefix("http")
+        }
+        var displayQr: String {
+            if isImageQr { return qrImage.isEmpty ? qrcode : qrImage }
+            return qrPayload.isEmpty ? qrcode : qrPayload
+        }
     }
 
     /// 2026-12-14 19:51 用户新口径：微信「App 内出码、截图扫码」。
     /// 和网页收银台走**同一个**出码接口（订单号即凭证，不需要 token）。
+    /// 2026-12-30：带 `img=1` —— 云端才会下发真正的微信收款单小程序码（data URI 图片）；
+    /// 不带时云端会降级成聚合短链二维码（App 里只能看到一个跳转链接码，付不了）。
     static func paylinkPay(orderID: String, type: String) async throws -> PaylinkCode {
         let enc = orderID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? orderID
         let t = type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "alipay"
             ? "alipay" : "wxpay"
-        let json = try await request("/v1/shop/paylink/\(enc)/pay?type=\(t)")
+        let json = try await request("/v1/shop/paylink/\(enc)/pay?type=\(t)&img=1")
         let d = (json["data"] as? [String: Any]) ?? json
         return PaylinkCode(
             ok: (d["ok"] as? Bool) ?? false,
@@ -2340,7 +2358,11 @@ struct APIClient {
             scheme: (d["scheme"] as? String) ?? "",
             amount: (d["amount"] as? String) ?? "",
             channel: (d["channel"] as? String) ?? "",
-            via: (d["via"] as? String) ?? ""
+            via: (d["via"] as? String) ?? "",
+            qrImage: ((d["qr_image"] as? String)?.isEmpty == false ? d["qr_image"] as? String : nil)
+                ?? (d["qr_url"] as? String) ?? "",
+            codeType: (d["code_type"] as? String) ?? "",
+            qrPayload: (d["qr_payload"] as? String) ?? ""
         )
     }
 

@@ -62,6 +62,8 @@ struct PayCashierView: View {
 
     @State private var qrTitle = "扫码支付"
     @State private var qrContent = ""
+    /// 2026-12-30：小程序码/码图（`data:image/jpeg;base64,…` 或 http 图地址）。非空时直接显示图片。
+    @State private var qrImage = ""
     @State private var qrTip = ""
 
     @State private var errorText = ""
@@ -331,7 +333,7 @@ struct PayCashierView: View {
                                    proceed()
                                })
         case .qr:
-            CashierQRSheet(title: qrTitle, content: qrContent, tip: qrTip,
+            CashierQRSheet(title: qrTitle, content: qrContent, imageURL: qrImage, tip: qrTip,
                            onDone: {
                                Task { await check(manual: true) }
                            },
@@ -367,6 +369,16 @@ struct PayCashierView: View {
                     fail(r.msg.isEmpty ? "暂时无法生成付款码，请稍后重试" : r.msg)
                     return
                 }
+                // 2026-12-30：微信收款单小程序码（图片）——直接显示码图，不能让用户去"扫一个链接"。
+                if r.isImageQr && !r.displayQr.isEmpty {
+                    qrTitle = "微信扫码支付"
+                    qrImage = r.displayQr.trimmingCharacters(in: .whitespacesAndNewlines)
+                    qrContent = ""
+                    qrTip = "这是微信收款小程序码：先点「保存到相册」，再点「打开微信」→ 扫一扫 → 相册选这张图付款"
+                    sheet = .qr
+                    return
+                }
+                qrImage = ""
                 let content = r.qrcode.trimmingCharacters(in: .whitespacesAndNewlines)
                 if content.lowercased().hasPrefix("weixin:") {
                     if let u = URL(string: content) { UIApplication.shared.open(u, options: [:], completionHandler: nil) }
@@ -411,6 +423,7 @@ struct PayCashierView: View {
                 // 手机端额度用完 → 电脑端额度出码
                 if r.fallback == "alipay_qr", !r.payUrl.isEmpty {
                     qrTitle = "支付宝扫码支付"
+                    qrImage = ""
                     qrContent = r.payUrl
                     qrTip = r.msg.isEmpty ? "支付宝今日额度已用完，请扫码付款" : r.msg
                     sheet = .qr
@@ -445,6 +458,7 @@ struct PayCashierView: View {
             let content = r.qrcode.trimmingCharacters(in: .whitespacesAndNewlines)
             if !content.isEmpty {
                 qrTitle = "支付宝扫码支付"
+                qrImage = ""
                 qrContent = content
                 qrTip = msg
                 sheet = .qr
@@ -565,12 +579,14 @@ private struct CashierNoticeSheet: View {
 private struct CashierQRSheet: View {
     let title: String
     let content: String
+    var imageURL: String = ""
     let tip: String
     let onDone: () -> Void
     let onClose: () -> Void
 
     @State private var left = 300
     @State private var image: UIImage?
+    @State private var actionHint = ""
 
     var body: some View {
         // 2026-12-15（用户）：「二维码上面那个似乎有点遮到了，可以做点安全区」
@@ -607,7 +623,7 @@ private struct CashierQRSheet: View {
                                         .strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
                                 )
                         )
-                } else if content.isEmpty {
+                } else if content.isEmpty && imageURL.isEmpty {
                     Image(systemName: "arrow.up.right.circle.fill")
                         .font(.system(size: 64))
                         .foregroundStyle(.green)
@@ -624,6 +640,50 @@ private struct CashierQRSheet: View {
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Color(uiColor: .secondaryLabel))
                     .fixedSize(horizontal: false, vertical: true)
+
+                // 2026-12-30：小程序码只能「用微信扫」→ 给「保存到相册」+「打开微信」两步，
+                // 否则用户看着一张小程序码既存不下、也跳不进微信。
+                if !imageURL.isEmpty {
+                    HStack(spacing: 10) {
+                        Button {
+                            if let img = image {
+                                UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                                actionHint = "已保存到相册；点「打开微信」→ 扫一扫 → 相册选这张图"
+                            } else {
+                                actionHint = "码图还没加载好，稍等一下"
+                            }
+                        } label: {
+                            Text("保存到相册")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+
+                        Button {
+                            guard let u = URL(string: "weixin://") else { return }
+                            UIApplication.shared.open(u, options: [:]) { ok in
+                                DispatchQueue.main.async {
+                                    actionHint = ok
+                                        ? "已打开微信：扫一扫 → 相册选刚保存的码图"
+                                        : "没能打开微信，请手动打开微信扫一扫"
+                                }
+                            }
+                        } label: {
+                            Text("打开微信")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                    }
+                    if !actionHint.isEmpty {
+                        Text(actionHint)
+                            .font(.footnote)
+                            .foregroundStyle(Color(uiColor: .secondaryLabel))
+                            .multilineTextAlignment(.center)
+                    }
+                }
 
                 Text(String(format: "%02d:%02d 后二维码失效", left / 60, left % 60))
                     .font(.footnote.monospacedDigit())
@@ -645,7 +705,9 @@ private struct CashierQRSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .onAppear {
-            if !content.isEmpty {
+            if !imageURL.isEmpty {
+                loadQRImage()
+            } else if !content.isEmpty {
                 image = PayQRCodeRenderer.make(content, side: 220)
             }
         }
@@ -655,6 +717,24 @@ private struct CashierQRSheet: View {
                 if Task.isCancelled { break }
                 left -= 1
             }
+        }
+    }
+
+    /// 2026-12-30：加载码图 —— `data:image/...;base64,` 本地解码，或 http(s) 图地址异步拉取。
+    private func loadQRImage() {
+        let raw = imageURL
+        if raw.lowercased().hasPrefix("data:image/"), let mark = raw.range(of: "base64,") {
+            let b64 = String(raw[mark.upperBound...])
+            if let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) {
+                image = UIImage(data: data)
+            }
+            return
+        }
+        if raw.lowercased().hasPrefix("http"), let url = URL(string: raw) {
+            URLSession.shared.dataTask(with: url) { data, _, _ in
+                guard let data, let img = UIImage(data: data) else { return }
+                DispatchQueue.main.async { image = img }
+            }.resume()
         }
     }
 }

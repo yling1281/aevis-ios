@@ -3771,13 +3771,13 @@ object Api {
         val codeType: String = "",
         val via: String = ""
     ) {
-        /** 是否按图片显示（小程序码 / code_type=图片 / sjt 的 qr_code_url 小程序码）。 */
+        /** 是否按图片显示（小程序码 / code_type=图片 / 微信收款单 data URI）。 */
         val isImageQr: Boolean
             get() = qrImage.isNotBlank()
                 || codeType.contains("图片")
+                || codeType.equals("image", ignoreCase = true)
+                || qrPayload.startsWith("data:image/", ignoreCase = true)
                 || (via.equals("sjt", ignoreCase = true) && qrcode.startsWith("http", ignoreCase = true))
-                || (qrPayload.isBlank() && qrcode.startsWith("http", ignoreCase = true)
-                    && !qrcode.contains("qr.alipay.com") && !qrcode.contains("openapi.alipay.com"))
 
         /** 真正要展示/编码的码：图片 URL 或可编码文本。 */
         val displayQr: String
@@ -3796,7 +3796,9 @@ object Api {
     fun paylinkPay(orderId: String, type: String): PaylinkCode? {
         val enc = URLEncoder.encode(orderId, "UTF-8")
         val t = if (type.trim().equals("alipay", ignoreCase = true)) "alipay" else "wxpay"
-        val (c, j) = get("/v1/shop/paylink/$enc/pay?type=$t", null)
+        // 2026-12-30：带 img=1 —— 告诉云端「客户端能直接显示 data:image 小程序码」，
+        // 否则云端会把微信收款单小程序码降级成聚合短链二维码（App 里只出短链码，付不了款）。
+        val (c, j) = get("/v1/shop/paylink/$enc/pay?type=$t&img=1", null)
         if (c !in 200..299) return null
         val d = j.optJSONObject("data") ?: j
         return PaylinkCode(
@@ -4855,7 +4857,8 @@ object Api {
      * （大图给 1080，网格给 512）。默认 512 = 原来头像/表情那条路径，行为不变。
      */
     suspend fun fetchImage(path: String, reqPx: Int): android.graphics.Bitmap? {
-        if (path.startsWith("http")) return loadBitmap(path, reqPx)
+        if (path.startsWith("http") || path.startsWith("data:image/", ignoreCase = true))
+            return loadBitmap(path, reqPx)
         // 118：先走"实际在用的那条"（竞速赢家 / 用户选择），再按线路表兜底。
         // 顺序试而不是并发，是 105 那轮踩过的坑（Channel 版实测一张图都出不来）；
         // 图片是小文件，多试一次的代价只是一次超时。
@@ -4869,6 +4872,17 @@ object Api {
     }
 
     private fun loadBitmap(full: String, reqPx: Int = 512): android.graphics.Bitmap? {
+        // 2026-12-30：微信收款单小程序码是 `data:image/jpeg;base64,...` —— 不是网络地址，
+        // OkHttp 不认 data: 协议，必须本地解码（否则码面永远转圈「加载中」不出码）。
+        if (full.startsWith("data:image/", ignoreCase = true)) {
+            val mark = full.indexOf("base64,")
+            if (mark < 0) return null
+            val raw = runCatching {
+                android.util.Base64.decode(full.substring(mark + 7), android.util.Base64.DEFAULT)
+            }.getOrNull() ?: return null
+            val px0 = if (reqPx > 0) reqPx else 512
+            return java.io.ByteArrayInputStream(raw).use { decodeSampled(it, px0, px0) }
+        }
         // R-02：头像按 512 采样解码（原来解全尺寸，列表里几十张就 OOM）
         // 2026-11-29：走全局 Http（连接池复用）
         val bytes = Http.bytes(full, 5000, 10000) ?: return null
