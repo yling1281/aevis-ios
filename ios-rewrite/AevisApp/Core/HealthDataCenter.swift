@@ -284,7 +284,7 @@ final class HealthDataCenter: ObservableObject {
         if let distanceKm = distanceKm, distanceKm > 0 { lines.append(String(format: "今日步行+跑步距离：%.2f 公里", distanceKm)) } else { lines.append("今日步行+跑步距离：没有记录") }
         if let activeKcal = activeKcal, activeKcal > 0 { lines.append(String(format: "今日活动能量：%.0f 千卡", activeKcal)) } else { lines.append("今日活动能量：没有记录") }
         if let heartRate = heartRate {
-            let when = heartRateAt.map { timeText($0) } ?? ""
+            let when = heartRateAt.map { HealthDataCenter.timeText($0) } ?? ""
             lines.append(String(format: "最近一次心率：%.0f 次/分", heartRate) + (when.isEmpty ? "" : "（\(when)）"))
         } else {
             lines.append("最近一次心率：过去 24 小时没有记录")
@@ -292,7 +292,7 @@ final class HealthDataCenter: ObservableObject {
         if let restingHeartRate = restingHeartRate { lines.append(String(format: "最近静息心率：%.0f 次/分（最近一次记录）", restingHeartRate)) } else { lines.append("最近静息心率：最近 3 天没有记录") }
         if let sleepMinutes = sleepMinutes { lines.append("过去 24 小时睡眠合计：\(HealthDataCenter.minutesText(sleepMinutes))（只统计已睡着的阶段）") } else { lines.append("过去 24 小时睡眠：没有记录（或未授权读取睡眠数据）") }
         if let w = workouts.first {
-            var s = "最近一次运动：\(w.name)，\(timeText(w.start)) 开始，时长 \(w.minutes) 分钟"
+            var s = "最近一次运动：\(w.name)，\(HealthDataCenter.timeText(w.start)) 开始，时长 \(w.minutes) 分钟"
             if let k = w.kcal { s += String(format: "，消耗 %.0f 千卡", k) }
             lines.append(s)
         } else {

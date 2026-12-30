@@ -177,11 +177,12 @@ final class MihomeSession {
     /// 发送 hello 握手，拿设备号与设备时间戳。失败抛错。
     func handshake() throws {
         guard let udp = MiUDP() else { throw MihomeFailure(message: "无法创建本地 UDP 套接字。") }
-        guard udp.send(MihomeSession.hello, to: ip) else {
+        // 握手包很小，UDP 可能丢包：先连发 3 个 hello（局域网 miIO 常见做法），再等回应。
+        if !udp.send(MihomeSession.hello, to: ip) {
             throw MihomeFailure(message: "握手包发送失败（IP 地址格式不对或网络不可用）：\(ip)。请检查设备 IP 是否填写正确。")
         }
-        udp.send(MihomeSession.hello, to: ip)
-        udp.send(MihomeSession.hello, to: ip)
+        _ = udp.send(MihomeSession.hello, to: ip)
+        _ = udp.send(MihomeSession.hello, to: ip)
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000)
         while true {
             let remain = Int(deadline.timeIntervalSinceNow * 1000)

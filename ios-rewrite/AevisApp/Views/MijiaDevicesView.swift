@@ -141,13 +141,13 @@ struct MijiaDevicesView: View {
     private func field(_ placeholder: String, text: Binding<String>, secure: Bool, keyboard: UIKeyboardType = .default) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if secure {
-                SecureField("", text: text, prompt: Text(placeholder).foregroundStyle(AE.textSecondary.opacity(0.8)))
+                SecureField("", text: text, prompt: Text(placeholder).foregroundColor(AE.textSecondary.opacity(0.8)))
                     .font(.ae(size: 13.5)).foregroundStyle(AE.textPrimary)
                     .textInputAutocapitalization(.never).autocorrectionDisabled(true)
                     .padding(.horizontal, 12).padding(.vertical, 9)
                     .background(AE.textPrimary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
             } else {
-                TextField("", text: text, prompt: Text(placeholder).foregroundStyle(AE.textSecondary.opacity(0.8)))
+                TextField("", text: text, prompt: Text(placeholder).foregroundColor(AE.textSecondary.opacity(0.8)))
                     .font(.ae(size: 13.5)).foregroundStyle(AE.textPrimary)
                     .keyboardType(keyboard).textInputAutocapitalization(.never).autocorrectionDisabled(true)
                     .padding(.horizontal, 12).padding(.vertical, 9)
