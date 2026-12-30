@@ -808,38 +808,49 @@ struct VoicePickView: View {
 
 /// 聊天里的通话记录气泡（微信那种）：文字「已取消 / 通话时长 mm:ss」+ 电话图标。
 /// 点一下 = 直接再打一通（`CallSession.start`）。
-/// 底色跟着用户的「我的气泡颜色」（不再写死绿色）。
+/// 2026-12-31：
+///   - 方向：`info.direction == .outbound`（我拨出）时靠右（右上角，我方一侧）；
+///     `.inbound`（对方打来）时靠左（左上角，对方一侧）；老记录缺省为 outbound。
+///   - 底色：拨出用「我的气泡颜色」；来电用对方/角色的浅底色（`peerColorHex`），
+///     文字颜色按底色深浅自动选白/深色，保证两种方向都看得清。
 struct CallRecordBubble: View {
     let info: CallRecordInfo
-    let mine: Bool
-    var onTap: () -> Void
+    var onTap: () -> Void = {}
 
-    private var bg: Color {
-        let hex = UserDefaults.standard.string(forKey: ChatCfgKey.myColor) ?? ChatCfgKey.myColorDefault
-        return Color(aevisHex: hex)
-    }
+    @AppStorage(ChatCfgKey.myColor) private var myColorHex = ChatCfgKey.myColorDefault
+    @AppStorage(ChatCfgKey.peerColor) private var peerColorHex = ChatCfgKey.peerColorDefault
+
+    private var isOutgoing: Bool { info.direction == .outbound }
+
+    private var bgHex: String { isOutgoing ? myColorHex : peerColorHex }
+
+    private var bg: Color { Color(aevisHex: bgHex) }
 
     private var fg: Color {
-        let hex = UserDefaults.standard.string(forKey: ChatCfgKey.myColor) ?? ChatCfgKey.myColorDefault
-        return ChatView.isDarkHex(hex) ? .white : Color.hex(0x1E2D45)
+        ChatView.isDarkHex(bgHex) ? .white : Color.hex(0x1E2D45)
     }
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 8) {
-                Text(info.status)
-                    .font(.ae(size: 15, weight: .medium))
-                    .foregroundStyle(fg)
-                Image(systemName: "phone.fill")
-                    .font(.ae(size: 14, weight: .semibold))
-                    .foregroundStyle(fg.opacity(0.8))
+        HStack(spacing: 0) {
+            if isOutgoing { Spacer(minLength: 0) }
+            Button(action: onTap) {
+                HStack(spacing: 8) {
+                    Text(info.status)
+                        .font(.ae(size: 15, weight: .medium))
+                        .foregroundStyle(fg)
+                    Image(systemName: "phone.fill")
+                        .font(.ae(size: 14, weight: .semibold))
+                        .foregroundStyle(fg.opacity(0.8))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(bg))
+            .buttonStyle(.plain)
+            if !isOutgoing { Spacer(minLength: 0) }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("通话记录，点按重拨")
+        .frame(maxWidth: .infinity, alignment: isOutgoing ? .trailing : .leading)
+        .accessibilityLabel(isOutgoing ? "拨出的通话记录，点按重拨" : "来电的通话记录，点按重拨")
     }
 }
 

@@ -56,6 +56,13 @@ final class CallSession: NSObject, ObservableObject {
     private var history: [[String: String]] = []
     private let audio = AVAudioSession.sharedInstance()
     private var observers: [NSObjectProtocol] = []
+    /// 这通电话的方向：true = 我拨给他（录为 outbound），false = 他打给我（录为 inbound）。
+    /// 由 `start(persona:direction:)` 在每通电话开始时写入。
+    private var isOutgoingCall = true
+    /// 这通电话的原始对话（按发生顺序，只记已经落定的发言）：
+    /// 我识别出来的话 → ("user", 文本)；对方成功给出的回复 → ("assistant", 回复原文)。
+    /// 挂断时整段写进通话记录的 `transcript`，并作为 `Msg.content`（上下文用）。
+    private var callTurns: [(role: String, content: String)] = []
 
     private override init() {
         super.init()
@@ -74,9 +81,15 @@ final class CallSession: NSObject, ObservableObject {
     // MARK: - 对外
 
     /// 拨出（或接听远端来电）一通语音电话。
-    func start(persona: Persona) {
+    /// - Parameters:
+    ///   - persona: 通话角色。
+    ///   - direction: `true`（默认）= 我拨出；`false` = 对方来电（CallKit 接听）。
+    ///     只影响这通电话怎么记进聊天记录：拨出记 `.outbound`（右上角气泡），来电记 `.inbound`（左上角气泡）。
+    func start(persona: Persona, direction: Bool = true) {
         guard phase == .idle else { return }
         self.persona = persona
+        self.isOutgoingCall = direction
+        self.callTurns = []
         self.errorText = ""
         self.voiceNotice = ""
         self.stage = ""
@@ -159,23 +172,47 @@ final class CallSession: NSObject, ObservableObject {
         voiceNotice = ""
         VoIPCallCenter.shared.markEnded()
         try? audio.setActive(false, options: [.notifyOthersOnDeactivation])
-        if !pid.isEmpty { recordCall(pid: pid, seconds: dur) }
+        if !pid.isEmpty {
+            recordCall(pid: pid, seconds: dur, outgoing: isOutgoingCall, turns: callTurns)
+        }
+        callTurns = []
     }
 
     /// 通话记录气泡：挂断后往聊天里插一条「已取消 📞 / 通话时长 mm:ss」，点它可以直接再打。
-    private func recordCall(pid: String, seconds: Int) {
+    /// 2026-12-31：
+    ///   - 方向：`outgoing == true`（我打的）存 `.outbound`，气泡在右边；否则 `.inbound`，气泡在左边；
+    ///   - 内容：整通电话的原始对话（user = 我识别出的话，assistant = 对方说的话）存进 `transcript`，
+    ///     同时写进 `Msg.content` —— 这样这段对话会随聊天上下文一起提供给 AI（不再 `skip = true` 丢掉），
+    ///     但界面上仍由 `CallRecordBubble` 以一条通话时长气泡呈现，不会把原始文字刷在聊天框里。
+    private func recordCall(pid: String, seconds: Int, outgoing: Bool,
+                            turns: [(role: String, content: String)]) {
         let status = seconds < 2 ? "已取消" : String(format: "通话时长 %02d:%02d", seconds / 60, seconds % 60)
-        let info = CallRecordInfo(status: status, seconds: seconds)
+        var info = CallRecordInfo(status: status, seconds: seconds)
+        info.direction = outgoing ? .outbound : .inbound
+        info.transcript = turns.map { CallRecordTurn(role: $0.role, content: $0.content) }
         guard let data = try? JSONEncoder().encode(info),
               let raw = String(data: data, encoding: .utf8) else { return }
         var msgs = LocalStore.load(pid: pid)
-        var m = Msg(role: "assistant", content: status)
+        var m = Msg(role: "assistant", content: Self.transcriptText(status: status, turns: info.transcript))
         m.call = raw
         m.ts = Date().timeIntervalSince1970
-        m.skip = true   // 不喂给模型
+        m.skip = false   // 保留进模型上下文（2026-12-31：通话内容也要让 AI 记得）
         msgs.append(m)
         LocalStore.save(pid: pid, msgs: msgs)
         NotificationCenter.default.post(name: .aevisCallRecorded, object: pid)
+    }
+
+    /// 给模型看的通话记录正文：标题行（通话时长/方向）+ 下面逐行原始对话。
+    /// 仅用于 `Msg.content`（`rawModelContent(for:)` 对 `m.call` 非空直接返回它）；
+    /// 界面气泡不读这段文字，只看 `CallRecordInfo`。
+    nonisolated static func transcriptText(status: String, turns: [CallRecordTurn]) -> String {
+        var lines: [String] = [status]
+        for t in turns {
+            let body = t.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { continue }
+            lines.append((t.role == "user" ? "用户：" : "对方：") + body)
+        }
+        return lines.joined(separator: "\n")
     }
 
     func toggleMute() { muted.toggle() }
@@ -187,7 +224,8 @@ final class CallSession: NSObject, ObservableObject {
     private func handleCallKitAnswered() {
         // CallKit 来电被接听时，persona 由 VoIPCallCenter 的 payload 带过来（已用本机角色库补全）
         let p = VoIPCallCenter.shared.incomingPersona
-        start(persona: p)
+        // 系统来电界面接听 = 他打给我 → 记 inbound（气泡在左上角）。
+        start(persona: p, direction: false)
     }
 
     // MARK: - 通话循环
@@ -287,6 +325,9 @@ final class CallSession: NSObject, ObservableObject {
             return
         }
         append(.them, reply)
+        // 通话原文：这一轮落定后记进这通电话的 transcript（挂断时随通话记录一起保存）。
+        callTurns.append((role: "user", content: text))
+        callTurns.append((role: "assistant", content: reply))
         speaking = true
         defer { speaking = false }
         await speak(reply)
@@ -405,15 +446,48 @@ enum GoHome {
 }
 
 /// 通话记录气泡的数据（存 Msg.call，JSON）。
+/// 兼容旧记录：`direction` / `transcript` 可能缺省，分别回落 `.outbound` 与空数组。
 struct CallRecordInfo: Codable {
+    /// 通话方向：outbound = 我拨出（气泡在右上角），inbound = 来电（气泡在左上角）。
+    enum Direction: String, Codable {
+        case outbound
+        case inbound
+    }
+
     var status: String
     var seconds: Int
+    var direction: Direction
+    /// 通话原文：按发生顺序交替记录 user（我）与 assistant（对方）。
+    var transcript: [CallRecordTurn]
+
+    init(status: String, seconds: Int,
+         direction: Direction = .outbound,
+         transcript: [CallRecordTurn] = []) {
+        self.status = status
+        self.seconds = seconds
+        self.direction = direction
+        self.transcript = transcript
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = try c.decode(String.self, forKey: .status)
+        seconds = try c.decodeIfPresent(Int.self, forKey: .seconds) ?? 0
+        direction = try c.decodeIfPresent(Direction.self, forKey: .direction) ?? .outbound
+        transcript = try c.decodeIfPresent([CallRecordTurn].self, forKey: .transcript) ?? []
+    }
 
     static func decode(_ raw: String) -> CallRecordInfo? {
         guard let d = raw.data(using: .utf8),
               let v = try? JSONDecoder().decode(CallRecordInfo.self, from: d) else { return nil }
         return v
     }
+}
+
+/// 通话原文里的一句：role = "user"（我，经识别）或 "assistant"（对方，模型回复）。
+struct CallRecordTurn: Codable, Equatable {
+    var role: String
+    var content: String
 }
 
 extension Notification.Name {

@@ -1752,7 +1752,9 @@ struct ChatView: View {
 
     @ViewBuilder
     private func row(_ m: Msg, popSlot: Int = 0) -> some View {
-        let mine = m.role == "user"
+        // 2026-12-31：通话记录由自身方向决定归属——我拨出的当「我方消息」排右侧（右上角、我这边），
+        // 对方打来的仍按 assistant 排左侧（左上角、角色头像旁）。
+        let mine = m.role == "user" || isOutboundCall(m)
         // 2.71：chat 模式下 assistant 的一行一句拆成多个气泡；只改渲染层。
         // narrative 保持整段一个气泡；我的消息、表情包都不拆。
         let lines = bubbleLines(m, mine: mine)
@@ -2479,9 +2481,16 @@ struct ChatView: View {
     /// chat 模式 assistant 按行拆气泡的文本列表。
     /// 只返回 [String]，不创建 Msg —— 落盘仍是一条 content 含 \n 的消息，
     /// 所以发给模型的上下文、LocalStore 备份格式和云备份都不受影响。
+    /// 这条是不是「我拨出」的通话记录（气泡排在右边）。老记录缺省方向 = outbound。
+    private func isOutboundCall(_ m: Msg) -> Bool {
+        guard !m.call.isEmpty, let rec = CallRecordInfo.decode(m.call) else { return false }
+        return rec.direction == .outbound
+    }
+
     private func bubbleLines(_ m: Msg, mine: Bool) -> [String] {
-        // 分享卡片（`m.music` 非空）/ 一起听邀请卡（`m.invite` 非空）/ 语音条整块就是一个气泡，不拆行
-        guard m.music.isEmpty, m.invite.isEmpty, !m.isVoice, !mine, m.img.isEmpty,
+        // 分享卡片（`m.music` 非空）/ 一起听邀请卡（`m.invite` 非空）/ 语音条整块就是一个气泡，不拆行；
+        // 通话记录（`m.call` 非空，2026-12-31）：`content` 是给模型的整段通话原文，界面只画通话气泡，不拆行。
+        guard m.music.isEmpty, m.invite.isEmpty, !m.isVoice, m.call.isEmpty, !mine, m.img.isEmpty,
               chatStyle == "chat", m.id != streamingID else { return [] }
         let lines = Self.cleanGlyphs(m.content).split(separator: "\n", omittingEmptySubsequences: true)
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -2629,7 +2638,8 @@ struct ChatView: View {
             .modifier(BubblePressFeedback())
             .modifier(BubblePopIn(id: bubbleID, isMine: mine, popped: $poppedIDs, popSlot: popSlot))
         } else if !m.call.isEmpty, let rec = CallRecordInfo.decode(m.call) {
-            CallRecordBubble(info: rec, mine: mine) {
+            // 2026-12-31：方向由记录自身决定（我拨出 → 右上角；来电 → 左上角），不再看 `mine`。
+            CallRecordBubble(info: rec) {
                 CallSession.shared.start(persona: livePersona)
             }
             .modifier(BubblePressFeedback())
@@ -2752,6 +2762,10 @@ struct ChatView: View {
     }
 
     private func rawModelContent(for m: Msg) -> String {
+        // 2026-12-31 通话记录：`Msg.content` 存的是整通电话的原始对话文本（标题行 + 「用户：… / 对方：…」逐句，
+        // 由 CallSession.transcriptText 生成），这里原样交给模型 —— 通话内容因此在上下文里。
+        // 放在最前面：通话记录没有图片/语音/邀请/歌卡，content 就是最终文本；空通话（未接通/已取消且无对话）也返回标题行。
+        if !m.call.isEmpty { return m.content }
         // 2026-12-16 图片：后端这条链路只稳定收纯文本，所以发图时把本机 Vision OCR 出来的文字
         // 当作正文给模型；没识别到文字就仍用 `[图片]`（调用方此时不发起新一轮，见 sendPhoto）。
         if !m.img.isEmpty {

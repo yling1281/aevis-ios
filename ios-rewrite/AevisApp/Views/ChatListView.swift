@@ -462,6 +462,11 @@ struct ChatListView: View {
         // 2026-12-14：AI 一起听邀请卡（载荷非空）→ 列表显示「[一起听] 歌名 - 歌手」，
         // 别让纯卡片消息（正文为空）在列表里显示成「还没有聊过」。
         if let invite = ListenInviteInfo.decode(last.invite) { return "[一起听] \(invite.caption)" }
+        // 2026-12-31：通话记录气泡进模型上下文后，`content` 存的是完整通话原文（标题 + 逐句），
+        // 列表预览不能把它整段吐出来，只显示「[通话] 通话时长 mm:ss / 已取消」。
+        if !last.call.isEmpty, let rec = CallRecordInfo.decode(last.call) {
+            return "[通话] \(rec.status)"
+        }
         if !last.img.isEmpty { return "[图片]" }
         return last.content.isEmpty ? "还没有聊过" : last.content
     }
