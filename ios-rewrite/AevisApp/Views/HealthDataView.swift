@@ -11,12 +11,6 @@ struct HealthDataView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    AEBackPill(title: "健康数据") { dismiss() }
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, 2)
-
                 Text("通过 Apple 健康（HealthKit）在本机读取，数据只存在这台手机上，不上传服务器；AI 也只在你同意后才能看到摘要。")
                     .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
 
@@ -115,7 +109,9 @@ struct HealthDataView: View {
             .padding(.horizontal, 18).padding(.bottom, 40)
         }
         .appBackground()
-        .toolbar(.hidden, for: .navigationBar)
+        .aetopBackPill(title: "健康数据",
+                       subtitle: center.isAvailable ? (authorized ? "本机 · 已授权只读" : "本机 · 尚未授权") : "本机 · 仅 iPhone 可用",
+                       accessibilityText: "返回设置")
         .hidesCapsuleDock()
         .task { await onAppear() }
     }

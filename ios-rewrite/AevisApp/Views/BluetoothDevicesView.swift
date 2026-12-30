@@ -11,12 +11,6 @@ struct BluetoothDevicesView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    AEBackPill(title: "蓝牙设备") { dismiss() }
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, 2)
-
                 Text("用 Apple 官方 CoreBluetooth 在本机直连蓝牙低功耗（BLE）设备，不经过服务器。只能控制 BLE GATT 设备；经典蓝牙耳机等音频设备不受第三方 App 控制。")
                     .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
 
@@ -145,7 +139,9 @@ struct BluetoothDevicesView: View {
             .padding(.horizontal, 18).padding(.bottom, 40)
         }
         .appBackground()
-        .toolbar(.hidden, for: .navigationBar)
+        .aetopBackPill(title: "蓝牙设备",
+                       subtitle: hub.stateText,
+                       accessibilityText: "返回设置")
         .hidesCapsuleDock()
     }
 

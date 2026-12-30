@@ -860,3 +860,50 @@ struct AEBackPillTwoLine: View {
         .accessibilityAddTraits(.isButton)
     }
 }
+
+// MARK: - 二级页统一顶栏（2026-12-30，用户口径：返回胶囊固定在左上角挖孔区，样式与聊天页两行胶囊一致）
+//
+// 用法：
+// ```swift
+// ScrollView { ... }
+//     .appBackground()
+//     .aetopBackPill(title: "健康数据", subtitle: "本机 · 健康摘要")
+// ```
+//
+// 关键点（抄 ChatView 的 `topBar` 做法）：
+// - 用 `.safeAreaInset(edge: .top)` 把胶囊**固定在安全区里**，不是 ScrollView 内容的一部分 ——
+//   列表怎么滚，胶囊都停在左上角机身挖孔下方；
+// - 整条系统导航栏藏掉（否则会留一条 44pt 空白并盖住胶囊），保留 interactivePopGesture；
+// - 间距与聊天页 `topBar` 完全一致：横向 14 / 上 3 / 下 5。
+struct AETopPillChrome: ViewModifier {
+    let title: String
+    var subtitle: String = ""
+    var accessibilityText: String = "返回"
+
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack(spacing: 8) {
+                    AEBackPillTwoLine(title: title, subtitle: subtitle,
+                                      accessibilityText: accessibilityText) { dismiss() }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 3)
+                .padding(.bottom, 5)
+            }
+            .navigationBarBackButtonHidden(true)
+            .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+extension View {
+    /// 二级页统一顶栏：左上角固定两行磨砂返回胶囊（主标题 = 页面名，副标题 = 真实状态，可为空）。
+    func aetopBackPill(title: String, subtitle: String = "",
+                       accessibilityText: String = "返回") -> some View {
+        modifier(AETopPillChrome(title: title, subtitle: subtitle,
+                                 accessibilityText: accessibilityText))
+    }
+}

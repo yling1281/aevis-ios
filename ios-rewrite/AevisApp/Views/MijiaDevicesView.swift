@@ -18,12 +18,6 @@ struct MijiaDevicesView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    AEBackPill(title: "米家设备") { dismiss() }
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, 2)
-
                 Text("在本地局域网直连米家设备（miIO / MIoT 协议，UDP 54321），数据只在这台手机和设备之间传输，不经过 Aevis 服务器。")
                     .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
 
@@ -129,7 +123,9 @@ struct MijiaDevicesView: View {
             .padding(.horizontal, 18).padding(.bottom, 40)
         }
         .appBackground()
-        .toolbar(.hidden, for: .navigationBar)
+        .aetopBackPill(title: "米家设备",
+                       subtitle: "局域网 · 已添加 \(devices.count) 台",
+                       accessibilityText: "返回设置")
         .hidesCapsuleDock()
     }
 

@@ -843,7 +843,7 @@ struct CallRecordBubble: View {
     }
 }
 
-/// 角色设置 → AI 工具权限：给 AI 的各项能力单独开关（默认关，开了才允许）。
+/// 角色设置 → AI 工具权限：给 AI 的各项能力单独开关（build 177 起全部默认开启，用户可逐项关掉）。
 struct AIToolsSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var permTip = ""
@@ -860,32 +860,33 @@ struct AIToolsSettingsView: View {
         Tool(key: "device", title: "设备信息", detail: "型号、系统版本、电量（只读）", icon: "iphone"),
         Tool(key: "clipboard", title: "剪贴板", detail: "读取你复制的文字 / 写入剪贴板", icon: "doc.on.clipboard"),
         Tool(key: "calculator", title: "计算器", detail: "让 AI 帮你算数", icon: "plus.forwardslash.minus"),
-        Tool(key: "calendarRead", title: "查询日历", detail: "读取你的日历事件", icon: "calendar"),
-        Tool(key: "calendarWrite", title: "创建日历", detail: "往日历里加日程", icon: "calendar.badge.plus"),
-        Tool(key: "location", title: "当前位置", detail: "获取定位（需要定位权限）", icon: "location"),
-        Tool(key: "weather", title: "天气", detail: "查当前 / 未来天气", icon: "cloud.sun"),
-        Tool(key: "remindersRead", title: "查询提醒", detail: "读取系统提醒事项", icon: "checklist"),
-        Tool(key: "remindersWrite", title: "创建提醒", detail: "往提醒事项里加一条", icon: "plus.circle"),
-        Tool(key: "logs", title: "日志 / 日记", detail: "读写 App 内的日记与记录", icon: "book"),
-        Tool(key: "localNotify", title: "本地提醒", detail: "让 AI 帮你设定时本地通知", icon: "bell"),
+        Tool(key: "calendarRead", title: "查询日历", detail: "读取日历事件：今天 / 未来 N 天 / 指定某天", icon: "calendar"),
+        Tool(key: "calendarWrite", title: "创建日历", detail: "往系统日历里加日程（标题、时间、地点、备注）", icon: "calendar.badge.plus"),
+        Tool(key: "location", title: "当前位置", detail: "获取经纬度（约百米级，需定位权限）", icon: "location"),
+        Tool(key: "weather", title: "天气", detail: "查当前所在地的实时天气（定位 → wttr.in 估算）", icon: "cloud.sun"),
+        Tool(key: "remindersRead", title: "查询提醒", detail: "读取系统提醒事项（未完成 / 含已完成）", icon: "checklist"),
+        Tool(key: "remindersWrite", title: "创建提醒", detail: "往提醒事项里加一条（可带到期时间）", icon: "plus.circle"),
+        Tool(key: "localNotify", title: "本地提醒", detail: "让 AI 帮你设定时本地通知（即时 / 延时，最多 7 天）", icon: "bell"),
+        Tool(key: "speak", title: "朗读", detail: "用系统语音把一段文字念出来（本机 TTS）", icon: "speaker.wave.2"),
         Tool(key: "health", title: "健康摘要", detail: "本机 Apple 健康读取：步数 / 心率 / 睡眠 / 运动摘要", icon: "heart.text.square"),
         // 2026-12-30（build 176）：苹果蓝牙（CoreBluetooth）与米家（局域网 miIO/MIoT）
         Tool(key: "bluetooth", title: "蓝牙设备", detail: "用 Apple 官方 CoreBluetooth 扫描、连接附近的 BLE 设备并读写特征", icon: "antenna.radiowaves.left.and.right"),
         Tool(key: "mihome", title: "米家设备", detail: "本机局域网直连已添加的米家设备，读取传感器 / 开关灯等", icon: "house"),
     ]
 
-    @AppStorage("aevisAITool_device") private var t_device = false
-    @AppStorage("aevisAITool_clipboard") private var t_clipboard = false
-    @AppStorage("aevisAITool_calculator") private var t_calculator = false
-    @AppStorage("aevisAITool_calendarRead") private var t_calendarRead = false
-    @AppStorage("aevisAITool_calendarWrite") private var t_calendarWrite = false
-    @AppStorage("aevisAITool_location") private var t_location = false
-    @AppStorage("aevisAITool_weather") private var t_weather = false
-    @AppStorage("aevisAITool_remindersRead") private var t_remindersRead = false
-    @AppStorage("aevisAITool_remindersWrite") private var t_remindersWrite = false
-    @AppStorage("aevisAITool_logs") private var t_logs = false
-    @AppStorage("aevisAITool_localNotify") private var t_localNotify = false
-    // 2026-12-30（build 176）：健康 / 蓝牙 / 米家三项默认开启（与 DeviceTools.defaultOnCategories 一致），可在本页关闭。
+    // build 177：所有已真正实现的工具默认开启（与 DeviceTools.defaultOnCategories 一致），用户可逐项关闭。
+    // 注意：「日志 / 日记」原先只有开关、没有实现，也没有本地日记存储，build 177 已从列表移除，避免假开关。
+    @AppStorage("aevisAITool_device") private var t_device = true
+    @AppStorage("aevisAITool_clipboard") private var t_clipboard = true
+    @AppStorage("aevisAITool_calculator") private var t_calculator = true
+    @AppStorage("aevisAITool_calendarRead") private var t_calendarRead = true
+    @AppStorage("aevisAITool_calendarWrite") private var t_calendarWrite = true
+    @AppStorage("aevisAITool_location") private var t_location = true
+    @AppStorage("aevisAITool_weather") private var t_weather = true
+    @AppStorage("aevisAITool_remindersRead") private var t_remindersRead = true
+    @AppStorage("aevisAITool_remindersWrite") private var t_remindersWrite = true
+    @AppStorage("aevisAITool_localNotify") private var t_localNotify = true
+    @AppStorage("aevisAITool_speak") private var t_speak = true
     @AppStorage("aevisAITool_health") private var t_health = true
     @AppStorage("aevisAITool_bluetooth") private var t_bluetooth = true
     @AppStorage("aevisAITool_mihome") private var t_mihome = true
@@ -901,8 +902,8 @@ struct AIToolsSettingsView: View {
         case "weather": return $t_weather
         case "remindersRead": return $t_remindersRead
         case "remindersWrite": return $t_remindersWrite
-        case "logs": return $t_logs
         case "localNotify": return $t_localNotify
+        case "speak": return $t_speak
         case "health": return $t_health
         case "bluetooth": return $t_bluetooth
         case "mihome": return $t_mihome
@@ -913,13 +914,7 @@ struct AIToolsSettingsView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    AEBackPill(title: "AI 工具权限") { dismiss() }
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, 2)
-
-                Text("每个权限单独开关；开了 AI 才能用对应的工具，没开的会被拒绝。健康 / 蓝牙 / 米家默认开启（可在设置 → AI 能力 管理授权与设备），其余默认关闭。")
+                Text("每个权限单独开关；开了 AI 才能用对应的工具，没开的会被拒绝。所有工具都默认开启、全部在本机执行；涉及系统数据（健康、日历、提醒、定位、通知、蓝牙）的工具第一次使用时会弹出系统授权。关掉某个开关后，AI 会如实告诉你需要来这里打开。")
                     .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
 
                 ForEach(tools) { tool in
@@ -958,7 +953,8 @@ struct AIToolsSettingsView: View {
             .padding(.bottom, 40)
         }
         .appBackground()
-        .toolbar(.hidden, for: .navigationBar)
+        .aetopBackPill(title: "AI 工具权限", subtitle: "逐项授权 · 本机执行",
+                       accessibilityText: "返回")
         .hidesCapsuleDock()
     }
 
@@ -1035,8 +1031,8 @@ enum AIToolPermission {
             } catch { return false }
 
         default:
-            // 设备信息 / 剪贴板 / 计算器 / 日志 没有单独的 iOS 系统权限
-            return true
+                // 设备信息 / 剪贴板 / 计算器 / 朗读 没有单独的 iOS 系统权限
+                return true
         }
     }
 }

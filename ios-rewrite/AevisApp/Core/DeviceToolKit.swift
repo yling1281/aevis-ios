@@ -57,10 +57,15 @@ enum ToolArgs {
     }
 }
 
-/// 本地工具总控：健康数据（Apple 健康 / HealthKit）、蓝牙（CoreBluetooth）、米家（局域网 miIO）。
-/// 开关存 UserDefaults 的 `aevisAITool_<分类>`；这三项没设置过时默认开启，用户可以在设置里单独关掉。
+/// 本地工具总控：健康数据（Apple 健康 / HealthKit）、蓝牙（CoreBluetooth）、米家（局域网 miIO），
+/// 以及 build 177 补齐的系统工具包 `DeviceToolPack`（计算器 / 设备信息 / 剪贴板 / 日历 / 提醒 / 本地通知 / 定位 / 天气 / 朗读）。
+/// 开关存 UserDefaults 的 `aevisAITool_<分类>`；全部默认开启，用户可以在设置里单独关掉。
 enum DeviceTools {
-    static let defaultOnCategories: Set<String> = ["health", "bluetooth", "mihome"]
+    static let defaultOnCategories: Set<String> = [
+        "health", "bluetooth", "mihome",
+        "device", "clipboard", "calculator", "calendarRead", "calendarWrite",
+        "location", "weather", "remindersRead", "remindersWrite", "localNotify", "speak",
+    ]
 
     static func isEnabled(_ category: String) -> Bool {
         let key = "aevisAITool_\(category)"
@@ -75,11 +80,12 @@ enum DeviceTools {
             ("health", healthTools()),
             ("bluetooth", bluetoothTools()),
             ("mihome", mihomeTools()),
+            ("calculator", DeviceToolPack.tools()),
         ]
         var out: [DeviceTool] = []
         for (category, list) in groups {
-            if includeDisabled || isEnabled(category) {
-                out.append(contentsOf: list)
+            for t in list where includeDisabled || isEnabled(t.category) {
+                out.append(t)
             }
         }
         return out
@@ -413,6 +419,9 @@ enum DeviceTools {
     case "mihome_raw":
             return await MihomeTools.raw(device: ToolArgs.string(args, "device"), method: ToolArgs.string(args, "method"), paramsJSON: ToolArgs.string(args, "params_json"))
         default:
+            if let pack = await DeviceToolPack.run(name, args) {
+                return pack
+            }
             return "没有叫「\(name)」的工具。"
         }
     }

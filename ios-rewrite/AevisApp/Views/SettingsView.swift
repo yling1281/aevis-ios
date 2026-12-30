@@ -1237,15 +1237,18 @@ private struct AESettingsPushedChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             // 顶栏不占布局行：起手时内容从胶囊下方开始，往上滑时从胶囊底下穿过去（无蒙版）。
+            // 2026-12-30：胶囊换成聊天页同款两行磨砂胶囊（主标题 = 页面名，副标题 = 「设置」）。
             .safeAreaInset(edge: .top, spacing: 0) {
-                HStack {
-                    AEBackPill(title: title) { dismiss() }
+                HStack(spacing: 8) {
+                    AEBackPillTwoLine(title: title, subtitle: "设置",
+                                      accessibilityText: "返回设置") { dismiss() }
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 2)
-                .padding(.bottom, 6)
+                .padding(.horizontal, 14)
+                .padding(.top, 3)
+                .padding(.bottom, 5)
             }
+            .navigationBarBackButtonHidden(true)
             // 系统导航栏整条藏掉：否则会和自绘胶囊叠成两条顶栏。
             // 边缘右滑返回由 `AEPopGestureGate` 保着（见 `Views/Motion.swift`）。
             .toolbar(.hidden, for: .navigationBar)
@@ -1334,14 +1337,16 @@ struct MPBindView: View {
         // 不会和父页的胶囊叠成两条：父页（`sectionDetail`）被 push 出去后就整页离屏了，
         // 同一时刻屏上只有本页这一条 inset 顶栏。
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                AEBackPill(title: "公众号绑定") { dismiss() }
+            HStack(spacing: 8) {
+                AEBackPillTwoLine(title: "公众号绑定", subtitle: "设置",
+                                  accessibilityText: "返回") { dismiss() }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 2)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 14)
+            .padding(.top, 3)
+            .padding(.bottom, 5)
         }
+        .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
         // 栏已藏，这两行留着只为「万一以后改成 sheet 呈现」时有个标题，屏幕上一行都不显示。
         .navigationTitle("公众号绑定")
@@ -1582,13 +1587,14 @@ struct SettingsAboutView: View {
         // 现在：系统导航栏整条藏掉，改用全站统一的 `AEBackPill` 玻璃胶囊（点击面积大、
         // 和账号与安全 / 存储配置 / 通知与推送完全一套），全页只有这一条顶栏。
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                AEBackPill(title: "关于") { close() }
+            HStack(spacing: 8) {
+                AEBackPillTwoLine(title: "关于", subtitle: "设置",
+                                  accessibilityText: "返回设置") { close() }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 2)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 14)
+            .padding(.top, 3)
+            .padding(.bottom, 5)
         }
         .toolbar(.hidden, for: .navigationBar)
         // 底部安全区保险：这一页不长，iPhone SE 上也就两屏多一点，
