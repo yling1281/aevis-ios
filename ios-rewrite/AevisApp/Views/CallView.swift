@@ -868,7 +868,10 @@ struct AIToolsSettingsView: View {
         Tool(key: "remindersWrite", title: "创建提醒", detail: "往提醒事项里加一条", icon: "plus.circle"),
         Tool(key: "logs", title: "日志 / 日记", detail: "读写 App 内的日记与记录", icon: "book"),
         Tool(key: "localNotify", title: "本地提醒", detail: "让 AI 帮你设定时本地通知", icon: "bell"),
-        Tool(key: "health", title: "健康摘要", detail: "步数 / 心率 / 睡眠摘要喂给 AI", icon: "heart.text.square"),
+        Tool(key: "health", title: "健康摘要", detail: "本机 Apple 健康读取：步数 / 心率 / 睡眠 / 运动摘要", icon: "heart.text.square"),
+        // 2026-12-30（build 176）：苹果蓝牙（CoreBluetooth）与米家（局域网 miIO/MIoT）
+        Tool(key: "bluetooth", title: "蓝牙设备", detail: "用 Apple 官方 CoreBluetooth 扫描、连接附近的 BLE 设备并读写特征", icon: "antenna.radiowaves.left.and.right"),
+        Tool(key: "mihome", title: "米家设备", detail: "本机局域网直连已添加的米家设备，读取传感器 / 开关灯等", icon: "house"),
     ]
 
     @AppStorage("aevisAITool_device") private var t_device = false
@@ -882,7 +885,10 @@ struct AIToolsSettingsView: View {
     @AppStorage("aevisAITool_remindersWrite") private var t_remindersWrite = false
     @AppStorage("aevisAITool_logs") private var t_logs = false
     @AppStorage("aevisAITool_localNotify") private var t_localNotify = false
-    @AppStorage("aevisAITool_health") private var t_health = false
+    // 2026-12-30（build 176）：健康 / 蓝牙 / 米家三项默认开启（与 DeviceTools.defaultOnCategories 一致），可在本页关闭。
+    @AppStorage("aevisAITool_health") private var t_health = true
+    @AppStorage("aevisAITool_bluetooth") private var t_bluetooth = true
+    @AppStorage("aevisAITool_mihome") private var t_mihome = true
 
     private func binding(for key: String) -> Binding<Bool> {
         switch key {
@@ -898,6 +904,8 @@ struct AIToolsSettingsView: View {
         case "logs": return $t_logs
         case "localNotify": return $t_localNotify
         case "health": return $t_health
+        case "bluetooth": return $t_bluetooth
+        case "mihome": return $t_mihome
         default: return .constant(false)
         }
     }
@@ -911,7 +919,7 @@ struct AIToolsSettingsView: View {
                 }
                 .padding(.top, 2)
 
-                Text("每个权限单独开关；开了 AI 才能用对应的工具，没开的会被拒绝。默认全部关闭。")
+                Text("每个权限单独开关；开了 AI 才能用对应的工具，没开的会被拒绝。健康 / 蓝牙 / 米家默认开启（可在设置 → AI 能力 管理授权与设备），其余默认关闭。")
                     .font(.ae(size: 12)).foregroundStyle(AE.textSecondary)
 
                 ForEach(tools) { tool in
@@ -988,19 +996,16 @@ enum AIToolPermission {
     static func request(_ key: String) async -> Bool {
         switch key {
         case "health":
-            guard HKHealthStore.isHealthDataAvailable() else { return false }
-            let store = HKHealthStore()
-            var types: Set<HKObjectType> = []
-            if let step = HKObjectType.quantityType(forIdentifier: .stepCount) { types.insert(step) }
-            if let hr = HKObjectType.quantityType(forIdentifier: .heartRate) { types.insert(hr) }
-            if let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) { types.insert(sleep) }
-            if let energy = HKObjectType.quantityType(forIdentifier: .activeEnergyBurned) { types.insert(energy) }
-            if let hrv = HKObjectType.quantityType(forIdentifier: .heartRateVariabilitySDNN) { types.insert(hrv) }
-            guard !types.isEmpty else { return false }
-            do {
-                try await store.requestAuthorization(toShare: [], read: types)
-                return true
-            } catch { return false }
+            // 2026-12-30（build 176）：健康数据改为本机 HealthKit 读取，统一走 HealthDataCenter。
+            return await HealthDataCenter.shared.requestAuthorization()
+
+        case "bluetooth":
+            // 申请蓝牙权限（系统弹窗）并等蓝牙就绪。
+            return await BluetoothCenter.requestPermission()
+
+        case "mihome":
+            // 米家走本机局域网直连，没有额外的系统权限；首次发包时系统会询问本地网络权限。
+            return true
 
         case "calendarRead", "calendarWrite":
             let s = EKEventStore()

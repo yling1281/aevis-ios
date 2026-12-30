@@ -109,6 +109,10 @@ struct SettingsView: View {
                     groupTitle("配置")
                     configCard
 
+                    // MARK: AI 能力（2026-12-30，build 176）：健康数据 / 蓝牙设备 / 米家设备
+                    groupTitle("AI 能力")
+                    aiAbilityCard
+
                     // MARK: 系统
                     groupTitle("系统")
                     systemCard
@@ -342,6 +346,32 @@ struct SettingsView: View {
             hairline
             NavigationLink(value: SettingsSection.appearance) {
                 rowLabel(icon: "circle.lefthalf.filled", title: "外观与显示", value: appearanceText)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// AI 能力组（2026-12-30，build 176）：健康数据（本机 HealthKit）/ 蓝牙设备（CoreBluetooth）/ 米家设备（本机局域网直连）。
+    private var aiAbilityCard: some View {
+        listCard {
+            NavigationLink {
+                HealthDataView()
+            } label: {
+                rowLabel(icon: "heart.text.square", title: "健康数据")
+            }
+            .buttonStyle(.plain)
+            hairline
+            NavigationLink {
+                BluetoothDevicesView()
+            } label: {
+                rowLabel(icon: "antenna.radiowaves.left.and.right", title: "蓝牙设备")
+            }
+            .buttonStyle(.plain)
+            hairline
+            NavigationLink {
+                MijiaDevicesView()
+            } label: {
+                rowLabel(icon: "house", title: "米家设备")
             }
             .buttonStyle(.plain)
         }

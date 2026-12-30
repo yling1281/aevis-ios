@@ -55,6 +55,13 @@
 		A400000000000000000000F3 /* BindPhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F3 /* BindPhoneView.swift */; };
 		A400000000000000000000F4 /* HongguoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F4 /* HongguoView.swift */; };
 		A400000000000000000000F5 /* HongguoClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F5 /* HongguoClient.swift */; };
+		A400000000000000000000F6 /* DeviceToolKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F6 /* DeviceToolKit.swift */; };
+		A400000000000000000000F7 /* HealthDataCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F7 /* HealthDataCenter.swift */; };
+		A400000000000000000000F8 /* BluetoothCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F8 /* BluetoothCenter.swift */; };
+		A400000000000000000000F9 /* Mihome.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000F9 /* Mihome.swift */; };
+		A400000000000000000000FA /* HealthDataView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000FA /* HealthDataView.swift */; };
+		A400000000000000000000FB /* BluetoothDevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000FB /* BluetoothDevicesView.swift */; };
+		A400000000000000000000FC /* MijiaDevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B400000000000000000000FC /* MijiaDevicesView.swift */; };
 		A10000000000000000000021 /* ServerStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* ServerStatusView.swift */; };
 		A10000000000000000000022 /* ThemeSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000022 /* ThemeSettingsView.swift */; };
 		A10000000000000000000023 /* CharacterSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000023 /* CharacterSettingsView.swift */; };
@@ -205,6 +212,13 @@
 		B400000000000000000000F3 /* BindPhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BindPhoneView.swift; sourceTree = "<group>"; };
 		B400000000000000000000F4 /* HongguoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HongguoView.swift; sourceTree = "<group>"; };
 		B400000000000000000000F5 /* HongguoClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HongguoClient.swift; sourceTree = "<group>"; };
+		B400000000000000000000F6 /* DeviceToolKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceToolKit.swift; sourceTree = "<group>"; };
+		B400000000000000000000F7 /* HealthDataCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthDataCenter.swift; sourceTree = "<group>"; };
+		B400000000000000000000F8 /* BluetoothCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothCenter.swift; sourceTree = "<group>"; };
+		B400000000000000000000F9 /* Mihome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mihome.swift; sourceTree = "<group>"; };
+		B400000000000000000000FA /* HealthDataView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthDataView.swift; sourceTree = "<group>"; };
+		B400000000000000000000FB /* BluetoothDevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothDevicesView.swift; sourceTree = "<group>"; };
+		B400000000000000000000FC /* MijiaDevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MijiaDevicesView.swift; sourceTree = "<group>"; };
 		B10000000000000000000021 /* ServerStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerStatusView.swift; sourceTree = "<group>"; };
 		B10000000000000000000022 /* ThemeSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeSettingsView.swift; sourceTree = "<group>"; };
 		B10000000000000000000023 /* CharacterSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterSettingsView.swift; sourceTree = "<group>"; };
@@ -404,6 +418,10 @@
 				B10000000000000000000D01 /* PluginModels.swift */,
 				B10000000000000000000D02 /* PluginStoreAPI.swift */,
 				B10000000000000000000D03 /* PluginRegistry.swift */,
+				B400000000000000000000F6 /* DeviceToolKit.swift */,
+				B400000000000000000000F7 /* HealthDataCenter.swift */,
+				B400000000000000000000F8 /* BluetoothCenter.swift */,
+				B400000000000000000000F9 /* Mihome.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -446,6 +464,9 @@
 				B400000000000000000000F3 /* BindPhoneView.swift */,
 				B400000000000000000000F4 /* HongguoView.swift */,
 				B400000000000000000000F5 /* HongguoClient.swift */,
+				B400000000000000000000FA /* HealthDataView.swift */,
+				B400000000000000000000FB /* BluetoothDevicesView.swift */,
+				B400000000000000000000FC /* MijiaDevicesView.swift */,
 				B10000000000000000000021 /* ServerStatusView.swift */,
 				B10000000000000000000022 /* ThemeSettingsView.swift */,
 				B10000000000000000000023 /* CharacterSettingsView.swift */,
@@ -681,6 +702,13 @@
 				A400000000000000000000F3 /* BindPhoneView.swift in Sources */,
 				A400000000000000000000F4 /* HongguoView.swift in Sources */,
 				A400000000000000000000F5 /* HongguoClient.swift in Sources */,
+				A400000000000000000000F6 /* DeviceToolKit.swift in Sources */,
+				A400000000000000000000F7 /* HealthDataCenter.swift in Sources */,
+				A400000000000000000000F8 /* BluetoothCenter.swift in Sources */,
+				A400000000000000000000F9 /* Mihome.swift in Sources */,
+				A400000000000000000000FA /* HealthDataView.swift in Sources */,
+				A400000000000000000000FB /* BluetoothDevicesView.swift in Sources */,
+				A400000000000000000000FC /* MijiaDevicesView.swift in Sources */,
 				A1D100000000000000000001 /* DeepLinkRouter.swift in Sources */,
 				A1000000000000000000003B /* PushCenter.swift in Sources */,
 				A1000000000000000000003C /* ProactiveCenter.swift in Sources */,
@@ -837,7 +865,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 175;
+				CURRENT_PROJECT_VERSION = 176;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -867,7 +895,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 175;
+				CURRENT_PROJECT_VERSION = 176;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;

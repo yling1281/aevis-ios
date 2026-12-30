@@ -3715,7 +3715,9 @@ struct ChatView: View {
         // 2026-12-11：角色设置里的「时间感知」关掉后，这一轮就不带环境段。
         let env = APIClient.timeAwareEnabled(for: chatPersona)
             ? await EnvContext.shared.snapshot(maxWait: 1.5) : nil
-        return try await APIClient.sendChatTurn(
+        // 2026-12-30（build 176）：走带本地工具的对话循环（/v1/llm/chat 透传 tools）。
+        // 没有开启任何工具时内部直接退回 sendChatTurn，行为与以前完全一致。
+        return try await APIClient.sendChatTurnWithTools(
             token: token, model: model, messages: payload,
             temperature: temperature,
             // 2026-12-03：**每轮都带人设**。不传的话 `/v1/llm/chat` 拿到的是一份
