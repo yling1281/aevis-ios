@@ -188,57 +188,66 @@ internal fun liveChatHistory(pid: String, fallback: List<Api.Msg>): List<Api.Msg
 }
 
 /**
- * 聊天气泡进场账本（2026-12-27 重做，对齐 iOS `ChatView.poppedIDs`）。
+ * 聊天气泡进场账本（2026-12-27 引入，2026-12-30 改成可观察状态）。
  *
- * iOS 用 `Msg.id` 记「已弹过」；Android 的 `Api.Msg` **没有 id 字段**，这里用
- * 「msgs 里的绝对下标 + 已结算条数」认新消息：
- *  · `loaded` 第一次为 true 时拿到的那一批 = 历史消息 → 只记基线（[settled]），一条都不播
- *    （旧版 `remember { msgs.indices… }` 首帧 msgs 还是空表 → 历史全被当成新消息）；
- *  · 之后 msgs 变长（发送 / AI 拆条逐条 pushOut / 表情图 / 浮窗或主动消息写盘后重读）
- *    → 超过基线的下标全部进 `pending`，气泡首次组合时 [claim] 领走；
- *  · msgs 变短（`resend` 截断 / 清空）或换成另一条列表 → 清空 pending、重定基线，不回放旧消息；
- *  · [claim] 是一次性的：领过就删 —— 滚出屏再滚回来 / 「加载更早」翻出旧下标都领不到。
+ * `Api.Msg` 没有 id，这里用「msgs 绝对下标 + 已结算条数」认新消息：
+ *  · `loaded` 第一次为 true 的那批 = 历史消息，只记基线，一条都不播；
+ *  · 之后 msgs 变长 → 新到的下标区间记进 `freshFrom..freshTo`（Compose state，条目组合直接读）；
+ *  · msgs 变短（resend / 清空）→ 清掉区间；
+ *  · 每批新消息只覆盖最近这一批 —— 上一批气泡进入组合后已把「播过」锁在 BubblePopIn 里，
+ *    区间被顶掉也不会回退 / 重播。
  *
- * 不是 Compose state：只在组合期同步读写，不触发重组、不额外分配可观察对象。
+ * ⚠️ 之前是 `pending` + 一次性 `remember(absIndex){ claim() }`：只要条目首次组合前
+ *    pending 被下一次 settle 清掉，remember 就把 -1 永久锁死在那条消息上 → 气泡再也不弹。
+ *    改成 state 区间后，条目每次组合都读当前值，不存在「名额被吞」。
  */
 private class ChatPopBook {
     /** 已结算的消息条数（<0 = 还没拿到首次加载）；`0 until settled` 一律算历史。*/
     private var settled = -1
-    /** 上次结算的 msgs 引用（同一引用重复进来直接 return，保住 pending）。*/
+    /** 上次结算的 msgs 引用（同一引用重复进来直接 return）。*/
     private var seen: List<Api.Msg>? = null
-    /** 本次新到那批的末尾下标（不含），用来算同批错峰档位。*/
-    private var batchEnd = -1
-    /** 新到、还没被气泡领走的下标。*/
-    private val pending = HashSet<Int>()
+    /** 最近一批新到消息的下标区间 [freshFrom, freshTo)；-1 = 当前没有新到。*/
+    var freshFrom by mutableIntStateOf(-1)
+        private set
+    var freshTo by mutableIntStateOf(-1)
+        private set
 
-    /** 由 ChatScreen 在 LazyColumn 之前调用：把这次 msgs 的变化结算成待领取的新到下标。*/
+    /** 由 ChatScreen 在 LazyColumn 之前调用：把这次 msgs 的变化结算成「新到区间」。*/
     fun settle(msgs: List<Api.Msg>, loaded: Boolean) {
         if (!loaded) return
         if (msgs === seen) return
         seen = msgs
-        pending.clear()
-        batchEnd = -1
         val n = msgs.size
         when {
-            settled < 0 -> settled = n                 // 首次加载：整批都是历史
-            n > settled -> {                           // 末尾追加：这一段是新到的
-                for (i in settled until n) pending.add(i)
-                batchEnd = n
+            settled < 0 -> {                     // 首次加载：整批都是历史
+                settled = n
+                freshFrom = -1
+                freshTo = -1
+            }
+            n > settled -> {                     // 末尾追加：这一段是新到的
+                freshFrom = settled
+                freshTo = n
                 settled = n
             }
-            n < settled -> settled = n                 // 截断 / 清空：不回放
+            n < settled -> {                     // 截断 / 清空：不回放
+                settled = n
+                freshFrom = -1
+                freshTo = -1
+            }
         }
     }
 
     /**
-     * 气泡首次组合时来领名额：
-     *  · ≥ 0：本次新到的消息，返回值 = 同批里「离末尾第几条」（0 = 最新那条，立即弹；
-     *         越早到的越晚 55ms 起步，最多叠 3 档，与 iOS `popSlot` 同口径）；
+     * 该下标是不是本次新到的：
+     *  · ≥ 0：返回值 = 同批里「离末尾第几条」（0 = 最新那条，立即弹；越早到的越晚 55ms 起步，
+     *         最多叠 3 档，与 iOS `popSlot` 同口径）；
      *  · -1：历史消息 / 滚动复用 / 翻出的旧消息，不播进场。
      */
-    fun claim(absIndex: Int): Int {
-        if (!pending.remove(absIndex)) return -1
-        return (batchEnd - 1 - absIndex).coerceIn(0, 3)
+    fun slotOf(absIndex: Int): Int {
+        val a = freshFrom
+        val b = freshTo
+        if (a < 0 || absIndex < a || absIndex >= b) return -1
+        return (b - 1 - absIndex).coerceIn(0, 3)
     }
 }
 
@@ -893,7 +902,10 @@ fun ChatScreen(
                     // `remember(absIndex)` 把它锁在这一行上：之后父级怎么重组都不会改判，
                     // 滚出屏重新组合时账本里已无名额 → 不会重播。
                     val absIndex = renderOffset + index
-                    val popSlot = remember(absIndex) { popBook.claim(absIndex) }
+                    // 2026-12-30：改成组合期直接读账本的可观察状态（不再用一次性 claim + remember）。
+                    // 旧写法一旦首次组合前 pending 被下一次 settle 清掉，remember 会把 -1 永久锁死
+                    // 在这条消息上 → 气泡永远不弹（用户反馈：2.0.7 气泡弹跳又没了）。
+                    val popSlot = popBook.slotOf(absIndex)
                     val isNew = popSlot >= 0
                     // 逐字气泡：只对「新到的 AI 回复」生效，历史消息一次性画全。
                     // visibleLen = -1 表示不截断（chatAnnotated 的既有语义）。
@@ -1686,18 +1698,22 @@ private val toastExit: ExitTransition =
 @Composable
 private fun BubblePopIn(animate: Boolean, mine: Boolean, slot: Int = 0, content: @Composable () -> Unit) {
     val on = motionEnabled()
-    // 只在首次组合时决定播不播，并锁住：不随之后的重组变化中断 / 重来。
-    val play = remember { animate && on }
-    // 0 = 刚出现，1 = 落定；damping 0.72 会有一点点过冲（约 3.8%），alpha 夹到 [0,1]。
-    val p = remember { Animatable(if (play) 0f else 1f) }
-    LaunchedEffect(play, on) {
-        if (play && on) {
-            // iOS 同款错峰：同批到的多条，离末尾越远越晚起步（最多 3 档 × 55ms）。
-            // 等待期间 p 停在 0（透明），但气泡已占好 layout 位置，不会引起列表跳动。
-            val wait = slot.coerceIn(0, 3) * 55L
-            if (wait > 0) delay(wait)
-            p.animateTo(1f, iosSpring(damping = 0.72f, response = 0.42f))
-        } else {
+    // 首次组合时若已经是新消息：直接从 0 起播（避免先露一帧终态）；否则从终态开始。
+    val p = remember { Animatable(if (animate && on) 0f else 1f) }
+    // 只播一次：播过之后 fresh 区间被下一批消息顶掉（animate 变 false）也不回退 / 不重播。
+    var played by remember { mutableStateOf(false) }
+    LaunchedEffect(animate, on) {
+        if (animate && on) {
+            if (!played) {
+                played = true
+                p.snapTo(0f)
+                // iOS 同款错峰：同批到的多条，离末尾越远越晚起步（最多 3 档 × 55ms）。
+                // 等待期间 p 停在 0（透明），但气泡已占好 layout 位置，不会引起列表跳动。
+                val wait = slot.coerceIn(0, 3) * 55L
+                if (wait > 0) delay(wait)
+                p.animateTo(1f, iosSpring(damping = 0.72f, response = 0.42f))
+            }
+        } else if (!played) {
             p.snapTo(1f)
         }
     }
