@@ -62,7 +62,7 @@ enum DeviceToolPack {
         case "create_reminder": return await remindersCreate(args)
         case "schedule_local_notification": return await notifyCreate(args)
         case "get_current_location": return await locationGet()
-        case "get_weather": return await weatherGet()
+        case "get_weather": return await weatherGet(args)
         case "speak": return await speak(args)
         default: return nil
         }
