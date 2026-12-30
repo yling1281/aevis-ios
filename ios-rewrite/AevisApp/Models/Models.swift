@@ -254,6 +254,9 @@ struct Msg: Identifiable, Codable, Equatable {
     var invite: String = ""
     /// 通话记录气泡（2026-12-18）：JSON 串 {status, seconds}；空串 = 普通消息。
     var call: String = ""
+    /// 深度思考过程（2026-12-30）：模型流式下发的 reasoning_content。
+    /// 只在本机保存并展示（落盘键 `rs`）；不回传给模型当历史上下文。
+    var reasoning: String = ""
 
     // MARK: - 语音消息（2026-12-14）
     //
@@ -301,6 +304,7 @@ struct Msg: Identifiable, Codable, Equatable {
         case audio = "au"
         case duration = "du"
         case isVoice = "v"
+        case reasoning = "rs"
     }
 
     init(role: String, content: String, img: String = "") {
@@ -333,6 +337,7 @@ struct Msg: Identifiable, Codable, Equatable {
         audio = try c.decodeIfPresent(String.self, forKey: .audio) ?? ""
         duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 0
         isVoice = try c.decodeIfPresent(Bool.self, forKey: .isVoice) ?? false
+        reasoning = try c.decodeIfPresent(String.self, forKey: .reasoning) ?? ""
     }
 }
 
@@ -380,6 +385,8 @@ enum LocalStore {
             m.duration = (row["du"] as? NSNumber)?.doubleValue
                 ?? (row["du"] as? Double) ?? 0
             m.isVoice = (row["v"] as? String) == "1"
+            // 思考过程（2026-12-30）：老行没有 `rs`，空串即没有
+            m.reasoning = row["rs"] as? String ?? ""
             return m
         }
     }
@@ -404,6 +411,8 @@ enum LocalStore {
             // 邀请卡载荷（JSON 串）；同样只在是邀请卡时才出现这个键
             if !m.invite.isEmpty { row["iv"] = m.invite }
             if !m.call.isEmpty { row["cl"] = m.call }
+            // 思考过程（2026-12-30）：只有真的思考过才落盘，老格式不变
+            if !m.reasoning.isEmpty { row["rs"] = m.reasoning }
             // 语音（2026-12-14）：只有语音消息才写这三个键，普通消息保持老格式干净
             if m.isVoice {
                 row["v"] = "1"

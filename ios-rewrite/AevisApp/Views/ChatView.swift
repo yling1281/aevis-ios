@@ -53,6 +53,14 @@ struct ChatView: View {
     @State private var errorKind: ErrorKind = .none
     /// 流式时 msgs.count 不变、content 变，靠这个 tick 触发滚动贴底。
     @State private var scrollTick = 0
+    /// 正在流式接收的 assistant 消息 id（nil = 当前没有进行中的流）。
+    /// 流式期间这一条以单气泡实时渲染（不拆行、不等待整条收完），思考面板自动展开。
+    @State private var streamingID: UUID? = nil
+    /// 已经收完的 assistant 消息里，「深度思考」面板被用户手动展开的 id 集合（默认折叠）。
+    @State private var thinkingOpen: Set<UUID> = []
+    /// 流式增量写入时的节流时间戳：界面刷新 ≥60ms 一次、落盘 ≥1.2s 一次（避免每个 token 都刷盘）。
+    @State private var lastStreamPaint: Date = .distantPast
+    @State private var lastStreamSave: Date = .distantPast
     /// 消息时间分隔条（2026-12-14，微信式）：`msg.id → 这一条顶上要显示的时间文案`。
     ///
     /// **只在进页 / 消息数变化时构建一次**（`Self.buildTimeStamps`），`body` 里只做字典查表。
@@ -309,7 +317,7 @@ struct ChatView: View {
                                 // 2026-12-08「AI 整条弹出」：流式过程中先不渲染空壳气泡，
                                 // 等这一轮收完（content 落定）再整条进场，不做逐字挤出来的效果。
                                 // `popSlot` = 离末尾第几条（0 = 最新），用来做 40–60ms 的轻微 stagger。
-                                if !Self.isPendingAssistant(pair.element) {
+                                if !isPendingAssistant(pair.element) {
                                     // 2026-12-14 微信式时间分隔：间隔 ≥5 分钟才在**这一条上方**
                                     // 插一条居中灰字（`buildTimeStamps` 里算好，这里只查表）。
                                     VStack(spacing: 0) {
@@ -412,7 +420,7 @@ struct ChatView: View {
                         settleToBottom(proxy, animated: true)
                     }
                 }
-                // 流式收尾（msgs.count 不变、content 变）：只在贴底时才跟随，
+                // 流式文本（msgs.count 不变、content 变）：只在贴底时才跟随，
                 // 用户往上翻历史看的时候绝不把他拽回底部。
                 .onChange(of: scrollTick) { _ in
                     guard atBottom, !stickyPaused else { return }
@@ -1650,13 +1658,16 @@ struct ChatView: View {
         stickyPaused = false
     }
 
-    /// 这一轮 AI 回复还没吐完（占位气泡 content 为空）→ 列表里先不渲染。
-    /// 2026-12-08：用户要「对方弹出来整条弹」，所以不能边收边显示空壳再往里塞字。
-    static func isPendingAssistant(_ m: Msg) -> Bool {
+    /// 这一轮 AI 回复还一个字都没出（占位气泡 content / reasoning 都为空、也没在流式）→ 列表里先不渲染。
+    /// 2026-12-30（build 178）：改成真正流式显示 —— 已经收到思考或正文增量、或正在接收中的那条，
+    /// 不再隐藏，边到边显示（之前的「本地逐字回放」已取消）。
+    private func isPendingAssistant(_ m: Msg) -> Bool {
         m.role == "assistant"
             && m.invite.isEmpty
             && m.call.isEmpty
+            && m.id != streamingID
             && m.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && m.reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: - 时间分隔条（2026-12-14，微信式）
@@ -1761,6 +1772,13 @@ struct ChatView: View {
             // 2026-12-16：气泡 / 引用块 / 译文栏竖排成一组；长按菜单挂在**每一颗气泡**上，
             // 拆行后的回复按哪一行就复制/引用/翻译哪一行（之前整条消息一个菜单，按行对不上）。
             VStack(alignment: bubbleAlign, spacing: 5) {
+                // 2026-12-30（build 178）：深度思考过程（reasoning_content）。
+                // 流式接收中自动展开、实时显示；收完后折叠成一行「已深度思考」，点开可看回放。
+                // 仅当这条消息真的有思考内容、或它正在流式中才显示。
+                if !mine && (!m.reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                             || m.id == streamingID) {
+                    thinkingPanel(m)
+                }
                 if lines.count > 1 {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(lines.enumerated()), id: \.offset) { pair in
@@ -1772,7 +1790,8 @@ struct ChatView: View {
                                 }
                         }
                     }
-                } else {
+                } else if !singleText.isEmpty || m.id != streamingID {
+                    // 流式中正文还没到（只有思考）时不画空气泡；思考面板自己说明进度。
                     bubble(m, text: singleText, mine: mine,
                            bubbleID: m.id.uuidString, popSlot: popSlot)
                         .contextMenu {
@@ -2463,11 +2482,139 @@ struct ChatView: View {
     private func bubbleLines(_ m: Msg, mine: Bool) -> [String] {
         // 分享卡片（`m.music` 非空）/ 一起听邀请卡（`m.invite` 非空）/ 语音条整块就是一个气泡，不拆行
         guard m.music.isEmpty, m.invite.isEmpty, !m.isVoice, !mine, m.img.isEmpty,
-              chatStyle == "chat" else { return [] }
+              chatStyle == "chat", m.id != streamingID else { return [] }
         let lines = Self.cleanGlyphs(m.content).split(separator: "\n", omittingEmptySubsequences: true)
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         return lines.count > 1 ? lines : []
+    }
+
+    // MARK: - 深度思考面板（2026-12-30，build 178）
+
+    /// 模型流式下发的思考过程（`reasoning_content`）展示块。
+    /// - 正在流式接收：自动展开、标题「正在思考… / 深度思考中…」（收到第一段思考后改后者）；
+    /// - 已收完：默认折叠成「已深度思考 ▾」，点一下展开/收起全文（`thinkingOpen`）；
+    /// - 没有任何思考内容也非流式中的消息：调用方不会走到这里。
+    @ViewBuilder
+    private func thinkingPanel(_ m: Msg) -> some View {
+        let active = m.id == streamingID
+        let hasText = !m.reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let expanded = active || thinkingOpen.contains(m.id)
+        VStack(alignment: .leading, spacing: 5) {
+            Button {
+                guard !active else { return }
+                if thinkingOpen.contains(m.id) { thinkingOpen.remove(m.id) }
+                else { thinkingOpen.insert(m.id) }
+            } label: {
+                HStack(spacing: 5) {
+                    if active && !hasText {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "lightbulb.fill")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    Text(active ? (hasText ? "深度思考中…" : "正在思考…") : "已深度思考")
+                        .font(.ae(size: 12, weight: .medium))
+                    if !active {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(AE.textSecondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(active)
+            .accessibilityLabel(active ? "正在深度思考" : "已深度思考，点按\(expanded ? "收起" : "展开")思考过程")
+
+            if expanded && hasText {
+                Text(Self.cleanGlyphs(m.reasoning))
+                    .font(.ae(size: 12.5))
+                    .foregroundStyle(AE.textSecondary)
+                    .lineSpacing(3)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 280, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(AE.textSecondary.opacity(0.08))
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 流式显示时的「安全可见正文」：把还没收完（或收完但尚未最终剥离）的协议标记整段藏起来，
+    /// 避免 `<listen_invite>{…` / `<music_action>{…` 这类半截标签或 JSON 漏进气泡。
+    /// 纯函数、无状态：
+    /// - 找到最早出现的开标记（`<listen_invite`、`[[listen_invite`、`[listen_invite`、`<music_action`、`<status`）；
+    /// - 若它后面已有对应闭标签，只隐藏到闭标签结束，后续正文照常显示；
+    /// - 若还没有闭标签（正在流式接收），从开标记起全部截掉；
+    /// - 末尾若是某个开标记的「真前缀」（如接收到一半的 `<lis`、`[[lis`），也先截掉，下一片到了会自然出现。
+    static func streamVisible(_ raw: String) -> String {
+        guard !raw.isEmpty else { return raw }
+        let pairs: [(open: String, closes: [String])] = [
+            ("<listen_invite", ["</listen_invite>"]),
+            ("[[listen_invite", ["[[/listen_invite]]", "</listen_invite>"]),
+            ("[listen_invite", ["[/listen_invite]", "</listen_invite>"]),
+            ("<music_action", ["</music_action>"]),
+            ("<status", ["</status>"]),
+        ]
+        var out = ""
+        var cursor = raw.startIndex
+        while cursor < raw.endIndex {
+            var hit: (range: Range<String.Index>, closes: [String])?
+            for p in pairs {
+                guard let r = raw.range(of: p.open, range: cursor..<raw.endIndex) else { continue }
+                if hit == nil || r.lowerBound < hit!.range.lowerBound {
+                    hit = (r, p.closes)
+                }
+            }
+            guard let found = hit else {
+                out += String(raw[cursor...])
+                break
+            }
+            out += String(raw[cursor..<found.range.lowerBound])
+            var closeEnd: String.Index?
+            for c in found.closes {
+                guard let r = raw.range(of: c, range: found.range.upperBound..<raw.endIndex) else { continue }
+                if let cur = closeEnd {
+                    if r.upperBound < cur { closeEnd = r.upperBound }
+                } else {
+                    closeEnd = r.upperBound
+                }
+            }
+            if let end = closeEnd {
+                cursor = end
+            } else {
+                cursor = raw.endIndex
+                break
+            }
+        }
+        // 末尾的半截开标记（真前缀）先藏掉
+        var changed = true
+        while changed {
+            changed = false
+            for p in pairs {
+                let tag = p.open
+                let maxLen = min(tag.count - 1, out.count)
+                if maxLen <= 0 { continue }
+                var len = maxLen
+                while len > 0 {
+                    if out.hasSuffix(String(tag.prefix(len))) {
+                        out.removeLast(len)
+                        changed = true
+                        break
+                    }
+                    len -= 1
+                }
+                if changed { break }
+            }
+        }
+        return out
     }
 
     /// 单个气泡视图。bubbleID 对普通消息是 msgUUID，对拆行是 msgUUID-line-N。
@@ -3538,7 +3685,8 @@ struct ChatView: View {
         #endif
 
         // 先插一条空 assistant 占位（滚动 / 落盘都靠这个 id），但**不渲染**它
-        // （见列表里的 `isPendingAssistant` 过滤）—— 等整条收完，气泡才出现并开始本地逐字。
+        // （见列表里的 `isPendingAssistant` 过滤）—— 2026-12-30（build 178）起改为真流式：
+        // 第一片思考或正文一到，`streamingID` 让它立刻以单气泡实时显示（不再等整条收完再本地回放）。
         let assistantID = UUID()
         var placeholder = Msg(role: "assistant", content: "")
         placeholder.id = assistantID
@@ -3547,6 +3695,8 @@ struct ChatView: View {
         sending = true
         error = ""
         errorKind = .none
+        streamingID = assistantID
+        thinkingOpen.remove(assistantID)
         // 只带最近 20 条；dropLast 去掉刚插入的空 assistant，别把空内容发给模型
         // 2026-12：分享卡片的 `content` 是短句（列表预览用），发给模型时换成**完整版**
         // （见 `modelContent(for:)`）—— 界面短、模型全，两不耽误。
@@ -3559,10 +3709,13 @@ struct ChatView: View {
         let musicExtra = musicSystemExtra()
 
         do {
-            // 2026-12-14：改成**非流式**（用户：「不是流式的，整条发到手机端再在手机端一个一个发出来」）。
-            // 服务端一次给全（含 `status`），本地逐字显示 —— 标记不会半截漏进正文，也省流量。
-            let turn = try await turnReply(token: token, payload: payload,
-                                           voice: voice, systemExtra: musicExtra)
+            // 2026-12-30（build 178）：真流式 —— 每轮请求 `stream:true`，思考增量与正文增量
+            // 边到边回调（见 `turnReplyStream` / `APIClient.sendChatStreamWithTools`）。
+            // 服务端对 delta.content 实时剥离 `<status>`；其它标记（听歌邀请、音乐动作）在
+            // `applyStreamContent` 里用 `streamVisible` 藏住半截，收尾再按完整文本统一剥离。
+            let turn = try await turnReplyStream(token: token, payload: payload,
+                                                 voice: voice, systemExtra: musicExtra,
+                                                 assistantID: assistantID)
             // 当前状态：每轮更新顶栏第二行（服务端已落库，下次进页 GET 也能取到）。
             applyChatStatus(Self.cleanGlyphs(turn.status))
             // 2026-12-14：AI 回复里可能带着「想和你一起听」的指令块（`<listen_invite>{…}</listen_invite>`）。
@@ -3580,21 +3733,22 @@ struct ChatView: View {
             //   · 内心 OS（narrative）：保留本地逐字（一个字一个字冒出来，整段一个气泡）。
             let styleAtSend = APIClient.outputStyle(for: chatPersona)
             chatStyle = styleAtSend
+            streamingID = nil
             sending = false
             // 先执行模型发起的音乐动作（最多 3 条）：结果只弹一行 toast，不落盘、不进气泡。
             var musicNote = ""
             if !musicParsed.actions.isEmpty {
                 musicNote = await ChatMusicRunner.run(musicParsed.actions, personaID: persona.id)
             }
-            if !finalText.isEmpty && styleAtSend == "narrative" {
-                await revealText(finalText, id: assistantID)
-            }
+            // （流式已把正文实时显示完，不再走本地逐字回放 `revealText`。）
             // 收尾：用完整文本校准，落盘 + 触发云备份
             await MainActor.run {
                 if let i = msgs.firstIndex(where: { $0.id == assistantID }) {
                     // 只用剥完标记的正文：纯邀请卡时它是空串（气泡靠 `invite` 渲染），
                     // 绝不能把原来的 `full`（里面还带着 JSON 指令）落盘。
                     msgs[i].content = finalText
+                    msgs[i].reasoning = turn.reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "" : turn.reasoning
                     if let invite = parsed.invite {
                         msgs[i].invite = invite.encoded()
                     }
@@ -3627,11 +3781,61 @@ struct ChatView: View {
                 }
             }
         } catch {
-            // 线路回落已由 `APIClient.request` 内部完成（直连→北京）。
-            // 非流式：失败时还没拿到正文，partial 恒为空 → 撤掉空气泡、可点「重发」。
-            await reportFailure(error, assistantID: assistantID, partial: "")
+            // 流式中途失败：已经显示出来的半段正文保留（尾巴标「回复中断」）；
+            // 尚未吐正文但已有思考过程时，保留思考面板，不做成空气泡。
+            streamingID = nil
+            let partial: String = {
+                guard let cur = msgs.first(where: { $0.id == assistantID }) else { return "" }
+                return Self.cleanGlyphs(Self.streamVisible(cur.content))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }()
+            await reportFailure(error, assistantID: assistantID, partial: partial)
         }
+        streamingID = nil
         sending = false
+    }
+
+    // MARK: - 流式增量写入（2026-12-30，build 178）
+
+    /// 收到一段正文增量后的界面刷新：`raw` 是本轮已累积的原始正文（未截标记），
+    /// 先经 `streamVisible` 藏掉半截协议标记再写进占位消息的 `content`；
+    /// 节流刷新滚动（≥60ms）与落盘（≥1.2s）。
+    @MainActor
+    private func applyStreamContent(_ raw: String, id: UUID) {
+        guard streamingID == id, let i = msgs.firstIndex(where: { $0.id == id }) else { return }
+        msgs[i].content = Self.cleanGlyphs(Self.streamVisible(raw))
+        let now = Date()
+        if now.timeIntervalSince(lastStreamPaint) >= 0.06 {
+            lastStreamPaint = now
+            scrollTick += 1
+        }
+        if now.timeIntervalSince(lastStreamSave) >= 1.2 {
+            lastStreamSave = now
+            LocalStore.save(pid: persona.id, msgs: msgs)
+        }
+    }
+
+    /// 收到一段思考增量（`reasoning_content`）：实时追加进 `reasoning`，边思考边可见。
+    @MainActor
+    private func applyStreamReasoning(_ piece: String, id: UUID) {
+        guard streamingID == id, let i = msgs.firstIndex(where: { $0.id == id }) else { return }
+        msgs[i].reasoning += piece
+        let now = Date()
+        if now.timeIntervalSince(lastStreamPaint) >= 0.06 {
+            lastStreamPaint = now
+            scrollTick += 1
+        }
+    }
+
+    /// 工具执行完、下一轮模型请求开始前：清空本轮正文（过渡性的话不留），思考后面补一个空行分段。
+    @MainActor
+    private func applyStreamRoundReset(id: UUID) {
+        guard let i = msgs.firstIndex(where: { $0.id == id }) else { return }
+        msgs[i].content = ""
+        if !msgs[i].reasoning.isEmpty && !msgs[i].reasoning.hasSuffix("\n\n") {
+            msgs[i].reasoning += "\n\n"
+        }
+        scrollTick += 1
     }
 
     /// 本地逐字显示（2026-12-14）：整条正文已经到手，这里只在界面上「一个字一个字冒出来」。
@@ -3692,10 +3896,49 @@ struct ChatView: View {
         return String(s.prefix(60))
     }
 
-    /// 发一轮**非流式**请求，返回正文 + 当前状态。
-    /// 2026-12-14：不再走 SSE（用户：「不是流式的，整条发到手机端再在手机端一个一个发出来」）。
-    /// 线路回落由 `APIClient.request` 内部按 orderedLines 做（直连→北京），这里不再自己循环。
+    /// 发一轮**流式**请求（带本地工具循环），返回完整正文 + 当前状态 + 思考过程。
+    /// 2026-12-30（build 178）：恢复真流式（SSE）——每个思考/正文增量实时写进消息并显示。
+    /// 线路回落由 `APIClient.streamRoundWithFailover` 内部按 orderedLines 做（直连→北京）。
     /// model 用**该角色**选中的模型（modelForPersona）；temperature 用该角色温度设置。
+    @MainActor
+    private func turnReplyStream(
+        token: String, payload: [[String: String]],
+        voice: Bool = false,
+        systemExtra: String? = nil,
+        assistantID: UUID
+    ) async throws -> APIClient.ChatTurn {
+        let model = modelForPersona
+        guard !model.isEmpty else {
+            throw APIError.decode("模型列表还没加载完成，请稍后重发")
+        }
+        let env = APIClient.timeAwareEnabled(for: chatPersona)
+            ? await EnvContext.shared.snapshot(maxWait: 1.5) : nil
+        // 本轮已收到的原始正文（未截标记）；闭包捕获它累积，收尾以接口返回的完整 reply 为准。
+        var rawContent = ""
+        lastStreamPaint = .distantPast
+        lastStreamSave = .distantPast
+        return try await APIClient.sendChatStreamWithTools(
+            token: token, model: model, messages: payload,
+            temperature: temperature,
+            persona: chatPersona,
+            env: env,
+            extra: voice ? (["is_voice": true, "msg_type": "voice"] as [String: Any]) : nil,
+            systemExtra: systemExtra,
+            onContent: { piece in
+                rawContent += piece
+                self.applyStreamContent(rawContent, id: assistantID)
+            },
+            onReasoning: { piece in
+                self.applyStreamReasoning(piece, id: assistantID)
+            },
+            onRoundReset: {
+                rawContent = ""
+                self.applyStreamRoundReset(id: assistantID)
+            })
+    }
+
+    /// 发一轮**非流式**请求，返回正文 + 当前状态。
+    /// （旧入口，保留兼容；聊天页现在走 `turnReplyStream`。）
     @MainActor
     private func turnReply(
         token: String, payload: [[String: String]],
@@ -3747,7 +3990,14 @@ struct ChatView: View {
         if let i = msgs.firstIndex(where: { $0.id == assistantID }) {
             let kept = partial.trimmingCharacters(in: .whitespacesAndNewlines)
             if kept.isEmpty {
-                msgs.remove(at: i)          // 一个字都没出：撤掉空气泡，可点「重发」
+                if !msgs[i].reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // 2026-12-30（build 178）：只收下了思考过程、正文还没来 —— 保留这一条，
+                    // 思考面板可回看，正文位给出中断提示（而不是连思考一起删掉）。
+                    msgs[i].content = "（回复中断，可点「重发」）"
+                    LocalStore.save(pid: persona.id, msgs: msgs)
+                } else {
+                    msgs.remove(at: i)      // 一个字都没出：撤掉空气泡，可点「重发」
+                }
             } else {
                 // 已经吐出来的半段照样整条弹出，尾巴补一句可重发
                 msgs[i].content = partial + "\n（回复中断，可点「重发」）"

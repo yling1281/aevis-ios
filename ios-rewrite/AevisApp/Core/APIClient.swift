@@ -1315,6 +1315,8 @@ struct APIClient {
     struct ChatTurn {
         let reply: String
         let status: String
+        /// 深度思考过程（`reasoning_content`）。没有思考的模型为空串。
+        var reasoning: String = ""
     }
 
     /// 读某角色最近一次的「当前状态」（聊天页顶栏名字下面那行）。
