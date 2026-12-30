@@ -21,12 +21,18 @@ struct EnvSnapshot: Equatable, Sendable {
     var locationAuthorized: Bool
 
     /// 拼进聊天 system 的中文环境说明（**不含人设**，由调用方与人设空一行拼接）。
+    ///
+    /// 2026-12-30 修「聊着聊着时间段对不上 / 前头不搭后语」：
+    /// 以前这里格式化的是快照时间 `at`（天气缓存 10 分钟、失败还会退回昨天落盘的旧快照，
+    /// 甚至持久化跨天），于是 system 里写的「现在时间」可能是几小时前甚至昨天的 ——
+    /// 上一轮说早上、下一轮又变晚上。**「现在时间」必须永远取发送这一刻的 Date()**，
+    /// 天气/城市沿用快照没问题。
     var systemNote: String {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH:mm"
         let place = city.isEmpty ? "用户所在城市" : city
         var lines: [String] = []
-        lines.append("当前环境：\(place)，\(desc)，\(tempC)℃。现在时间：\(df.string(from: at))。用户所在地为\(place)。")
+        lines.append("当前环境：\(place)，\(desc)，\(tempC)℃。现在时间：\(df.string(from: Date()))。用户所在地为\(place)。")
         if !locationAuthorized {
             lines.append("用户未授权定位，以下天气按南昌估算。")
         } else if approximate {
