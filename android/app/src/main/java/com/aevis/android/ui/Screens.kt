@@ -1680,6 +1680,11 @@ private fun SubPageHost(
             onBack = back,
             onOpenPage = { go(it) }
         )
+        // 2026-12-31（2.0.11）：连接器中心（对齐 iOS ConnectorCenterView）
+        route == "connector" -> ConnectorCenterScreen(
+            onBack = back,
+            onOpenPage = { go(it) }
+        )
         // 兜底：路由写错 / 已下线，别留一张白屏
         else -> ComingSoonScreen(tr("这个页面"), onBack = back)
     }
@@ -3465,6 +3470,13 @@ private fun MeTab(
             MeDivider()
             // 外观与显示内含「字体」，主列表不再单列
             MeRow(R.drawable.ic_set_sliders, "外观与显示") { onOpenPage("settings") }
+        }
+
+        // ---------- 连接器组（2026-12-31 / 2.0.11）：对齐 iOS ConnectorCenterView ----------
+        Spacer(Modifier.height(12.dp))
+        MeGroupLabel("连接器")
+        MeCard {
+            MeRow(R.drawable.ic_row_layers, "连接器中心", value = tr("权限 · 账号 · 设备")) { onOpenPage("connector") }
         }
 
         // ---------- 系统组：服务器 / 关于 / 数据与存储 / 记录 / 帮助 / 更多功能 ----------

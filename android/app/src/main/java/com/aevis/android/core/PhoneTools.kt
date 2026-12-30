@@ -45,7 +45,11 @@ object PhoneTools {
         "lock" to "锁手机整机屏幕（立刻灭屏锁屏）。只有用户明确说「锁手机 / 锁屏 / 把手机锁了 / 把屏幕锁了」时才用这个；用户说「锁微信 / 锁抖音 / 锁住某个 App」是锁 App，绝对不能用这个，必须用 lock_app",
         "lock_app" to "锁住某个 App（不是锁手机）：把该 App 加入拦截名单并为它单独写一句接管台词，之后打开它会被拦回桌面并显示该 App 自己的图标、名称和那句台词。用户说「锁微信 / 锁住 xx / 把 xx 锁了 / 不许再打开 xx」时必须调用本工具（name 传 App 名称如 微信、抖音、QQ，或包名），不要用 lock、不要只口头回复",
         "unlock_app" to "按名称或包名解除某个 App 的锁定，让它恢复可以正常打开",
-        "read_screen" to "读取当前屏幕上的文字，用来判断下一步"
+        "read_screen" to "读取当前屏幕上的文字，用来判断下一步",
+        "mihome_cloud_devices" to "列出用户米家账号下的云端设备（名称、在线状态、型号、家庭）。用户问「米家有啥设备 / 家里哪些设备在线」时先调这个。",
+        "mihome_cloud_get" to "读取米家设备的一个属性（MIoT 属性 siid/piid）。属性编号因型号而异；不确定编号时先用 mihome_cloud_devices 看型号并向用户确认。",
+        "mihome_cloud_set" to "写入米家设备的一个属性（MIoT siid/piid/value），会真实改变设备状态（如开关、亮度、温度）。只在用户明确要求操作设备时调用。",
+        "mihome_cloud_action" to "对米家设备执行一个动作（MIoT siid/aiid，input 为参数数组，可空）。只在用户明确要求时调用。"
     )
 
     /**
@@ -61,7 +65,11 @@ object PhoneTools {
         ),
         "type" to listOf(Triple("text", "string", true)),
         "lock_app" to listOf(Triple("name", "string", true)),
-        "unlock_app" to listOf(Triple("name", "string", true))
+        "unlock_app" to listOf(Triple("name", "string", true)),
+        "mihome_cloud_devices" to emptyList(),
+        "mihome_cloud_get" to listOf(Triple("device", "string", true), Triple("siid", "integer", true), Triple("piid", "integer", true)),
+        "mihome_cloud_set" to listOf(Triple("device", "string", true), Triple("siid", "integer", true), Triple("piid", "integer", true), Triple("value", "string", true)),
+        "mihome_cloud_action" to listOf(Triple("device", "string", true), Triple("siid", "integer", true), Triple("aiid", "integer", true), Triple("input", "string", false))
     )
 
     /**
@@ -81,6 +89,11 @@ object PhoneTools {
     fun spec(): JSONArray {
         val arr = JSONArray()
         for ((name, desc) in DESCS) {
+            // 2.0.11：米家云端工具只在对米家登录且用户允许 AI 控制时下发；没登录/关了就不带，避免模型对着空气调。
+            if (name.startsWith("mihome_cloud_")) {
+                val ctx0 = runCatching { ChatPrefs.appCtx }.getOrNull() ?: continue
+                if (!XiaomiCloud.isLoggedIn(ctx0) || !XiaomiCloud.aiControlEnabled(ctx0)) continue
+            }
             val props = JSONObject()
             val required = JSONArray()
             PARAMS[name]?.forEach { (k, type, req) ->
@@ -151,6 +164,27 @@ object PhoneTools {
                     AppLock.unlock(c, existing.pkg)
                     "已解除「${existing.name.ifBlank { existing.pkg }}」的锁定，现在可以正常打开了"
                 }
+            }
+        }
+
+        // ── 米家云端工具：不需要无障碍，联网同步执行 ────────────────────────
+        if (name.startsWith("mihome_cloud_")) {
+            val c = ctx ?: return "失败：拿不到应用上下文，无法访问米家云端"
+            if (!XiaomiCloud.aiControlEnabled(c)) return "失败：用户已在连接器中心关闭了「允许 AI 控制米家设备」，请让用户到 设置 → 连接器中心 → 米家账号（云端） 里打开。"
+            return when (name) {
+                "mihome_cloud_devices" -> XiaomiCloud.toolDevices(c)
+                "mihome_cloud_get" -> XiaomiCloud.toolGet(c, args.optString("device"), args.optInt("siid", -1), args.optInt("piid", -1))
+                "mihome_cloud_set" -> XiaomiCloud.toolSet(c, args.optString("device"), args.optInt("siid", -1), args.optInt("piid", -1), args.opt("value"))
+                "mihome_cloud_action" -> {
+                    val raw = args.opt("input")
+                    val arr = when (raw) {
+                        is org.json.JSONArray -> (0 until raw.length()).map { raw.opt(it) as Any }
+                        is String -> runCatching { org.json.JSONArray(raw) }.getOrNull()?.let { a -> (0 until a.length()).map { a.opt(it) as Any } } ?: emptyList()
+                        else -> emptyList()
+                    }
+                    XiaomiCloud.toolAction(c, args.optString("device"), args.optInt("siid", -1), args.optInt("aiid", -1), arr)
+                }
+                else -> "失败：未知的米家工具"
             }
         }
 

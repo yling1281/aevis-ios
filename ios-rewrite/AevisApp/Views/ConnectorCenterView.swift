@@ -15,7 +15,7 @@ struct ConnectorCenterView: View {
     @AppStorage("aevisProactiveOn") private var proactiveOn = true
     @State private var notificationAuthorized = false
     @State private var notificationAsked = false
-    @State private var hongguo = HongguoOfficialSession.load()
+    @State private var hongguo = HongguoSessionStore.load()
     @State private var showNeteaseLogin = false
     @State private var showHongguoLogin = false
 
@@ -137,7 +137,7 @@ struct ConnectorCenterView: View {
         .aetopBackPill(title: "连接器中心", subtitle: "权限 · 账号 · 设备", accessibilityText: "返回设置")
         .hidesCapsuleDock()
         .onAppear {
-            hongguo = HongguoOfficialSession.load()
+            hongguo = HongguoSessionStore.load()
             if xiaomi.isLoggedIn { Task { await xiaomi.refresh(force: false) } }
         }
         .task {

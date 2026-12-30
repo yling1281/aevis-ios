@@ -179,7 +179,7 @@ final class XiaomiCloudClient: @unchecked Sendable {
     /// 5) 附加明文 ssecurity 与 _nonce。
     private func encryptParams(url: String, signedNonce: String, nonce: String, plain: [String: String]) throws -> [String: String] {
         guard let keyData = Data(base64Encoded: signedNonce) else { throw XiaomiCloudError.crypto }
-        func enc(_ s: String) -> String { base64(XiaomiRC4.crypt(data: Data(s.utf8), key: keyData)) }
+        func enc(_ s: String) -> String { XiaomiCloudClient.base64(XiaomiRC4.crypt(data: Data(s.utf8), key: keyData)) }
         let rc4Hash = Self.signature(method: "POST", url: url, signedNonce: signedNonce, params: plain)
         var out: [String: String] = [:]
         for (k, v) in plain { out[k] = enc(v) }
@@ -697,7 +697,7 @@ final class XiaomiQrLogin: ObservableObject {
                 let (data, resp) = try await session.data(for: req)
                 if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
                     guard let text = String(data: data, encoding: .utf8),
-                          let obj = try? JSONSerialization.jsonObject(with: stripPrefix(text)) as? [String: Any] else {
+                          let obj = try? JSONSerialization.jsonObject(with: XiaomiQrLogin.stripPrefix(text)) as? [String: Any] else {
                         continue
                     }
                     // 已扫码但未确认：返回 201 / 或 code=0 但没有 location
