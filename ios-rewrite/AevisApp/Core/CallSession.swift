@@ -460,6 +460,10 @@ struct CallRecordInfo: Codable {
     /// 通话原文：按发生顺序交替记录 user（我）与 assistant（对方）。
     var transcript: [CallRecordTurn]
 
+    private enum CodingKeys: String, CodingKey {
+        case status, seconds, direction, transcript
+    }
+
     init(status: String, seconds: Int,
          direction: Direction = .outbound,
          transcript: [CallRecordTurn] = []) {
