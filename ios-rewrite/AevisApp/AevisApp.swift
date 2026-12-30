@@ -368,6 +368,14 @@ struct AevisApp: App {
             // 门禁：受 60s 节流 + 5 分钟定时器双重覆盖（服务器随时可以收回权限）；
             // 更新检查：受 30 分钟节流约束，避免频繁请求；
             // 线路重评：受 180s 节流（锁屏/下拉通知中心都会触发 .active，不节流会变轮询）。
+            // 连接器中心里切换「主动感知」开关（2026-12-31，build 182）：开 → 立刻恢复前台轮询；关 → 停掉定时器与拉取。
+            .onReceive(NotificationCenter.default.publisher(for: ProactiveCenter.enabledChanged)) { _ in
+                if ProactiveCenter.isEnabled {
+                    if Session.shared.token != nil { ProactiveCenter.shared.start(background: false) }
+                } else {
+                    ProactiveCenter.shared.stop()
+                }
+            }
             .onChange(of: scenePhase) { phase in
                 guard !isDemo else { return }
                 if phase == .active {

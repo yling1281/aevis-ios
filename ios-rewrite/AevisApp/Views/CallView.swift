@@ -883,6 +883,8 @@ struct AIToolsSettingsView: View {
         // 2026-12-30（build 176）：苹果蓝牙（CoreBluetooth）与米家（局域网 miIO/MIoT）
         Tool(key: "bluetooth", title: "蓝牙设备", detail: "用 Apple 官方 CoreBluetooth 扫描、连接附近的 BLE 设备并读写特征", icon: "antenna.radiowaves.left.and.right"),
         Tool(key: "mihome", title: "米家设备", detail: "本机局域网直连已添加的米家设备，读取传感器 / 开关灯等", icon: "house"),
+        // 2026-12-31（build 182）：米家云端（扫码登录后经小米云端控制，不要求同局域网）
+        Tool(key: "mihomeCloud", title: "米家云端", detail: "用米家 App 扫码登录后，经小米云端列出设备、读写属性、执行动作", icon: "cloud"),
     ]
 
     // build 177：所有已真正实现的工具默认开启（与 DeviceTools.defaultOnCategories 一致），用户可逐项关闭。
@@ -901,6 +903,7 @@ struct AIToolsSettingsView: View {
     @AppStorage("aevisAITool_health") private var t_health = true
     @AppStorage("aevisAITool_bluetooth") private var t_bluetooth = true
     @AppStorage("aevisAITool_mihome") private var t_mihome = true
+    @AppStorage("aevisAITool_mihomeCloud") private var t_mihomeCloud = true
 
     private func binding(for key: String) -> Binding<Bool> {
         switch key {
@@ -918,6 +921,7 @@ struct AIToolsSettingsView: View {
         case "health": return $t_health
         case "bluetooth": return $t_bluetooth
         case "mihome": return $t_mihome
+        case "mihomeCloud": return $t_mihomeCloud
         default: return .constant(false)
         }
     }
@@ -1012,6 +1016,10 @@ enum AIToolPermission {
 
         case "mihome":
             // 米家走本机局域网直连，没有额外的系统权限；首次发包时系统会询问本地网络权限。
+            return true
+
+        case "mihomeCloud":
+            // 米家云端走小米账号扫码登录（在连接器中心里），没有 iOS 系统权限要申请。
             return true
 
         case "calendarRead", "calendarWrite":

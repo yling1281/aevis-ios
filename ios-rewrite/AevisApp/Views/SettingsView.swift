@@ -109,6 +109,10 @@ struct SettingsView: View {
                     groupTitle("配置")
                     configCard
 
+                    // MARK: 连接器（2026-12-31，build 182）：统一管理权限与外部账号
+                    groupTitle("连接器")
+                    connectorCard
+
                     // MARK: AI 能力（2026-12-30，build 176）：健康数据 / 蓝牙设备 / 米家设备
                     groupTitle("AI 能力")
                     aiAbilityCard
@@ -346,6 +350,18 @@ struct SettingsView: View {
             hairline
             NavigationLink(value: SettingsSection.appearance) {
                 rowLabel(icon: "circle.lefthalf.filled", title: "外观与显示", value: appearanceText)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// 连接器组（2026-12-31，build 182）：健康、蓝牙、米家、网易云、红果与系统权限的统一入口。
+    private var connectorCard: some View {
+        listCard {
+            NavigationLink {
+                ConnectorCenterView()
+            } label: {
+                rowLabel(icon: "link", title: "连接器中心", value: "权限 · 账号 · 设备")
             }
             .buttonStyle(.plain)
         }

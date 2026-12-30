@@ -62,7 +62,7 @@ enum ToolArgs {
 /// 开关存 UserDefaults 的 `aevisAITool_<分类>`；全部默认开启，用户可以在设置里单独关掉。
 enum DeviceTools {
     static let defaultOnCategories: Set<String> = [
-        "health", "bluetooth", "mihome",
+        "health", "bluetooth", "mihome", "mihomeCloud",
         "device", "clipboard", "calculator", "calendarRead", "calendarWrite",
         "location", "weather", "remindersRead", "remindersWrite", "localNotify", "speak",
     ]
@@ -80,6 +80,7 @@ enum DeviceTools {
             ("health", healthTools()),
             ("bluetooth", bluetoothTools()),
             ("mihome", mihomeTools()),
+            ("mihomeCloud", mihomeCloudTools()),
             ("calculator", DeviceToolPack.tools()),
         ]
         var out: [DeviceTool] = []
@@ -315,6 +316,77 @@ enum DeviceTools {
         ]
     }
 
+    // MARK: - 米家云端（用米家 App 扫码登录后，经小米云端控制，不要求手机与设备同局域网）
+
+    private static func mihomeCloudTools() -> [DeviceTool] {
+        let devProp = prop("string", "云端设备名称（与 mihome_cloud_devices 列出的名称一致）")
+        return [
+            DeviceTool(
+                name: "mihome_cloud_devices",
+                title: "米家云端设备列表",
+                description: "列出用户米家云端账号下的全部家庭与设备（名称、型号、在线状态、所在家庭/房间）。用户要求控制或查看家里的米家设备（即使不在同一个局域网）时先调用它确认设备和在线状态。只返回真实读到的列表；未登录时要告诉用户去设置里扫码登录，不要编造设备。",
+                parameters: obj(),
+                category: "mihomeCloud",
+                run: DeviceTools.tool_mihome_cloud_devices
+            ),
+            DeviceTool(
+                name: "mihome_cloud_get",
+                title: "读取米家云端属性",
+                description: "通过小米云端读取一台米家 MIoT 设备的一个属性（siid + piid），返回设备真实返回值。常用来查询灯/插座/空调/传感器等当前状态。属性编号因型号而异，不确定时如实说明并请用户提供或先试读常见属性（多数灯的开关是 siid=2, piid=1）。",
+                parameters: obj([
+                    "device": devProp,
+                    "siid": prop("integer", "服务 ID（siid）"),
+                    "piid": prop("integer", "属性 ID（piid）"),
+                ], required: ["device", "siid", "piid"]),
+                category: "mihomeCloud",
+                run: DeviceTools.tool_mihome_cloud_get
+            ),
+            DeviceTool(
+                name: "mihome_cloud_set",
+                title: "设置米家云端属性",
+                description: "通过小米云端写入一台米家设备的一个 MIoT 属性（siid + piid + value）。写入前确认对象是用户要求的设备；设备离线或属性号不对会失败，要以设备返回结果为准，不要假装成功。",
+                parameters: obj([
+                    "device": devProp,
+                    "siid": prop("integer", "服务 ID（siid）"),
+                    "piid": prop("integer", "属性 ID（piid）"),
+                    "value": ["description": "要写入的值：布尔 true/false、数字或字符串"],
+                ], required: ["device", "siid", "piid", "value"]),
+                category: "mihomeCloud",
+                run: DeviceTools.tool_mihome_cloud_set
+            ),
+            DeviceTool(
+                name: "mihome_cloud_action",
+                title: "调用米家云端动作",
+                description: "通过小米云端调用一台米家设备的一个 MIoT 动作（siid + aiid + input 参数数组）。例如部分风扇、扫地机、窗帘的专用动作。没有参数传 []。",
+                parameters: obj([
+                    "device": devProp,
+                    "siid": prop("integer", "服务 ID（siid）"),
+                    "aiid": prop("integer", "动作 ID（aiid）"),
+                    "input": prop("array", "动作的输入参数数组，没有就省略或传 []"),
+                ], required: ["device", "siid", "aiid"]),
+                category: "mihomeCloud",
+                run: DeviceTools.tool_mihome_cloud_action
+            ),
+        ]
+    }
+
+    private static func tool_mihome_cloud_devices(_ args: [String: Any]) async -> String {
+        await XiaomiCloudCenter.shared.toolDevices()
+    }
+
+    private static func tool_mihome_cloud_get(_ args: [String: Any]) async -> String {
+        await XiaomiCloudCenter.shared.toolRead(device: ToolArgs.string(args, "device"), siid: ToolArgs.int(args, "siid") ?? -1, piid: ToolArgs.int(args, "piid") ?? -1)
+    }
+
+    private static func tool_mihome_cloud_set(_ args: [String: Any]) async -> String {
+        await XiaomiCloudCenter.shared.toolWrite(device: ToolArgs.string(args, "device"), siid: ToolArgs.int(args, "siid") ?? -1, piid: ToolArgs.int(args, "piid") ?? -1, value: args["value"] ?? NSNull())
+    }
+
+    private static func tool_mihome_cloud_action(_ args: [String: Any]) async -> String {
+        let input = (args["input"] as? [Any]) ?? []
+        return await XiaomiCloudCenter.shared.toolAction(device: ToolArgs.string(args, "device"), siid: ToolArgs.int(args, "siid") ?? -1, aiid: ToolArgs.int(args, "aiid") ?? -1, input: input)
+    }
+
     private static func tool_get_health_summary(_ args: [String: Any]) async -> String {
         return await DeviceTools.execute("get_health_summary", arguments: args)
     }
@@ -418,6 +490,15 @@ enum DeviceTools {
             return await MihomeTools.action(device: ToolArgs.string(args, "device"), siid: ToolArgs.int(args, "siid"), aiid: ToolArgs.int(args, "aiid"), input: args["input"])
     case "mihome_raw":
             return await MihomeTools.raw(device: ToolArgs.string(args, "device"), method: ToolArgs.string(args, "method"), paramsJSON: ToolArgs.string(args, "params_json"))
+    case "mihome_cloud_devices":
+            return await XiaomiCloudCenter.shared.toolDevices()
+    case "mihome_cloud_get":
+            return await XiaomiCloudCenter.shared.toolRead(device: ToolArgs.string(args, "device"), siid: ToolArgs.int(args, "siid") ?? -1, piid: ToolArgs.int(args, "piid") ?? -1)
+    case "mihome_cloud_set":
+            return await XiaomiCloudCenter.shared.toolWrite(device: ToolArgs.string(args, "device"), siid: ToolArgs.int(args, "siid") ?? -1, piid: ToolArgs.int(args, "piid") ?? -1, value: args["value"] ?? NSNull())
+    case "mihome_cloud_action":
+            let input = (args["input"] as? [Any]) ?? []
+            return await XiaomiCloudCenter.shared.toolAction(device: ToolArgs.string(args, "device"), siid: ToolArgs.int(args, "siid") ?? -1, aiid: ToolArgs.int(args, "aiid") ?? -1, input: input)
         default:
             if let pack = await DeviceToolPack.run(name, args) {
                 return pack

@@ -74,6 +74,8 @@
 		A10000000000000000000027 /* MemberView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000027 /* MemberView.swift */; };
 		A10000000000000000000028 /* PlazaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000028 /* PlazaView.swift */; };
 		A1000000000000000000002A /* PersonaCreateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002A /* PersonaCreateView.swift */; };
+		A1000000000000000000005B /* ConnectorCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000005B /* ConnectorCenterView.swift */; };
+		A1000000000000000000005A /* XiaomiCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000005A /* XiaomiCloud.swift */; };
 		A1000000000000000000002E /* AevisHosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002E /* AevisHosts.swift */; };
 		A1000000000000000000002D /* Motion.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002D /* Motion.swift */; };
 		A1000000000000000000002C /* WeatherText.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002C /* WeatherText.swift */; };
@@ -232,6 +234,8 @@
 		B10000000000000000000027 /* MemberView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberView.swift; sourceTree = "<group>"; };
 		B10000000000000000000028 /* PlazaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlazaView.swift; sourceTree = "<group>"; };
 		B1000000000000000000002A /* PersonaCreateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaCreateView.swift; sourceTree = "<group>"; };
+		B1000000000000000000005B /* ConnectorCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorCenterView.swift; sourceTree = "<group>"; };
+		B1000000000000000000005A /* XiaomiCloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XiaomiCloud.swift; sourceTree = "<group>"; };
 		B1000000000000000000002E /* AevisHosts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AevisHosts.swift; sourceTree = "<group>"; };
 		B1000000000000000000002D /* Motion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Motion.swift; sourceTree = "<group>"; };
 		B1000000000000000000002C /* WeatherText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherText.swift; sourceTree = "<group>"; };
@@ -407,6 +411,7 @@
 				B1D100000000000000000001 /* DeepLinkRouter.swift */,
 				B1000000000000000000003B /* PushCenter.swift */,
 				B1000000000000000000003C /* ProactiveCenter.swift */,
+				B1000000000000000000005A /* XiaomiCloud.swift */,
 				B1000000000000000000003D /* BackgroundKeepAlive.swift */,
 				B10000000000000000000113 /* VoiceRecorder.swift */,
 				B10000000000000000000114 /* VoiceTranscriber.swift */,
@@ -480,6 +485,7 @@
 				B10000000000000000000028 /* PlazaView.swift */,
 				B10000000000000000000061 /* PlazaDetailViews.swift */,
 				B1000000000000000000002A /* PersonaCreateView.swift */,
+				B1000000000000000000005B /* ConnectorCenterView.swift */,
 				B10000000000000000000041 /* PersonaAvatar.swift */,
 				B1000000000000000000002D /* Motion.swift */,
 				B1000000000000000000002C /* WeatherText.swift */,
@@ -732,6 +738,8 @@
 				A10000000000000000000061 /* PlazaDetailViews.swift in Sources */,
 				A10000000000000000000029 /* PlazaCacheStore.swift in Sources */,
 				A1000000000000000000002A /* PersonaCreateView.swift in Sources */,
+				A1000000000000000000005B /* ConnectorCenterView.swift in Sources */,
+				A1000000000000000000005A /* XiaomiCloud.swift in Sources */,
 				A1000000000000000000002E /* AevisHosts.swift in Sources */,
 				A1000000000000000000002D /* Motion.swift in Sources */,
 				A1000000000000000000002C /* WeatherText.swift in Sources */,
@@ -869,7 +877,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 181;
+				CURRENT_PROJECT_VERSION = 182;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -899,7 +907,7 @@
 				CODE_SIGN_STYLE = Manual;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				PROVISIONING_PROFILE_SPECIFIER = "Aevis App Store";
-				CURRENT_PROJECT_VERSION = 181;
+				CURRENT_PROJECT_VERSION = 182;
 				DEVELOPMENT_TEAM = JFPS2HJL53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;

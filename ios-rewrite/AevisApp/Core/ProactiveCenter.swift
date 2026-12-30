@@ -33,8 +33,18 @@ final class ProactiveCenter: ObservableObject {
     /// 一次 pending 请求很小，耗电/流量可控。超过 20 秒没回包时 `polling` 会挡住重入。
     static let backgroundInterval: TimeInterval = 20
 
+    /// 用户可在「设置 → 连接器中心」关闭「主动感知」（2026-12-31，build 182）。
+    /// 默认开启；关闭后不再轮询 / 接收服务端主动消息。
+    static let enabledChanged = Notification.Name("aevisProactiveEnabledChanged")
+
+    nonisolated static var isEnabled: Bool {
+        if UserDefaults.standard.object(forKey: "aevisProactiveOn") == nil { return true }
+        return UserDefaults.standard.bool(forKey: "aevisProactiveOn")
+    }
+
     /// 进前台 / 后台调用；`background` 决定轮询间隔，重复调用幂等。
     func start(background: Bool = false) {
+        guard Self.isEnabled else { stop(); return }
         if timer == nil || backgroundMode != background {
             backgroundMode = background
             installTimer()
@@ -68,6 +78,7 @@ final class ProactiveCenter: ObservableObject {
     /// - unread == 0：清掉去重状态，等下一条。
     /// 这样用户在聊天页/别的页面时，新主动消息 2~4 秒内就能进来弹通知，不用等 60 秒定时器。
     func onHint(unread: Int, latest: Int) {
+        guard Self.isEnabled else { return }
         if unread <= 0 {
             lastHintLatest = 0
             return
@@ -83,6 +94,7 @@ final class ProactiveCenter: ObservableObject {
     }
 
     func poll() async {
+        guard Self.isEnabled else { return }
         guard !polling else { return }
         guard let token = Session.shared.token, !token.isEmpty else { return }
         polling = true
