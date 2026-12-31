@@ -910,6 +910,14 @@ struct CharacterSettingsView: View {
                 } else {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 8) {
+                            // 2027-01-01：列表顶部提示（只写展示名，不出现任何厂商 / 品牌词）。
+                            Text("提示：墨曜可能触发内容审核；想畅所欲言，建议优先选 墨雅（无审核）。")
+                                .font(.ae(size: 11.5))
+                                .foregroundStyle(AE.textSecondary)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 4)
                             // 文本模型：现有分组逻辑原样不动（gemini-3.6-flash 由服务端下发后自动出现）。
                             if !visibleOptions.isEmpty {
                                 // 分组只在后端真的给了计费口径时才出现；
@@ -1061,7 +1069,8 @@ struct CharacterSettingsView: View {
     /// 换成固定的「生图」标签 + 服务端 `billingText` 计费文案（缺省按 `priceCall` 拼）。
     private func imageOptionRow(_ m: APIClient.LLMImageModel) -> some View {
         let isOn = (m.id == effectiveModelID)
-        let title = m.label.isEmpty ? m.id : m.label
+        // 2027-01-01：label 为空 / 直接是原始模型 id 时不把 id 当标题露出来，统一叫「AI 生图」。
+        let title = Self.displaySafeName(m.label, id: m.id, fallback: "AI 生图")
         return Button {
             selectModel(m.id)
         } label: {
@@ -1154,6 +1163,16 @@ struct CharacterSettingsView: View {
             }
         }
         return ("", false)
+    }
+
+    /// 展示名兜底（2027-01-01）：label 为空、直接等于模型 id、或是英文 slug（带 `-` / `_` 且无中文）
+    /// 时一律用 fallback，绝不把原始模型 id 当文案露给用户。中文伪装名原样返回。
+    private static func displaySafeName(_ label: String, id: String, fallback: String) -> String {
+        let t = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty || t == id { return fallback }
+        let hasCJK = t.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+        if !hasCJK && (t.contains("-") || t.contains("_")) { return fallback }
+        return t
     }
 
     private static func statusLabel(_ raw: String) -> String {
@@ -1396,9 +1415,12 @@ struct CharacterSettingsView: View {
         selectedModelID = (id == modelDefaultID) ? "" : id
         UserDefaults.standard.set(selectedModelID, forKey: modelKey)
         showModelSheet = false
-        let name = modelList.first(where: { $0.id == id })?.label
-            ?? imageOptions.first(where: { $0.id == id })?.label
-            ?? id
+        // 2027-01-01：toast 也只显示展示名；查不到时不再回落到原始模型 id（`?? id` 会把 id 露出来）。
+        let name = modelOptions.first(where: { $0.id == id })?.displayLabel
+            ?? imageOptions.first(where: { $0.id == id }).map {
+                Self.displaySafeName($0.label, id: $0.id, fallback: "AI 生图")
+            }
+            ?? "所选模型"
         withAnimation { toast = "已切换到 \(name)" }
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -1879,11 +1901,22 @@ fileprivate struct ModelOption: Identifiable {
     let statusText: String
 
     var displayLabel: String {
+        // 2027-01-01：服务端已把模型名伪装成中文别名（墨羽 · 轻速 / 墨锋 · 旗舰 …），
+        // 带中文的 label 一律原样展示，不再被下面的「V4 Fly」收敛覆盖。
+        let t = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if Self.hasCJK(t) { return t }
         // 2026-12-13：官方直连那一档统一叫「V4 Fly」。
         // 服务端 label 可能还是 `deepseek-v4-flash` / `V4 Flash` 之类的 id 或别名，
         // 展示名收敛成产品名，id 原样保留（请求参数用的是 id，不是这个显示名）。
         if isV4Fly { return "V4 Fly" }
-        return label.isEmpty ? id : label
+        // 2027-01-01：label 为空 / 等于模型 id / 是英文 slug 时，绝不把原始 id 当模型名展示。
+        if t.isEmpty || t == id || t.contains("-") || t.contains("_") { return "AI 模型" }
+        return t
+    }
+
+    /// 是否含中文（用来识别服务端下发的中文伪装名，和英文原始 label 区分开）。
+    static func hasCJK(_ s: String) -> Bool {
+        s.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
     }
 
     /// V3 系列一律不展示（V3.1 / V3.2 / V3.5 / `deepseek-v3.2` / `v3-32b` … 同一族写法）。
