@@ -197,15 +197,41 @@ struct APIClient {
     /// 主线路走自签 CA（`Aevis Direct CA`，10 年），靠 `PinDelegate` 按 host 放行。
     /// 注意：`pinning` 字段在这里已经**不参与**任何判定（判定改由 `requiresPinning(base:)` 按 host
     /// 推导），保留它只是为了兼容 `Line` 结构体的既有形态与 UI 显示。
-    static let bootstrapLines: [Line] = [
-        Line(id: "direct", name: "独立IP", base: "https://api.lingyan.cyou",
-             pinning: true, note: "主线路"),
-        Line(id: "bj", name: "北京", base: "https://q7m3ax.lingyan.cyou",
-             pinning: false, note: "备用"),
-        // 2026-12-01：**删掉港区**。云端线路表已收敛成「福建 + 北京」两条，不再下发港区；
-        // bootstrap 只在"新装首启、还没拉到配置"时用，留一条 900–1900ms 且偶发 502 的线
-        // 只会让首次启动白等一个 2 秒 ping 超时，然后才回落到能用的那条。
-    ]
+    /// 2026-12-31：动态 API 入口（App 启动先问北京入口节点拉 `/v1/app/entry`，可更新）。
+    /// 之后所有请求只打这个入口；不再按 `/v1/ping` 的负载自己选线（负载均衡放服务端）。
+    private static let entryBaseKey = "aevisEntryBase"
+    static let entryDefault = "https://api.lingyan.cyou"
+    static let entryHosts = ["https://q7m3ax.lingyan.cyou", "https://aevis.cn"]
+    static var entryBase: String {
+        get {
+            let v = (UserDefaults.standard.string(forKey: entryBaseKey) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return v.hasPrefix("http") ? v : entryDefault
+        }
+        set { UserDefaults.standard.set(newValue, forKey: entryBaseKey) }
+    }
+
+    /// 从入口节点拉主服务器 API 入口；都失败就沿用上次缓存 / 默认。
+    static func fetchEntry() async {
+        for h in entryHosts {
+            let probe = Line(id: "entry-probe", name: "入口", base: h, pinning: false)
+            guard let r = await rawGet("/v1/app/entry", line: probe, timeout: 3),
+                  (200..<400).contains(r.status),
+                  let obj = (try? JSONSerialization.jsonObject(with: r.data)) as? [String: Any],
+                  let d = obj["data"] as? [String: Any],
+                  let e = (d["entry"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  e.hasPrefix("http")
+            else { continue }
+            if e != entryBase { entryBase = e }
+            return
+        }
+    }
+
+    static var bootstrapLines: [Line] {
+        let base = entryBase
+        return [Line(id: "entry", name: "主服务器", base: base,
+                     pinning: requiresPinning(base: base), note: "")]
+    }
 
     /// 这条地址是否需要自签证书 pinning。
     ///
@@ -226,10 +252,7 @@ struct APIClient {
     /// 顺序语义不变：数组顺序 = 回落顺序，`orderedLines` 仍在其上做「首选 / 失败降权」。
     /// 云端的数组顺序**不参与**优先级 —— 见 `AevisHosts` 里的三条硬约束。
     static var lines: [Line] {
-        let cloud = AevisHosts.cloudLines
-        // 云端已有配置：**完全**听服务器的，连内置那三条都不混进来
-        // （混进来就等于「服务端删了线路，客户端还在偷偷用」，违反最大权限原则）
-        if !cloud.isEmpty { return cloud }
+        // 2026-12-31：只认动态入口（入口节点下发的主服务器入口），不再混入云端多线路
         return bootstrapLines
     }
 

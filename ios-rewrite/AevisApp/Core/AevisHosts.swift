@@ -236,6 +236,8 @@ enum AevisHosts {
     /// 首启拿到配置之后就完全听云端的（`APIClient.lines` 只读 `cloudLines`）。
     /// 数据真源始终只有一个（各入口都反代回同一主库），只是入口不同，不是两套真源。
     static func refresh() async {
+        // 2026-12-31：先向入口节点刷新主服务器 API 入口（可更新），再去拉配置
+        await APIClient.fetchEntry()
         var configJSON: [String: Any]?
         for line in APIClient.bootstrapLines {
             guard let r = await APIClient.rawGet("/v1/app/config", line: line, timeout: 3),

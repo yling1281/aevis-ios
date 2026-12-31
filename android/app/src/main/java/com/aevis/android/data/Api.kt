@@ -72,6 +72,40 @@ object Api {
     private val FASTLINE get() = d("Mi4uKilgdXU7KjNodDYzND0jOzR0OSM1Lw==")
 
     /**
+     * 2026-12-31：动态 API 入口。App 启动先问北京 / 香港拿「主服务器 API 入口」（可更新），
+     * 之后所有请求只打这个入口；不再按 /v1/ping 的负载自己选线（负载均衡放服务端）。
+     */
+    private const val ENTRY_DEFAULT = "https://api.lingyan.cyou"
+    private val ENTRY_HOSTS = listOf("https://q7m3ax.lingyan.cyou", "https://aevis.cn")
+    @Volatile
+    private var entryBase: String = ""
+
+    fun currentEntry(): String {
+        if (entryBase.isEmpty()) {
+            val cached = runCatching { prefs().getString("entry_base", "").orEmpty() }.getOrDefault("")
+            entryBase = cached.trim().ifEmpty { ENTRY_DEFAULT }
+        }
+        return entryBase
+    }
+
+    private fun fetchEntry(): String? {
+        for (h in ENTRY_HOSTS) {
+            val r = runCatching { callOnce(h, "GET", "/v1/app/entry", null, null) }.getOrNull() ?: continue
+            if (r.first in 200..299) {
+                val e = r.second.optJSONObject("data")?.optString("entry").orEmpty().trim()
+                if (e.startsWith("http")) {
+                    if (e != entryBase) {
+                        entryBase = e
+                        runCatching { prefs().edit().putString("entry_base", e).apply() }
+                    }
+                    return e
+                }
+            }
+        }
+        return null
+    }
+
+    /**
      * 备用自签线路（2026-11-16，106）：，证书是自签的。
      * 靠  里登记的  才能连
      * （系统 CA 不认它）。**只作为最后一档兜底**。
@@ -4575,7 +4609,11 @@ object Api {
         // （用户江西：电信 WiFi→厦门 20ms，移动流量→厦门 80ms、→北京 30ms，
         //  不重新竞速就会一直挂在慢线上）。
         runCatching { watchNetwork(appCtx) }
-        refreshConfig()
+        runCatching { currentEntry() }
+        Thread {
+            runCatching { fetchEntry() }
+            refreshConfig()
+        }.start()
     }
 
     /** 兼容旧调用点（`init` / 关于页）：语义不变，只是内部节流了。*/
@@ -4602,10 +4640,10 @@ object Api {
         lastConfigAt = now
         Thread {
             try {
-                // 2026-11-25：北京为主 —— 只试一条的话那条挂云更新就断了
-                var res = callOnce(FASTLINE, "GET", "/v1/app/config", null, token())
-                if (res.first <= 0) res = callOnce(MAIN, "GET", "/v1/app/config", null, token())
-                if (res.first <= 0) res = callOnce(DIRECT, "GET", "/v1/app/config", null, token())
+                // 2026-12-31：只认动态入口（先刷一次 /v1/app/entry，拿不到就用缓存 / 默认）
+                runCatching { fetchEntry() }
+                var res = callOnce(currentEntry(), "GET", "/v1/app/config", null, token())
+                if (res.first <= 0) res = callOnce(ENTRY_DEFAULT, "GET", "/v1/app/config", null, token())
                 if (res.first <= 0) return@Thread
                 val data = res.second.optJSONObject("data") ?: return@Thread
 
@@ -4816,8 +4854,8 @@ object Api {
         return last
     }
 
-    /** 冷启动时还不知道服务端线路 → 用内置的两个引导地址探路（北京 → 福建）。*/
-    private fun bootstrapOrder(): List<String> = listOf(FASTLINE, MAIN).distinct()
+    /** 2026-12-31：不再探路两条线，只认动态入口。*/
+    private fun bootstrapOrder(): List<String> = listOf(currentEntry())
 
     /**
      * 现在到底有没有网（2026-11-29，空壳模式：断网只读）。
@@ -4961,9 +4999,8 @@ object Api {
      * 界面上的线路列表在配置到达前是空的（[lines] 会返回空，不骗用户）。
      */
     private fun endpoints(): List<Endpoint> {
-        val s = serverLines
-        if (s.isNotEmpty()) return s.map { Endpoint(it.id, it.base, it.label, it.note) }
-        return BOOTSTRAP_LINES
+        // 2026-12-31：只认动态入口，不再暴露/轮换多节点
+        return listOf(Endpoint(1, currentEntry(), "主服务器", ""))
     }
 
     /**
@@ -6349,6 +6386,18 @@ object Api {
         if (method != "GET" && path.contains("/v1/crash").not() && !online()) {
             return -1 to JSONObject().put("msg", "需要联网才能操作")
         }
+        // 2026-12-31：所有请求只打动态入口（服务端负载均衡；客户端不再看负载/竞速换线）
+        val entryNow = currentEntry()
+        var entryRes = callOnce(entryNow, method, path, body, token)
+        if (entryRes.first <= 0 && entryNow != ENTRY_DEFAULT) {
+            entryRes = callOnce(ENTRY_DEFAULT, method, path, body, token)
+        }
+        if (entryRes.first > 0) {
+            activeHost = entryNow
+            activeAt = System.currentTimeMillis()
+        }
+        return entryRes
+
         val eps = endpoints()
         val pinnedHost = eps.firstOrNull { it.id == pinnedLine }?.host
         val fresh = activeIsFresh()
