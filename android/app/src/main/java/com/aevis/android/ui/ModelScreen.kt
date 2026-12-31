@@ -109,6 +109,11 @@ fun ModelScreen(onBack: () -> Unit) {
                 fontSize = V2.micro, color = ink.copy(alpha = 0.45f), lineHeight = 16.sp,
                 modifier = Modifier.padding(horizontal = V2.gutter, vertical = 6.dp)
             )
+            Text(
+                tr("提示：墨曜可能触发内容审核；想畅所欲言，建议优先选 墨雅（无审核）。"),
+                fontSize = V2.micro, color = ink.copy(alpha = 0.45f), lineHeight = 16.sp,
+                modifier = Modifier.padding(horizontal = V2.gutter, vertical = 6.dp)
+            )
             Spacer(Modifier.height(8.dp))
 
             val list = rows
@@ -162,19 +167,15 @@ fun ModelScreen(onBack: () -> Unit) {
                                         )
                                     }
                                 }
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    buildString {
-                                        append(m.id)
-                                        if (m.points > 0) {
-                                            append(" · 约 ")
-                                            append(String.format(Locale.US, "%.2f", m.points))
-                                            append(" 墨点/次")
-                                        }
-                                    },
-                                    fontSize = 11.sp, color = ink.copy(alpha = 0.42f),
-                                    maxLines = 1
-                                )
+                                // 过审：不露出原始模型 id（含品牌名），只显示单价；无价格时不占行
+                                if (m.points > 0) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        "约 " + String.format(Locale.US, "%.2f", m.points) + " 墨点/次",
+                                        fontSize = 11.sp, color = ink.copy(alpha = 0.42f),
+                                        maxLines = 1
+                                    )
+                                }
                                 // 覆盖 / 平均响应（有才显示）
                                 if (st != null && (st.coverageMinutes > 0 || st.avgLatencySec != null)) {
                                     Spacer(Modifier.height(2.dp))
@@ -254,7 +255,7 @@ fun ModelScreen(onBack: () -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        m.label.ifBlank { m.id }, fontSize = V2.body,
+                                        m.label.ifBlank { tr("生图模型") }, fontSize = V2.body,
                                         fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
                                         color = if (on) V2.accent else ink,
                                         maxLines = 1
@@ -269,14 +270,13 @@ fun ModelScreen(onBack: () -> Unit) {
                                     }
                                 }
                                 Spacer(Modifier.height(2.dp))
+                                // 过审：不露出原始生图模型 id，只显示计费说明
                                 Text(
                                     buildString {
-                                        append(m.id)
                                         if (m.billingText.isNotBlank()) {
-                                            append(" · ")
                                             append(m.billingText)
                                         } else if (m.priceCall > 0) {
-                                            append(" · 按次 ")
+                                            append("按次 ")
                                             append(String.format(Locale.US, "%.2f", m.priceCall))
                                             append(" 墨点/次")
                                         }
