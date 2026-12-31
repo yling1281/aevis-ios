@@ -366,7 +366,10 @@ final class CallSession: NSObject, ObservableObject {
         guard let token = Session.shared.token else { throw VoiceError(message: "未登录") }
         history.append(["role": "user", "content": text])
         if history.count > 20 { history.removeFirst(history.count - 20) }
-        let model = UserDefaults.standard.string(forKey: "aevisModel_\(persona.id)") ?? ""
+        var model = UserDefaults.standard.string(forKey: "aevisModel_\(persona.id)") ?? ""
+        // 生图模型（id 带 -image）只走 `/v1/llm/image`；通话回复是文本链路，
+        // 选到生图模型时回退成空串（由 /v1/llm/chat 按服务端默认模型处理）。
+        if APIClient.isImageModel(model) { model = "" }
         let cp = APIClient.ChatPersona(id: persona.id, name: persona.name,
                                       relation: persona.relation, personality: persona.persona)
         let callContext = "你现在正在和用户通电话（语音通话）：用口语化、短句回复，像电话里说话那样；"

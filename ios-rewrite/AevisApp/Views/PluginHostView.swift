@@ -72,6 +72,8 @@ enum PluginChatSender {
 
         let chosen = UserDefaults.standard.string(forKey: "aevisModel_\(characterID)") ?? ""
         var modelID = chosen.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 生图模型（id 带 -image）只走 `/v1/llm/image`，插件发消息是文本链路 → 当作没选，用服务端默认
+        if APIClient.isImageModel(modelID) { modelID = "" }
         if modelID.isEmpty {
             // 不写死任何模型 id：拿不到服务端默认就明确失败，绝不悄悄用别的模型。
             let list = try await APIClient.llmModels()

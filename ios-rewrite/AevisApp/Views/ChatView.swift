@@ -48,6 +48,9 @@ struct ChatView: View {
     }
 
     @State private var sending = false
+    /// AI 生图进行中（当前角色选的是生图模型时，发送走 `/v1/llm/image`）。
+    /// 与 `sending` 分开：文本回复显示「正在输入…」，生图显示「图片生成中…」，互不串台。
+    @State private var imageGenerating = false
     @State private var error = ""
     /// 错误分类：决定错误条右侧给什么动作（重新登录 / 去充值 / 重发）。
     @State private var errorKind: ErrorKind = .none
@@ -334,6 +337,15 @@ struct ChatView: View {
                                 }
                                 .padding(.horizontal, 14)
                             }
+                            // 生图模型：等待服务端出图期间给一行「图片生成中…」（防连点见 send / resend 的 guard）
+                            if imageGenerating {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.small)
+                                    Text("图片生成中…").font(.footnote).foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                            }
                             // 2026-12-12 输入栏补偿：只有列表**真的**被输入栏/键盘盖住时才 >0。
                             // 正常版式里输入栏在 VStack 里占位、不浮层 → coverInset 恒为 0，不留空白；
                             // 一旦哪天改成 overlay（或系统把它压到列表上），这里自动补出对应高度，
@@ -423,6 +435,11 @@ struct ChatView: View {
                     guard atBottom, !stickyPaused else { return }
                     DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
                 }
+                // 「图片生成中…」行同理
+                .onChange(of: imageGenerating) { _ in
+                    guard atBottom, !stickyPaused else { return }
+                    DispatchQueue.main.async { scrollToBottom(proxy, animated: false) }
+                }
             }
 
             if !error.isEmpty {
@@ -490,7 +507,7 @@ struct ChatView: View {
                         }
                         // 按下 0.92、松手回 1（2026-12-03 用户要的「Q 弹」）
                         .buttonStyle(PressScaleButtonStyle())
-                        .disabled(sending)
+                        .disabled(sending || imageGenerating)
                         .accessibilityLabel("发送")
                     } else {
                         // 右：圆形笑脸（表情包快捷入口，点一下直接出表情包页）+ 最右圆形「+」（深底浅描边）
@@ -2516,14 +2533,17 @@ struct ChatView: View {
                 // 长按歌卡菜单统一走 row 上的 bubbleActionMenu（含「邀请一起听」/引用/删除等），
                 // 原来这里另挂一套只有两项的 .contextMenu，会把完整菜单顶掉。
         } else if !m.img.isEmpty, let imgURL = URL(string: m.img) {
-            // 表情包图片消息：走同一套硬缓存；没有缓存时显示占位，不转圈。
+            // 表情包图片消息 / AI 生图结果（assistant + img）：走同一套硬缓存；没有缓存时显示占位，不转圈。
+            // AI 生图给大图尺寸（220pt），用户发的表情包 / 相册图仍按 120pt。
             CachedRemoteImage(url: imgURL, scope: "sticker:\(m.id.uuidString)") {
                 ZStack {
                     AE.accentSoft
-                    Image(systemName: "face.smiling").foregroundStyle(AE.textSecondary)
+                    Image(systemName: m.role == "assistant" ? "photo" : "face.smiling")
+                        .foregroundStyle(AE.textSecondary)
                 }
             }
-            .frame(width: 120, height: 120)
+            .frame(width: (!mine && m.role == "assistant") ? 220 : 120,
+                   height: (!mine && m.role == "assistant") ? 220 : 120)
             .clipShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
             .background(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous)
                 .fill(bubbleFill(mine: mine)))
@@ -3290,11 +3310,11 @@ struct ChatView: View {
             // 商城入口在主页（MainTabView 全屏），此处不跨模块跳转，避免与其它 worker 冲突。
             Button("重发") { Task { await resend() } }
                 .font(.caption).buttonStyle(.borderedProminent)
-                .disabled(sending)
+                .disabled(sending || imageGenerating)
         case .retry, .none:
             Button("重发") { Task { await resend() } }
                 .font(.caption).buttonStyle(.bordered)
-                .disabled(sending)
+                .disabled(sending || imageGenerating)
         }
     }
 
@@ -3398,6 +3418,8 @@ struct ChatView: View {
     private func send() async {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        // 防重复发送：文本回复中 / 生图中都不允许再开一轮（按钮已 disabled，这里再兜一次）
+        guard !sending, !imageGenerating else { return }
         guard session.token != nil else {
             errorKind = .relogin
             withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
@@ -3472,8 +3494,8 @@ struct ChatView: View {
             withAnimation { error = APIError.userFacingMessage(code: 4401) + "后再发送。" }
             return
         }
-        // 正在收上一轮时不允许再开一轮（错误条按钮已 disabled，这里再兜一次）
-        guard !sending else { return }
+        // 正在收上一轮 / 正在生图时不允许再开一轮（错误条按钮已 disabled，这里再兜一次）
+        guard !sending, !imageGenerating else { return }
         guard let lastUserIdx = msgs.lastIndex(where: { $0.role == "user" }) else { return }
         let lastUser = msgs[lastUserIdx]
 
@@ -3541,6 +3563,22 @@ struct ChatView: View {
             }
             msgs.append(Self.stamped(mine))
             LocalStore.save(pid: persona.id, msgs: msgs)
+        }
+
+        // AI 生图模型（id 带 `-image`，如 gemini-3.1-flash-lite-image）：
+        // **不调** `/v1/llm/chat`，改调 `/v1/llm/image` 出图。用户消息上面已照常追加；
+        // 成功后追加一条 assistant 图片消息（`Msg.img`），复用聊天页现有的图片气泡渲染。
+        // 文本模型（含 gemini-3.6-flash）继续走下面的原链路，model 仍是 `modelForPersona`
+        //（= 角色选中的 `selectedModelID`，没选才用服务端默认）。
+        if APIClient.isImageModel(modelForPersona) {
+            var prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // appendText == false（相册 OCR / 音乐卡片触发的回合）：没有新提示词时回退到上一条纯文字用户消息
+            if prompt.isEmpty, !appendText,
+               let last = msgs.last(where: { $0.role == "user" && $0.img.isEmpty }) {
+                prompt = last.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            await generateImageReply(token: token, prompt: prompt)
+            return
         }
 
         #if DEBUG
@@ -3650,6 +3688,50 @@ struct ChatView: View {
             await reportFailure(error, assistantID: assistantID, partial: "")
         }
         sending = false
+    }
+
+    /// AI 生图（当前角色选中的是生图模型时，由 `performSend` 分流到这里）。
+    ///
+    /// 只把提示词发给 `POST /v1/llm/image`（不带人设 / 温度 / 上下文）；
+    /// 成功：追加一条 `role == "assistant"` 的图片消息（`img` = 绝对地址，走现有图片气泡渲染）；
+    /// 失败：错误条 + 「重发」（`resend` 会重放同一条提示词）；401 等登录态错误交 `signOutIfAccountStatusBlocked`。
+    @MainActor
+    private func generateImageReply(token: String, prompt: String) async {
+        guard !imageGenerating, !sending else { return }
+        let model = modelForPersona
+        guard APIClient.isImageModel(model) else { return }
+        let p = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty else {
+            errorKind = .retry
+            withAnimation { error = "生图模型需要文字描述，请先输入想生成的画面。" }
+            return
+        }
+        #if DEBUG
+        if demo { return }
+        #endif
+        imageGenerating = true
+        error = ""
+        errorKind = .none
+        defer { imageGenerating = false }
+        do {
+            let raw = try await APIClient.generateImage(prompt: p, model: model)
+            // 服务端回相对路径 `/v1/media/<sha1>.jpg` → 用现有 `mediaURL` 拼当前线路绝对地址
+            let abs = APIClient.mediaURL(raw)?.absoluteString ?? raw
+            var m = Msg(role: "assistant", content: "〔AI 生图〕\(p)")
+            m.img = abs
+            msgs.append(Self.stamped(m))
+            scrollTick += 1
+            LocalStore.save(pid: persona.id, msgs: msgs)
+            PersonaCloudSync.shared.onMessageSent(token: token)
+            notifyAssistantReply("为你生成了一张图片")
+        } catch {
+            let (msg, kind) = Self.classify(error)
+            withAnimation {
+                self.error = msg
+                self.errorKind = kind
+            }
+            session.signOutIfAccountStatusBlocked(error)
+        }
     }
 
     /// 本地逐字显示（2026-12-14）：整条正文已经到手，这里只在界面上「一个字一个字冒出来」。

@@ -78,6 +78,9 @@ struct CharacterSettingsView: View {
     @State private var modelList: [APIClient.LLMModel] = []
     /// 模型选择 sheet 用的行数据（比 `LLMModel` 多计费口径字段，2026-12-11 新增）。
     @State private var modelOptions: [ModelOption] = []
+    /// AI 生图模型（`/v1/llm/models` 的 `data.images[]`）。只在选择 sheet 里单独成组展示；
+    /// 服务端没下发这个字段（老服务端）→ 空数组，生图分组整组不出现。
+    @State private var imageOptions: [APIClient.LLMImageModel] = []
     /// 按次额度还剩多少次（`/v1/shop/ds-uses`）。nil = 没拿到，行里不显示。
     @State private var usesLeft: Int?
     /// 服务端下发的默认模型 id（2026-12-01：**本地不再写死默认值**）。
@@ -136,11 +139,17 @@ struct CharacterSettingsView: View {
     /// 展示名。空 id（还没拉到列表）时显示「服务器默认」。
     private var effectiveModelName: String {
         if let m = modelList.first(where: { $0.id == effectiveModelID }) { return m.label }
+        // 生图模型只在 `data.images`（imageOptions）里，不在文本模型列表 modelList
+        if let im = imageOptions.first(where: { $0.id == effectiveModelID }) {
+            return im.label.isEmpty ? im.id : im.label
+        }
         return effectiveModelID.isEmpty ? "跟随服务器默认" : effectiveModelID
     }
 
     /// 参考图角色卡上的「【按次】双子星 3.8」：计费口径取模型列表里的 billing。
+    /// 生图模型单独标「【生图】」（它按次扣墨点、但不是文本模型）。
     private var modelChipText: String {
+        if APIClient.isImageModel(effectiveModelID) { return "【生图】\(effectiveModelName)" }
         let billing = modelList.first(where: { $0.id == effectiveModelID })?.billing ?? ""
         let tag = billing == "per_token" ? "按量" : "按次"
         return "【\(tag)】\(effectiveModelName)"
@@ -859,7 +868,7 @@ struct CharacterSettingsView: View {
                         .font(.ae(size: 12))
                         .foregroundStyle(AE.textSecondary)
                     Spacer()
-                } else if modelOptions.isEmpty {
+                } else if modelOptions.isEmpty && imageOptions.isEmpty {
                     Spacer()
                     VStack(spacing: 12) {
                         Image(systemName: "wifi.exclamationmark")
@@ -878,7 +887,7 @@ struct CharacterSettingsView: View {
                         .buttonStyle(.plain)
                     }
                     Spacer()
-                } else if visibleOptions.isEmpty {
+                } else if visibleOptions.isEmpty && imageOptions.isEmpty {
                     // 服务端只回了 V3 系列（已被展示层过滤掉）：不能给一块空白列表
                     Spacer()
                     VStack(spacing: 12) {
@@ -901,23 +910,33 @@ struct CharacterSettingsView: View {
                 } else {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 8) {
-                            // 分组只在后端真的给了计费口径时才出现；
-                            // `billingMode` / `billing` / `modes` 全缺 → 一段平铺列表，不硬套标题。
-                            if hasBillingGroups {
-                                if !perTokenOptions.isEmpty {
-                                    groupHeader("按量计费")
-                                    ForEach(perTokenOptions) { optionRow($0) }
+                            // 文本模型：现有分组逻辑原样不动（gemini-3.6-flash 由服务端下发后自动出现）。
+                            if !visibleOptions.isEmpty {
+                                // 分组只在后端真的给了计费口径时才出现；
+                                // `billingMode` / `billing` / `modes` 全缺 → 一段平铺列表，不硬套标题。
+                                if hasBillingGroups {
+                                    if !perTokenOptions.isEmpty {
+                                        groupHeader("按量计费")
+                                        ForEach(perTokenOptions) { optionRow($0) }
+                                    }
+                                    if !perCallOptions.isEmpty {
+                                        groupHeader("按次计费")
+                                        ForEach(perCallOptions) { optionRow($0) }
+                                    }
+                                    if !plainOptions.isEmpty {
+                                        groupHeader("其它")
+                                        ForEach(plainOptions) { optionRow($0) }
+                                    }
+                                } else {
+                                    ForEach(visibleOptions) { optionRow($0) }
                                 }
-                                if !perCallOptions.isEmpty {
-                                    groupHeader("按次计费")
-                                    ForEach(perCallOptions) { optionRow($0) }
-                                }
-                                if !plainOptions.isEmpty {
-                                    groupHeader("其它")
-                                    ForEach(plainOptions) { optionRow($0) }
-                                }
-                            } else {
-                                ForEach(visibleOptions) { optionRow($0) }
+                            }
+                            // AI 生图（`data.images[]`）：单独一组，行上带「生图」标签 + 服务端计费文案。
+                            // 点选后同样写 `selectedModelID`（同一个 `aevisModel_<角色>` key），
+                            // 聊天页发送时据此分流到 `/v1/llm/image`。
+                            if !imageOptions.isEmpty {
+                                groupHeader("AI 生图")
+                                ForEach(imageOptions) { imageOptionRow($0) }
                             }
                         }
                         .padding(.horizontal, 16)
@@ -1038,6 +1057,55 @@ struct CharacterSettingsView: View {
         .buttonStyle(.plain)
     }
 
+    /// AI 生图模型的一行（「AI 生图」分组）：版式同 `optionRow`，去掉文本模型才有的状态/额度，
+    /// 换成固定的「生图」标签 + 服务端 `billingText` 计费文案（缺省按 `priceCall` 拼）。
+    private func imageOptionRow(_ m: APIClient.LLMImageModel) -> some View {
+        let isOn = (m.id == effectiveModelID)
+        let title = m.label.isEmpty ? m.id : m.label
+        return Button {
+            selectModel(m.id)
+        } label: {
+            HStack(spacing: 10) {
+                ModelBrandIcon(modelID: m.id)
+                    .frame(width: 30, height: 30)
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.ae(size: 14.5, weight: .semibold))
+                            .foregroundStyle(AE.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Text("生图")
+                            .font(.ae(size: 9.5, weight: .semibold))
+                            .foregroundStyle(AE.accent)
+                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                            .background(AE.accentSoft, in: Capsule())
+                    }
+                    Text(m.priceText)
+                        .font(.ae(size: 11.5))
+                        .foregroundStyle(AE.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 6)
+
+                if isOn {
+                    Image(systemName: "checkmark")
+                        .font(.ae(size: 13, weight: .bold))
+                        .foregroundStyle(AE.accent)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isOn ? AE.accentSoft : AE.card,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: 分组（按后端 billingMode / billing / modes，缺字段就平铺）
 
     /// 展示层过滤（2026-12-13，用户原话：「选择模型的这里怎么还是 V3.2、V3.1…直接取消掉
@@ -1138,6 +1206,9 @@ struct CharacterSettingsView: View {
                 ?? []
             let declared = memString(d["default"]).isEmpty ? memString(json["default"])
                                                         : memString(d["default"])
+            // AI 生图模型只在 `data.images[]`（不在 models）：缺失 / 空的旧服务端 → []，生图分组不出现
+            let imgs = APIClient.parseImageModels(d)
+            imageOptions = imgs.isEmpty ? APIClient.parseImageModels(json) : imgs
             let opts = rows.compactMap { ModelOption(row: $0) }
             if opts.isEmpty {
                 if modelOptions.isEmpty { modelError = "服务端暂未下发可用模型" }
@@ -1325,7 +1396,9 @@ struct CharacterSettingsView: View {
         selectedModelID = (id == modelDefaultID) ? "" : id
         UserDefaults.standard.set(selectedModelID, forKey: modelKey)
         showModelSheet = false
-        let name = modelList.first(where: { $0.id == id })?.label ?? id
+        let name = modelList.first(where: { $0.id == id })?.label
+            ?? imageOptions.first(where: { $0.id == id })?.label
+            ?? id
         withAnimation { toast = "已切换到 \(name)" }
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)

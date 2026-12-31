@@ -2724,10 +2724,81 @@ struct APIClient {
         }
     }
 
-    /// 模型列表 + 服务端默认模型 id。公开接口，失败抛 `APIError`。
+    /// 一个可用的 AI 生图模型（字段对齐 `GET /v1/llm/models` 的 `data.images[]`）。
+    ///
+    /// 服务端把生图模型**只**放在 `data.images`，不在 `data.models` 里：
+    /// 文本模型走 `/v1/llm/chat`，生图模型走 `/v1/llm/image`，两条链路不能混。
+    struct LLMImageModel: Identifiable, Equatable {
+        let id: String          // 模型 id（gemini-3.1-flash-lite-image），发 /v1/llm/image 时用
+        let label: String       // 展示名
+        let billingText: String // 服务端人话计费说明（如「按次 1.6 墨点/次」），可为空
+        let priceCall: Double   // 每次生成扣多少墨点（priceCall / perCallPoints），0 = 老服务端没给
+
+        /// 行里展示的计费文案：服务端 billingText 优先，没有就按 priceCall 拼。
+        var priceText: String {
+            let t = billingText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { return t }
+            guard priceCall > 0 else { return "按次计费" }
+            return "按次 \(LLMModel.formatPoints(priceCall)) 墨点/次"
+        }
+    }
+
+    /// 解析 `/v1/llm/models` 的 `data.images`：缺失 / 非数组 / 空数组一律返回 []，
+    /// 绝不因为老服务端没有 `images` 字段而抛错。
+    static func parseImageModels(_ container: [String: Any]) -> [LLMImageModel] {
+        guard let arr = container["images"] as? [[String: Any]], !arr.isEmpty else { return [] }
+        return arr.compactMap { r in
+            guard let id = (r["id"] as? String) ?? (r["name"] as? String), !id.isEmpty else { return nil }
+            let label = (r["label"] as? String) ?? (r["name"] as? String) ?? id
+            let bt = (r["billingText"] as? String) ?? ""
+            let price = (r["priceCall"] as? NSNumber)?.doubleValue
+                ?? (r["perCallPoints"] as? NSNumber)?.doubleValue
+                ?? (r["estPointsPerMsg"] as? NSNumber)?.doubleValue
+                ?? 0
+            return LLMImageModel(id: id, label: label, billingText: bt, priceCall: price)
+        }
+    }
+
+    /// 模型列表 + 服务端默认模型 id + 生图模型（`images`，老服务端没有 → 空数组）。
     struct LLMModelList {
         let defaultID: String
         let models: [LLMModel]
+        let images: [LLMImageModel]
+
+        /// 显式 init：`images` 给默认值，老的 `LLMModelList(defaultID:models:)` 调用点不用改。
+        init(defaultID: String, models: [LLMModel], images: [LLMImageModel] = []) {
+            self.defaultID = defaultID
+            self.models = models
+            self.images = images
+        }
+    }
+
+    /// 是否生图模型：id 里带 `-image`（如 `gemini-3.1-flash-lite-image`）。
+    /// 聊天页发送时据此分流：生图模型走 `/v1/llm/image`，不走 `/v1/llm/chat`。
+    static func isImageModel(_ id: String) -> Bool {
+        id.lowercased().contains("-image")
+    }
+
+    /// POST /v1/llm/image —— AI 生图（Bearer 用户 token，与 `/v1/llm/chat` 同一套鉴权）。
+    ///
+    /// body：`{"prompt": "...", "model": "gemini-3.1-flash-lite-image"}`；
+    /// 成功返回 `data.url`（相对路径 `/v1/media/<sha1>.jpg`，调用方用 `mediaURL(_:)` 拼绝对地址）；
+    /// 失败（401/402/400(4001/4004/4033)/502）由 `request` 统一抛带服务端 msg 的 `APIError`。
+    static func generateImage(prompt: String, model: String) async throws -> String {
+        guard let token = Session.shared.token, !token.isEmpty else {
+            throw APIError.http(401, "登录已过期，请重新登录")
+        }
+        let json = try await request(
+            "/v1/llm/image", method: "POST",
+            body: ["prompt": prompt, "model": model],
+            token: token
+        )
+        let d = (json["data"] as? [String: Any]) ?? json
+        guard let url = d["url"] as? String, !url.isEmpty else {
+            let msg = (d["msg"] as? String) ?? (json["msg"] as? String) ?? ""
+            throw APIError.http(4004, msg.isEmpty ? "生图失败，请稍后再试" : msg)
+        }
+        return url
     }
 
     /// GET /v1/llm/models —— 公开接口（无需登录）。返回默认 id + 模型数组。
@@ -2767,7 +2838,9 @@ struct APIClient {
         } else {
             defaultID = models.first?.id ?? ""
         }
-        return LLMModelList(defaultID: defaultID, models: models)
+        // AI 生图模型只在 data.images（老服务端没这个字段 → []，不抛错）
+        let images = parseImageModels(d)
+        return LLMModelList(defaultID: defaultID, models: models, images: images)
     }
 
     static func balance(token: String) async throws -> Int {
