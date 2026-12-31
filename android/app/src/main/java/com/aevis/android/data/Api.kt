@@ -3626,6 +3626,121 @@ object Api {
         return out
     }
 
+    // ---------------- AI 生图（2026-12-31）----------------
+    //
+    // 服务端 `GET /v1/llm/models` 的 `data.images` 下发**生图模型**（不在 `data.models` 里）；
+    // `POST /v1/llm/image`（认用户 token，同 /v1/llm/chat）按次扣墨点，返回
+    // `{"code":0,"data":{"url":"/v1/media/<sha1>.jpg","model":...,"points":N,"balance":N}}`。
+    // 返回的 `url` 是相对路径 —— 跟 `uploadImage` 的 `img` 同一种，聊天页/朋友圈现有渲染都能直接用。
+
+    /** 生图模型（`data.images[]` 的一项）。[priceCall] 为每次调用扣的墨点。*/
+    data class ImageModelInfo(
+        val id: String,
+        val label: String,
+        val priceCall: Double,
+        val billingText: String
+    )
+
+    /** 上一次生图失败的原因（仿 [lastChatError]，界面直接显示，不吞掉）。*/
+    @Volatile
+    var lastImageError: String = ""
+
+    /** 上一次生图扣了多少墨点 / 扣完还剩多少（`data.points` / `data.balance`）。没拿到就是 0 / -1。*/
+    @Volatile
+    var lastImagePoints: Double = 0.0
+
+    @Volatile
+    var lastImageBalance: Int = -1
+
+    /**
+     * 生图模型清单：`GET /v1/llm/models` → `data.images`。
+     * 失败返回空列表（界面不编造模型）。
+     */
+    fun imageModels(): List<ImageModelInfo> {
+        val out = ArrayList<ImageModelInfo>()
+        runCatching {
+            val (c, j) = get("/v1/llm/models", token())
+            if (c in 200..299) {
+                val arr = j.optJSONObject("data")?.optJSONArray("images")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("id").trim()
+                        if (id.isBlank()) continue
+                        val price = o.optDouble("priceCall", Double.NaN)
+                            .takeIf { !it.isNaN() }
+                            ?: o.optDouble("perCallPoints", 0.0)
+                        out.add(
+                            ImageModelInfo(
+                                id = id,
+                                label = o.optString("label").ifBlank { displayName(id) },
+                                priceCall = price,
+                                billingText = o.optString("billingText").ifBlank {
+                                    if (price > 0) "按次 " + trimNum(price) + " 墨点/次" else ""
+                                }
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun trimNum(v: Double): String =
+        if (v == Math.floor(v) && !v.isInfinite()) v.toLong().toString()
+        else java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+
+    /** 是不是生图模型 id（`data.images` 里那种，如 `gemini-3.1-flash-lite-image`）。*/
+    fun isImageModel(id: String): Boolean {
+        val s = id.trim().lowercase()
+        if (s.isEmpty()) return false
+        return s.contains("-image") || s.startsWith("image-") || s.contains("image-")
+    }
+
+    /**
+     * AI 生图：`POST /v1/llm/image`，body `{"prompt":..., "model":...}`。
+     * 成功返回 `data.url`（`/v1/media/xxx.jpg` 相对路径）；失败把服务端 msg 记进
+     * [lastImageError] 并返回 null。
+     */
+    fun generateImage(prompt: String, model: String): String? {
+        lastImageError = ""
+        lastImagePoints = 0.0
+        lastImageBalance = -1
+        val p = prompt.trim()
+        if (p.isEmpty()) {
+            lastImageError = "提示词不能为空"
+            return null
+        }
+        val body = JSONObject().put("prompt", p).put("model", model)
+        val (code, json) = post("/v1/llm/image", body, token())
+        // 成功：HTTP 2xx 且业务 code == 0（且 data.url 非空）。
+        val biz = json.optInt("code", 0)
+        if (code !in 200..299 || biz != 0) {
+            val msg = json.optJSONObject("error")?.optString("message").orEmpty()
+                .ifBlank { json.optString("msg") }
+            val need = json.optJSONObject("data")?.optDouble("need", 0.0) ?: 0.0
+            lastImageError = when {
+                code == 402 || biz == 402 || msg.contains("墨点") || msg.contains("余额") ->
+                    if (need > 0) "墨点不够了（这次需要 " + trimNum(need) + " 墨点），去商城充值"
+                    else "墨点不够了，去商城充值"
+                code == 401 || biz == 401 -> "登录过期，重新登录"
+                msg.isNotBlank() -> msg
+                else -> "生图失败（$code）"
+            }
+            return null
+        }
+        val d = json.optJSONObject("data")
+        val url = d?.optString("url").orEmpty()
+        if (url.isBlank()) {
+            lastImageError = "没有拿到图片地址"
+            return null
+        }
+        lastImagePoints = d?.optDouble("points", 0.0) ?: 0.0
+        lastImageBalance = d?.optInt("balance", -1) ?: -1
+        return url
+    }
+
     // ---------------- 商城商品（2026-11-24，对标 iOS ShopProduct）----------------
     //
     // 服务端驱动：会员几档、多少钱、按次套餐、权益文案全从 /v1/shop/products 读，

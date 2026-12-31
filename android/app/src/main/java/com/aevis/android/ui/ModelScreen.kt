@@ -47,6 +47,8 @@ import java.util.Locale
 fun ModelScreen(onBack: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     var rows by remember { mutableStateOf<List<Api.ModelInfo>?>(null) }
+    // 2026-12-31：AI 生图模型（`/v1/llm/models` → `data.images`，**不在** `data.models` 里）
+    var imgRows by remember { mutableStateOf<List<Api.ImageModelInfo>>(emptyList()) }
     // 2026-11-24：新状态（按 model id 索引）；空 = 还没取到 / 接口失败
     var statusById by remember { mutableStateOf<Map<String, Api.ModelStatus>>(emptyMap()) }
     // R-07：跟着 ModelPrefs.version 走，别用一次性快照
@@ -56,8 +58,10 @@ fun ModelScreen(onBack: () -> Unit) {
     // 2026-12-12（Phase 2）：回前台重拉（原 key Unit）
     val syncEpoch = com.aevis.android.core.CloudSync.epoch.intValue
     LaunchedEffect(syncEpoch) {
-        val (models, statusMap) = withContext(Dispatchers.IO) {
+        val (models, statusMap, imgList) = withContext(Dispatchers.IO) {
             val models = runCatching { Api.modelList() }.getOrNull()
+            // 生图模型清单（失败返回空列表，界面不显示分组）
+            val imgs = runCatching { Api.imageModels() }.getOrNull().orEmpty()
             // 状态：优先 /v1/models/status；失败退回 relayStatus 缓存（不造假）
             val sm = HashMap<String, Api.ModelStatus>()
             val fresh = runCatching { Api.modelsStatus() }.getOrNull()
@@ -81,11 +85,12 @@ fun ModelScreen(onBack: () -> Unit) {
                     )
                 }
             }
-            Pair(models, sm)
+            Triple(models, sm, imgs)
         }
         // 2026-12-12：清单 / 状态**拿到非空才覆盖**，失败保留上一次（否则整页变空 + 全是「未知」）
         if (models != null && models.isNotEmpty()) rows = models
         if (statusMap.isNotEmpty()) statusById = statusMap
+        if (imgList.isNotEmpty()) imgRows = imgList
     }
 
     BackHandler { onBack() }
@@ -212,6 +217,80 @@ fun ModelScreen(onBack: () -> Unit) {
                                     Spacer(Modifier.height(4.dp))
                                 }
                                 StatusBars(st)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── AI 生图（2026-12-31）─────────────────────────────────────────
+            // 生图模型只在 `/v1/llm/models` 的 `data.images` 里，`modelList()` 拿不到。
+            // 点选同样写进 ModelPrefs —— 聊天页检测到生图模型 id 会改走 POST /v1/llm/image。
+            if (imgRows.isNotEmpty()) {
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    tr("AI 生图"),
+                    fontSize = V2.body, fontWeight = FontWeight.Medium, color = ink,
+                    modifier = Modifier.padding(horizontal = V2.gutter, vertical = 6.dp)
+                )
+                Text(
+                    tr("选中后，聊天页发的文字会当作提示词直接生成图片（按次扣墨点）。"),
+                    fontSize = V2.micro, color = ink.copy(alpha = 0.45f), lineHeight = 16.sp,
+                    modifier = Modifier.padding(horizontal = V2.gutter).padding(bottom = 8.dp)
+                )
+                V2Card(Modifier.padding(horizontal = V2.gutter), pad = 0.dp) {
+                    imgRows.forEachIndexed { i, m ->
+                        if (i > 0) Box(
+                            Modifier.fillMaxWidth().height(0.5.dp)
+                                .background(ink.copy(alpha = 0.07f))
+                        )
+                        val on = m.id == cur
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .tapable { cur = m.id; ModelPrefs.set(m.id) }
+                                .padding(horizontal = V2.gutter, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        m.label.ifBlank { m.id }, fontSize = V2.body,
+                                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                                        color = if (on) V2.accent else ink,
+                                        maxLines = 1
+                                    )
+                                    if (on) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(
+                                            painterResource(R.drawable.ic_check),
+                                            contentDescription = "当前模型",
+                                            tint = V2.accent, modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    buildString {
+                                        append(m.id)
+                                        if (m.billingText.isNotBlank()) {
+                                            append(" · ")
+                                            append(m.billingText)
+                                        } else if (m.priceCall > 0) {
+                                            append(" · 按次 ")
+                                            append(String.format(Locale.US, "%.2f", m.priceCall))
+                                            append(" 墨点/次")
+                                        }
+                                    },
+                                    fontSize = 11.sp, color = ink.copy(alpha = 0.42f),
+                                    maxLines = 1
+                                )
+                            }
+                            if (on) {
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    tr("已选"), fontSize = 11.sp,
+                                    color = V2.accent, fontWeight = FontWeight.Medium
+                                )
                             }
                         }
                     }

@@ -142,8 +142,12 @@ internal fun statusOf(pid: Long, kind: Int): String = ""
  * `MIN_CTX_MSGS = 20`：跟 iOS `ChatView.performSend` 的 `msgs.dropLast().suffix(20)` 对齐。
  * 以前这里是 `ChatPrefs.ctxWindow`（默认 12），而微信模式会把一条回复拆成 3-8 条气泡
  * 分别落盘，12 条只够 1 轮半 —— 模型自然「记不住上面聊了什么」。
+ *
+ * 2026-12-31：原来这里写死 `CHAT_MODEL = "deepseek-flash"`，模型页（ModelScreen → ModelPrefs）
+ * 选的模型聊天页根本没用。现在发送时一律读 [com.aevis.android.core.ModelPrefs.current]，
+ * 并订阅 `ModelPrefs.version` 让切换立即生效；如果选中的是生图模型
+ * （`Api.isImageModel`），改走 `Api.generateImage`。
  */
-private const val CHAT_MODEL = "deepseek-flash"
 private const val MIN_CTX_MSGS = 20
 
 /** 进程内只补拉一次 `/v1/me`（本地缓存里没有头像时）。*/
@@ -270,6 +274,11 @@ fun ChatScreen(
 
     // 1.1.120：人设改完（改名 / 换头像 / 改正文）要**立刻**反映到聊天页标题和头像 ——
     // LocalPersonaStore 是 SharedPreferences，不订阅 version 就一直是进来那一刻的旧值。
+    // 2026-12-31：当前模型同理 —— 订阅 ModelPrefs.version，模型页切完回来立刻生效。
+    val modelVer = com.aevis.android.core.ModelPrefs.version
+    val chatModel = remember(modelVer) {
+        runCatching { com.aevis.android.core.ModelPrefs.current() }.getOrDefault("deepseek-flash")
+    }
     val personaVer = LocalPersonaStore.version
     val persona = remember(pid, personaVer) {
         runCatching { LocalPersonaStore.find(pid) }.getOrNull()
@@ -555,6 +564,15 @@ fun ChatScreen(
         scrollTick++
     }
 
+    /** AI 生图结果：assistant 图片消息（`img` = 服务端返回的 `/v1/media/…` 相对路径）。*/
+    fun pushOutImage(url: String) {
+        val after = msgs + Api.Msg("assistant", "[图片]", img = url)
+        msgs = after
+        Api.saveConv(pid, after)
+        stickBottom = true
+        scrollTick++
+    }
+
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -609,6 +627,19 @@ fun ChatScreen(
           // 否则聊天页会永远卡在「正在输入…」（锁屏后尤其容易触发）。
           try {
             val isOs = ChatPrefs.chatMode == 1
+            // 2026-12-31：当前模型（模型页选的，不再写死 deepseek-flash）。
+            val model = chatModel.ifBlank { com.aevis.android.core.ModelPrefs.current() }
+            // AI 生图模型：**绝对不打 /v1/llm/chat** —— 走 POST /v1/llm/image。
+            // 用户消息已照常入列；成功推一条 assistant 图片消息（img 字段），失败显示服务端原因。
+            if (Api.isImageModel(model)) {
+                val url = withContext(Dispatchers.IO) { Api.generateImage(text, model) }
+                if (url.isNullOrBlank()) {
+                    err = Api.lastImageError.ifBlank { "生图失败，可点右侧重发" }
+                    return@launch   // finally 里统一复位 sending
+                }
+                pushOutImage(url)
+                return@launch
+            }
             // 2026-12-11「上下文不是动态的」：以前 sys 里的人设是**进页面那一刻**的
             // `remember(personaVer)` 快照；真正的杀手是上下文窗口 —— `Api.chat` 里按
             // `ChatPrefs.ctxWindow`（默认 12）截，而微信模式下一条回复会被拆成 3-8 条
@@ -653,7 +684,7 @@ fun ChatScreen(
             // 开关没开 / 无障碍没连时，Api.chat 内部会自己忽略这个参数。
             val reply = withContext(Dispatchers.IO) {
                 Api.chat(
-                    CHAT_MODEL, history, sys,
+                    model, history, sys,
                     allowTools = true, ctxLimit = ctxLimitOf()
                 )
             }

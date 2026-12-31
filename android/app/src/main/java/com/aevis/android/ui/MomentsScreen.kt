@@ -197,6 +197,10 @@ fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
     var publishMenu by remember { mutableStateOf(false) }
     var composeOpen by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    // 2026-12-31：草稿的 AI 配图（本地 files/moments/ai_*.jpg 绝对路径）+ 生图状态
+    var draftImg by remember { mutableStateOf("") }
+    var imgBusy by remember { mutableStateOf(false) }
+    var draftErr by remember { mutableStateOf("") }
 
     val me = remember { Api.cachedMe() }
     val meName = me?.nickname.orEmpty().ifBlank { tr("我") }
@@ -255,6 +259,60 @@ fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
         })
         replyText = ""
         replyTo = null
+    }
+
+    /**
+     * 「AI 配图」（2026-12-31）：用草稿文本当提示词调 `Api.generateImage`，
+     * 成功后把 `/v1/media/…` 图片下载进 `files/moments/ai_*.jpg`（跟相册选图同一处落盘），
+     * 挂到草稿配图上刷新预览。网络/写文件全在 IO 线程；busy 期间按钮禁用防重复。
+     */
+    fun aiComposeImage() {
+        if (imgBusy) return
+        val prompt = draft.trim()
+        if (prompt.isEmpty()) {
+            draftErr = tr("先写点想法，再让 AI 配图")
+            return
+        }
+        imgBusy = true
+        draftErr = ""
+        scope.launch {
+            val path = withContext(Dispatchers.IO) {
+                runCatching {
+                    val model = runCatching { Api.imageModels().firstOrNull()?.id }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "gemini-3.1-flash-lite-image"
+                    val url = Api.generateImage(prompt, model)
+                    if (url.isNullOrBlank()) return@runCatching null
+                    val abs = if (url.startsWith("http")) url
+                              else Api.baseUrl().trimEnd('/') + "/" + url.trimStart('/')
+                    val conn = (java.net.URL(abs).openConnection() as java.net.HttpURLConnection).apply {
+                        connectTimeout = 15000
+                        readTimeout = 45000
+                        setRequestProperty("Accept", "image/*")
+                    }
+                    try {
+                        if (conn.responseCode !in 200..299) return@runCatching null
+                        val dir = File(ctx.filesDir, "moments")
+                        if (!dir.exists()) dir.mkdirs()
+                        val dst = File(dir, "ai_${System.currentTimeMillis()}.jpg")
+                        conn.inputStream.use { input ->
+                            dst.outputStream().use { out -> input.copyTo(out) }
+                        }
+                        if (dst.length() <= 0L) { runCatching { dst.delete() }; null }
+                        else dst.absolutePath
+                    } finally {
+                        runCatching { conn.disconnect() }
+                    }
+                }.getOrNull()
+            }
+            imgBusy = false
+            if (path.isNullOrBlank()) {
+                draftErr = Api.lastImageError.ifBlank { tr("AI 配图失败，稍后再试") }
+            } else {
+                draftImg = path
+                draftErr = ""
+            }
+        }
     }
 
     /** 显式菜单项「让 TA 发一条」：保留 AI 代写，但绝不静默直接发。 */
@@ -376,7 +434,12 @@ fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
                     ) {
                         DropdownMenuItem(
                             text = { Text(tr("写一条动态")) },
-                            onClick = { publishMenu = false; composeOpen = true }
+                            onClick = {
+                                publishMenu = false
+                                draftImg = ""
+                                draftErr = ""
+                                composeOpen = true
+                            }
                         )
                         DropdownMenuItem(
                             text = { Text(tr("让 TA 发一条（AI 代写）")) },
@@ -407,22 +470,72 @@ fun MomentsScreen(onBack: () -> Unit, asTab: Boolean = false) {
             onDismissRequest = { composeOpen = false },
             title = { Text(tr("发一条动态")) },
             text = {
-                androidx.compose.material3.OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text(tr("这一刻的想法…")) },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 3,
-                    maxLines = 5
-                )
+                Column {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        placeholder = { Text(tr("这一刻的想法…")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 5
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // 「AI 配图」：用草稿文本当提示词生图；busy 时禁用防重复
+                        Box(
+                            Modifier.clip(squircle(10.dp))
+                                .background(V2.wellLight)
+                                .tapable { if (!imgBusy) aiComposeImage() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                if (imgBusy) tr("AI 配图中…") else tr("AI 配图"),
+                                fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                                color = if (imgBusy) V2.hint else V2.accent
+                            )
+                        }
+                        if (imgBusy) {
+                            Spacer(Modifier.width(8.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp, color = V2.accent
+                            )
+                        }
+                        if (draftImg.isNotBlank() && !imgBusy) {
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                tr("移除配图"), fontSize = 12.sp, color = V2.hint,
+                                modifier = Modifier.tapable { draftImg = "" }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    if (draftErr.isNotBlank()) {
+                        Spacer(Modifier.height(5.dp))
+                        Text(draftErr, fontSize = 11.5.sp, color = Color(0xFFD0483C))
+                    }
+                    val preview = momentImage(draftImg)
+                    if (preview != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Image(
+                            bitmap = preview.asImageBitmap(),
+                            contentDescription = tr("AI 配图"),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)
+                                .clip(squircle(8.dp))
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     val t = draft.trim()
-                    if (t.isNotBlank()) {
+                    if (t.isNotBlank() || draftImg.isNotBlank()) {
                         val now = System.currentTimeMillis()
-                        save(listOf(Moment(now, meName, t, now, 0, true, false)) + list)
+                        save(listOf(Moment(now, meName, t, now, 0, true, false, image = draftImg)) + list)
                         draft = ""
+                        draftImg = ""
+                        draftErr = ""
                         note = tr("已发布")
                     }
                     composeOpen = false
