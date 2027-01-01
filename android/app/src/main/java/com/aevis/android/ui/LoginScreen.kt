@@ -195,6 +195,19 @@ fun LoginScreen(onDone: () -> Unit) {
         openAuth("https://aevis.app.workbuddy.host/login.html?sharecode=5UDCJIXNTF&platform=android")
     }
 
+    /** 2027-01-01：手机短信验证码登录（云授权，登录页直接落到「手机登录」tab）。*/
+    fun gateSmsLogin() {
+        if (working) return
+        if (!agreed) {
+            note = "请先阅读并同意用户协议和隐私政策。"
+            noteBad = true
+            return
+        }
+        note = null
+        noteBad = false
+        openAuth("https://aevis.app.workbuddy.host/login.html?sharecode=5UDCJIXNTF&platform=android&tab=phone")
+    }
+
     val sendStep = mode == LoginMode.Code && !codeSent
     val enabled = when (mode) {
         LoginMode.Code -> if (codeSent) code.isNotEmpty() else email.trim().isNotEmpty()
@@ -436,6 +449,30 @@ fun LoginScreen(onDone: () -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     tr("微信扫码（云授权）"),
+                    fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = ink
+                )
+            }
+        }
+
+        // —— 短信验证码登录（云授权）：同一条 gate 回跳链路，登录页落在「手机登录」tab ——
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier.fillMaxWidth()
+                .height(52.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, loginHairline(), RoundedCornerShape(14.dp))
+                .tapable(enabled = !working) { gateSmsLogin() },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    painterResource(R.drawable.ic_call_phone), null,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    tr("短信验证码登录"),
                     fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = ink
                 )
             }

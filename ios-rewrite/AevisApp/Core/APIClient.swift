@@ -3263,6 +3263,9 @@ struct APIClient {
     /// `aevis://login?src=gate&provider=<wechat|email|phone>&gate=<64hex>&payload=v1.<b64url>.<b64url>`。
     static let gateLoginURL = "https://aevis.app.workbuddy.host/login.html?sharecode=5UDCJIXNTF&platform=ios"
 
+    /// 云服务托管登录页（手机短信验证码入口，直接落到「手机登录」tab）。
+    static let gateSmsLoginURL = "https://aevis.app.workbuddy.host/login.html?sharecode=5UDCJIXNTF&platform=ios&tab=phone"
+
     /// `POST /v1/auth/gate/exchange` 的响应（契约与 `aevis_social_login` 一致：
     /// 信封 `{code,data:{...},msg}`，`request` 可能已摊平，data / 顶层都兜一下）。
     struct GateExchange {

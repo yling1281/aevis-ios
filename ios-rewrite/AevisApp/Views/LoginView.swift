@@ -572,9 +572,9 @@ struct LoginView: View {
 
     /// 打开云服务扫码登录页。链路照 QQSheet：系统浏览器 → 服务端 302 `aevis://login?src=gate&…`
     /// → completion / 根视图 onOpenURL 谁先到谁交给 `LoginReturnCenter` 统一去重、换 token、登录。
-    private func startGateScan() {
+    private func startGateScan(_ urlString: String = APIClient.gateLoginURL) {
         tip = ""
-        guard let url = URL(string: APIClient.gateLoginURL) else {
+        guard let url = URL(string: urlString) else {
             tip = "扫码登录页地址无效，请稍后重试"
             return
         }
@@ -647,6 +647,26 @@ struct LoginView: View {
             }
             .buttonStyle(AevisPressStyle(scale: 0.98))
             .accessibilityLabel("微信扫码登录")
+            // 手机短信验证码登录（云服务页「手机登录」tab）：同一条 gate 回跳链路。
+            Button { startGateScan(APIClient.gateSmsLoginURL) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "message")
+                        .font(.ae(size: 14))
+                    Text("短信验证码登录")
+                        .font(.ae(size: 14, weight: .medium))
+                }
+                .foregroundStyle(AE.brandInk)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .glassSurface(
+                    cornerRadius: 14,
+                    material: .ultraThinMaterial,
+                    fillOpacity: 0.12,
+                    strokeOpacity: 0.22
+                )
+            }
+            .buttonStyle(AevisPressStyle(scale: 0.98))
+            .accessibilityLabel("短信验证码登录")
         }
     }
 
