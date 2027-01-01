@@ -1,0 +1,7 @@
+run: 4
+sha: 7fa8144dc638eb91635fc1fb42ed190fe524af78
+device_iphone: iPhone 16 Pro
+configuration: Debug
+login_mode: login-page
+include_ipad: 
+renderer: xcrun simctl io <UDID> screenshot (real iOS Simulator)
