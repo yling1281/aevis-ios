@@ -912,7 +912,7 @@ struct CharacterSettingsView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 8) {
                             // 2027-01-01：列表顶部提示（只写展示名，不出现任何厂商 / 品牌词）。
-                            Text("提示：墨曜可能触发内容审核；想畅所欲言，建议优先选 墨雅（无审核）。")
+                            Text("提示：双子星可能触发内容审核；想畅所欲言，建议优先选 德克士（无审核）。")
                                 .font(.ae(size: 11.5))
                                 .foregroundStyle(AE.textSecondary)
                                 .multilineTextAlignment(.leading)

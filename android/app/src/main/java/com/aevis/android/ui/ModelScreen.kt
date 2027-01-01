@@ -110,7 +110,7 @@ fun ModelScreen(onBack: () -> Unit) {
                 modifier = Modifier.padding(horizontal = V2.gutter, vertical = 6.dp)
             )
             Text(
-                tr("提示：墨曜可能触发内容审核；想畅所欲言，建议优先选 墨雅（无审核）。"),
+                tr("提示：双子星可能触发内容审核；想畅所欲言，建议优先选 德克士（无审核）。"),
                 fontSize = V2.micro, color = ink.copy(alpha = 0.45f), lineHeight = 16.sp,
                 modifier = Modifier.padding(horizontal = V2.gutter, vertical = 6.dp)
             )
