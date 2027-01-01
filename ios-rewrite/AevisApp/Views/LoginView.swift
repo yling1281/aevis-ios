@@ -69,6 +69,8 @@ struct LoginView: View {
     /// 二级页（都是 NavigationStack push，从右往左滑入）
     @State private var showRegister = false
     @State private var showForgot = false
+    /// 2027-01-01：App 内短信验证码登录二级页（push）
+    @State private var showSmsLogin = false
     /// 切换服务器半屏 sheet
     @State private var showServers = false
     @State private var qqSheet = false
@@ -187,6 +189,7 @@ struct LoginView: View {
         // 二级页：注册 / 忘记密码（push，从右往左滑入；不是 sheet / fullScreenCover）
         .navigationDestination(isPresented: $showRegister) { RegisterPage() }
         .navigationDestination(isPresented: $showForgot) { ForgotPasswordPage(email: email) }
+        .navigationDestination(isPresented: $showSmsLogin) { SmsLoginPage() }
         // 切换服务器（半屏 sheet，含拖拽条 + 重新测速）
         .sheet(isPresented: $showServers) { ServerSwitchSheet() }
         .sheet(isPresented: $qqSheet) {
@@ -586,7 +589,7 @@ struct LoginView: View {
                     return
                 }
                 NSLog("[GateLogin] completion error=\(err.localizedDescription)")
-                tip = "微信扫码未完成：\(err.localizedDescription)"
+                tip = "微信登录未完成：\(err.localizedDescription)"
                 return
             }
             guard let cb else {
@@ -632,7 +635,7 @@ struct LoginView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "qrcode")
                         .font(.ae(size: 14))
-                    Text("微信扫码")
+                    Text("微信登录")
                         .font(.ae(size: 14, weight: .medium))
                 }
                 .foregroundStyle(AE.brandInk)
@@ -646,9 +649,10 @@ struct LoginView: View {
                 )
             }
             .buttonStyle(AevisPressStyle(scale: 0.98))
-            .accessibilityLabel("微信扫码登录")
-            // 手机短信验证码登录（云服务页「手机登录」tab）：同一条 gate 回跳链路。
-            Button { startGateScan(APIClient.gateSmsLoginURL) } label: {
+            .accessibilityLabel("微信登录")
+            // 2027-01-01：App 内短信验证码登录（POST /v1/auth/sms/send + /v1/auth/sms/login），
+            // 不再跳云服务网页。
+            Button { showSmsLogin = true } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "message")
                         .font(.ae(size: 14))
@@ -1090,6 +1094,297 @@ struct ForgotPasswordPage: View {
             return
         }
         tip = APIError.passwordMessage(e)
+    }
+}
+
+// MARK: - 短信验证码登录（右滑二级页：手机号 + 短信验证码）
+
+/// 短信验证码登录（2027-01-01）：App 内原生页，不再跳云服务网页。
+///
+/// 链路（全部走自己的服务器）：
+///   · `POST /v1/auth/sms/send {phone, scene:"login"}` → 成功提示「验证码已发送」并起 60 秒重发倒计时；
+///     失败直接显示服务端原话（如「发送太频繁了，X 秒后才能再发」），**不经 `friendly` 映射**，
+///     否则含「验证码」的报错会被吞成「验证码不正确」。
+///   · `POST /v1/auth/sms/login {phone, code, device_id}` → token → `session.applyLogin(token:email: "")`；
+///     未注册的手机号由服务端在验证通过后自动建号。
+///
+/// 版式照 `ForgotPasswordPage`：`‹ 登录` + 标题 + 说明 + 玻璃卡（手机号 / 验证码 + 获取验证码 / 登录按钮）。
+struct SmsLoginPage: View {
+    @EnvironmentObject private var session: Session
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var phone = ""
+    @State private var code = ""
+    @State private var tip = ""
+    @State private var busy = false
+    /// 发验证码单独一个 busy：它不该把「登录」按钮一起按住
+    @State private var sending = false
+    @State private var resendLeft = 0
+    @State private var resendUntil: Date? = nil
+    @FocusState private var focused: Field?
+
+    enum Field: Hashable { case phone, code }
+
+    private var phoneOK: Bool { APIClient.isMainlandPhone(phone) }
+
+    private var canSubmit: Bool {
+        guard !busy else { return false }
+        return phoneOK && !code.isEmpty
+    }
+
+    private var sendCodeTitle: String {
+        if sending { return "发送中" }
+        if resendLeft > 0 { return "重新发送 \(resendLeft)s" }
+        return "获取验证码"
+    }
+
+    private var sendLocked: Bool { sending || resendLeft > 0 || !phoneOK }
+
+    private var isGoodTip: Bool { tip.contains("已发送") || tip.contains("成功") }
+
+    /// 启动重发冷却。保存绝对到期时刻，主线程 Task 每秒用它**重算**剩余秒数：
+    /// App 切后台被挂起后回到前台，`timeIntervalSinceNow` 仍反映真实流逝时间。
+    @MainActor
+    private func startResendCountdown(seconds: Int = 60) {
+        let secs = max(1, min(3600, seconds))
+        let until = Date().addingTimeInterval(TimeInterval(secs))
+        resendUntil = until
+        resendLeft = secs
+        Task { @MainActor in
+            while true {
+                let left = max(0, Int(until.timeIntervalSinceNow.rounded(.up)))
+                resendLeft = left
+                if left <= 0 {
+                    resendUntil = nil
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+
+    /// 从服务端冷却提示里取第一个整数（「发送太频繁了，X 秒后才能再发」→ X）。
+    private func retrySeconds(from msg: String) -> Int? {
+        guard let r = msg.range(of: "\\d+", options: .regularExpression),
+              let n = Int(msg[r]) else { return nil }
+        return max(1, min(3600, n))
+    }
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    backBar
+                    Text("短信验证码登录")
+                        .font(.ae(size: 24, weight: .semibold))
+                        .foregroundStyle(AE.brandInk)
+                        .padding(.top, 2)
+                    Text("输入手机号获取验证码，未注册的手机号验证通过后自动创建账号")
+                        .font(.ae(size: 13))
+                        .foregroundStyle(AE.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        inputBar(symbol: "phone") {
+                            TextField("中国大陆手机号（11 位）", text: $phone)
+                                .font(.ae(size: 16))
+                                .foregroundStyle(AE.brandInk)
+                                .keyboardType(.numberPad)
+                                .textContentType(.telephoneNumber)
+                                .focused($focused, equals: .phone)
+                                .onChange(of: phone) { v in
+                                    let f = String(v.filter { $0.isNumber }.prefix(11))
+                                    if f != v { phone = f }
+                                }
+                        }
+                        HStack(spacing: 8) {
+                            inputBar(symbol: "number") {
+                                TextField("6 位短信验证码", text: $code)
+                                    .font(.ae(size: 16))
+                                    .monospacedDigit()
+                                    .foregroundStyle(AE.brandInk)
+                                    .keyboardType(.numberPad)
+                                    .textContentType(.oneTimeCode)
+                                    .focused($focused, equals: .code)
+                                    .onChange(of: code) { v in
+                                        let f = String(v.filter { $0.isNumber }.prefix(6))
+                                        if f != v { code = f }
+                                    }
+                            }
+                            Button {
+                                // 同步置位再起 Task：disabled 到 action 之间有极小窗口，先占住 sending 防连点并发。
+                                guard !sending, resendLeft <= 0 else { return }
+                                sending = true
+                                Task { await sendCode() }
+                            } label: {
+                                Text(sendCodeTitle)
+                                    .font(.ae(size: 12.5, weight: .semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .foregroundStyle(sendLocked ? AE.textSecondary : AE.brandInk)
+                                    .frame(width: 94, height: 50)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(sendLocked ? Color.clear : LK.well.opacity(0.88))
+                                    )
+                            }
+                            .disabled(sendLocked)
+                            .buttonStyle(AevisPressStyle(scale: 0.97))
+                            .accessibilityLabel("获取短信验证码")
+                        }
+                        if !tip.isEmpty { tipRow }
+                        loginButton
+                    }
+                    .padding(16)
+                    .padding(.top, 22)
+                    .glassCard(
+                        cornerRadius: 24,
+                        material: .ultraThinMaterial,
+                        tintOpacity: 0.14,
+                        strokeOpacity: 0.22
+                    )
+
+                    Text("验证码 60 秒内只能发送一次；请勿把验证码告诉他人。")
+                        .font(.ae(size: 12))
+                        .foregroundStyle(AE.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 16)
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 36)
+                .frame(maxWidth: 460)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+    }
+
+    /// 左上角 `‹ 登录`
+    private var backBar: some View {
+        HStack {
+            AEBackPill(title: "登录") { dismiss() }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func inputBar<Content: View>(
+        symbol: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.ae(size: 15))
+                .foregroundStyle(AE.textSecondary)
+                .frame(width: 20)
+            content()
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 50)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LK.well.opacity(0.88))
+        )
+    }
+
+    private var tipRow: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: isGoodTip ? "checkmark.circle" : "exclamationmark.circle")
+                .font(.ae(size: 13, weight: .medium))
+            Text(tip)
+                .font(.ae(size: 13))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(isGoodTip ? LK.ok : LK.bad)
+    }
+
+    private var loginButton: some View {
+        Button {
+            Task { await submit() }
+        } label: {
+            HStack(spacing: 8) {
+                if busy {
+                    ProgressView()
+                        .scaleEffect(0.85)
+                        .tint(canSubmit ? Color.white : AE.textSecondary)
+                }
+                Text("登录")
+                    .font(.ae(size: 16, weight: .semibold))
+            }
+            .foregroundStyle(canSubmit ? Color.white : AE.textSecondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(canSubmit ? LK.accent : AE.accentSoft)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(canSubmit ? Color.clear
+                                              : AE.textSecondary.opacity(0.30),
+                                    lineWidth: 1)
+                    )
+            )
+        }
+        .disabled(!canSubmit)
+        .buttonStyle(AevisPressStyle(scale: 0.99))
+    }
+
+    // MARK: - 行为
+
+    private func sendCode() async {
+        tip = ""
+        let p = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard APIClient.isMainlandPhone(p) else {
+            sending = false
+            tip = "请输入正确的中国大陆手机号（11 位）"
+            return
+        }
+        sending = true
+        defer { sending = false }
+        do {
+            try await APIClient.sendPhoneCode(phone: p, scene: "login")
+            tip = "验证码已发送"
+            await startResendCountdown()
+        } catch {
+            // 保留服务端原话（如「发送太频繁了，X 秒后才能再发」），不走 LoginView.friendly。
+            let msg = error.localizedDescription
+            tip = msg.isEmpty ? "发送失败，请稍后再试" : msg
+            if msg.contains("频繁") || msg.contains("秒") {
+                await startResendCountdown(seconds: retrySeconds(from: msg) ?? 60)
+            }
+        }
+    }
+
+    private func submit() async {
+        tip = ""
+        let p = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard APIClient.isMainlandPhone(p) else {
+            tip = "请输入正确的中国大陆手机号（11 位）"
+            focused = .phone
+            return
+        }
+        guard !code.isEmpty else {
+            tip = "请输入短信验证码"
+            focused = .code
+            return
+        }
+        busy = true
+        do {
+            let r = try await APIClient.loginBySmsCode(phone: p, code: code)
+            // 与手机号密码登录一致：手机号登录不带邮箱，applyLogin 内部会拉 /v1/me 验 token。
+            let ok = await session.applyLogin(token: r.token, email: "")
+            if !ok { tip = "登录失败：账号无效或已失效，请重试" }
+        } catch {
+            // 保留服务端原话（如「验证码不正确或已过期」），不走 LoginView.friendly。
+            let msg = error.localizedDescription
+            tip = msg.isEmpty ? "登录失败，请稍后再试" : msg
+        }
+        busy = false
     }
 }
 

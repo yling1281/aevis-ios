@@ -2566,6 +2566,19 @@ struct APIClient {
         return LoginResult(token: token, uid: json["uid"] as? String ?? "")
     }
 
+    /// 2027-01-01：短信验证码登录（自己的服务器 /v1/auth/sms/login）。
+    static func loginBySmsCode(phone: String, code: String) async throws -> LoginResult {
+        try requireMainlandPhone(phone)
+        let json = try await request(
+            "/v1/auth/sms/login", method: "POST",
+            body: ["phone": phone, "code": code, "device_id": deviceID]
+        )
+        guard let token = json["token"] as? String, !token.isEmpty else {
+            throw APIError.decode((json["msg"] as? String) ?? "没有 token")
+        }
+        return LoginResult(token: token, uid: json["uid"] as? String ?? "")
+    }
+
     /// 登录态绑定 / 更换手机号（验证码由服务端校验）。
     static func bindPhone(phone: String, code: String, token: String) async throws {
         _ = try await request(
