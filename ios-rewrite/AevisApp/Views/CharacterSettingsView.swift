@@ -81,8 +81,9 @@ struct CharacterSettingsView: View {
     /// AI 生图模型（`/v1/llm/models` 的 `data.images[]`）。只在选择 sheet 里单独成组展示；
     /// 服务端没下发这个字段（老服务端）→ 空数组，生图分组整组不出现。
     @State private var imageOptions: [APIClient.LLMImageModel] = []
-    /// 按次额度还剩多少次（`/v1/shop/ds-uses`）。nil = 没拿到，行里不显示。
-    @State private var usesLeft: Int?
+    /// 按次额度（`/v1/shop/ds-uses`）：含 DeepSeek 主池 / Claude 独立池余额 + 模型→池映射。
+    /// nil = 没拿到，行里不显示「剩 N 次」。
+    @State private var usesBalance: APIClient.UsesBalance?
     /// 服务端下发的默认模型 id（2026-12-01：**本地不再写死默认值**）。
     @State private var modelDefaultID: String = ""
     @State private var selectedModelID: String = ""
@@ -1184,10 +1185,14 @@ struct CharacterSettingsView: View {
         }
     }
 
-    /// 「剩 N 次」只对按次计费的模型显示，数字来自按次额度 `/v1/shop/ds-uses`
-    /// （`data.balance.uses_left`，全站共用同一个按次池，所以几行数字相同是正常的）。
+    /// 「剩 N 次」只对按次计费、且确实有次数包的模型显示（数字来自 `/v1/shop/ds-uses`）。
+    /// 按模型选池子：`rule.pools[模型]` 标了独立池的（目前只有 claude-sonnet-4-5 → claude）
+    /// 读 `balance_claude.uses_left`；`rule.models` 里其余模型走 DeepSeek 主池 `balance.uses_left`；
+    /// 不在 `rule.models` 里的按次模型（如 gemini，只扣墨点）没有次数包，不显示。
     private func usesTextFor(_ m: ModelOption) -> (text: String, zero: Bool)? {
-        guard m.group == "per_call", let left = usesLeft else { return nil }
+        guard m.group == "per_call", let b = usesBalance else { return nil }
+        guard b.models.contains(m.id) else { return nil }
+        let left = b.pools[m.id] == "claude" ? b.claudeLeft : b.left
         return ("剩 \(left) 次", left <= 0)
     }
 
@@ -1252,13 +1257,13 @@ struct CharacterSettingsView: View {
         modelLoading = false
     }
 
-    /// 按次额度：`/v1/shop/ds-uses` → `data.balance.uses_left`（App 里已有的封装）。
+    /// 按次额度：`/v1/shop/ds-uses`（App 里已有的封装，含 ds 池 / claude 池 / 模型→池映射）。
     /// 未登录 / 没买过按次包时接口会失败，这时右侧就不显示「剩 N 次」，不写死 0。
     @MainActor
     private func loadUsesLeft() async {
         guard let token = session.token else { return }
         if let b = try? await APIClient.dsUses(token: token) {
-            usesLeft = b.left
+            usesBalance = b
         }
     }
 

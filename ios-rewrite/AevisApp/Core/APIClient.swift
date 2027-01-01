@@ -2253,21 +2253,49 @@ struct APIClient {
         )
     }
 
-    /// 按次余额：`GET /v1/shop/ds-uses` → data.balance.uses_left
+    /// 按次余额：`GET /v1/shop/ds-uses`
+    /// - `balance` → `total / left / used`：DeepSeek 按次主池（`data.balance.uses_*`）
+    /// - `claudeLeft`：Claude 独立按次池（`data.balance_claude.uses_left`），缺字段按 0
+    /// - `pools`：`data.rule.pools`，模型 id → 池名（目前只有 claude-sonnet-4-5 → claude）
+    /// - `models`：`data.rule.models`，能用按次次数的模型全集；不在里面的按次模型没有次数包
+    /// 老服务端没有 `balance_claude` / `rule` 字段时退回安全默认（0 / [:] / []），不报错。
     struct UsesBalance {
         let total: Int
         let left: Int
         let used: Int
+        let claudeLeft: Int
+        let pools: [String: String]
+        let models: [String]
+
+        init(total: Int, left: Int, used: Int,
+             claudeLeft: Int = 0,
+             pools: [String: String] = [:],
+             models: [String] = []) {
+            self.total = total
+            self.left = left
+            self.used = used
+            self.claudeLeft = claudeLeft
+            self.pools = pools
+            self.models = models
+        }
     }
     static func dsUses(token: String) async throws -> UsesBalance {
         let json = try await cacheAndFetch(
             .usesBalance, path: "/v1/shop/ds-uses", scope: cacheScope, ttl: 0, token: token)
         let d = (json["data"] as? [String: Any]) ?? json
         let b = (d["balance"] as? [String: Any]) ?? [:]
+        let cb = (d["balance_claude"] as? [String: Any]) ?? [:]
+        let rule = (d["rule"] as? [String: Any]) ?? [:]
+        let rawPools = (rule["pools"] as? [String: Any]) ?? [:]
+        let pools = rawPools.compactMapValues { $0 as? String }
+        let models = ((rule["models"] as? [Any]) ?? []).compactMap { $0 as? String }
         return UsesBalance(
             total: (b["uses_total"] as? NSNumber)?.intValue ?? 0,
             left: (b["uses_left"] as? NSNumber)?.intValue ?? 0,
-            used: (b["uses_used"] as? NSNumber)?.intValue ?? 0
+            used: (b["uses_used"] as? NSNumber)?.intValue ?? 0,
+            claudeLeft: (cb["uses_left"] as? NSNumber)?.intValue ?? 0,
+            pools: pools,
+            models: models
         )
     }
 
