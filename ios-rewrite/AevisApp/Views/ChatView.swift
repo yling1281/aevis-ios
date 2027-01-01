@@ -304,6 +304,8 @@ struct ChatView: View {
                 GeometryReader { geo in
                     // 列表底边被输入栏盖住多少（正常版式下输入栏占位不浮层 → 0）
                     let coverInset = bottomCoverInset(viewportBottom: geo.frame(in: .global).maxY)
+                    // iPad 自适应：气泡上限基于当前容器宽度，不再按整屏算。
+                    let bubbleMax = Self.bubbleMaxWidth(containerWidth: geo.size.width)
                     ScrollView {
                         LazyVStack(spacing: 10) {
                             // 2026-12-03「Q 弹」：列表插入/删除走同一条弹簧。
@@ -322,7 +324,8 @@ struct ChatView: View {
                                         // 长按气泡菜单（2026-12-16 重做）：挂到 `row` 里**每一颗气泡**上 ——
                                         // 拆行后的多行回复，按哪一行就复制/引用/翻译哪一行；
                                         // 歌卡、图片、语音、邀请卡也走同一个菜单（按消息种类裁剪动作）。
-                                        row(pair.element, popSlot: msgs.count - 1 - pair.offset)
+                                        row(pair.element, popSlot: msgs.count - 1 - pair.offset,
+                                            maxBubbleWidth: bubbleMax)
                                     }
                                     .id(pair.element.id)
                                 }
@@ -588,6 +591,9 @@ struct ChatView: View {
         // 只有膜更薄（AEGlass.veilChat）；改背景请走面板里的「聊天背景」→ 同一个 ThemeSettingsView。
         // 2026-12-12：`ChatBackground()` 收敛成统一的 `.appBackground()`（膜强度都是 0，画面完全一致），
         // 这样 19 个二级页共用一个入口，不再一页一个写法。
+        // iPad 自适应：宽屏下对话内容封顶 860pt 居中，背景图仍铺满整屏；iPhone 不受影响。
+        .frame(maxWidth: 860)
+        .frame(maxWidth: .infinity, alignment: .center)
         .appBackground()
         // 聊天页白膜压得轻：背景图看得清，文字靠气泡承载
         .appBackgroundIntensity(AEGlass.veilChat)
@@ -1760,8 +1766,15 @@ struct ChatView: View {
         return c
     }
 
+    /// 宽屏下气泡最大宽度：iPhone / 窄容器（≤ 500pt）返回 nil 保持原版式；
+    /// iPad 横屏封顶「容器 62% 且 ≤ 560pt」，不会拉到半屏以上、也不会越界。
+    private static func bubbleMaxWidth(containerWidth: CGFloat) -> CGFloat? {
+        guard containerWidth > 500 else { return nil }
+        return min(containerWidth * 0.62, 560)
+    }
+
     @ViewBuilder
-    private func row(_ m: Msg, popSlot: Int = 0) -> some View {
+    private func row(_ m: Msg, popSlot: Int = 0, maxBubbleWidth: CGFloat? = nil) -> some View {
         // 2026-12-31：通话记录由自身方向决定归属——我拨出的当「我方消息」排右侧（右上角、我这边），
         // 对方打来的仍按 assistant 排左侧（左上角、角色头像旁）。
         let mine = m.role == "user" || isOutboundCall(m)
@@ -1789,7 +1802,8 @@ struct ChatView: View {
                         ForEach(Array(lines.enumerated()), id: \.offset) { pair in
                             bubble(m, text: pair.element, mine: mine,
                                    bubbleID: "\(m.id.uuidString)-line-\(pair.offset)",
-                                   popSlot: popSlot + pair.offset)
+                                   popSlot: popSlot + pair.offset,
+                                   maxBubbleWidth: maxBubbleWidth)
                                 .contextMenu {
                                     bubbleActionMenu(for: m, text: pair.element)
                                 }
@@ -1797,7 +1811,8 @@ struct ChatView: View {
                     }
                 } else {
                     bubble(m, text: singleText, mine: mine,
-                           bubbleID: m.id.uuidString, popSlot: popSlot)
+                           bubbleID: m.id.uuidString, popSlot: popSlot,
+                           maxBubbleWidth: maxBubbleWidth)
                         .contextMenu {
                             bubbleActionMenu(for: m, text: singleText)
                         }
@@ -2503,7 +2518,8 @@ struct ChatView: View {
     /// 单个气泡视图。bubbleID 对普通消息是 msgUUID，对拆行是 msgUUID-line-N。
     @ViewBuilder
     private func bubble(_ m: Msg, text: String, mine: Bool,
-                        bubbleID: String, popSlot: Int) -> some View {
+                        bubbleID: String, popSlot: Int,
+                        maxBubbleWidth: CGFloat? = nil) -> some View {
         if m.isVoice {
             // 语音条（2026-12-14）：点一下播放 / 暂停；文件丢了给一句 toast，不假装能播。
             VoiceBubble(message: m, mine: mine, fontSize: fontSize) {
@@ -2573,6 +2589,9 @@ struct ChatView: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: bubbleRadius, style: .continuous))
+                // iPad 宽屏下封顶气泡宽度（nil = iPhone 原样，不挂约束）；
+                // 对齐方向跟随消息归属，右侧我方 / 左侧对方。
+                .frame(maxWidth: maxBubbleWidth, alignment: mine ? .trailing : .leading)
                 .overlay(alignment: .topTrailing) {
                     if !bubbleAccessory.isEmpty {
                         Text(bubbleAccessory)

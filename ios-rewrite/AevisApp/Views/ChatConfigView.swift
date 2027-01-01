@@ -516,6 +516,8 @@ struct ChatConfigView: View {
             Spacer(minLength: 0)
         }
         .padding(20)
+        // iPad 自适应：取色 sheet 内容封顶 560pt；iPhone 不受影响。
+        .frame(maxWidth: 560)
         .presentationDetents([.height(260)])
         .presentationDragIndicator(.visible)
     }

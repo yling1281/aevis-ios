@@ -64,6 +64,9 @@ struct ChatListView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 32)
+                // iPad 自适应：宽屏下会话列表封顶 860pt 居中；iPhone 不受影响。
+                .frame(maxWidth: 860)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
             .background(Color.clear)   // 背景统一由 MainTabView 最底层提供
             // 2026-12-12：NavigationStack 的宿主底色会挡住根层那张图，这里自己再垫一份

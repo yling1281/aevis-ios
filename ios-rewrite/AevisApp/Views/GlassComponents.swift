@@ -630,7 +630,8 @@ private struct PhoneCanvasModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         GeometryReader { geo in
-            let screen = UIScreen.main.bounds.size
+            // iPad 自适应：宽度一律取容器（GeometryReader），不再按整块屏幕算。
+            let screen = geo.size
 
             if isPhone {
                 // iPhone：宽度硬封顶到屏幕物理宽。
@@ -703,8 +704,9 @@ struct AEBackPill: View {
 
     private var isDark: Bool { scheme == .dark }
 
-    /// 文字最长宽度：屏宽 60%（再长就截断，胶囊不会被标题撑到整行）。
-    private var maxTextWidth: CGFloat { UIScreen.main.bounds.width * 0.6 }
+    /// 文字最长宽度：iPhone 维持原「屏宽 × 0.6」（全系 ≤ 264pt，不受 280 上限影响）；
+    /// iPad 上封顶 280pt，避免返回胶囊跟着宽容器拉到半屏长。
+    private var maxTextWidth: CGFloat { min(UIScreen.main.bounds.width * 0.6, 280) }
 
     var body: some View {
         Button(action: action) {
@@ -794,7 +796,8 @@ struct AEBackPillTwoLine: View {
     /// 2026-12-14：顶栏右侧从**两颗**按钮减到一颗（狗头已删），横向多出 48pt，
     /// 0.46 → 0.55 —— 名字能多显示两三个字，320pt 的 SE 上也仍然塞得下
     /// （胶囊约 0.55×320 + 箭头/边距 ≈ 204，按钮区 40 + 左右 28 < 320）。
-    private var maxTextWidth: CGFloat { UIScreen.main.bounds.width * 0.55 }
+    /// iPhone 维持原「屏宽 × 0.55」（全系 ≤ 242pt，不受 260 上限影响）；iPad 封顶 260pt。
+    private var maxTextWidth: CGFloat { min(UIScreen.main.bounds.width * 0.55, 260) }
 
     /// 箭头占位宽度 / 箭头与文字间距 —— 副标题的缩进直接由这两个数算，
     /// 不靠字面量猜，改了这里两行永远对齐。

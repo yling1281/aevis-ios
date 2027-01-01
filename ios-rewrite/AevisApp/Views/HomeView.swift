@@ -99,6 +99,10 @@ struct HomeView: View {
                 .padding(.top, 12)
                 // 底部留 TabBar 高度 + 安全区
                 .padding(.bottom, 96)
+                // iPad 自适应：宽屏下内容封顶 820pt 居中，背景仍铺满整屏；
+                // iPhone 宽度远小于 820，这一行不改变任何数值。
+                .frame(maxWidth: 820)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
             // 铺 AppBackground：ScrollView 自身透明，卡片都是玻璃材质，背景能透上来
             //

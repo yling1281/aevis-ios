@@ -22,6 +22,9 @@ struct MainTabView: View {
     @EnvironmentObject private var session: Session
     /// 2026-12-12 暗色修复：导航栏底色要分模式（深色用磨砂，不再糊 97% 纸色）。
     @Environment(\.colorScheme) private var scheme
+    /// iPad 自适应（2026-12-30）：按尺寸类分支 —— regular 走侧栏 + 详情双栏（隐藏胶囊 Dock），
+    /// compact 保持原 TabView + 胶囊 Dock，iPhone 竖屏一字不动。
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// 功能开关（2026-12-01）：服务端一改，这一层要**立刻**重绘。
     /// `AevisHosts` 是纯 static 没有 `objectWillChange`，靠 `featuresTick` 这个信号驱动。
     @ObservedObject private var gate = AppGate.shared
@@ -59,59 +62,13 @@ struct MainTabView: View {
         ZStack {
         // 背景已上移到 `AevisApp.root` 的 `AppBackgroundHost`（2026-11-25）：
         // 全 App 只有一份背景，登录页 / 全屏页也统一。这里不再自铺，避免同一张图解码两次。
-        TabView(selection: $selected) {
-            HomeView(
-                // 功能入口按服务端开关开放；默认全关是预期行为。
-                // 传 nil 后 HomeView 内部的兜底弹层也不会被触发（入口格已隐藏）。
-                onShop: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 0; showShop = true } : nil,
-                onMember: AevisHosts.featureEnabled("member") ? { showMember = true } : nil,
-                // 2026-12-03 用户反对「用量提升」跳会员页：改成跳**商城的额度分类**（tab 3）。
-                onBuyQuota: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 0; showShop = true } : nil,
-                onPerUse: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 2; showShop = true } : nil,
-                onPlaza: (AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")) ? { tab in
-                    plazaTab = tab
-                    withAnimation(AEMotion.pageAnimation) { showPlaza = true }
-                } : nil
-            )
-                .toolbar(.hidden, for: .tabBar)
-                .modifier(ClearTabBarBackground())
-                .tabItem { Label("主页", systemImage: "house.fill") }
-                .tag(0)
-
-            // 聊天 tab 受 `features.chat` 管（2026-12-01「开关即时生效」）。
-            // TabView 的 tag 不要求连续：关掉中间这个后，剩下 0 / 2 仍然正常工作。
-            // 开关变化时 `onChange(gate.featuresTick)` 会把 `selected` 从已隐藏的 1 拨回 0。
-            if AevisHosts.featureEnabled("chat") {
-                ChatListView()
-                    .toolbar(.hidden, for: .tabBar)
-                    .modifier(ClearTabBarBackground())
-                    .tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right.fill") }
-                    .tag(1)
-            }
-
-            SettingsView()
-                .toolbar(.hidden, for: .tabBar)
-                .modifier(ClearTabBarBackground())
-                .tabItem { Label("设置", systemImage: "gearshape.fill") }
-                .tag(2)
+        // iPad 自适应：整页覆盖层（商城 / 会员 / 广场 / 活动 / 通话）留在最外层 ZStack，
+        // 与下面的导航分支并列，深链 / 开关拦截 / 推送路径两种尺寸类下完全一致。
+        if sizeClass == .regular {
+            ipadSplitView
+        } else {
+            compactTabView
         }
-        // 2026-12-06 用户要求：iOS 18/26/27 都要「胶囊 Dock」。
-        // 系统 tab bar 只有 iOS 26+ 才是 Liquid Glass 胶囊，18 及以前是平板一条；
-        // 所以这里把系统 bar 整个藏掉，自绘一个浮动胶囊，全版本一致。
-        .toolbar(.hidden, for: .tabBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // 2026-12-06：进二级页/详情页时 Dock 要收起来，不能浮在内容上
-            if !dockHidden { capsuleDock.transition(.move(edge: .bottom).combined(with: .opacity)) }
-        }
-        .onPreferenceChange(CapsuleDockHiddenKey.self) { hidden in
-            if dockHidden != hidden {
-                withAnimation(.easeInOut(duration: 0.18)) { dockHidden = hidden }
-            }
-        }
-        .tint(AE.accent)   // 选中项跟随品牌墨靛蓝（深色模式自动提亮，不用固定 accentDeep）
-        // 2026-12-05 用户报「往上滑顶部变透明」：导航栏同样强制可见 + 纸色底。
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarBackground(navigationBarFill, for: .navigationBar)
 
         // MARK: 整页二级页（2026-12-12 转场统一）
         // 口径：**进页面 = 从右往左**，**开面板 = 从下往上**。
@@ -187,6 +144,12 @@ struct MainTabView: View {
         .animation(AEMotion.pageAnimation, value: showShop)
         .animation(AEMotion.pageAnimation, value: showMember)
         .animation(AEMotion.pageAnimation, value: showActivity)
+        // 二级页收起 Dock 的偏好由外层统一接收：compact 用来收胶囊，regular 下无 Dock 也保持无副作用。
+        .onPreferenceChange(CapsuleDockHiddenKey.self) { hidden in
+            if dockHidden != hidden {
+                withAnimation(.easeInOut(duration: 0.18)) { dockHidden = hidden }
+            }
+        }
         // 2026-12-06：上一版出现「两个 Dock」——TabView 上的 toolbar(.hidden) 不生效。
         // 用 UIKit 外观直接把系统 tab bar 藏掉，双 Dock 立刻消失。
         .onAppear {
@@ -232,6 +195,116 @@ struct MainTabView: View {
             withAnimation(AEMotion.pageAnimation) { showPlaza = true }
         }
     }
+    // MARK: - 尺寸类分支（2026-12-30 iPad 横竖屏自适应）
+
+    /// 主页内容：compact 的 TabView 与 regular 的侧栏详情共用同一份入口回调，避免两边行为分叉。
+    private var homeTab: some View {
+        HomeView(
+            // 功能入口按服务端开关开放；默认全关是预期行为。
+            // 传 nil 后 HomeView 内部的兜底弹层也不会被触发（入口格已隐藏）。
+            onShop: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 0; showShop = true } : nil,
+            onMember: AevisHosts.featureEnabled("member") ? { showMember = true } : nil,
+            // 2026-12-03 用户反对「用量提升」跳会员页：改成跳**商城的额度分类**（tab 3）。
+            onBuyQuota: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 0; showShop = true } : nil,
+            onPerUse: AevisHosts.featureEnabled("shop") ? { shopInitialTab = 2; showShop = true } : nil,
+            onPlaza: (AevisHosts.featureEnabled("plaza") || AevisHosts.featureEnabled("stickers")) ? { tab in
+                plazaTab = tab
+                withAnimation(AEMotion.pageAnimation) { showPlaza = true }
+            } : nil
+        )
+    }
+
+    /// iPhone 以及小屏 iPad 竖屏：原有 3 tab + 自绘浮动胶囊 Dock，一字不改。
+    private var compactTabView: some View {
+        TabView(selection: $selected) {
+            homeTab
+                .toolbar(.hidden, for: .tabBar)
+                .modifier(ClearTabBarBackground())
+                .tabItem { Label("主页", systemImage: "house.fill") }
+                .tag(0)
+
+            // 聊天 tab 受 `features.chat` 管（2026-12-01「开关即时生效」）。
+            // TabView 的 tag 不要求连续：关掉中间这个后，剩下 0 / 2 仍然正常工作。
+            // 开关变化时 `onChange(gate.featuresTick)` 会把 `selected` 从已隐藏的 1 拨回 0。
+            if AevisHosts.featureEnabled("chat") {
+                ChatListView()
+                    .toolbar(.hidden, for: .tabBar)
+                    .modifier(ClearTabBarBackground())
+                    .tabItem { Label("聊天", systemImage: "bubble.left.and.bubble.right.fill") }
+                    .tag(1)
+            }
+
+            SettingsView()
+                .toolbar(.hidden, for: .tabBar)
+                .modifier(ClearTabBarBackground())
+                .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                .tag(2)
+        }
+        // 2026-12-06 用户要求：iOS 18/26/27 都要「胶囊 Dock」。
+        // 系统 tab bar 只有 iOS 26+ 才是 Liquid Glass 胶囊，18 及以前是平板一条；
+        // 所以这里把系统 bar 整个藏掉，自绘一个浮动胶囊，全版本一致。
+        .toolbar(.hidden, for: .tabBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // 2026-12-06：进二级页/详情页时 Dock 要收起来，不能浮在内容上
+            if !dockHidden { capsuleDock.transition(.move(edge: .bottom).combined(with: .opacity)) }
+        }
+        .tint(AE.accent)   // 选中项跟随品牌墨靛蓝（深色模式自动提亮，不用固定 accentDeep）
+        // 2026-12-05 用户报「往上滑顶部变透明」：导航栏同样强制可见 + 纸色底。
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(navigationBarFill, for: .navigationBar)
+    }
+
+    /// iPad（横屏与竖屏 regular）：侧栏 + 详情双栏。
+    /// 底部胶囊 Dock 在这一分支**绝不渲染**，避免与侧栏重复；`dockHidden` 偏好仍由外层接收，
+    /// 二级页调用 `.hidesCapsuleDock()` 不会因此失效。
+    private var ipadSplitView: some View {
+        NavigationSplitView {
+            ipadSidebar
+        } detail: {
+            ipadDetail
+        }
+        .navigationSplitViewStyle(.balanced)
+        .tint(AE.accent)
+    }
+
+    private var ipadSidebar: some View {
+        List(selection: $selected) {
+            Section {
+                // 侧栏复用 dockItems：聊天项同样受 AevisHosts.featureEnabled("chat") 管。
+                ForEach(dockItems) { item in
+                    Label(item.title, systemImage: item.icon)
+                        .tag(item.id)
+                        .font(.ae(size: 15, weight: selected == item.id ? .semibold : .medium))
+                        .foregroundStyle(selected == item.id ? AE.accent : AE.textPrimary)
+                        .listRowBackground(
+                            selected == item.id ? AE.accent.opacity(0.14) : Color.clear
+                        )
+                }
+            } header: {
+                Text("AEVIS")
+                    .font(.ae(size: 12, weight: .semibold))
+                    .foregroundStyle(AE.textSecondary)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("AEVIS")
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarBackground(navigationBarFill, for: .navigationBar)
+        .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
+    }
+
+    @ViewBuilder
+    private var ipadDetail: some View {
+        switch selected {
+        case 1 where AevisHosts.featureEnabled("chat"):
+            ChatListView()
+        case 2:
+            SettingsView()
+        default:
+            homeTab
+        }
+    }
+
     // MARK: - 导航栏底色（2026-12-12 暗色修复）
 
     /// 导航栏底：**浅色一字未改**（纸色 0.97，实测与照片落差 1.37:1，看着正常）。

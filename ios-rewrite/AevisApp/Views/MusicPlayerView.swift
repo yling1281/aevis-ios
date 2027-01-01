@@ -167,6 +167,8 @@ struct MusicPlayerView: View {
             }
         }
         .animation(pageSwitchAnimation, value: showNeteaseContent)
+        // iPad 自适应：宽屏下播放页封顶 960pt 居中，底色仍铺满整屏；iPhone 不受影响。
+        .frame(maxWidth: 960)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
         // 2026-12-13 三改：**撤掉 `phoneCanvas()`**（原来这里和 MusicView 各套了一层）。

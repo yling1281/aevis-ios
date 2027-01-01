@@ -129,6 +129,9 @@ struct SettingsView: View {
                 .padding(.top, 10)
                 // 原生 TabView 已把底栏安全区让出来，这里只留一点呼吸感
                 .padding(.bottom, 56)
+                // iPad 自适应：宽屏下设置分组封顶 820pt 居中；iPhone 不受影响。
+                .frame(maxWidth: 820)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
             // 铺 AppBackground：ScrollView 自身透明，卡片都是玻璃材质，背景能透上来
             .background(Color.clear)

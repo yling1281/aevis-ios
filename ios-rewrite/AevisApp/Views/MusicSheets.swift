@@ -433,7 +433,8 @@ extension View {
     func musicDarkSheet() -> some View {
         ZStack {
             Color.hex(0x13131A).ignoresSafeArea()
-            self
+            // iPad 自适应：内容封顶 720pt 居中，深色底仍铺满 sheet；iPhone 不受影响。
+            self.frame(maxWidth: 720)
         }
         .environment(\.colorScheme, .dark)
         .presentationDetents([.large])
@@ -2410,7 +2411,8 @@ extension View {
     func musicLoginSheet() -> some View {
         ZStack {
             Color.adaptive(dark: AE.bgDark, light: AE.bgLight).ignoresSafeArea()
-            self
+            // iPad 自适应：内容封顶 720pt 居中；iPhone 不受影响。
+            self.frame(maxWidth: 720)
         }
         .environment(\.colorScheme, .light)
         .presentationDetents([.large])

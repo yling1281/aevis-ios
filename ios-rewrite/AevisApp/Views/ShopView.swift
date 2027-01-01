@@ -192,10 +192,14 @@ struct ShopView: View {
                     .transition(.opacity)
             }
         }
+        // iPad 自适应：宽屏下商城内容封顶 900pt 居中，背景仍铺满整屏；
+        // iPhone 宽度远小于 900，观感一字不变。
+        .frame(maxWidth: 900)
+        .frame(maxWidth: .infinity, alignment: .center)
         .background(AppBackground())
         // 底部固定支付栏（2026-11-25）：按钮**不跟着滚**，永远贴底。
         // 用 safeAreaInset 而不是把按钮塞进 ScrollView —— 塞进去滚两屏就找不到了。
-        .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar.frame(maxWidth: 900) }
         // 2026-12-12 用户：「商城点击返回页做不了」+ 没手势。整屏跟手右滑返回，
         // 位移加在 `safeAreaInset` 之后 → 底部支付栏也一起跟着走，不是只有内容区动。
         // 2026-12-14：**保留** —— 商城是「同层 ZStack 整页覆盖」，不在 NavigationStack 里，

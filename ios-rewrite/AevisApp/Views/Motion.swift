@@ -123,7 +123,8 @@ struct AEScreenSwipeBack: ViewModifier {
     /// 本次手势已做过轴判定（无论锁成横还是放弃）。
     @State private var decided = false
 
-    private var width: CGFloat { UIScreen.main.bounds.width }
+    // iPad 自适应：返回阈值与滑出距离按**当前容器宽度**算，不再取整块屏幕宽。
+    // iPhone 全屏页下 geo.size.width == UIScreen.main.bounds.width，数值一字不变。
 
     /// 跟手阶段**必须无动画**，否则每帧都在插值 → 手指后面拖一条残影（像橡皮筋拖影）。
     private func follow(_ x: CGFloat) {
@@ -135,10 +136,12 @@ struct AEScreenSwipeBack: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if enabled {
-                content
-                    // 整屏位移：这才是「整个界面跟着手指走」。
-                    .offset(x: dx)
-                    .simultaneousGesture(dragGesture)
+                GeometryReader { geo in
+                    content
+                        // 整屏位移：这才是「整个界面跟着手指走」。
+                        .offset(x: dx)
+                        .simultaneousGesture(dragGesture(containerWidth: geo.size.width))
+                }
             } else {
                 // ⚠️ `enabled == false` 时**这条手势压根不挂**（不是靠 guard 空转）：
                 //    NavigationStack push 进来的页面要交给系统 interactive pop，
@@ -150,7 +153,7 @@ struct AEScreenSwipeBack: ViewModifier {
     }
 
     /// 整屏跟手右滑的手势本体（拆出来只为能按 `enabled` 整条挂/不挂）。
-    private var dragGesture: some Gesture {
+    private func dragGesture(containerWidth width: CGFloat) -> some Gesture {
         // `coordinateSpace: .global` 不能省：默认 `.local` 是「跟着位移的这个视图自己的坐标系」，
         // 视图 1:1 跟着手指走时，手指在该坐标系里的位置几乎不变 → 算出来的 translation 会被
         // 自己的位移抵消，实测变成「半速跟手」（页面比手指慢一半，看着还是不像整屏在动）。

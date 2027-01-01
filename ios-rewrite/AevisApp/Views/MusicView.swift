@@ -842,7 +842,8 @@ struct AEEdgeSwipeBack: ViewModifier {
     /// 本次手势已锁定为横向
     @State private var locked = false
 
-    private var width: CGFloat { UIScreen.main.bounds.width }
+    // iPad 自适应：退场位移取容器宽度（GeometryReader），不再按整块屏幕宽度算；
+    // iPhone 全屏页下 geo.size.width 与原 UIScreen.main.bounds.width 一致。
 
     /// 跟手阶段必须无动画，否则每帧插值 → 手指后面拖残影
     private func follow(_ x: CGFloat) {
@@ -852,45 +853,47 @@ struct AEEdgeSwipeBack: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .offset(x: dx)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                    .onChanged { v in
-                        guard enabled else { return }
-                        // ① 不是边缘起手 → 完全不接管（内部滚动 / 点击都不受影响）
-                        guard v.startLocation.x <= edge else { return }
+        GeometryReader { geo in
+            content
+                .offset(x: dx)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                        .onChanged { v in
+                            guard enabled else { return }
+                            // ① 不是边缘起手 → 完全不接管（内部滚动 / 点击都不受影响）
+                            guard v.startLocation.x <= edge else { return }
 
-                        if !decided {
-                            guard abs(v.translation.width) + abs(v.translation.height) >= 10 else { return }
-                            decided = true
-                            // ② 轴锁：水平要压过纵向 2 倍；否则本次手势判给 ScrollView
-                            locked = abs(v.translation.width) > abs(v.translation.height) * 2
-                            if !locked { return }
+                            if !decided {
+                                guard abs(v.translation.width) + abs(v.translation.height) >= 10 else { return }
+                                decided = true
+                                // ② 轴锁：水平要压过纵向 2 倍；否则本次手势判给 ScrollView
+                                locked = abs(v.translation.width) > abs(v.translation.height) * 2
+                                if !locked { return }
+                            }
+                            guard locked else { return }
+
+                            let tx = v.translation.width
+                            // 右滑 1:1 跟手，左滑只给 0.12 的橡皮筋
+                            follow(tx >= 0 ? tx : tx * 0.12)
                         }
-                        guard locked else { return }
+                        .onEnded { v in
+                            guard enabled else { return }
+                            let wasLocked = decided && locked
+                            decided = false
+                            locked = false
+                            guard wasLocked else { return }
 
-                        let tx = v.translation.width
-                        // 右滑 1:1 跟手，左滑只给 0.12 的橡皮筋
-                        follow(tx >= 0 ? tx : tx * 0.12)
-                    }
-                    .onEnded { v in
-                        guard enabled else { return }
-                        let wasLocked = decided && locked
-                        decided = false
-                        locked = false
-                        guard wasLocked else { return }
-
-                        let tx = v.translation.width
-                        let predicted = v.predictedEndTranslation.width
-                        if tx > threshold || predicted > threshold * 1.6 {
-                            withAnimation(.easeOut(duration: 0.18)) { dx = width }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { onClose() }
-                        } else {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) { dx = 0 }
+                            let tx = v.translation.width
+                            let predicted = v.predictedEndTranslation.width
+                            if tx > threshold || predicted > threshold * 1.6 {
+                                withAnimation(.easeOut(duration: 0.18)) { dx = geo.size.width }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { onClose() }
+                            } else {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) { dx = 0 }
+                            }
                         }
-                    }
-            )
+                )
+        }
     }
 }
 
@@ -1085,6 +1088,8 @@ struct MusicCloudBrowser: View {
 
             if player.song != nil { miniBar }
         }
+        // iPad 自适应：宽屏下音乐内容封顶 960pt 居中，背景仍铺满整屏；iPhone 不受影响。
+        .frame(maxWidth: 960)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background { AppBackground().ignoresSafeArea() }
         // 2026-12-13 三改：**撤掉 `phoneCanvas()`**。

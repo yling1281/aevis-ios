@@ -804,6 +804,8 @@ struct CharacterSettingsView: View {
                 }
             }
         }
+        // iPad 自适应：sheet 内容封顶 680pt；iPhone 不受影响。
+        .frame(maxWidth: 680)
         .presentationDetents([.medium, .large])
         .glassSheetBackground()
     }
@@ -954,6 +956,8 @@ struct CharacterSettingsView: View {
                 }
             }
         }
+        // iPad 自适应：sheet 内容封顶 680pt；iPhone 不受影响。
+        .frame(maxWidth: 680)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .glassSheetBackground()
