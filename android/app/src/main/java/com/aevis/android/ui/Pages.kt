@@ -844,7 +844,7 @@ fun MallScreen(
                 shopPay = null
                 val msg = when (k) {
                     "quota" -> tr("聊天额度已到账 · ") + qty
-                    "uses" -> tr("DeepSeek 按次次数已到账")
+                    "uses" -> tr("按次次数已到账")
                     else -> tr("已到账 ") + qty
                 }
                 Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -1477,7 +1477,7 @@ internal fun PerCallSection(
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     Column(Modifier.padding(horizontal = V2.gutter)) {
-        Text(tr("DeepSeek 按次"), fontSize = V2.sub, fontWeight = FontWeight.SemiBold, color = ink)
+        Text(tr("按次包"), fontSize = V2.sub, fontWeight = FontWeight.SemiBold, color = ink)
         Spacer(Modifier.height(4.dp))
         Text(
             tr("默认 100 次起卖 · 即用即扣，所有价格明面展示"),
@@ -1500,9 +1500,11 @@ internal fun PerCallSection(
                         Modifier.padding(start = 78.dp), thickness = 0.5.dp,
                         color = ink.copy(alpha = 0.07f)
                     )
-                    val times = if (p.uses > 0) "${p.uses} 次"
+                    // 2027-01-01：按次包不再只有 DeepSeek —— 行标题直接用服务端 title（D老师/德克士/双子星 各自的名字）
+                    val times = if (p.title.isNotBlank()) p.title
+                                else if (p.uses > 0) "${p.uses} 次"
                                 else if (p.usesPerYuan > 0) "${p.usesPerYuan} 次 / 元"
-                                else p.title
+                                else "按次包"
                     Row(
                         Modifier.fillMaxWidth()
                             // 2026-12-27：点整行 = 直接下单 → 全屏收银台，跟会员卡一致
@@ -1514,7 +1516,8 @@ internal fun PerCallSection(
                             Text(times, fontSize = V2.body, fontWeight = FontWeight.Medium)
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                tr("即用即扣 · 100 次起卖"),
+                                p.benefits.firstOrNull()?.takeIf { it.isNotBlank() }
+                                    ?: tr("即用即扣 · 次数用完前不过期"),
                                 fontSize = V2.micro, color = ink.copy(alpha = 0.4f)
                             )
                         }
