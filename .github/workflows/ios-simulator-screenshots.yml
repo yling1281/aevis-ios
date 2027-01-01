@@ -45,7 +45,7 @@ on:
     tags: [ 'simshots-*' ]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   screenshots:
@@ -467,3 +467,33 @@ jobs:
           name: ios-simulator-screenshots-${{ github.run_number }}
           path: screenshots
           if-no-files-found: error
+
+      # 产物 zip 需要 GitHub 登录态下载；同步推到 simshots 分支，
+      # 让 raw.githubusercontent.com 直接可取真模拟器 PNG（公开仓库免鉴权）。
+      - name: Publish screenshots to simshots branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eux
+          shopt -s nullglob
+          PNGS=("$SHOTS"/*.png)
+          test "${#PNGS[@]}" -ge 1 || { echo "::warning::无 PNG，跳过分支发布"; exit 0; }
+          TMPD=$(mktemp -d)
+          git clone --depth 1 --branch simshots "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$TMPD" 2>/dev/null || {
+            git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$TMPD"
+            git -C "$TMPD" checkout --orphan simshots
+            git -C "$TMPD" rm -rf . >/dev/null 2>&1 || true
+          }
+          DEST="$TMPD/run-${{ github.run_number }}"
+          mkdir -p "$DEST"
+          cp "$SHOTS"/*.png "$DEST"/
+          cp "$SHOTS"/manifest.txt "$DEST"/ 2>/dev/null || true
+          git -C "$TMPD" config user.name "github-actions[bot]"
+          git -C "$TMPD" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$TMPD" add .
+          git -C "$TMPD" commit -m "simshots: run ${{ github.run_number }} (${{ github.sha }})" || true
+          git -C "$TMPD" push origin HEAD:simshots
+          for f in "$SHOTS"/*.png; do
+            echo "::notice::SIMSHOT_URL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/simshots/run-${{ github.run_number }}/$(basename "$f")"
+          done
