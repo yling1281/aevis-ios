@@ -172,12 +172,36 @@ jobs:
               | head -1
           }
 
+          # 优先复用 runner 上已经 Booted 的现成模拟器，不重新 boot。
+          pick_booted_sim() {
+            xcrun simctl list devices available \
+              | grep -E "$1" \
+              | grep '(Booted)' \
+              | sed -nE 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/p' \
+              | head -1
+          }
+
           boot_install_launch() {
-            local udid="$1" app="$2"
+            local udid="$1" app="$2" i booted=0
             test -n "$udid" || { echo "::error::模拟器 UDID 为空"; return 1; }
-            xcrun simctl boot "$udid" >/dev/null 2>&1 || true   # 已 boot 时返回非零属正常
-            xcrun simctl bootstatus "$udid" -b
-            open -a Simulator --args -CurrentDeviceUDID "$udid" >/dev/null 2>&1 || open -a Simulator >/dev/null 2>&1 || true
+            if xcrun simctl list devices | grep -F "$udid" | grep -q '(Booted)'; then
+              booted=1
+              echo "::notice::复用已启动的现成模拟器: $udid"
+            else
+              xcrun simctl boot "$udid" >/dev/null 2>&1 || true   # 已 boot 时返回非零属正常
+              # 不用 open -a Simulator（runner 上会卡住前台激活）；simctl 无头即可安装/启动/截图。
+              # bootstatus -b 偶尔在 CI 上不返回，改为「后台等 + 轮询 Booted 状态」60s 兜底。
+              xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 &
+              local bpid=$!
+              for i in $(seq 1 60); do
+                if xcrun simctl list devices | grep -F "$udid" | grep -q '(Booted)'; then
+                  booted=1; kill "$bpid" 2>/dev/null || true; break
+                fi
+                sleep 1
+              done
+              kill "$bpid" 2>/dev/null || true
+            fi
+            test "$booted" -eq 1 || { echo "::error::模拟器 120s 内未进入 Booted: $udid"; xcrun simctl list devices available; return 1; }
             xcrun simctl install "$udid" "$app"
             xcrun simctl launch "$udid" com.aevis.ios >/dev/null
             echo "::notice::simulator booted & launched: $udid (com.aevis.ios)"
@@ -286,13 +310,16 @@ jobs:
         run: |
           set -ex
           . "$RUNNER_TEMP/simshot_helpers.sh"
-          if [ "$SIM_DEVICE" = "auto" ]; then
-            DEV=$(pick_sim 'iPhone (17|16|15|14) Pro \(' || true)
-          else
-            DEV=$(pick_sim "${SIM_DEVICE} \(" || true)
+          DEV=$(pick_booted_sim 'iPhone \(' || true)   # 直接复用现成已启动的 iPhone
+          if [ -z "$DEV" ]; then
+            if [ "$SIM_DEVICE" = "auto" ]; then
+              DEV=$(pick_sim 'iPhone (17|16|15|14) Pro \(' || true)
+            else
+              DEV=$(pick_sim "${SIM_DEVICE} \(" || true)
+            fi
+            DEV="${DEV:-$(pick_sim 'iPhone (17|16|15|14) Pro \(' || true)}"
+            DEV="${DEV:-$(pick_sim 'iPhone \(' || true)}"
           fi
-          DEV="${DEV:-$(pick_sim 'iPhone (17|16|15|14) Pro \(' || true)}"
-          DEV="${DEV:-$(pick_sim 'iPhone \(' || true)}"
           test -n "$DEV" || { echo "::error::没有可用的 iPhone 模拟器"; xcrun simctl list devices available; exit 1; }
           echo "::notice::选用 iPhone 模拟器 UDID=$DEV (请求=$SIM_DEVICE)"
           boot_install_launch "$DEV" "$APP"
@@ -342,7 +369,8 @@ jobs:
         run: |
           set -ex
           . "$RUNNER_TEMP/simshot_helpers.sh"
-          IPAD=$(pick_sim 'iPad Pro 11-inch' || true)
+          IPAD=$(pick_booted_sim 'iPad \(' || true)    # 直接复用现成已启动的 iPad
+          IPAD="${IPAD:-$(pick_sim 'iPad Pro 11-inch' || true)}"
           IPAD="${IPAD:-$(pick_sim 'iPad Pro \(' || true)}"
           IPAD="${IPAD:-$(pick_sim 'iPad \(' || true)}"
           test -n "$IPAD" || { echo "::error::没有可用的 iPad 模拟器"; xcrun simctl list devices available; exit 1; }
