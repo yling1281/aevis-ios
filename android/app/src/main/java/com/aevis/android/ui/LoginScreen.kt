@@ -83,6 +83,7 @@ fun LoginScreen(onDone: () -> Unit) {
     var note by remember { mutableStateOf<String?>(null) }
     var noteBad by remember { mutableStateOf(false) }
     var showRegister by remember { mutableStateOf(false) }
+    var showSmsLogin by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var legal by remember { mutableStateOf<String?>(null) }
     val qqAllowed = remember { SdkConsent.allowed(ctx, SdkConsent.QQ_LOGIN) }
@@ -195,17 +196,17 @@ fun LoginScreen(onDone: () -> Unit) {
         openAuth("https://aevis.app.workbuddy.host/login.html?sharecode=5UDCJIXNTF&platform=android")
     }
 
-    /** 2027-01-01：手机短信验证码登录（云授权，登录页直接落到「手机登录」tab）。*/
-    fun gateSmsLogin() {
-        if (working) return
+    /** 2027-01-01：手机短信验证码登录（前置检查：必须已勾选协议）；通过后进 App 内短信登录页。*/
+    fun gateSmsLogin(): Boolean {
+        if (working) return false
         if (!agreed) {
             note = "请先阅读并同意用户协议和隐私政策。"
             noteBad = true
-            return
+            return false
         }
         note = null
         noteBad = false
-        openAuth("https://aevis.app.workbuddy.host/login.html?sharecode=5UDCJIXNTF&platform=android&tab=phone")
+        return true
     }
 
     val sendStep = mode == LoginMode.Code && !codeSent
@@ -265,6 +266,7 @@ fun LoginScreen(onDone: () -> Unit) {
         showHelp -> "help"
         showReset -> "reset"
         showRegister -> "register"
+        showSmsLogin -> "sms"
         else -> "login"
     }
     // 2026-12-19 系统返回：二级页（帮助/注册/找回/协议）先返回上一层，不再无反应
@@ -274,6 +276,7 @@ fun LoginScreen(onDone: () -> Unit) {
             "help" -> showHelp = false
             "reset" -> showReset = false
             "register" -> showRegister = false
+            "sms" -> showSmsLogin = false
             else -> { /* login 根页：不拦系统返回 */ }
         }
     }
@@ -314,6 +317,9 @@ fun LoginScreen(onDone: () -> Unit) {
             }
             "register" -> AuthNavPage {
                 RegisterScreen(onBack = { showRegister = false }, onDone = onDone)
+            }
+            "sms" -> AuthNavPage {
+                SmsLoginScreen(onBack = { showSmsLogin = false }, onDone = onDone)
             }
             else -> AuthNavPage {
                 Column(
@@ -448,7 +454,7 @@ fun LoginScreen(onDone: () -> Unit) {
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    tr("微信扫码（云授权）"),
+                    tr("微信登录"),
                     fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = ink
                 )
             }
@@ -462,7 +468,7 @@ fun LoginScreen(onDone: () -> Unit) {
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surface)
                 .border(1.dp, loginHairline(), RoundedCornerShape(14.dp))
-                .tapable(enabled = !working) { gateSmsLogin() },
+                .tapable(enabled = !working) { if (gateSmsLogin()) showSmsLogin = true },
             contentAlignment = Alignment.Center
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

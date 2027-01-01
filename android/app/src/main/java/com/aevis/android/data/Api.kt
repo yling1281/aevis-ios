@@ -363,6 +363,11 @@ object Api {
         auth("/v1/auth/login/phone",
              JSONObject().put("phone", phone.trim()).put("password", password), phone.trim())
 
+    /** 2027-01-01：短信验证码登录（自己的服务器 /v1/auth/sms/login）。 */
+    fun loginBySmsCode(phone: String, code: String): AuthResult =
+        auth("/v1/auth/sms/login",
+             JSONObject().put("phone", phone.trim()).put("code", code.trim()), phone.trim())
+
     /** 登录态绑定/更换手机号。返回 (成功, 提示)。 */
     fun bindPhone(phone: String, code: String): Pair<Boolean, String> {
         val t = token() ?: return false to "还没登录"
