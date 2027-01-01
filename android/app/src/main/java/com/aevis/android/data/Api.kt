@@ -6515,6 +6515,10 @@ object Api {
         if (entryRes.first > 0) {
             activeHost = entryNow
             activeAt = System.currentTimeMillis()
+        } else {
+            // 2027-01-01：自家 API 网络层失败（超时 / 连不上，非业务错误）→
+            // 让云服务兜底公告探一次（GateStatus 内部 30 秒节流 + 后台线程，绝不拖慢这里）。
+            runCatching { com.aevis.android.core.GateStatus.onApiNetworkFailure() }
         }
         return entryRes
 
@@ -6770,4 +6774,59 @@ object Api {
         val (code, j) = post("/v1/voice/clone/fee", JSONObject(), token())
         code in 200..299 && j.optInt("code", 200) == 200
     }.getOrDefault(false)
+
+    // ---------------- 2027-01-01：云服务扫码登录（云授权中转） ----------------
+
+    /** `/v1/auth/gate/exchange` 的结果。*/
+    data class GateExchangeResult(
+        val ok: Boolean = false,
+        /** 新号用占位邮箱 → 要提醒去换绑真邮箱（与 src=wx 的 need_email 同口径）。*/
+        val needEmail: Boolean = false,
+        val provider: String = "",
+        val isNew: Boolean = false,
+        val uid: String = "",
+        val email: String = "",
+        val msg: String = ""
+    )
+
+    /**
+     * 云授权登录换票（2027-01-01）：云服务网页（login.html）完成微信扫码 / 邮箱 /
+     * 手机号验证后，302 回 `aevis://login?src=gate&provider=…&gate=<64hex>&payload=v1.<b64url>.<b64url>`，
+     * MainActivity 把 `gate` + `payload` 这对一次性凭据原样交到这里，POST
+     * `/v1/auth/gate/exchange` 换正式 token。
+     *
+     * 响应契约与现有社交登录同源：`{code, data:{token, uid, need_email, provider, isNew}}`。
+     * 拿到 token 直接走 [save]（与 src=wx 同一条「写入登录态 → 进主界面」路径）。
+     * **永不抛异常**，网络 / 格式问题统一折成 msg。
+     */
+    suspend fun gateExchange(gate: String, payload: String): GateExchangeResult =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val (code, json) = post(
+                    "/v1/auth/gate/exchange",
+                    JSONObject().put("gate", gate).put("payload", payload),
+                    null
+                )
+                if (code !in 200..299)
+                    return@runCatching GateExchangeResult(msg = "网络异常（$code）")
+                val d = json.optJSONObject("data") ?: json
+                val tok = d.optString("token")
+                if (tok.isBlank()) return@runCatching GateExchangeResult(
+                    msg = d.optString("msg").ifBlank {
+                        json.optString("msg").ifBlank { "云授权登录失败" }
+                    })
+                save(tok, d.optString("email"), d.optString("uid"))
+                val ne = d.optBoolean("need_email", false) ||
+                    d.optString("need_email") == "1" ||
+                    d.optString("need_email") == "true"
+                GateExchangeResult(
+                    ok = true,
+                    needEmail = ne,
+                    provider = d.optString("provider"),
+                    isNew = d.optBoolean("isNew", false) || d.optBoolean("is_new", false),
+                    uid = d.optString("uid"),
+                    email = d.optString("email")
+                )
+            }.getOrElse { GateExchangeResult(msg = it.message ?: "网络异常，检查一下网络再试") }
+        }
 }

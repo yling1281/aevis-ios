@@ -369,6 +369,11 @@ class MainActivity : ComponentActivity() {
                         it.message ?: "启动失败"
                     )
                 }
+            // 2027-01-01：自家 API 连不上（NEED_NETWORK）→ 问云服务兜底公告。
+            // 后台线程里同步拉（短超时），结果只在本线程生效，回 UI 线程再落状态。
+            val fb = if (r.state == com.aevis.android.core.Gate.State.NEED_NETWORK)
+                runCatching { com.aevis.android.core.GateStatus.fetchMaintenance() }.getOrNull()
+            else null
             runOnUiThread {
                 gateBusy = false
                 gateMsg.value = r.message
@@ -393,6 +398,11 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> {
                         // NEED_NETWORK / CHECKING：断网、超时、签名不过都不踢人、不弹窗
+                        // 2027-01-01：但兜底公告拉到了 maintenance → 用现有维护遮罩顶上
+                        if (fb != null && maint.value?.enabled != true) {
+                            maintDismissed.value = false
+                            maint.value = fb
+                        }
                     }
                 }
             }
@@ -407,22 +417,30 @@ class MainActivity : ComponentActivity() {
      * - 文案用 `maintenance_title` / `maintenance_text` / `maintenance_ends_at`
      */
     private fun applyBootstrap() {
-        val on = com.aevis.android.core.AppBootstrap.maintenance()
-        val showing = maint.value?.enabled == true
+        val bootOn = com.aevis.android.core.AppBootstrap.maintenance()
+        // 2027-01-01：云端兜底公告 —— 自家 API 连不上时 GateStatus 拉到的维护行
+        // 也要能顶住 2 秒一轮的引导轮询（否则弹出来一拍就被这里清掉）。
+        // 自家 API 自己说了维护时优先用自家的文案。
+        val fb = if (!bootOn)
+            runCatching { com.aevis.android.core.GateStatus.cachedMaintenance() }.getOrNull()
+        else null
+        val on = bootOn || fb != null
         if (!on) {
+            val showing = maint.value?.enabled == true
             if (showing) {
                 maint.value = null
                 maintDismissed.value = false
             }
             return
         }
+        val showing = maint.value?.enabled == true
         if (!showing) maintDismissed.value = false   // 新一轮维护 → 重新弹
-        maint.value = com.aevis.android.data.Api.Maintenance(
+        maint.value = if (bootOn) com.aevis.android.data.Api.Maintenance(
             enabled = true,
             title = com.aevis.android.core.AppBootstrap.maintenanceTitle(),
             message = com.aevis.android.core.AppBootstrap.maintenanceText(),
             endsAt = com.aevis.android.core.AppBootstrap.maintenanceEndsAt()
-        )
+        ) else fb!!
     }
 
     private fun handleIntent(intent: Intent?) {
@@ -454,6 +472,44 @@ class MainActivity : ComponentActivity() {
             // QQ 那条不带 src（保持老口径），按 QQ 说。
             "login" -> {
                 val src = uri.getQueryParameter("src").orEmpty()
+                // 云服务扫码登录回调（2027-01-01）：
+                //   aevis://login?src=gate&provider=<wechat|email|phone>&gate=<64hex>&payload=v1.<b64url>.<b64url>
+                // gate+payload 是云服务网页签发的一次性凭据，POST /v1/auth/gate/exchange
+                // 换正式 token（Api.gateExchange 内部已走 save），后面与 src=wx 同一条
+                // 「写登录态 → 进主界面」路径；need_email=true 走同一个换绑邮箱提示。
+                if (src == "gate") {
+                    val gate = uri.getQueryParameter("gate").orEmpty()
+                    val payload = uri.getQueryParameter("payload").orEmpty()
+                    if (gate.isEmpty() || payload.isEmpty()) {
+                        Toast.makeText(this, "云授权登录失败：回调参数缺失，请稍后再试",
+                            Toast.LENGTH_LONG).show()
+                        return
+                    }
+                    val who = when (uri.getQueryParameter("provider").orEmpty().lowercase()) {
+                        "wechat", "wx" -> "微信"
+                        "email" -> "邮箱"
+                        "phone" -> "手机号"
+                        else -> "第三方"
+                    }
+                    Thread {
+                        val r = runCatching {
+                            kotlinx.coroutines.runBlocking { Api.gateExchange(gate, payload) }
+                        }.getOrElse {
+                            Api.GateExchangeResult(msg = it.message ?: "网络异常，检查一下网络再试")
+                        }
+                        runOnUiThread {
+                            if (!r.ok) {
+                                Toast.makeText(this, "云授权登录失败：${r.msg}",
+                                    Toast.LENGTH_LONG).show()
+                            } else {
+                                signedInState.value = true
+                                if (r.needEmail) needEmailHint.value = who
+                                Toast.makeText(this, "${who}登录成功", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }.start()
+                    return
+                }
                 val who = socialName(src)
                 val token = uri.getQueryParameter("token").orEmpty()
                 val socialErr = uri.getQueryParameter("social_error").orEmpty()

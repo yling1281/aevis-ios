@@ -170,6 +170,31 @@ fun LoginScreen(onDone: () -> Unit) {
         }
     }
 
+    /**
+     * 2027-01-01：微信扫码（云授权）。
+     *
+     * 跟现有 QQ 网页授权同一模式：把云服务登录页丢给 **Custom Tabs / 系统浏览器**
+     * （不塞内嵌 WebView）。用户在网页上完成微信扫码 / 邮箱 / 手机号验证后，
+     * 服务端 302 回 `aevis://login?src=gate&provider=…&gate=…&payload=…`，
+     * 由 MainActivity 接 → `Api.gateExchange` 换 token → 进主界面。
+     */
+    fun gateWechatLogin() {
+        if (working) return
+        if (!agreed) {
+            note = "请先阅读并同意用户协议和隐私政策。"
+            noteBad = true
+            return
+        }
+        if (!SdkConsent.allowed(ctx, SdkConsent.WECHAT_LOGIN)) {
+            note = "微信登录已在 SDK 清单里关闭"
+            noteBad = true
+            return
+        }
+        note = null
+        noteBad = false
+        openAuth("https://aevis.app.workbuddy.host/login.html?sharecode=5UDCJIXNTF&platform=android")
+    }
+
     val sendStep = mode == LoginMode.Code && !codeSent
     val enabled = when (mode) {
         LoginMode.Code -> if (codeSent) code.isNotEmpty() else email.trim().isNotEmpty()
@@ -390,6 +415,30 @@ fun LoginScreen(onDone: () -> Unit) {
         } else {
             Text(tr("QQ 登录已在「第三方 SDK 清单」里关闭，可到系统设置里重新打开授权。"),
                 fontSize = 11.5.sp, color = tertiary, lineHeight = 17.sp)
+        }
+
+        // —— 微信扫码（云授权，2027-01-01）：云服务网页扫码，回跳换 token ——
+        Spacer(Modifier.height(12.dp))
+        Box(
+            Modifier.fillMaxWidth()
+                .height(52.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, loginHairline(), RoundedCornerShape(14.dp))
+                .tapable(enabled = !working) { gateWechatLogin() },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    painterResource(R.drawable.brand_wechat), null,
+                    modifier = Modifier.size(26.dp).clip(RoundedCornerShape(7.dp))
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    tr("微信扫码（云授权）"),
+                    fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = ink
+                )
+            }
         }
 
         Spacer(Modifier.height(24.dp))

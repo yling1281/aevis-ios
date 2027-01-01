@@ -13,7 +13,7 @@ import Foundation
 ///
 /// 契约（实测通过，2027-01-01）：
 /// ```
-/// GET https://aevis-gate.app.workbuddy.host/.cloud/database/rest/gate_notice
+/// GET https://aevis.app.workbuddy.host/.cloud/database/rest/gate_notice
 ///     ?select=*&enabled=eq.true&order=created_at.desc
 /// 头：x-wb-webapp-access-key: <publishable access key>
 /// 返回：JSON 数组 [{kind: "notice"|"maintenance", title, body, …}]
@@ -22,7 +22,7 @@ import Foundation
 enum GateStatus {
 
     /// 云服务 REST 基地址（WorkBuddy 域名，与 `APIClient.gateLoginURL` 同一台）。
-    static let baseURL = "https://aevis-gate.app.workbuddy.host"
+    static let baseURL = "https://aevis.app.workbuddy.host"
 
     /// gate_notice 表的访问头（publishable key，无写权限，允许进客户端）。
     static let accessKey = "wbpk_ATMUOvfD4wLDAUK671CzCW_u0hUfTh3goTPCx40GBlfp2qW2U6vFXay"

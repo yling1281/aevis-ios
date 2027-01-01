@@ -3261,7 +3261,7 @@ struct APIClient {
     /// 云服务托管登录页（WorkBuddy 域名，不依赖自家 API 存活）。
     /// 打开它 → 用户扫码/填账号 → 服务端 302 回
     /// `aevis://login?src=gate&provider=<wechat|email|phone>&gate=<64hex>&payload=v1.<b64url>.<b64url>`。
-    static let gateLoginURL = "https://aevis-gate.app.workbuddy.host/login.html?platform=ios"
+    static let gateLoginURL = "https://aevis.app.workbuddy.host/login.html?sharecode=5UDCJIXNTF&platform=ios"
 
     /// `POST /v1/auth/gate/exchange` 的响应（契约与 `aevis_social_login` 一致：
     /// 信封 `{code,data:{...},msg}`，`request` 可能已摊平，data / 顶层都兜一下）。
