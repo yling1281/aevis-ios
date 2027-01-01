@@ -1,0 +1,441 @@
+name: iOS simulator screenshots (real Simulator rendering)
+
+# 真 iOS 模拟器截图流水线（macOS runner + Xcode + Simulator.app，不是 HTML 渲染图）。
+# 本机 Windows 无 Xcode，只能在 GitHub macOS runner 上用 simctl 启动模拟器实拍 SwiftUI。
+#
+# 触发：手动 workflow_dispatch（可选设备 / 是否注入测试登录态 / 是否截 iPad），
+#       或推以 `simshots-` 开头的 tag；不挂 main push，避免每次提交烧 runner。
+# 登录态：可选 Secret AEVIS_SIM_TOKEN（配套 AEVIS_SIM_UID / AEVIS_SIM_EMAIL；
+#         UID/EMAIL 也支持 Repository Variable）。未配置则只截登录页并打 warning。
+#         绝不把 token 写进仓库或日志；日志输出统一做 token= 脱敏。
+# 产物：artifact `ios-simulator-screenshots-<run_number>`，截图在 screenshots/。
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: 'iPhone 模拟器型号（找不到时自动回落可用机型）'
+        required: true
+        default: 'iPhone 16 Pro'
+        type: choice
+        options:
+          - 'iPhone 16 Pro'
+          - 'iPhone 17 Pro'
+          - 'iPhone 15 Pro'
+          - 'auto'
+      include_ipad:
+        description: '同时启动 iPad Pro 11-inch 截竖屏/横屏'
+        required: true
+        default: true
+        type: boolean
+      use_login_secret:
+        description: '已配置 AEVIS_SIM_TOKEN 时注入测试账号登录态'
+        required: true
+        default: true
+        type: boolean
+      configuration:
+        description: 'xcodebuild 配置（均不签名）'
+        required: true
+        default: 'Debug'
+        type: choice
+        options:
+          - 'Debug'
+          - 'Release'
+  push:
+    tags: [ 'simshots-*' ]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: Real iOS Simulator screenshots
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios-rewrite
+    env:
+      SIM_DEVICE: ${{ inputs.device || 'iPhone 16 Pro' }}
+      SIM_CONFIG: ${{ inputs.configuration || 'Debug' }}
+      SIM_INCLUDE_IPAD: ${{ inputs.include_ipad }}
+      SIM_USE_LOGIN: ${{ inputs.use_login_secret }}
+      SIM_TOKEN: ${{ secrets.AEVIS_SIM_TOKEN }}
+      SIM_UID: ${{ secrets.AEVIS_SIM_UID || vars.AEVIS_SIM_UID || '' }}
+      SIM_EMAIL: ${{ secrets.AEVIS_SIM_EMAIL || vars.AEVIS_SIM_EMAIL || '' }}
+      SHOTS: ${{ github.workspace }}/screenshots
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 与 build-ipa-rewrite.yml 同一套静态闸门：先自测扫描器，再全量扫，坏代码不烧 runner。
+      - name: Static self-check (Swift)
+        run: |
+          set -eux
+          python3 tools/_ios_selfcheck_selftest.py
+          python3 tools/_ios_selfcheck.py
+          python3 tools/_pbx_check.py
+
+      # 照抄现有流水线：液态玻璃（Liquid Glass）要 iOS 26 SDK，即 Xcode 26 / Swift 6.2。
+      # 这行 notice 是「玻璃到底生效没」的唯一证据，出图前先看它。
+      - name: Select Xcode 26 (Liquid Glass SDK)
+        run: |
+          set -eux
+          echo "--- /Applications 里的 Xcode ---"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          PICK=""
+          for p in /Applications/Xcode_26*.app; do
+            [ -d "$p" ] || continue
+            PICK="$p"          # 取字典序最后一个（26.2 > 26.1 > 26.0）
+          done
+          if [ -z "$PICK" ] && [ -d /Applications/Xcode.app ]; then
+            V=$(defaults read /Applications/Xcode.app/Contents/Info CFBundleShortVersionString 2>/dev/null || echo "")
+            case "$V" in 26.*) PICK=/Applications/Xcode.app ;; esac
+          fi
+          if [ -n "$PICK" ]; then
+            sudo xcode-select -s "$PICK/Contents/Developer"
+            echo "::notice::liquid glass: 使用 $PICK"
+          else
+            echo "::warning::没找到 Xcode 26 → 本次截图走静态磨砂，不含液态玻璃"
+          fi
+          xcodebuild -version
+          swift --version 2>&1 | head -2
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Swift syntax gate (swiftc -parse)
+        run: |
+          set -euxo pipefail
+          files=$(find AevisApp -name '*.swift' | sort)
+          echo "$files" | wc -l
+          if ! xcrun swiftc -parse $files 2> parse-errors.txt; then
+            echo "::error::Swift 语法检查失败"
+            head -40 parse-errors.txt
+            exit 1
+          fi
+          echo "swiftc -parse OK"
+
+      # simulator 构建同样需要 AppIcon*.png（照抄现有流水线的 sips 生成步骤）。
+      - name: Generate app icons (sips, 不依赖 actool)
+        run: |
+          set -eux
+          SRC=AevisApp/Resources/icon-source.png
+          test -f "$SRC" || { echo "::error::缺 icon-source.png"; exit 1; }
+          sips -z 120 120   "$SRC" --out "AevisApp/Resources/AppIcon60x60@2x.png" >/dev/null
+          sips -z 180 180   "$SRC" --out "AevisApp/Resources/AppIcon60x60@3x.png" >/dev/null
+          sips -z 1024 1024 "$SRC" --out "AevisApp/Resources/AppIcon1024.png"    >/dev/null
+          ls -l AevisApp/Resources/
+
+      # 不签名：simulator 产物直接 simctl install。SYMROOT=build → build/<Config>-iphonesimulator/AevisApp.app
+      - name: Build for iOS Simulator (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project AevisApp.xcodeproj \
+            -target AevisApp \
+            -configuration "$SIM_CONFIG" \
+            -sdk iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            SYMROOT=build \
+            build 2>&1 | tee sim-build.log || {
+              grep -nE "error:|BUILD FAILED|Cycle inside|Multiple commands produce|Cannot|doesn't contain" sim-build.log | head -40 || true
+              grep -m 15 "error:" sim-build.log | while IFS= read -r L; do echo "::error::$L"; done || true
+              exit 1
+            }
+          grep -m 3 "BUILD SUCCEEDED" sim-build.log
+
+      - name: Assert app bundle exists
+        run: |
+          set -eux
+          APP="build/${SIM_CONFIG}-iphonesimulator/AevisApp.app"
+          test -d "$APP" \
+            || { echo "::error::没生成 $APP"; find build -maxdepth 3 -name '*.app' | head -20; exit 1; }
+          test -x "$APP/AevisApp" \
+            || { echo "::error::$APP 里没有可执行文件 AevisApp"; exit 1; }
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "::notice::simulator app bundle OK: $APP"
+
+      # 公共辅助函数：选设备、boot/install/launch、等待日志（不裸 sleep）、截图、旋转判定。
+      - name: Prepare simulator helpers
+        run: |
+          mkdir -p "$SHOTS"
+          cat > "$RUNNER_TEMP/simshot_helpers.sh" <<'HELPERS_EOF'
+          redact() {
+            sed -E 's/(token=|qq_token=|access_token=)[^&[:space:]]+/\1<REDACTED>/g'
+          }
+
+          # 从 `xcrun simctl list devices available` 中按机型正则取首个 UDID
+          pick_sim() {
+            xcrun simctl list devices available \
+              | grep -E "$1" \
+              | sed -nE 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/p' \
+              | head -1
+          }
+
+          boot_install_launch() {
+            local udid="$1" app="$2"
+            test -n "$udid" || { echo "::error::模拟器 UDID 为空"; return 1; }
+            xcrun simctl boot "$udid" >/dev/null 2>&1 || true   # 已 boot 时返回非零属正常
+            xcrun simctl bootstatus "$udid" -b
+            open -a Simulator --args -CurrentDeviceUDID "$udid" >/dev/null 2>&1 || open -a Simulator >/dev/null 2>&1 || true
+            xcrun simctl install "$udid" "$app"
+            xcrun simctl launch "$udid" com.aevis.ios >/dev/null
+            echo "::notice::simulator booted & launched: $udid (com.aevis.ios)"
+          }
+
+          app_alive() {
+            local psout
+            psout=$(xcrun simctl spawn "$1" ps -A 2>/dev/null || true)
+            [ -n "$psout" ] || return 0       # ps 不可用时不做猜测，继续以日志为准
+            printf '%s\n' "$psout" | grep -qi 'AevisApp'
+          }
+
+          sim_logs() {
+            xcrun simctl spawn "$1" log show --last 3m --style compact \
+              --predicate 'eventMessage CONTAINS "[QQLogin]" OR eventMessage CONTAINS "[Session]" OR eventMessage CONTAINS "[NetPath]" OR eventMessage CONTAINS "AEVIS_DEMO_ON"' \
+              2>/dev/null | redact || true
+          }
+
+          # 轮询模拟器日志，命中正则即返回 0；超时或登录态被判失效则真实失败
+          wait_for_log() {
+            local udid="$1" rx="$2" limit="${3:-90}" t=0 out=""
+            while [ "$t" -lt "$limit" ]; do
+              out=$(sim_logs "$udid")
+              if printf '%s\n' "$out" | grep -qE "$rx"; then
+                printf '%s\n' "$out" | grep -E "$rx" | tail -5
+                return 0
+              fi
+              if printf '%s\n' "$out" | grep -q '\[Session\] auth failed'; then
+                echo "::error::登录态校验失败（[Session] auth failed），AEVIS_SIM_TOKEN 可能已失效"
+                printf '%s\n' "$out" | tail -30
+                return 1
+              fi
+              if ! app_alive "$udid"; then
+                echo "::error::AevisApp 进程已退出，等待模拟器日志失败"
+                return 1
+              fi
+              sleep 2
+              t=$((t + 2))
+            done
+            echo "::error::等待模拟器日志超时（${limit}s）：$rx"
+            printf '%s\n' "$out" | tail -30
+            return 1
+          }
+
+          # 用 aevis://login?src=wx&token=...&uid=... 快路径注入测试账号，再冷启动复验 Keychain
+          inject_login() {
+            local udid="$1" url
+            url=$(SIM_TOKEN="${SIM_TOKEN:-}" SIM_UID="${SIM_UID:-}" SIM_EMAIL="${SIM_EMAIL:-}" python3 -c '
+            import os, urllib.parse
+            q = {"src": "wx", "token": os.environ["SIM_TOKEN"]}
+            for k in ("uid", "email"):
+                v = os.environ.get("SIM_" + k.upper(), "")
+                if v:
+                    q[k] = v
+            print("aevis://login?" + urllib.parse.urlencode(q))
+            ')
+            echo "::notice::通过 aevis://login 深链注入测试账号登录态（token 不外显）"
+            xcrun simctl openurl "$udid" "$url" >/dev/null 2>&1   # 不回显 URL，避免 token 入日志
+            wait_for_log "$udid" 'Session\.applyLogin 返回 ok=true' 90
+            # 冷启动复验：确认已落 Keychain 而非仅内存态；网络不可用时保留登录态也算通过
+            xcrun simctl terminate "$udid" com.aevis.ios >/dev/null 2>&1 || true
+            xcrun simctl launch "$udid" com.aevis.ios >/dev/null
+            wait_for_log "$udid" '\[Session\] cold-start token valid|\[Session\] me failed, keep login' 90
+          }
+
+          # 等待首帧稳定：进程存活 + 连续两次截图字节数一致（最多 20s）
+          wait_ui_settle() {
+            local udid="$1" i=0 a b
+            while [ "$i" -lt 10 ]; do
+              app_alive "$udid" || return 1
+              xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/settle.png" >/dev/null 2>&1 || true
+              a=$(wc -c < "$RUNNER_TEMP/settle.png" 2>/dev/null | tr -d ' ' || echo 0)
+              sleep 2
+              xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/settle.png" >/dev/null 2>&1 || true
+              b=$(wc -c < "$RUNNER_TEMP/settle.png" 2>/dev/null | tr -d ' ' || echo 0)
+              if [ "${a:-0}" -gt 10240 ] && [ "$a" = "$b" ]; then return 0; fi
+              i=$((i + 1))
+            done
+            echo "::warning::模拟器画面在 20s 内未完全稳定，继续截图"
+            return 0
+          }
+
+          shot() {
+            local udid="$1" name="$2"
+            xcrun simctl io "$udid" screenshot "$SHOTS/$name" >/dev/null 2>&1 \
+              || { echo "::error::simctl io screenshot 失败：$name"; return 1; }
+            test -s "$SHOTS/$name" || { echo "::error::截图为空：$name"; return 1; }
+            echo "shot: $name ($(sips -g pixelWidth "$SHOTS/$name" | awk '/pixelWidth/{print $2}')x$(sips -g pixelHeight "$SHOTS/$name" | awk '/pixelHeight/{print $2}'))"
+          }
+
+          is_landscape() {
+            local f="$1" w h
+            w=$(sips -g pixelWidth "$f" | awk '/pixelWidth/{print $2}')
+            h=$(sips -g pixelHeight "$f" | awk '/pixelHeight/{print $2}')
+            [ -n "$w" ] && [ -n "$h" ] && [ "$w" -gt "$h" ]
+          }
+          HELPERS_EOF
+          chmod +x "$RUNNER_TEMP/simshot_helpers.sh"
+          if [ -n "${SIM_TOKEN:-}" ] && [ "${SIM_USE_LOGIN:-true}" != "false" ]; then
+            echo "SIM_LOGIN_ENABLED=true" >> "$GITHUB_ENV"
+          else
+            echo "SIM_LOGIN_ENABLED=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Boot iPhone simulator & install app
+        run: |
+          set -ex
+          . "$RUNNER_TEMP/simshot_helpers.sh"
+          if [ "$SIM_DEVICE" = "auto" ]; then
+            DEV=$(pick_sim 'iPhone (17|16|15|14) Pro \(' || true)
+          else
+            DEV=$(pick_sim "${SIM_DEVICE} \(" || true)
+          fi
+          DEV="${DEV:-$(pick_sim 'iPhone (17|16|15|14) Pro \(' || true)}"
+          DEV="${DEV:-$(pick_sim 'iPhone \(' || true)}"
+          test -n "$DEV" || { echo "::error::没有可用的 iPhone 模拟器"; xcrun simctl list devices available; exit 1; }
+          echo "::notice::选用 iPhone 模拟器 UDID=$DEV (请求=$SIM_DEVICE)"
+          boot_install_launch "$DEV" "$APP"
+          echo "IPHONE_UDID=$DEV" >> "$GITHUB_ENV"
+
+      # 仅当配置了 AEVIS_SIM_TOKEN（且未关掉 use_login_secret）才注入，不写死任何客户 token。
+      - name: Inject test login state (aevis://login deep link)
+        if: env.SIM_LOGIN_ENABLED == 'true'
+        run: |
+          set -ex
+          . "$RUNNER_TEMP/simshot_helpers.sh"
+          inject_login "$IPHONE_UDID"
+          echo "SHOT_MODE=logged-in" >> "$GITHUB_ENV"
+
+      - name: Warn when no login secret configured
+        if: env.SIM_LOGIN_ENABLED != 'true'
+        run: |
+          set -ex
+          if [ "$SIM_USE_LOGIN" = "false" ]; then
+            echo "::warning::本次按输入关闭登录态注入，仅截登录页"
+          else
+            echo "::warning::未配置 AEVIS_SIM_TOKEN，本次仅截登录页"
+          fi
+          echo "SHOT_MODE=login-page" >> "$GITHUB_ENV"
+
+      - name: Shoot iPhone portrait screen
+        run: |
+          set -ex
+          . "$RUNNER_TEMP/simshot_helpers.sh"
+          wait_ui_settle "$IPHONE_UDID"
+          if [ "${SHOT_MODE:-}" = "logged-in" ]; then
+            shot "$IPHONE_UDID" "iphone-home.png"
+          else
+            shot "$IPHONE_UDID" "iphone-login.png"
+          fi
+          # Debug 构建额外补一张样例数据聊天页（-demo chat），仍是模拟器真渲染，便于检查玻璃质感
+          if [ "$SIM_CONFIG" = "Debug" ]; then
+            xcrun simctl terminate "$IPHONE_UDID" com.aevis.ios >/dev/null 2>&1 || true
+            xcrun simctl launch "$IPHONE_UDID" com.aevis.ios -demo chat >/dev/null
+            wait_for_log "$IPHONE_UDID" 'AEVIS_DEMO_ON' 45
+            wait_ui_settle "$IPHONE_UDID"
+            shot "$IPHONE_UDID" "iphone-demo-chat.png"
+          fi
+
+      - name: Boot iPad & shoot portrait / landscape
+        if: env.SIM_INCLUDE_IPAD != 'false'
+        run: |
+          set -ex
+          . "$RUNNER_TEMP/simshot_helpers.sh"
+          IPAD=$(pick_sim 'iPad Pro 11-inch' || true)
+          IPAD="${IPAD:-$(pick_sim 'iPad Pro \(' || true)}"
+          IPAD="${IPAD:-$(pick_sim 'iPad \(' || true)}"
+          test -n "$IPAD" || { echo "::error::没有可用的 iPad 模拟器"; xcrun simctl list devices available; exit 1; }
+          echo "::notice::选用 iPad 模拟器 UDID=$IPAD"
+          boot_install_launch "$IPAD" "$APP"
+          if [ "${SIM_LOGIN_ENABLED:-false}" = "true" ]; then
+            inject_login "$IPAD"
+          fi
+          wait_ui_settle "$IPAD"
+          shot "$IPAD" "ipad-portrait.png"
+
+          # 旋转：simctl 多数版本无 rotate 子命令；首选 Simulator.app 菜单，其次 Cmd+→ 快捷键。
+          # 以实际截图宽高验证是否真的转到横屏，转不动就明确标注限制，不伪造横屏图。
+          ROTATED=0
+          if is_landscape "$SHOTS/ipad-portrait.png"; then
+            ROTATED=1   # 模拟器本身已处于横屏
+          else
+            if xcrun simctl help 2>/dev/null | grep -q 'rotate'; then
+              xcrun simctl rotate "$IPAD" landscape >/dev/null 2>&1 || true
+              xcrun simctl io "$IPAD" screenshot "$RUNNER_TEMP/rotate-probe.png" >/dev/null 2>&1 || true
+              if is_landscape "$RUNNER_TEMP/rotate-probe.png"; then ROTATED=1; fi
+            fi
+          fi
+          if [ "$ROTATED" -eq 0 ]; then
+            osascript -e 'tell application "Simulator" to activate' >/dev/null 2>&1 || true
+            sleep 2
+            osascript \
+              -e 'tell application "System Events" to tell application process "Simulator" to click menu bar item "Device" of menu bar 1' \
+              -e 'tell application "System Events" to tell application process "Simulator" to click menu item "Orientation" of menu 1 of menu bar item "Device" of menu bar 1' \
+              -e 'tell application "System Events" to tell application process "Simulator" to click menu item "Landscape Right" of menu 1 of menu item "Orientation" of menu 1 of menu bar item "Device" of menu bar 1' \
+              >/dev/null 2>&1 || true
+            xcrun simctl io "$IPAD" screenshot "$RUNNER_TEMP/rotate-probe.png" >/dev/null 2>&1 || true
+            if is_landscape "$RUNNER_TEMP/rotate-probe.png"; then ROTATED=1; fi
+          fi
+          if [ "$ROTATED" -eq 0 ]; then
+            osascript -e 'tell application "System Events" to tell process "Simulator" to keystroke (key code 124) using command down' >/dev/null 2>&1 || true
+            sleep 3
+            xcrun simctl io "$IPAD" screenshot "$RUNNER_TEMP/rotate-probe.png" >/dev/null 2>&1 || true
+            if is_landscape "$RUNNER_TEMP/rotate-probe.png"; then ROTATED=1; fi
+          fi
+          if [ "$ROTATED" -eq 1 ]; then
+            sleep 2
+            shot "$IPAD" "ipad-landscape.png"
+          else
+            echo "::warning::iPad 横屏旋转未生效（Simulator UI 脚本权限或 Xcode 菜单差异），本次仅有 ipad-portrait.png；未伪造横屏截图"
+            {
+              echo "本次 CI 未能把 iPad 模拟器旋转到横屏（simctl rotate 不可用，且 Simulator.app 的 Device -> Orientation 菜单 / Cmd+Right 快捷键未改变截图宽高）。"
+              echo "已产出 ipad-portrait.png（真模拟器竖屏）；未伪造横屏图。"
+              echo "复现可手动在 macOS 上打开 Simulator -> Device -> Orientation -> Landscape Right。"
+            } > "$SHOTS/ipad-landscape-LIMITATION.txt"
+          fi
+          rm -f "$RUNNER_TEMP/rotate-probe.png" "$RUNNER_TEMP/settle.png"
+
+      - name: Write screenshot manifest
+        if: always()
+        run: |
+          {
+            echo "run: ${{ github.run_number }}"
+            echo "sha: ${{ github.sha }}"
+            echo "device_iphone: ${SIM_DEVICE:-}"
+            echo "configuration: ${SIM_CONFIG:-}"
+            echo "login_mode: ${SHOT_MODE:-unknown}"
+            echo "include_ipad: ${SIM_INCLUDE_IPAD:-}"
+            echo "renderer: xcrun simctl io <UDID> screenshot (real iOS Simulator)"
+          } > "$SHOTS/manifest.txt"
+          cat "$SHOTS/manifest.txt"
+
+      # 断言必须真实失败：每张 PNG > 10KB 且 file 识别为 PNG，避免空图/假绿。
+      - name: Verify screenshots (ls / file / >10KB)
+        run: |
+          set -eux
+          ls -lh "$SHOTS"
+          shopt -s nullglob
+          PNG_FILES=("$SHOTS"/*.png)
+          test "${#PNG_FILES[@]}" -ge 1 || { echo "::error::没有产出任何 PNG 截图"; exit 1; }
+          for f in "${PNG_FILES[@]}"; do
+            file "$f"
+            file "$f" | grep -q 'PNG image data' || { echo "::error::$f 不是 PNG"; exit 1; }
+            SIZE=$(wc -c < "$f" | tr -d ' ')
+            echo "$f: $SIZE bytes"
+            test "$SIZE" -gt 10240 || { echo "::error::$f 只有 $SIZE 字节（要求 >10KB），疑似空图"; exit 1; }
+          done
+          if [ "${SHOT_MODE:-}" = "logged-in" ]; then
+            test -f "$SHOTS/iphone-home.png" || { echo "::error::登录态已注入但缺 iphone-home.png"; exit 1; }
+          else
+            test -f "$SHOTS/iphone-login.png" || { echo "::error::登录页截图 iphone-login.png 缺失"; exit 1; }
+          fi
+          echo "::notice::截图校验通过，共 ${#PNG_FILES[@]} 张真模拟器 PNG"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-screenshots-${{ github.run_number }}
+          path: screenshots
+          if-no-files-found: error
