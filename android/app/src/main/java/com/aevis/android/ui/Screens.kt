@@ -471,17 +471,6 @@ fun Shell(onSignOut: () -> Unit) {
         }
     }
 
-    // ---------- 配置热更新循环（2026-11-29）----------
-    // 用户：「服务端改完立刻生效」。三个时机都要刷：冷启动（Api.init 已做）、
-    // 回前台（MainActivity.onStart）、以及这里的 5 分钟一次。
-    // `refreshConfig()` 内部有 20 秒节流，三个时机撞一起也只打一次。
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(5 * 60 * 1000L)
-            withContext(Dispatchers.IO) { runCatching { Api.refreshConfig() } }
-        }
-    }
-
     // ---------- 离线只读态（2026-11-29）----------
     // 空壳模式下断网**只读**：缓存当骨架显示，写操作（发消息/下单/签到）在
     // `Api.call()` 里被挡住。这里只负责把这件事说清楚，别让用户以为 App 卡了。
@@ -492,15 +481,29 @@ fun Shell(onSignOut: () -> Unit) {
             kotlinx.coroutines.delay(4000)
         }
     }
-    LaunchedEffect(Unit) {
-        val u = withContext(Dispatchers.IO) { runCatching { Api.checkUpdate() }.getOrNull() }
-        // 2026-11-24 强制更新门禁：force=true 必须真拦住 —— 绕过"今天已稍后"的抑制，
-        // 每次冷启动都弹，且不给孩子 dismiss 按钮（UpdateDialog 里已处理）。
+    // ---------- 更新接口轮询（2027-01-01）----------
+    // 以前只在冷启动查一次 `/v1/app/update`，服务端后台发新版 / force 时 App 一直不弹；
+    // 现在每 10 秒轮询一次（带 build），且引导快照（2 秒一拉）的 update 字段变化时立刻重查。
+    // 同一个 latest 每天最多提示一次，force=true 绕过抑制。
+    fun applyUpdate(u: com.aevis.android.data.Api.UpdateInfo?) {
         if (u != null && u.update &&
             (u.force || !com.aevis.android.core.ChatPrefs.updateSkippedToday(u.latest))
         ) {
             updateInfo = u
         }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val u = withContext(Dispatchers.IO) { runCatching { Api.checkUpdate() }.getOrNull() }
+            applyUpdate(u)
+            kotlinx.coroutines.delay(10_000L)
+        }
+    }
+    val bsUpdateSeq = com.aevis.android.core.AppBootstrap.updateSeq
+    LaunchedEffect(bsUpdateSeq) {
+        if (bsUpdateSeq <= 0) return@LaunchedEffect
+        val u = withContext(Dispatchers.IO) { runCatching { Api.checkUpdate() }.getOrNull() }
+        applyUpdate(u)
     }
 
     // ---------- 聊天云备份 / 自动恢复（2026-11-16，116）----------

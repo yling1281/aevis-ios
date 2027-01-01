@@ -54,6 +54,11 @@ object AppBootstrap {
     var lastOkAt: Long = 0L
         private set
 
+    /** 更新字段（update/force/latest/url）变化时 +1 —— 更新轮询据此立刻重查 /v1/app/update。*/
+    @Volatile
+    var updateSeq: Int = 0
+        private set
+
     @Volatile
     private var loaded = false
 
@@ -192,7 +197,21 @@ object AppBootstrap {
         val sameFeatures = before != null &&
             before.optJSONObject("features")?.toString() ==
             data.optJSONObject("features")?.toString()
-        if (!sameHot || !sameFeatures) {
+        // 2027-01-01：开关变化时立刻 bump Compose 版本（Api.featureEnabled 读本快照，
+        // 但 UI 要重组才会重新求值；以前只靠 5 分钟一次的 refreshConfig 才 bump，
+        // 所以「每隔几秒向服务器拉开关」拉到了也不生效）。
+        if (!sameFeatures) {
+            runCatching { Api.bumpFeatureVer() }
+        }
+        val sameUpdate = before != null &&
+            before.optBoolean("update", false) == data.optBoolean("update", false) &&
+            before.optBoolean("force", false) == data.optBoolean("force", false) &&
+            before.optString("latest") == data.optString("latest") &&
+            before.optString("url") == data.optString("url")
+        if (!sameUpdate) {
+            updateSeq++
+        }
+        if (!sameHot || !sameFeatures || !sameUpdate) {
             runCatching { onChanged?.invoke() }
         }
         // 2026-12-11：任何一份新快照（指纹变了）都通知订阅者 —— `SilentSync` 靠这个在

@@ -308,6 +308,11 @@ object Api {
         return null
     }
 
+    /** 引导快照发现开关变化 → 立刻递增版本，触发 Compose 重组（不额外打网络请求）。*/
+    fun bumpFeatureVer() {
+        featureVer++
+    }
+
     /** 把一份开关表灌进内存 + 落盘，并通知 Compose 重组。*/
     private fun applyFeatures(map: Map<String, Boolean>) {
         featureMap = HashMap(map)
