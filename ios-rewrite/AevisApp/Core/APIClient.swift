@@ -3256,6 +3256,64 @@ struct APIClient {
     /// 回调前缀（服务端 redirect_uri），WKWebView 拦到它就从 query 取 code
     static let qqCallbackPrefix = "https://aevis.lingyan.cyou/prod-api/aevis/v1/auth/qq/callback"
 
+    // MARK: - 云服务扫码登录（2027-01-01）
+
+    /// 云服务托管登录页（WorkBuddy 域名，不依赖自家 API 存活）。
+    /// 打开它 → 用户扫码/填账号 → 服务端 302 回
+    /// `aevis://login?src=gate&provider=<wechat|email|phone>&gate=<64hex>&payload=v1.<b64url>.<b64url>`。
+    static let gateLoginURL = "https://aevis-gate.app.workbuddy.host/login.html?platform=ios"
+
+    /// `POST /v1/auth/gate/exchange` 的响应（契约与 `aevis_social_login` 一致：
+    /// 信封 `{code,data:{...},msg}`，`request` 可能已摊平，data / 顶层都兜一下）。
+    struct GateExchange {
+        let token: String
+        let uid: String
+        let needEmail: Bool
+        let provider: String
+        let isNew: Bool
+
+        /// provider → 用户可见平台名：报错前缀与 toast 用。
+        static func providerLabel(_ p: String) -> String {
+            switch p.lowercased() {
+            case "wechat", "wx": return "微信"
+            case "email":        return "邮箱"
+            case "phone":        return "手机号"
+            default:             return "扫码"
+            }
+        }
+    }
+
+    /// 用回跳带回来的 gate + payload 换 **Aevis** 登录 token。
+    /// 服务端没上线 / 凭证无效时抛 `APIError`（走 request 统一封装与错误文案）。
+    static func gateExchange(gate: String, payload: String) async throws -> GateExchange {
+        NSLog("[GateLogin] POST /v1/auth/gate/exchange gateLen=\(gate.count) payloadLen=\(payload.count)")
+        let json = try await request(
+            "/v1/auth/gate/exchange", method: "POST",
+            body: ["gate": gate, "payload": payload]
+        )
+        NSLog("[GateLogin] exchange 响应 keys=\(json.keys.sorted().joined(separator: ","))")
+        let d = (json["data"] as? [String: Any]) ?? json
+        let token = (d["token"] as? String) ?? (json["token"] as? String) ?? ""
+        let msg = (json["msg"] as? String) ?? ""
+        guard !token.isEmpty else {
+            throw APIError.decode(msg.isEmpty ? "扫码登录失败，请重试" : msg)
+        }
+        // need_email 的宽松解析与 `wxPollResult` 同口径：bool / "1" / "true" 都认。
+        func flag(_ name: String) -> Bool {
+            if let v = d[name] as? Bool { return v }
+            if let v = json[name] as? Bool { return v }
+            let s = (d[name] as? String) ?? (json[name] as? String) ?? ""
+            return s == "1" || s.lowercased() == "true"
+        }
+        return GateExchange(
+            token: token,
+            uid: (d["uid"] as? String) ?? (json["uid"] as? String) ?? "",
+            needEmail: flag("need_email"),
+            provider: (d["provider"] as? String) ?? (json["provider"] as? String) ?? "",
+            isNew: flag("is_new")
+        )
+    }
+
     // MARK: - 第三方聚合登录（微博 / 抖音…；后端 2026-12-09 已上线）
 
     /// `/v1/auth/social/providers` 下发的一个入口。

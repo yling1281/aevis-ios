@@ -104,6 +104,7 @@
 		A10000000000000000000034 /* ChatLogsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000034 /* ChatLogsView.swift */; };
 		A100000000000000000000F3 /* NoticeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000000000000000000F3 /* NoticeSheet.swift */; };
 		A10000000000000000000036 /* AppGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000036 /* AppGate.swift */; };
+		A10000000000000000000200 /* GateStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000200 /* GateStatus.swift */; };
 		A10000000000000000000037 /* GateBlockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000037 /* GateBlockerView.swift */; };
 		A10000000000000000000038 /* ChangelogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000038 /* ChangelogView.swift */; };
 		A10000000000000000000039 /* NetPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000039 /* NetPathMonitor.swift */; };
@@ -264,6 +265,7 @@
 		B10000000000000000000034 /* ChatLogsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLogsView.swift; sourceTree = "<group>"; };
 		B100000000000000000000F3 /* NoticeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticeSheet.swift; sourceTree = "<group>"; };
 		B10000000000000000000036 /* AppGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGate.swift; sourceTree = "<group>"; };
+		B10000000000000000000200 /* GateStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GateStatus.swift; sourceTree = "<group>"; };
 		B10000000000000000000037 /* GateBlockerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GateBlockerView.swift; sourceTree = "<group>"; };
 		B10000000000000000000038 /* ChangelogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangelogView.swift; sourceTree = "<group>"; };
 		B10000000000000000000050 /* ContextMemoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextMemoryView.swift; sourceTree = "<group>"; };
@@ -407,6 +409,7 @@
 				B10000000000000000000070 /* AppBootstrap.swift */,
 				B10000000000000000000031 /* GrowthAPI.swift */,
 				B10000000000000000000036 /* AppGate.swift */,
+				B10000000000000000000200 /* GateStatus.swift */,
 				B10000000000000000000039 /* NetPathMonitor.swift */,
 				B1D100000000000000000001 /* DeepLinkRouter.swift */,
 				B1000000000000000000003B /* PushCenter.swift */,
@@ -767,6 +770,7 @@
 				A10000000000000000000034 /* ChatLogsView.swift in Sources */,
 				A100000000000000000000F3 /* NoticeSheet.swift in Sources */,
 				A10000000000000000000036 /* AppGate.swift in Sources */,
+				A10000000000000000000200 /* GateStatus.swift in Sources */,
 				A10000000000000000000037 /* GateBlockerView.swift in Sources */,
 				A10000000000000000000038 /* ChangelogView.swift in Sources */,
 				A10000000000000000000039 /* NetPathMonitor.swift in Sources */,

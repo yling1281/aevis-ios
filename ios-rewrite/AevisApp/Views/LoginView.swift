@@ -72,6 +72,9 @@ struct LoginView: View {
     /// 切换服务器半屏 sheet
     @State private var showServers = false
     @State private var qqSheet = false
+    /// 云服务扫码登录（微信扫码）的 `ASWebAuthenticationSession` 持有者。
+    /// 必须强引用：session 随持有者释放，弹一下就没了（与 QQSheet 同一个坑）。
+    @State private var gateAuth = SocialWebAuth()
     /// 双端配对码登录（App ↔ 小程序）。微信禁止小程序跳转外部 App，
     /// 所以「在小程序里点一下就登录」改成两端各出一个 6 位码互相核对，见 `PairLoginView`。
     @State private var showPair = false
@@ -567,6 +570,40 @@ struct LoginView: View {
         }
     }
 
+    /// 打开云服务扫码登录页。链路照 QQSheet：系统浏览器 → 服务端 302 `aevis://login?src=gate&…`
+    /// → completion / 根视图 onOpenURL 谁先到谁交给 `LoginReturnCenter` 统一去重、换 token、登录。
+    private func startGateScan() {
+        tip = ""
+        guard let url = URL(string: APIClient.gateLoginURL) else {
+            tip = "扫码登录页地址无效，请稍后重试"
+            return
+        }
+        let started = gateAuth.open(url: url) { cb, err in
+            if let err {
+                // 用户自己点了取消：安静收场，不弹假错误
+                if let e = err as? ASWebAuthenticationSessionError, e.code == .canceledLogin {
+                    NSLog("[GateLogin] 用户取消扫码")
+                    return
+                }
+                NSLog("[GateLogin] completion error=\(err.localizedDescription)")
+                tip = "微信扫码未完成：\(err.localizedDescription)"
+                return
+            }
+            guard let cb else {
+                NSLog("[GateLogin] completion 既无 callbackURL 也无 error")
+                tip = "扫码登录回调为空，请重试"
+                return
+            }
+            NSLog("[GateLogin] completion cb=\(cb.absoluteString)")
+            // 解析 / 去重 / 换 token / applyLogin 统一交给回跳中心（与 QQ 同一条路）。
+            LoginReturnCenter.shared.handle(cb, email: email) { msg in tip = msg }
+        }
+        NSLog("[GateLogin] session.start() = \(started)（callbackURLScheme=aevis, ephemeral=false）")
+        if !started {
+            tip = "无法打开系统浏览器，请检查 aevis:// 回调地址是否已注册。"
+        }
+    }
+
     private var thirdPartyBlock: some View {
         VStack(spacing: 12) {
             sectionLabel("其他登录方式")
@@ -589,6 +626,27 @@ struct LoginView: View {
             }
             .buttonStyle(AevisPressStyle(scale: 0.98))
             .accessibilityLabel("QQ 登录")
+            // 云服务扫码登录（2027-01-01）：打开 WorkBuddy 域名上的登录页，
+            // 不依赖自家 API 存活；回跳 `aevis://login?src=gate&…` 走统一分发。
+            Button { startGateScan() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "qrcode")
+                        .font(.ae(size: 14))
+                    Text("微信扫码")
+                        .font(.ae(size: 14, weight: .medium))
+                }
+                .foregroundStyle(AE.brandInk)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .glassSurface(
+                    cornerRadius: 14,
+                    material: .ultraThinMaterial,
+                    fillOpacity: 0.12,
+                    strokeOpacity: 0.22
+                )
+            }
+            .buttonStyle(AevisPressStyle(scale: 0.98))
+            .accessibilityLabel("微信扫码登录")
         }
     }
 

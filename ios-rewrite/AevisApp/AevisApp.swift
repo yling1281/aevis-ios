@@ -764,6 +764,37 @@ final class LoginReturnCenter: ObservableObject {
         pendingEmailBind = EmailBindIntent(token: token, email: email, label: label, uid: uid)
     }
 
+    /// 云服务扫码登录（src=gate）：gate + payload 换 Aevis token 后与 QQ / 微信同一条链路。
+    ///
+    /// - 换到 token 且 `need_email=false` → `apply`（uid 透传，跳过 `/v1/me`）；
+    /// - `need_email=true` → `stageEmailBind`，绑完邮箱 `finishEmailBind` 放行主界面；
+    /// - 换 token 失败如实报错，不写任何登录态。
+    private func handleGateReturn(gate: String, payload: String, email: String,
+                                  showError: @escaping @MainActor (String) -> Void) {
+        guard claim("gate", gate + "|" + payload) else {
+            NSLog("[GateLogin] gate 回调已处理过（completion 先到），跳过重复换 token")
+            return
+        }
+        NSLog("[GateLogin] src=gate 回跳 gateLen=\(gate.count) payloadLen=\(payload.count)")
+        Task {
+            do {
+                let r = try await APIClient.gateExchange(gate: gate, payload: payload)
+                let label = APIClient.GateExchange.providerLabel(r.provider)
+                NSLog("[GateLogin] exchange 成功 tokenLen=\(r.token.count) provider=\(r.provider) needEmail=\(r.needEmail) uid=\(r.uid.isEmpty ? "<空>" : r.uid)")
+                if r.needEmail {
+                    await stageEmailBind(token: r.token, email: email, label: label,
+                                         uid: r.uid, showError: showError)
+                } else {
+                    apply(token: r.token, email: email, label: label,
+                          uid: r.uid, showError: showError)
+                }
+            } catch {
+                NSLog("[GateLogin] exchange 失败：\(error.localizedDescription)")
+                showError("扫码登录失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
     /// 解析 login 回跳；成功走统一登录入口，失败回调给根视图的 toastBar。
     /// `email` 由登录页传入（保住硬缓存 scope）；根视图拿不到时留空，Session 从 /me 补。
     func handle(_ url: URL, email: String = "",
@@ -838,6 +869,31 @@ final class LoginReturnCenter: ObservableObject {
         let message = value("msg")
 
         NSLog("[QQLogin] 参数 tokenLen=\(token.count) relayLen=\(relayToken.count) codeLen=\(code.count) accessLen=\(accessToken.count) stateLen=\(state.count) uid=\(uid.isEmpty ? "<空>" : uid) qqError=\(qqError) socialError=\(socialError) msg=\(message.isEmpty ? "<空>" : message)")
+
+        // 云服务扫码登录回跳（2027-01-01）：`aevis://login?src=gate&provider=<wechat|email|phone>&gate=<64hex>&payload=v1.…`
+        // 回调里**没有 token** —— 凭证要拿去 `POST /v1/auth/gate/exchange` 换 Aevis token，
+        // 换到之后走与 QQ / 微信完全同一条 applyLogin / 绑定邮箱链路。
+        // completion（登录页 ASWebAuthenticationSession）与根视图 onOpenURL 谁先到谁登记，
+        // 由 `claim("gate", …)` 去重，不会换两次 token。
+        if src == "gate" {
+            let gateCode = value("gate")
+            let gatePayload = value("payload")
+            if gateCode.isEmpty || gatePayload.isEmpty {
+                // 服务端失败 302 可能只带 msg：把真实原因说给用户，不编「回调缺凭证」盖掉它
+                if !message.isEmpty {
+                    let key = "gate-msg|\(message)"
+                    if claim("error", key) {
+                        showError("扫码登录失败：\(message)")
+                    }
+                } else if claim("error", "gate-empty") {
+                    showError("扫码登录回调缺少凭证，请重试")
+                }
+                return
+            }
+            handleGateReturn(gate: gateCode, payload: gatePayload, email: email,
+                             showError: showError)
+            return
+        }
 
         if !qqError.isEmpty || !socialError.isEmpty || !message.isEmpty {
             // 同一条失败只提示一次，避免 completion / onOpenURL 弹两条。

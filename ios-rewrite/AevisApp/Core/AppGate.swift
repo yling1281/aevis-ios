@@ -371,6 +371,16 @@ final class AppGate: ObservableObject {
                 NetState.setOnline(false)
                 NSLog("[AppGate] gate 刷新失败，保留已放行状态：\(error.localizedDescription)")
             } else {
+                // 云端兜底公告（2027-01-01）：自家 API 网络级全挂（连不上/超时，不是业务错误，
+                // 走到这里必然是线路级失败 —— 业务错误在上层就 throw 了）时，
+                // 试着从 WorkBuddy 云服务域名读「服务器维护中」说明；读到就走现有维护拦截页，
+                // 读不到保持现状静默（兜底源自己挂了不再造新故障）。
+                if let fb = await GateStatus.fetchMaintenanceNotice() {
+                    NSLog("[AppGate] 使用云端兜底维护公告")
+                    block(reason: fb.title.isEmpty ? "服务器正在维修" : fb.title,
+                          detail: fb.body.isEmpty ? "服务器正在维修，请稍后重试。" : fb.body)
+                    return
+                }
                 block(reason: "需要联网",
                       detail: "无法连接服务器（\(error.localizedDescription)）。\nAevis 需要联网才能使用，请检查网络后重试。")
             }
