@@ -1186,13 +1186,13 @@ struct CharacterSettingsView: View {
     }
 
     /// 「剩 N 次」只对按次计费、且确实有次数包的模型显示（数字来自 `/v1/shop/ds-uses`）。
-    /// 按模型选池子：`rule.pools[模型]` 标了独立池的（目前只有 claude-sonnet-4-5 → claude）
-    /// 读 `balance_claude.uses_left`；`rule.models` 里其余模型走 DeepSeek 主池 `balance.uses_left`；
-    /// 不在 `rule.models` 里的按次模型（如 gemini，只扣墨点）没有次数包，不显示。
+    /// 按模型选池子：`rule.pools[模型]` 给出池名（墨雅 → claude、墨曜 → gemini、墨绘 → image），
+    /// 没标池的走 ds 主池（墨羽）；次数取 `poolLeft[池名]`（来自 `data.balances.<池>.uses_left`）。
+    /// 不在 `rule.models` 里的按次模型没有次数包，不显示。
     private func usesTextFor(_ m: ModelOption) -> (text: String, zero: Bool)? {
-        guard m.group == "per_call", let b = usesBalance else { return nil }
-        guard b.models.contains(m.id) else { return nil }
-        let left = b.pools[m.id] == "claude" ? b.claudeLeft : b.left
+        guard m.group == "per_call", let b = usesBalance, b.models.contains(m.id) else { return nil }
+        let pool = b.pools[m.id] ?? "ds"
+        guard let left = b.poolLeft[pool] else { return nil }
         return ("剩 \(left) 次", left <= 0)
     }
 

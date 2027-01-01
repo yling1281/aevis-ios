@@ -2256,8 +2256,10 @@ struct APIClient {
     /// 按次余额：`GET /v1/shop/ds-uses`
     /// - `balance` → `total / left / used`：DeepSeek 按次主池（`data.balance.uses_*`）
     /// - `claudeLeft`：Claude 独立按次池（`data.balance_claude.uses_left`），缺字段按 0
-    /// - `pools`：`data.rule.pools`，模型 id → 池名（目前只有 claude-sonnet-4-5 → claude）
+    /// - `pools`：`data.rule.pools`，模型 id → 池名（如 claude-sonnet-4-5 → claude、gemini-* → gemini / image）
     /// - `models`：`data.rule.models`，能用按次次数的模型全集；不在里面的按次模型没有次数包
+    /// - `poolLeft`：池名 → 该池剩余次数（`data.balances.<池>.uses_left`）；
+    ///   `balances` 缺失（老服务端）时用 `balance`→ds、`balance_claude`→claude 兜底拼出
     /// 老服务端没有 `balance_claude` / `rule` 字段时退回安全默认（0 / [:] / []），不报错。
     struct UsesBalance {
         let total: Int
@@ -2266,17 +2268,20 @@ struct APIClient {
         let claudeLeft: Int
         let pools: [String: String]
         let models: [String]
+        let poolLeft: [String: Int]
 
         init(total: Int, left: Int, used: Int,
              claudeLeft: Int = 0,
              pools: [String: String] = [:],
-             models: [String] = []) {
+             models: [String] = [],
+             poolLeft: [String: Int] = [:]) {
             self.total = total
             self.left = left
             self.used = used
             self.claudeLeft = claudeLeft
             self.pools = pools
             self.models = models
+            self.poolLeft = poolLeft
         }
     }
     static func dsUses(token: String) async throws -> UsesBalance {
@@ -2289,13 +2294,28 @@ struct APIClient {
         let rawPools = (rule["pools"] as? [String: Any]) ?? [:]
         let pools = rawPools.compactMapValues { $0 as? String }
         let models = ((rule["models"] as? [Any]) ?? []).compactMap { $0 as? String }
+        let dsLeft = (b["uses_left"] as? NSNumber)?.intValue ?? 0
+        let claudeLeft = (cb["uses_left"] as? NSNumber)?.intValue ?? 0
+        // data.balances：池名 → { uses_left, ... }；老服务端没有该字段时用 balance / balance_claude 兜底
+        var poolLeft: [String: Int] = [:]
+        if let rawBalances = d["balances"] as? [String: Any] {
+            for (name, value) in rawBalances {
+                guard let obj = value as? [String: Any] else { continue }
+                if let n = obj["uses_left"] as? NSNumber { poolLeft[name] = n.intValue }
+            }
+        }
+        if poolLeft.isEmpty {
+            poolLeft["ds"] = dsLeft
+            poolLeft["claude"] = claudeLeft
+        }
         return UsesBalance(
             total: (b["uses_total"] as? NSNumber)?.intValue ?? 0,
-            left: (b["uses_left"] as? NSNumber)?.intValue ?? 0,
+            left: dsLeft,
             used: (b["uses_used"] as? NSNumber)?.intValue ?? 0,
-            claudeLeft: (cb["uses_left"] as? NSNumber)?.intValue ?? 0,
+            claudeLeft: claudeLeft,
             pools: pools,
-            models: models
+            models: models,
+            poolLeft: poolLeft
         )
     }
 
