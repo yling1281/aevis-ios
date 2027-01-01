@@ -71,6 +71,10 @@ struct ActivityCenterView: View {
                 .padding(.bottom, 40)
             }
         }
+        // iPad 横屏下 banner / 大卡片会被拉得过宽：内容封顶 960pt 居中，
+        // 背景仍铺满整屏；iPhone 宽度远小于 960，观感一字不变。
+        .frame(maxWidth: 960)
+        .frame(maxWidth: .infinity, alignment: .center)
         .background(Color.clear)
         // 2026-12-12：push 进来的二级页拿到的是不透明宿主底，根层那张照片透不上来，
         // 必须自己垫一份同一张全局背景（理由同 InviteView.swift 的同名注释）。

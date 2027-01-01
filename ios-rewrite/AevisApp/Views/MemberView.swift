@@ -199,9 +199,13 @@ struct MemberView: View {
                     .transition(.opacity)
             }
         }
+        // iPad 横屏 1194pt 下两列档位卡会被拉得过宽：内容封顶 960pt 居中，
+        // 背景仍铺满整屏；iPhone 宽度远小于 960，观感一字不变。
+        .frame(maxWidth: 960)
+        .frame(maxWidth: .infinity, alignment: .center)
         .background(AppBackground())
-        // 贴底支付栏（2026-11-25）：开通按钮不跟着滚。
-        .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar }
+        // 贴底支付栏（2026-11-25）：开通按钮不跟着滚（宽屏同样封顶对齐）。
+        .safeAreaInset(edge: .bottom, spacing: 0) { stickyPayBar.frame(maxWidth: 960) }
         // 2026-12-12：整屏跟手右滑返回（位移在 safeAreaInset 之后 → 底部开通栏也一起走）。
         // 2026-12-14：**只在「整页覆盖」时挂**（`onClose != nil`）。本页两种呈现方式：
         //   ① `MainTabView` / `ShopView` 同层 ZStack 覆盖 —— 没有 UINavigationController，

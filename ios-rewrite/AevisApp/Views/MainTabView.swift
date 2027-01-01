@@ -22,9 +22,10 @@ struct MainTabView: View {
     @EnvironmentObject private var session: Session
     /// 2026-12-12 暗色修复：导航栏底色要分模式（深色用磨砂，不再糊 97% 纸色）。
     @Environment(\.colorScheme) private var scheme
-    /// iPad 自适应（2026-12-30）：按尺寸类分支 —— regular 走侧栏 + 详情双栏（隐藏胶囊 Dock），
-    /// compact 保持原 TabView + 胶囊 Dock，iPhone 竖屏一字不动。
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    /// iPad 真机适配（2026-12-31）：按**设备惯用法**分支，不用 horizontalSizeClass ——
+    /// 避免大屏 iPhone 横屏或 iPad 分屏变成 compact/regular 时误入另一套导航（侧栏 / Dock 错乱）。
+    /// iPad（含 11 英寸横竖屏）恒走自绘侧栏 + 详情双栏；iPhone 恒走原 TabView + 胶囊 Dock，一字不动。
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     /// 功能开关（2026-12-01）：服务端一改，这一层要**立刻**重绘。
     /// `AevisHosts` 是纯 static 没有 `objectWillChange`，靠 `featuresTick` 这个信号驱动。
     @ObservedObject private var gate = AppGate.shared
@@ -64,7 +65,7 @@ struct MainTabView: View {
         // 全 App 只有一份背景，登录页 / 全屏页也统一。这里不再自铺，避免同一张图解码两次。
         // iPad 自适应：整页覆盖层（商城 / 会员 / 广场 / 活动 / 通话）留在最外层 ZStack，
         // 与下面的导航分支并列，深链 / 开关拦截 / 推送路径两种尺寸类下完全一致。
-        if sizeClass == .regular {
+        if isPad {
             ipadSplitView
         } else {
             compactTabView
@@ -254,16 +255,19 @@ struct MainTabView: View {
         .toolbarBackground(navigationBarFill, for: .navigationBar)
     }
 
-    /// iPad（横屏与竖屏 regular）：侧栏 + 详情双栏。
+    /// iPad 11（竖屏 834pt / 横屏 1194pt）：自绘 HStack 双栏，侧栏常驻不折叠。
+    /// 不用 `NavigationSplitView`：① 系统 `.balanced` 在 iPad 11 竖屏可能把侧栏折成抽屉，用户看不到导航；
+    /// ② `homeTab / ChatListView / SettingsView` 各自自带 `NavigationStack`，不依赖外层 split 导航上下文。
     /// 底部胶囊 Dock 在这一分支**绝不渲染**，避免与侧栏重复；`dockHidden` 偏好仍由外层接收，
     /// 二级页调用 `.hidesCapsuleDock()` 不会因此失效。
     private var ipadSplitView: some View {
-        NavigationSplitView {
+        HStack(spacing: 0) {
             ipadSidebar
-        } detail: {
+                .frame(width: 240)
+            Divider()
             ipadDetail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .navigationSplitViewStyle(.balanced)
         .tint(AE.accent)
     }
 
@@ -271,6 +275,7 @@ struct MainTabView: View {
     /// 条件 `.font/.foregroundStyle/.listRowBackground` 堆叠会让 Swift 类型检查超时
     /// （run 53101864986 实测 `MainTabView.swift:271:9: unable to type-check in reasonable time`）。
     /// 改成逐行 Button，语义和外观一致，编译稳定。
+    /// 顶部只保留 Text("AEVIS")，不再叠 `.navigationTitle` 造成双标题。
     private var ipadSidebar: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("AEVIS")
@@ -286,10 +291,7 @@ struct MainTabView: View {
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 12)
-        .navigationTitle("AEVIS")
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbarBackground(navigationBarFill, for: .navigationBar)
-        .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
+        .background(navigationBarFill)
     }
 
     private func ipadSidebarRow(_ item: DockItem) -> some View {

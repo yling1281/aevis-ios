@@ -153,6 +153,10 @@ struct PlazaView: View {
                 Text(tip).font(.ae(size: 12)).foregroundStyle(AE.textSecondary).padding(.bottom, 6)
             }
         }
+        // iPad 横屏下固定 2/3 列网格会被拉得过宽：内容封顶 960pt 居中，
+        // 背景仍铺满整屏；iPhone 宽度远小于 960，观感一字不变。
+        .frame(maxWidth: 960)
+        .frame(maxWidth: .infinity, alignment: .center)
         .background(AppBackground())
         // 2026-12-12 重做：整屏跟手右滑返回（原来只在抬手时判一次阈值，滑动过程中页面不动、
         // 还容易被内部 ScrollView 吃掉手势导致「卡住」）。实现见 `AEScreenSwipeBack`。
