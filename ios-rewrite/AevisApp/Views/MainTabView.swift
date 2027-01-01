@@ -267,30 +267,58 @@ struct MainTabView: View {
         .tint(AE.accent)
     }
 
+    /// iPad 侧栏：不用 `List(selection:)`——Xcode 26 下 `List` + `ForEach` + `.tag` +
+    /// 条件 `.font/.foregroundStyle/.listRowBackground` 堆叠会让 Swift 类型检查超时
+    /// （run 53101864986 实测 `MainTabView.swift:271:9: unable to type-check in reasonable time`）。
+    /// 改成逐行 Button，语义和外观一致，编译稳定。
     private var ipadSidebar: some View {
-        List(selection: $selected) {
-            Section {
-                // 侧栏复用 dockItems：聊天项同样受 AevisHosts.featureEnabled("chat") 管。
-                ForEach(dockItems) { item in
-                    Label(item.title, systemImage: item.icon)
-                        .tag(item.id)
-                        .font(.ae(size: 15, weight: selected == item.id ? .semibold : .medium))
-                        .foregroundStyle(selected == item.id ? AE.accent : AE.textPrimary)
-                        .listRowBackground(
-                            selected == item.id ? AE.accent.opacity(0.14) : Color.clear
-                        )
-                }
-            } header: {
-                Text("AEVIS")
-                    .font(.ae(size: 12, weight: .semibold))
-                    .foregroundStyle(AE.textSecondary)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("AEVIS")
+                .font(.ae(size: 12, weight: .semibold))
+                .foregroundStyle(AE.textSecondary)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+            // 侧栏复用 dockItems：聊天项同样受 AevisHosts.featureEnabled("chat") 管。
+            ForEach(dockItems) { item in
+                ipadSidebarRow(item)
             }
+            Spacer(minLength: 0)
         }
-        .listStyle(.insetGrouped)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 12)
         .navigationTitle("AEVIS")
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarBackground(navigationBarFill, for: .navigationBar)
         .frame(minWidth: 220, idealWidth: 260, maxWidth: 320)
+    }
+
+    private func ipadSidebarRow(_ item: DockItem) -> some View {
+        let on = (selected == item.id)
+        return Button {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                selected = item.id
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: item.icon)
+                    .font(.ae(size: 17, weight: .semibold))
+                    .frame(width: 24)
+                Text(item.title)
+                    .font(.ae(size: 15, weight: on ? .semibold : .medium))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(on ? AE.accent.opacity(0.14) : Color.clear)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(on ? AE.accent : AE.textPrimary)
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
     @ViewBuilder
