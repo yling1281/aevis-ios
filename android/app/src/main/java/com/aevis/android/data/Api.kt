@@ -6834,4 +6834,201 @@ object Api {
                 )
             }.getOrElse { GateExchangeResult(msg = it.message ?: "网络异常，检查一下网络再试") }
         }
+
+    // ---------------- 2027-01-02：连接器（米家扫码绑定 + Zepp Life 健康，对齐 iOS ConnectorView） ----------------
+    //
+    // 全部走服务端代理（`/v1/connector/*`，Bearer）：小米/Zepp 的凭据只存服务端，
+    // 客户端不接触任何小米账号凭据；AI 控制工具由服务端在聊天 tools 里执行，
+    // 客户端只管「绑定 / 白名单 / 解绑 / 看健康数据」。
+    // 后端已双节点上线；字段解析做 camel/snake 双兼容。
+
+    /** `GET /v1/connector/status`：两卡初始态。服务端未绑定时 `mi`/`zepp` 可能是 null。 */
+    data class ConnectorStatus(
+        val miBound: Boolean = false,
+        val miUserId: String = "",
+        val zeppBound: Boolean = false,
+        val zeppAccount: String = ""
+    )
+
+    /** `POST /v1/connector/mi/qr/start`：出码。`qrUrl` 是要用扫码 App 打开的确认 URL。 */
+    data class MiQrStart(
+        val ok: Boolean = false,
+        val qrUrl: String = "",
+        val pollToken: String = "",
+        val expiresIn: Int = 300,
+        val qrTips: String = "",
+        val msg: String = ""
+    )
+
+    /** `GET /v1/connector/mi/qr/poll`：waiting / scanned / confirmed / expired。 */
+    data class MiQrPoll(val state: String = "waiting", val msg: String = "")
+
+    /** 米家设备（`allowed` = 在 AI 白名单里）。 */
+    data class MiDevice(
+        val did: String,
+        val name: String,
+        val model: String,
+        val allowed: Boolean
+    )
+
+    /** Zepp Life 一天的健康摘要。 */
+    data class ZeppDay(
+        val date: String,
+        val steps: Int,
+        val sleepHours: Double,
+        val restingHr: Int
+    )
+
+    private fun connData(j: JSONObject): JSONObject = j.optJSONObject("data") ?: j
+
+    private fun connFlag(src: JSONObject?, keys: List<String>): Boolean {
+        if (src == null) return false
+        for (k in keys) {
+            if (src.has(k) && !src.isNull(k)) {
+                val v = src.opt(k) ?: continue
+                if (v is Boolean) return v
+                if (v is String) return v == "1" || v.equals("true", ignoreCase = true)
+            }
+        }
+        return false
+    }
+
+    private fun parseMiDevices(d: JSONObject): List<MiDevice> {
+        val arr = d.optJSONArray("devices") ?: d.optJSONArray("list") ?: return emptyList()
+        val out = mutableListOf<MiDevice>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val did = o.optString("did").trim()
+            if (did.isEmpty() || did == "0") continue
+            out.add(MiDevice(
+                did = did,
+                name = o.optString("name").ifBlank { "未命名设备" },
+                model = o.optString("model"),
+                allowed = connFlag(o, listOf("allowed", "whitelisted", "in_whitelist", "ai_allowed"))
+            ))
+        }
+        return out
+    }
+
+    private fun parseZeppDays(d: JSONObject): List<ZeppDay> {
+        val arr = d.optJSONArray("days") ?: d.optJSONArray("items") ?: d.optJSONArray("list") ?: return emptyList()
+        val out = mutableListOf<ZeppDay>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val date = o.optString("date").ifBlank { o.optString("date_time") }
+            if (date.isBlank()) continue
+            val sleepMin = o.optDouble("sleep_minutes", -1.0)
+            val sleep = when {
+                o.has("sleep_hours") -> o.optDouble("sleep_hours", 0.0)
+                o.has("sleepHours") -> o.optDouble("sleepHours", 0.0)
+                o.has("sleep_h") -> o.optDouble("sleep_h", 0.0)
+                sleepMin >= 0 -> sleepMin / 60.0
+                else -> 0.0
+            }
+            out.add(ZeppDay(
+                date = date,
+                steps = o.optInt("steps", o.optInt("stp", 0)),
+                sleepHours = sleep,
+                restingHr = o.optInt("resting_hr", o.optInt("rhr", 0))
+            ))
+        }
+        return out
+    }
+
+    /** 状态查询。失败返回 null（调用方显示网络错误，不改变现有绑定态）。 */
+    suspend fun connectorStatus(): ConnectorStatus? = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, j) = get("/v1/connector/status", token())
+            if (code !in 200..299) return@runCatching null
+            val d = connData(j)
+            ConnectorStatus(
+                miBound = connFlag(d.optJSONObject("mi"), listOf("bound", "is_bound")),
+                miUserId = (d.optJSONObject("mi")?.optString("user_id").orEmpty())
+                    .ifBlank { d.optJSONObject("mi")?.optString("userId").orEmpty() }
+                    .ifBlank { d.optJSONObject("mi")?.optString("account").orEmpty() },
+                zeppBound = connFlag(d.optJSONObject("zepp"), listOf("bound", "is_bound")),
+                zeppAccount = (d.optJSONObject("zepp")?.optString("account").orEmpty())
+                    .ifBlank { d.optJSONObject("zepp")?.optString("user_id").orEmpty() }
+            )
+        }.getOrNull()
+    }
+
+    suspend fun miQrStart(): MiQrStart = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, j) = post("/v1/connector/mi/qr/start", JSONObject(), token())
+            if (code !in 200..299) return@runCatching MiQrStart(
+                msg = j.optString("msg").ifBlank { "出码失败（$code）" })
+            val d = connData(j)
+            val qr = d.optString("qrUrl").ifBlank { d.optString("qr_url") }
+            val poll = d.optString("pollToken").ifBlank { d.optString("poll_token") }
+            if (qr.isBlank() || poll.isBlank()) return@runCatching MiQrStart(
+                msg = j.optString("msg").ifBlank { "出码失败" })
+            MiQrStart(
+                ok = true,
+                qrUrl = qr,
+                pollToken = poll,
+                expiresIn = d.optInt("expiresIn", d.optInt("expires_in", 300)),
+                qrTips = d.optString("qrTips").ifBlank { d.optString("qr_tips") }
+            )
+        }.getOrElse { MiQrStart(msg = it.message ?: "网络异常，检查一下网络再试") }
+    }
+
+    suspend fun miQrPoll(pollToken: String): MiQrPoll = withContext(Dispatchers.IO) {
+        runCatching {
+            val enc = URLEncoder.encode(pollToken, "UTF-8")
+            val (code, j) = get("/v1/connector/mi/qr/poll?token=$enc", token())
+            if (code !in 200..299) return@runCatching MiQrPoll(state = "waiting", msg = "网络异常（$code）")
+            val d = connData(j)
+            MiQrPoll(state = d.optString("status").ifBlank { d.optString("state") }.lowercase())
+        }.getOrElse { MiQrPoll(state = "waiting", msg = it.message ?: "网络异常") }
+    }
+
+    suspend fun miDevices(): List<MiDevice> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, j) = get("/v1/connector/mi/devices", token())
+            if (code !in 200..299) return@runCatching emptyList<MiDevice>()
+            parseMiDevices(connData(j))
+        }.getOrDefault(emptyList())
+    }
+
+    /** 白名单整表覆盖：勾选变化即全量 POST（客户端不做 diff）。返回 null = 失败（调用方回滚勾选）。 */
+    suspend fun miWhitelist(dids: List<String>): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val arr = JSONArray()
+            dids.forEach { arr.put(it) }
+            val (code, _) = post("/v1/connector/mi/whitelist", JSONObject().put("dids", arr), token())
+            code in 200..299
+        }.getOrDefault(false)
+    }
+
+    suspend fun miUnbind(): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, _) = post("/v1/connector/mi/unbind", JSONObject(), token())
+            code in 200..299
+        }.getOrDefault(false)
+    }
+
+    /** Zepp Life 账密绑定（该云无任何免密/扫码通道）。失败返回 msg。 */
+    suspend fun zeppBind(account: String, password: String): String = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("account", account).put("password", password)
+            val (code, j) = post("/v1/connector/zepp/bind", body, token())
+            if (code !in 200..299) j.optString("msg").ifBlank { "绑定失败（$code）" } else ""
+        }.getOrElse { it.message ?: "网络异常，检查一下网络再试" }
+    }
+
+    suspend fun zeppHealth(days: Int = 7): List<ZeppDay> = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, j) = get("/v1/connector/zepp/health?days=$days", token())
+            if (code !in 200..299) return@runCatching emptyList<ZeppDay>()
+            parseZeppDays(connData(j))
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun zeppUnbind(): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val (code, _) = post("/v1/connector/zepp/unbind", JSONObject(), token())
+            code in 200..299
+        }.getOrDefault(false)
+    }
 }

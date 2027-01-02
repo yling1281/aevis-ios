@@ -1688,6 +1688,8 @@ private fun SubPageHost(
             onBack = back,
             onOpenPage = { go(it) }
         )
+        // 2027-01-02：连接器（对齐 iOS ConnectorView）—— 米家扫码绑定 + Zepp Life 账密绑定
+        route == "connectorbind" -> ConnectorScreen(onBack = back)
         // 兜底：路由写错 / 已下线，别留一张白屏
         else -> ComingSoonScreen(tr("这个页面"), onBack = back)
     }
@@ -3479,6 +3481,8 @@ private fun MeTab(
         Spacer(Modifier.height(12.dp))
         MeGroupLabel("连接器")
         MeCard {
+            MeRow(R.drawable.ic_row_bolt, "连接器", value = tr("米家 · 运动健康")) { onOpenPage("connectorbind") }
+            MeDivider()
             MeRow(R.drawable.ic_row_layers, "连接器中心", value = tr("权限 · 账号 · 设备")) { onOpenPage("connector") }
         }
 
