@@ -99,7 +99,8 @@ android {
         // 2027-01-01（versionCode 298 / 2.0.14）：模型页选中的模型真正生效（修掉聊天页写死 deepseek-flash）；接入 Gemini 3.8 Flash；AI 生图（聊天选生图模型直接出图 / 模型页生图分组 / 朋友圈 AI 配图）。
         // 2027-01-01（versionCode 299 / 2.0.15）：模型伪装（去品牌名/隐藏原始 id/新 Logo）+ 模型页审核提示（墨曜可能触发审核，畅聊优先选墨雅）。
         // 2027-01-01（versionCode 300 / 2.0.16）：模型改名：Claude→德克士、Gemini→双子星；提示文案同步。
-        versionCode = 300
+        // 2027-01-02（versionCode 301 / 2.0.17）：新增「连接器」页（米家扫码绑定 + Zepp Life 账密绑定，对齐 iOS ConnectorView 同一套 /v1/connector/* 契约）。
+        versionCode = 301
         // 2026-11-16（113）：版本名跟着 build 走（112 → 1.1.02，113 → 1.1.03）；
         // 界面上只显示 versionName，versionCode 只给系统覆盖安装用。
         // 2026-11-24：1.1.91 → 1.1.92，带「App 内直接下载安装 APK」，开更新提醒。
@@ -143,7 +144,7 @@ android {
         // 2026-12-11 第六轮（versionCode 224 / 1.1.123）：配对码登录 + 第三方账号绑定管理 + 逐字气泡。
         // 2026-12-11 第八轮（versionCode 226 / 1.1.125）：2 秒全量配置轮询。
         // 2026-12-12 第十三轮（versionCode 234 / 1.1.133）：换正式签名钥匙（旧钥匙丢失不可恢复）。
-        versionName = "2.0.16"
+        versionName = "2.0.17"
     }
 
     signingConfigs {
