@@ -107,7 +107,7 @@ struct PayQRView: View {
         if isAlipay {
             return "用另一台手机扫码，或截图后在支付宝扫一扫里选相册识别"
         }
-        return "用另一台手机扫码，或截图后在微信扫一扫里选相册识别"
+        return "点「复制链接并打开微信」，把链接粘贴给文件传输助手并点开即可付款；或截图后在微信扫一扫里选相册识别"
     }
 
     // MARK: - Body
@@ -208,7 +208,7 @@ struct PayQRView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "doc.on.doc")
                         .font(.ae(size: 13, weight: .semibold))
-                    Text("复制支付链接")
+                    Text(isAlipay ? "复制支付链接" : "复制链接并打开微信")
                         .font(.ae(size: 14, weight: .medium))
                 }
                 .foregroundStyle(AE.accent)
@@ -311,7 +311,7 @@ struct PayQRView: View {
             loading = false
             if notice.isEmpty { notice = "服务端没有返回可用的付款码，请关闭后重新下单" }
             statusKind = .bad
-            statusText = "暂时拿不到付款码，可点「复制支付链接」到\(brandName)里打开"
+            statusText = "暂时拿不到付款码，可点「\(isAlipay ? "复制支付链接" : "复制链接并打开微信")」完成付款"
             return
         }
 
@@ -320,7 +320,7 @@ struct PayQRView: View {
         loading = false
         if img == nil {
             statusKind = .bad
-            statusText = "付款码生成失败，可点「复制支付链接」到\(brandName)里打开"
+            statusText = "付款码生成失败，可点「\(isAlipay ? "复制支付链接" : "复制链接并打开微信")」完成付款"
         }
     }
 
@@ -332,13 +332,13 @@ struct PayQRView: View {
             if !ok {
                 Task { @MainActor in
                     statusKind = .bad
-                    statusText = "没能打开\(brandName)，请用另一台手机扫码，或点「复制支付链接」"
+                    statusText = "没能打开\(brandName)，请用另一台手机扫码，或点「\(isAlipay ? "复制支付链接" : "复制链接并打开微信")」完成付款"
                 }
             }
         }
     }
 
-    /// 兜底：链接复制到剪贴板，用户可以自己粘到微信 / 浏览器里付。
+    /// 兜底：微信链接复制到剪贴板 + 拉起微信（ZPAY 链接只能在微信内打开，不跳浏览器）。
     private func copyLink() {
         let link = copyContent
         guard !link.isEmpty else {
@@ -348,7 +348,15 @@ struct PayQRView: View {
         }
         UIPasteboard.general.string = link
         statusKind = .pending
-        statusText = "链接已复制，粘到\(brandName)里打开就能付款"
+        if isAlipay {
+            statusText = "链接已复制，粘到支付宝里打开就能付款"
+            return
+        }
+        statusText = "链接已复制并打开微信：粘贴给「文件传输助手」→ 点开链接付款；付完切回本页自动确认"
+        // 2027-01-02：ZPAY 支付链接必须在微信内打开（微信里会 302 到 wxpay2 走 OAuth+JSAPI）。
+        if let wx = URL(string: "weixin://"), UIApplication.shared.canOpenURL(wx) {
+            UIApplication.shared.open(wx, options: [:], completionHandler: nil)
+        }
     }
 
     // MARK: - 行为：自动查单（主）/ 手动检查（兜底）
