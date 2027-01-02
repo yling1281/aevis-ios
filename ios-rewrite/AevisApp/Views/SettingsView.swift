@@ -362,6 +362,13 @@ struct SettingsView: View {
     private var connectorCard: some View {
         listCard {
             NavigationLink {
+                ConnectorView()
+            } label: {
+                rowLabel(icon: "dot.radiowaves.left.and.right", title: "连接器", value: "米家 · 运动健康")
+            }
+            .buttonStyle(.plain)
+            hairline
+            NavigationLink {
                 ConnectorCenterView()
             } label: {
                 rowLabel(icon: "link", title: "连接器中心", value: "权限 · 账号 · 设备")

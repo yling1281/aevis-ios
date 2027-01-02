@@ -75,6 +75,7 @@
 		A10000000000000000000028 /* PlazaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000028 /* PlazaView.swift */; };
 		A1000000000000000000002A /* PersonaCreateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002A /* PersonaCreateView.swift */; };
 		A1000000000000000000005B /* ConnectorCenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000005B /* ConnectorCenterView.swift */; };
+		A10000000000000000000140 /* ConnectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000140 /* ConnectorView.swift */; };
 		A1000000000000000000005A /* XiaomiCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000005A /* XiaomiCloud.swift */; };
 		A1000000000000000000002E /* AevisHosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002E /* AevisHosts.swift */; };
 		A1000000000000000000002D /* Motion.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000002D /* Motion.swift */; };
@@ -236,6 +237,7 @@
 		B10000000000000000000028 /* PlazaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlazaView.swift; sourceTree = "<group>"; };
 		B1000000000000000000002A /* PersonaCreateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaCreateView.swift; sourceTree = "<group>"; };
 		B1000000000000000000005B /* ConnectorCenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorCenterView.swift; sourceTree = "<group>"; };
+		B10000000000000000000140 /* ConnectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorView.swift; sourceTree = "<group>"; };
 		B1000000000000000000005A /* XiaomiCloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XiaomiCloud.swift; sourceTree = "<group>"; };
 		B1000000000000000000002E /* AevisHosts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AevisHosts.swift; sourceTree = "<group>"; };
 		B1000000000000000000002D /* Motion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Motion.swift; sourceTree = "<group>"; };
@@ -489,6 +491,7 @@
 				B10000000000000000000061 /* PlazaDetailViews.swift */,
 				B1000000000000000000002A /* PersonaCreateView.swift */,
 				B1000000000000000000005B /* ConnectorCenterView.swift */,
+				B10000000000000000000140 /* ConnectorView.swift */,
 				B10000000000000000000041 /* PersonaAvatar.swift */,
 				B1000000000000000000002D /* Motion.swift */,
 				B1000000000000000000002C /* WeatherText.swift */,
@@ -742,6 +745,7 @@
 				A10000000000000000000029 /* PlazaCacheStore.swift in Sources */,
 				A1000000000000000000002A /* PersonaCreateView.swift in Sources */,
 				A1000000000000000000005B /* ConnectorCenterView.swift in Sources */,
+				A10000000000000000000140 /* ConnectorView.swift in Sources */,
 				A1000000000000000000005A /* XiaomiCloud.swift in Sources */,
 				A1000000000000000000002E /* AevisHosts.swift in Sources */,
 				A1000000000000000000002D /* Motion.swift in Sources */,

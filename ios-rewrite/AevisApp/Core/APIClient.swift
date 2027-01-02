@@ -4009,3 +4009,198 @@ extension APIClient {
         return try await request("/v1/context/recall?msg=\(enc)", token: ctxToken(token))
     }
 }
+
+// MARK: - 连接器（2027-01-02，米家扫码绑定 + Zepp Life 健康绑定）
+//
+// 全部走服务端代理（`/v1/connector/*`，Bearer）：小米/Zepp 的凭据只存服务端，
+// 客户端不接触任何小米账号凭据。AI 控制工具（mi_control / mi_read）由服务端在
+// 聊天 tools 里执行，客户端不需要也**不该**改聊天 tools 逻辑；`miControl` 仅留
+// 一条客户端直调通道给「连接器」页的设备卡做手动测试用。
+
+extension APIClient {
+    /// 统一解析信封：服务端有的接口回 `{code, data}`，有的直接顶层给字段，两种都兼容。
+    private static func connectorData(_ json: [String: Any]) -> [String: Any] {
+        (json["data"] as? [String: Any]) ?? json
+    }
+
+    /// 米家设备（服务端按绑定账号拉 `device_list` 后下发；`allowed` = 在 AI 白名单里）。
+    struct MiConnectorDevice: Identifiable, Equatable {
+        let did: String
+        let name: String
+        let model: String
+        let allowed: Bool
+        var id: String { did }
+    }
+
+    /// `GET /v1/connector/status`：两卡初始态。
+    struct ConnectorStatus {
+        var miBound = false
+        var miUserId = ""
+        var zeppBound = false
+        var zeppAccount = ""
+    }
+
+    /// `POST /v1/connector/mi/qr/start`：出码（`qrUrl` 是要用扫码 App 打开的确认 URL）。
+    struct MiQrStart {
+        let qrUrl: String
+        let pollToken: String
+        let expiresIn: Int
+    }
+
+    enum MiQrPollState: String {
+        case waiting, scanned, confirmed, expired
+        case unknown
+    }
+
+    struct MiQrPoll {
+        let state: MiQrPollState
+        let devices: [MiConnectorDevice]
+    }
+
+    /// Zepp Life 一天的健康摘要。
+    struct ZeppDay: Identifiable {
+        let date: String
+        let steps: Int
+        let sleepHours: Double
+        let restingHr: Int
+        var id: String { date }
+    }
+
+    // MARK: 状态
+
+    static func connectorStatus(token: String? = nil) async throws -> ConnectorStatus {
+        let json = try await request("/v1/connector/status", token: ctxToken(token))
+        let d = connectorData(json)
+        let mi = (d["mi"] as? [String: Any]) ?? [:]
+        let zepp = (d["zepp"] as? [String: Any]) ?? [:]
+        func flag(_ src: [String: Any], _ keys: [String]) -> Bool {
+            for k in keys {
+                if let v = src[k] as? Bool { return v }
+                if let v = src[k] as? String { return v == "1" || v.lowercased() == "true" }
+            }
+            return false
+        }
+        return ConnectorStatus(
+            miBound: flag(mi, ["bound", "bound_bind", "is_bound"]),
+            miUserId: (mi["user_id"] as? String) ?? (mi["userId"] as? String) ?? (mi["account"] as? String) ?? "",
+            zeppBound: flag(zepp, ["bound", "is_bound"]),
+            zeppAccount: (zepp["account"] as? String) ?? (zepp["user_id"] as? String) ?? ""
+        )
+    }
+
+    // MARK: 米家（扫码，零密码）
+
+    static func miQrStart(token: String? = nil) async throws -> MiQrStart {
+        let json = try await request("/v1/connector/mi/qr/start", method: "POST",
+                                     body: [:], token: ctxToken(token))
+        let d = connectorData(json)
+        let qr = (d["qrUrl"] as? String) ?? (d["qr_url"] as? String) ?? ""
+        let poll = (d["pollToken"] as? String) ?? (d["poll_token"] as? String) ?? ""
+        guard !qr.isEmpty, !poll.isEmpty else {
+            throw APIError.decode((json["msg"] as? String) ?? "出码失败")
+        }
+        return MiQrStart(
+            qrUrl: qr,
+            pollToken: poll,
+            expiresIn: (d["expiresIn"] as? Int) ?? (d["expires_in"] as? Int) ?? 300
+        )
+    }
+
+    /// 每 2 秒一次轮询。`pollToken` 走 query 的 `token` 参数（服务端契约），登录态仍是 Bearer。
+    static func miQrPoll(token: String? = nil, pollToken: String) async throws -> MiQrPoll {
+        let enc = pollToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? pollToken
+        let json = try await request("/v1/connector/mi/qr/poll?token=\(enc)", token: ctxToken(token))
+        let d = connectorData(json)
+        let raw = ((d["state"] as? String) ?? (json["state"] as? String) ?? "").lowercased()
+        let state = MiQrPollState(rawValue: raw) ?? .unknown
+        return MiQrPoll(state: state, devices: parseMiDevices(connectorData(json)))
+    }
+
+    /// 绑定账号下的设备列表（`allowed` = 白名单勾选态）。
+    static func miDevices(token: String? = nil) async throws -> [MiConnectorDevice] {
+        let json = try await request("/v1/connector/mi/devices", token: ctxToken(token))
+        return parseMiDevices(connectorData(json))
+    }
+
+    /// 白名单：勾选变化即整表 POST（服务端全量覆盖，客户端不做 diff）。
+    @discardableResult
+    static func miWhitelist(token: String? = nil, dids: [String]) async throws -> [String: Any] {
+        try await request("/v1/connector/mi/whitelist", method: "POST",
+                          body: ["dids": dids], token: ctxToken(token))
+    }
+
+    /// AI 控制通道（服务端执行；客户端 UI 不依赖它，仅供设备卡手动验证）。
+    @discardableResult
+    static func miControl(token: String? = nil, did: String, action: String,
+                          params: [String: Any] = [:]) async throws -> [String: Any] {
+        try await request("/v1/connector/mi/control", method: "POST",
+                          body: ["did": did, "action": action, "params": params],
+                          token: ctxToken(token))
+    }
+
+    static func miUnbind(token: String? = nil) async throws {
+        _ = try await request("/v1/connector/mi/unbind", method: "POST",
+                              body: [:], token: ctxToken(token))
+    }
+
+    // MARK: Zepp Life（账密，无扫码可用）
+
+    /// 绑定成功返回的 `data` 里可能带昨日预览（`preview`），有就透传给调用方。
+    @discardableResult
+    static func zeppBind(token: String? = nil, account: String,
+                         password: String) async throws -> [String: Any] {
+        try await request("/v1/connector/zepp/bind", method: "POST",
+                          body: ["account": account, "password": password],
+                          token: ctxToken(token))
+    }
+
+    /// 近 N 天健康数据（每天一行：日期 · 步数 · 睡眠时长 · 静息心率）。
+    static func zeppHealth(token: String? = nil, days: Int = 7) async throws -> [ZeppDay] {
+        let json = try await request("/v1/connector/zepp/health?days=\(days)", token: ctxToken(token))
+        let d = connectorData(json)
+        let list = (d["days"] as? [Any]) ?? (d["items"] as? [Any]) ?? (d["list"] as? [Any]) ?? []
+        var out: [ZeppDay] = []
+        for item in list {
+            guard let day = item as? [String: Any] else { continue }
+            let date = (day["date"] as? String) ?? (day["date_time"] as? String) ?? ""
+            guard !date.isEmpty else { continue }
+            let steps = (day["steps"] as? Int) ?? (day["stp"] as? Int)
+                ?? ((day["steps"] as? Double).map(Int.init)) ?? 0
+            let sleep = (day["sleep_hours"] as? Double) ?? (day["sleepHours"] as? Double)
+                ?? (day["sleep_h"] as? Double)
+                ?? ((day["sleep_minutes"] as? Double).map { $0 / 60 }) ?? 0
+            let rhr = (day["resting_hr"] as? Int) ?? (day["rhr"] as? Int)
+                ?? ((day["resting_hr"] as? Double).map(Int.init)) ?? 0
+            out.append(ZeppDay(date: date, steps: steps, sleepHours: sleep, restingHr: rhr))
+        }
+        return out
+    }
+
+    static func zeppUnbind(token: String? = nil) async throws {
+        _ = try await request("/v1/connector/zepp/unbind", method: "POST",
+                              body: [:], token: ctxToken(token))
+    }
+
+    // MARK: 解析
+
+    private static func parseMiDevices(_ d: [String: Any]) -> [MiConnectorDevice] {
+        let list = (d["devices"] as? [Any]) ?? (d["list"] as? [Any]) ?? []
+        var out: [MiConnectorDevice] = []
+        for item in list {
+            guard let dev = item as? [String: Any] else { continue }
+            let did = (dev["did"] as? String) ?? String((dev["did"] as? Int) ?? 0)
+            guard !did.isEmpty, did != "0" else { continue }
+            let name = (dev["name"] as? String) ?? "未命名设备"
+            let model = (dev["model"] as? String) ?? ""
+            let allowed: Bool = {
+                for k in ["allowed", "whitelisted", "in_whitelist", "ai_allowed"] {
+                    if let v = dev[k] as? Bool { return v }
+                    if let v = dev[k] as? String { return v == "1" || v.lowercased() == "true" }
+                }
+                return false
+            }()
+            out.append(MiConnectorDevice(did: did, name: name, model: model, allowed: allowed))
+        }
+        return out
+    }
+}
