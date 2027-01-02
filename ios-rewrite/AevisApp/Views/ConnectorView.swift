@@ -270,7 +270,8 @@ struct ConnectorView: View {
 
     private func toggleWhitelist(_ d: APIClient.MiConnectorDevice) {
         guard let idx = miDevices.firstIndex(where: { $0.did == d.did }) else { return }
-        miDevices[idx].allowed.toggle()
+        let flipped = APIClient.MiConnectorDevice(did: d.did, name: d.name, model: d.model, allowed: !d.allowed)
+        miDevices[idx] = flipped
         let dids = miDevices.filter(\.allowed).map(\.did)
         let t = session.token
         Task {
@@ -279,7 +280,7 @@ struct ConnectorView: View {
             } catch {
                 // 回滚勾选，别让 UI 和服务端说两套话
                 if let back = miDevices.firstIndex(where: { $0.did == d.did }) {
-                    miDevices[back].allowed.toggle()
+                    miDevices[back] = APIClient.MiConnectorDevice(did: d.did, name: d.name, model: d.model, allowed: d.allowed)
                 }
                 miError = APIError.userFacingMessageSelf(error)
             }
@@ -516,7 +517,7 @@ struct ConnectorView: View {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return "—" }
         guard s.count > 4 else { return String(repeating: "*", count: s.count) }
-        let head = s.prefix(2), tail = s.suffix(2)
+        let head = String(s.prefix(2)), tail = String(s.suffix(2))
         return head + String(repeating: "*", count: s.count - 4) + tail
     }
 }
